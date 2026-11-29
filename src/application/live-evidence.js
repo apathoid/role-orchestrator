@@ -2,6 +2,7 @@
 /** @import {Observation} from '../core/observation.js' */
 /** @import {LiveEvidencePort, LiveEvidenceUnavailableReason, LiveEvidenceItem, LiveEvidenceValue, LiveEvidenceChunk} from '../core/ports.js' */
 import { projectNativeMetadata } from './native-metadata.js';
+import { copyAcceptedJson } from './accepted-json.js';
 const pageRecords = 12;
 const pageBytes = 24 * 1024;
 const chunkBytes = 16 * 1024;
@@ -61,38 +62,13 @@ function evidenceMetadata(item,index) {
   return structuredClone(Buffer.byteLength(JSON.stringify(withValue)) <= itemBytes ? withValue : projected);
 }
 
-/** Copy an already accepted JSON payload for a value consumer. Accepted
- * containers are ordinary acyclic data; do not decode, normalize, freeze or
- * introduce another recursion limit. Own keys (including __proto__) already
- * exist in each shallow copy before replacement. Nothing is retained by the port.
- * @param {unknown} value @returns {unknown}
- */
-function copyCapturedValue(value) {
-  if (value === null || typeof value !== 'object') return value;
-  /** @param {object} container @returns {Record<string,unknown>} */
-  const shallow = container => /** @type {Record<string,unknown>} */ (
-    /** @type {unknown} */ (Array.isArray(container) ? container.slice() : {...container}));
-  const root = shallow(value);
-  /** @type {{source:Record<string,unknown>,target:Record<string,unknown>}[]} */
-  const pending = [{source:/** @type {Record<string,unknown>} */ (value),target:root}];
-  for (let frame; (frame = pending.pop());) {
-    for (const key of Object.keys(frame.source)) {
-      const child = frame.source[key];
-      if (child === null || typeof child !== 'object') continue;
-      const target = shallow(child);
-      frame.target[key] = target;
-      pending.push({source:/** @type {Record<string,unknown>} */ (child),target});
-    }
-  }
-  return root;
-}
-
 /** Render bytes from the same captured value, including an implicit transport fallback.
  * @param {LiveEvidenceValue} result @param {{offset:number,maxBytes?:number}} range
  * @returns {LiveEvidenceChunk}
  */
 export function liveEvidenceChunk(result,range) {
-  const format = typeof result.value === 'string' ? 'utf8' : 'json';
+  // JSON escaping preserves unpaired UTF-16 code units; raw UTF-8 would replace them.
+  const format = typeof result.value === 'string' && result.value.isWellFormed() ? 'utf8' : 'json';
   const bytes = Buffer.from(format === 'utf8' ? /** @type {string} */ (result.value) : JSON.stringify(result.value), 'utf8');
   const offset = range.offset;
   if (offset > bytes.byteLength) return {kind:'unavailable',reason:'invalid_offset'};
@@ -162,7 +138,7 @@ export function bindLiveEvidenceAccess({observations, isActive}) {
       const result = {kind:'value',item:metadata,value:item.value};
       // Explicit byte ranges only borrow the payload synchronously for
       // serialization; never copy the full container merely to make bytes.
-      return range === undefined ? {...result,value:copyCapturedValue(result.value)} : liveEvidenceChunk(result,range);
+      return range === undefined ? {...result,value:copyAcceptedJson(result.value)} : liveEvidenceChunk(result,range);
     },
   };
 }

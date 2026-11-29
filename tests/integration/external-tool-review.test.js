@@ -78,7 +78,7 @@ for (const cancelled of [true, false]) {
         if (count === 2) {
           const evidence = await invocation.contextAccess.fetch(lateRef);
           assert.equal(evidence.kind, 'available');
-          assert.deepEqual(evidence.item.value.output, { releaseId: 'release-321' });
+          assert.deepEqual(evidence.item.value.output, { releaseId: 'release-321',nested:{rows:[1,2]} });
           return final(invocation);
         }
         toolReply = invocation.externalTools.call('publish', {});
@@ -90,7 +90,9 @@ for (const cancelled of [true, false]) {
         const { callId, attemptId, operationId } = await started.promise;
         if (cancelled) await api.cancel(operationId);
         finishProvider.resolve();
-        assert.equal((await toolReply).status, 'unknown');
+        const initialReply=await toolReply;
+        assert.equal(initialReply.status, 'unknown');
+        assert.equal(initialReply.effect, 'unknown');
         const before = await task.completion;
         const status = cancelled ? 'cancelled' : 'finished';
         assert.equal(before.status, status);
@@ -100,7 +102,8 @@ for (const cancelled of [true, false]) {
         const [initial] = receipts(before);
         assert.equal(initial.value.effect, 'unknown');
         assert.equal(initial.value.status, 'unknown');
-        settled.resolve({ releaseId: 'release-321' });
+        const lateOutput={releaseId:'release-321',nested:{rows:[1,2]}};
+        settled.resolve(lateOutput);
         let after;
         const deadline = Date.now() + 1100;
         do {
@@ -115,9 +118,10 @@ for (const cancelled of [true, false]) {
         assert.equal(late.source, 'host_observed');
         assert.equal(late.provenance.sourceId, 'publish');
         assert.deepEqual(late.value, {
-          status: 'completed', effect: 'unknown', output: { releaseId: 'release-321' },
+          status: 'completed', effect: 'unknown', output: { releaseId: 'release-321',nested:{rows:[1,2]} },
           callId, toolId: 'publish', attemptId, late: true,
         });
+        lateOutput.nested.rows.length=0;lateOutput.releaseId='changed after receipt';
         const event = after.events.find(event => event.observations?.some(item => item.ref === late.ref));
         assert.equal(event.late, true);
         assert.equal(event.outcome.attemptId, attemptId);
@@ -186,3 +190,62 @@ test('C26-R2 ER01–07: actual external tool reply is detached from accepted rec
     assert.equal(resumed.status,'finished',fixture.respondErrors.map(String).join('\n'));assert.equal(executions,1);
   }finally{await fixture.api.close();await store.close();}
 }));
+
+
+test('C26-R2 ER08: real registered tool output preserves accepted deep/wide JSON without an extra clone limit',async()=>{
+  let next,sequence=0,receipt;
+  const tools=await toolPort({async invoke(){return next;}});
+  const {authority,permissions}=broker({standing:[{profileId:'primary',resource,optionId:'allow',kind:'allow'}]});
+  const signal=new AbortController();
+  const boundPermission=permissions.bind({attemptId:'deep',profileId:'primary',authorityRef:authority.reference,signal:signal.signal});
+  const port=tools.bind({attemptId:'deep',operationId:'op',signal:signal.signal,isActive:()=>!signal.signal.aborted,
+    permissions:boundPermission,newId:()=>String(++sequence),maxBytes:65536,receive(_id,r){receipt=r;return 'host:tool:'+r.callId;}});
+  const cases=[];
+  for(const shape of ['object','array','mixed']){
+    for(const depth of [100,1000,1500,2000]){
+      let payload={leaf:'\ud800',zero:-0};
+      for(let i=0;i<depth;i++)payload=shape==='object'||(shape==='mixed'&&i%2===0)?{v:payload}:[payload];
+      cases.push({shape,depth,payload});
+    }
+  }
+  const wide=Object.fromEntries(Array.from({length:1100},(_,i)=>['k'+i,{v:i,a:[false,null,'\udc00']}]));
+  wide.padding='';
+  const pad=65536-Buffer.byteLength(JSON.stringify(wide));assert.ok(pad>0);wide.padding='x'.repeat(pad);
+  cases.push({shape:'wide',depth:0,payload:wide});
+  cases.push(...[null,false,0,-0,'','\ud800',[],{},JSON.parse('{"__proto__":{"own":true},"constructor":{"zero":0}}')]
+    .map(payload=>({shape:'literal',depth:0,payload})));
+  const measured=[];
+  try{
+    for(const {shape,depth,payload} of cases){
+      next=payload;const expected=JSON.stringify(payload);
+      const reply=await port.call('publish',{});
+      // Existing decoder/serialization limits are not expanded. Observe the
+      // actually accepted range, then assert exact isolation for every value.
+      if(reply.status==='failed'&&depth>=1500){measured.push({shape,depth,status:reply.status});continue;}
+      assert.equal(reply.status,'completed',shape+' '+depth);assert.equal(reply.effect,'possible');
+      assert.equal(reply.ref,'host:tool:'+receipt.callId);
+      assert.equal(JSON.stringify(reply.output),expected);assert.equal(JSON.stringify(receipt.output),expected);
+      if(depth){
+        let consumer=reply.output;
+        for(let i=0;i<depth;i++)consumer=Array.isArray(consumer)?consumer[0]:consumer.v;
+        assert.equal(Object.is(consumer.zero,-0),true);
+        consumer.leaf='changed';
+      }else if(shape==='wide'){reply.output.k0.a.length=0;reply.output.padding='changed';}
+      else if(payload!==null&&typeof payload==='object'){
+        if(Array.isArray(payload))reply.output.push('changed');
+        else reply.output.extra='changed';
+      }else assert.ok(Object.is(reply.output,payload));
+      assert.equal(JSON.stringify(receipt.output),expected);
+      let standardClone='ok';try{structuredClone(receipt.output)}catch(e){if(!(e instanceof RangeError))throw e;standardClone=e.name;}
+      measured.push({shape,depth,status:reply.status,standardClone,bytes:Buffer.byteLength(expected)});
+    }
+    assert.ok(measured.some(x=>x.shape==='object'&&x.depth>=1500&&x.status==='completed'));
+    assert.equal((await port.call('missing',{})).status,'unavailable');
+    next={data:'x'.repeat(65536)};
+    const truncated=await port.call('publish',{});
+    assert.equal(truncated.status,'truncated');assert.equal(truncated.effect,'possible');assert.equal(receipt.output,undefined);
+    signal.abort();
+    assert.deepEqual(await port.call('publish',{}),{status:'closed',effect:'none'});
+    console.log('C26R2_TOOL_JSON '+JSON.stringify({node:process.version,measured}));
+  }finally{signal.abort();boundPermission.close();}
+});

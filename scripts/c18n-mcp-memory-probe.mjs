@@ -3,10 +3,12 @@ import { startMcpBridge } from '../src/adapters/mcp-bridge.js';
 import { bindLiveEvidenceAccess } from '../src/application/live-evidence.js';
 import { receiveProviderObservation } from '../src/core/observation.js';
 import { execFileSync } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { withOwnedRun } from './owned-run.mjs';
+import { withOwnedRun, root } from './owned-run.mjs';
+import { createOperation } from '../src/core/operation.js';
+import { request, outcome } from '../tests/fixtures/core.js';
 
 /**
  * Deterministic same-process measurement, not a real provider or a portable
@@ -119,5 +121,88 @@ await withOwnedRun('C26R-evidence-resources',async directory=>{
       }
       return {metrics,peakHeapSample:peakHeap,peakRssSample:peakRss};
     }finally{active.abort();endpoint.close();}
+  }
+});
+
+
+// C26-R2: measure the three corrected boundaries with the same accepted input,
+// including the registered tool decoder and normal receipt path.
+await withOwnedRun('C26R2-boundary-resources',async directory=>{
+  const historical='ced6dc027ae36c0ed5dd72a7d80211c188d915e2';
+  const base=join(directory,'baseline');await mkdir(base);
+  execFileSync('tar',['-xf','-','-C',base],{input:execFileSync('git',['archive',historical],{maxBuffer:32*1024*1024})});
+  await symlink(join(root,'node_modules'),join(base,'node_modules'),'dir');
+  const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
+  const rows=[];
+  for(const [label,dir] of [['baseline',base],['current',root]]){
+    const {bindLiveEvidenceAccess:bind}=await at(dir,'src/application/live-evidence.js');
+    const {bindContextAccess}=await at(dir,'src/application/context-access.js');
+    const {compileExternalTool,createExternalToolPort}=await at(dir,'src/application/configuration/external-tools.js');
+    globalThis.gc();const before=process.memoryUsage();
+    const metrics=await measure(label,bind,bindContextAccess,compileExternalTool,createExternalToolPort);
+    await new Promise(resolve=>setImmediate(resolve));globalThis.gc();const after=process.memoryUsage();
+    rows.push({label,...metrics,heapBefore:before.heapUsed,heapAfter:after.heapUsed,
+      retainedHeapDelta:after.heapUsed-before.heapUsed,rssBefore:before.rss,rssAfter:after.rss});
+  }
+  console.log('C26R2_RESOURCE '+JSON.stringify({node:process.version,historical,scope:'same-process sequential samples, no portable memory threshold or native latency claim',rows}));
+
+  async function measure(label,bind,bindContextAccess,compileExternalTool,createExternalToolPort){
+    const values=['界'.repeat(16000),'界\ud800'.repeat(8000)];
+    const records=values.map((value,i)=>receiveProviderObservation({ref:'evidence:'+i,kind:'provider_tool',
+      sourceId:'probe',exitCode:1,completeness:'complete',value},1));
+    const stop=new AbortController();
+    const live=bind({observations:records,isActive:()=>!stop.signal.aborted});
+    const state=createOperation('probe',request(),'grant',{maxInvocations:3,maxConcurrentInvocations:1});
+    state.events.push({kind:'attempt.outcome',eventId:'event',operationId:state.operationId,receivedAt:1,
+      outcome:outcome('attempt'),dispatchCertainty:'sent',observations:records});
+    const history=bindContextAccess({state,store:{},maxBytes:4096,profileId:'primary',attemptId:'probe',
+      isActive:()=>!stop.signal.aborted,newId:()=> 'unused',now:()=>1,receive(){}});
+    const results=[];let peakHeap=0,peakRss=0;
+    const sample=()=>{const m=process.memoryUsage();peakHeap=Math.max(peakHeap,m.heapUsed);peakRss=Math.max(peakRss,m.rss);};
+    for(let i=0;i<records.length;i++){
+      for(const path of ['live','historical']){
+        const t=performance.now();let result;
+        for(let n=0;n<100;n++){
+          result=path==='live'?live.fetch({index:i},{offset:0}):await history.fetch(records[i].ref,undefined,{offset:0});
+          assert.equal(result.kind,'chunk');sample();
+        }
+        const expected=Buffer.from(i===0?values[i]:JSON.stringify(values[i]));
+        if(label==='current'||path==='historical'||i===0){
+          assert.equal(result.format,i===0?'utf8':'json');
+          assert.equal(result.totalBytes,expected.length);
+          assert.deepEqual(Buffer.from(result.base64,'base64'),expected.subarray(0,Buffer.from(result.base64,'base64').length));
+        }
+        results.push({path,case:i===0?'well-formed':'lone-surrogate',repeat:100,ms:performance.now()-t,
+          format:result.format,totalBytes:result.totalBytes,resultBytes:Buffer.byteLength(JSON.stringify(result))});
+      }
+    }
+    let next,seq=0,receipt,started,completion,executions=0;
+    const tool=await compileExternalTool({id:'measure',description:'Probe',resource:'probe',effect:'write',
+      inputSchema:{type:'object'},async invoke(){executions++;if(started){started.resolve();return completion.promise;}return next;}});
+    assert.ok(tool);
+    const port=createExternalToolPort(new Map([['measure',tool]])).bind({
+      attemptId:'probe',operationId:'probe',signal:stop.signal,isActive:()=>!stop.signal.aborted,
+      permissions:{async request(){return {kind:'selected',option:'allow'};}},
+      newId:()=>String(++seq),maxBytes:65536,receive(_id,r){receipt=r;return 'host:tool:'+r.callId;}});
+    const large=Object.fromEntries(Array.from({length:1200},(_,i)=>['k'+i,{v:i,rows:[false,null,'\ud800']}]));
+    large.pad='';const pad=65536-Buffer.byteLength(JSON.stringify(large));assert.ok(pad>=0);large.pad='x'.repeat(pad);
+    for(const [name,payload] of [['small',{rows:[1,2,{value:'original'}]}],['near-limit',large]]){
+      next=payload;const expected=JSON.stringify(payload);
+      const t=performance.now();
+      for(let n=0;n<100;n++){
+        const result=await port.call('measure',{});
+        assert.equal(result.status,'completed');assert.equal(JSON.stringify(result.output),expected);
+        assert.equal(JSON.stringify(receipt.output),expected);sample();
+      }
+      results.push({path:'external',case:name,repeat:100,ms:performance.now()-t,savedBytes:Buffer.byteLength(expected)});
+    }
+    started=Promise.withResolvers();completion=Promise.withResolvers();
+    const t=performance.now();const pending=port.call('measure',{});await started.promise;stop.abort();
+    assert.equal((await pending).effect,'unknown');
+    completion.resolve(large);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(receipt.late,true);assert.equal(receipt.effect,'unknown');assert.equal(executions,201);sample();
+    results.push({path:'external',case:'cancel-late',repeat:1,ms:performance.now()-t,savedBytes:Buffer.byteLength(JSON.stringify(receipt.output))});
+    return {results,peakHeapSample:peakHeap,peakRssSample:peakRss};
   }
 });

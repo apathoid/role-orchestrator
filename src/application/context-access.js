@@ -204,7 +204,9 @@ export function bindContextAccess(scope) {
         const result = { ...envelope, base64: Buffer.from(chunk).toString('base64'),
           nextOffset: end < totalBytes ? end : undefined };
         if (Buffer.byteLength(JSON.stringify(result)) > responseLimit) return unavailable('budget');
-        return result;
+        // Detach only the bounded returned metadata (including native arrays).
+        // The source snapshot and artifact bytes need no copy at this boundary.
+        return {...result, item:structuredClone(result.item)};
       }
       if (item.artifact) {
         try {
