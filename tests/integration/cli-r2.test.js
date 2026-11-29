@@ -244,3 +244,34 @@ test('C25-R structured permission preview does not serialize the entire native p
   const legacy=textOf(permissionIntroView({...request,action:{details:'legacy text'}},'#1','profile p','accent'));
   assert.match(legacy,/legacy text/);
 });
+
+
+test('C25-R2 PT01–10 CLI explicit details preserve arbitrary names and later pages',async()=>{
+  const details=JSON.parse('{"rawInput":{"command":"git status --short","cwd":"/project","未知":[{"__proto__":{"safe":false},"constructor":0,"opaque":null},{}],"nested":{"arbitrary":"value"},"control":"\\u001b[31m"},"content":[]}');
+  details.rawInput.long='😀界'.repeat(2500);
+  details.rawInput.afterLong='LAST-OPAQUE-VALUE';
+  const original=JSON.stringify(details);
+  const input=new PassThrough(),output=new PassThrough();let shown='';
+  output.on('data',b=>shown+=b.toString());
+  const cli=createCliInput(input,output,true,()=>{});
+  const pending=cli.ask({...permission(choices),request:{...permission(choices).request,action:{title:'Native action',details}}},new AbortController().signal);
+  try{
+    assert.match(shown,/:details/);
+    let all='';
+    for(let page=1;page<=10;page++){
+      shown='';input.write(':details '+page+'\n');await tick();all+=shown;
+      if(/No further|outside bounded/.test(shown))break;
+    }
+    assert.match(all,/git status --short/);
+    assert.match(all,/\/project/);
+    assert.match(all,/未知/);
+    assert.match(all,/__proto__/);
+    assert.match(all,/constructor/);
+    assert.match(all,/LAST-OPAQUE-VALUE/);
+    assert.doesNotMatch(all,/\x1b\[31m/);
+    assert.doesNotMatch(all,/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u);
+    assert.equal(JSON.stringify(details),original);
+    input.write('id:option-1\n');
+    assert.deepEqual(await pending,{kind:'answered',payload:{optionId:'option-1'}});
+  }finally{cli.close();}
+});

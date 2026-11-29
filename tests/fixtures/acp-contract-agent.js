@@ -1,3 +1,4 @@
+import { opaqueDetails } from './opaque-permission.js';
 import { readInvocationPrompt } from './read-invocation-prompt.js';
 import assert from 'node:assert/strict';
 import { retrieveContext } from './mcp-client.js';
@@ -590,6 +591,15 @@ agent()
       return {stopReason:'end_turn'};
     }
     if (scenario.startsWith('c25-')) {
+      if(scenario.startsWith('c25-r2-deep-')){
+        const [,shape,depth]=scenario.match(/deep-(\w+)-(\d+)$/);
+        const rawInput=opaqueDetails(shape,Number(depth));
+        const reply=await client.request(c.session.requestPermission,{sessionId,
+          toolCall:{toolCallId:'deep',title:'Opaque permission',kind:'edit',rawInput},
+          options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
+        await message('c25-final',reply.outcome.outcome==='selected'?'selected':'cancelled');
+        return {stopReason:'end_turn'};
+      }
       if(scenario==='c25-r-stale'){
         const update=async u=>client.notify(c.session.update,{sessionId,update:u});
         await update({sessionUpdate:'tool_call',toolCallId:'changed',title:'Old title',kind:'read',

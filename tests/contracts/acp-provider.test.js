@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { access, mkdir, readFile, writeFile, readdir } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { opaqueDetails } from '../fixtures/opaque-permission.js';
+import { decode, jsonValue } from '../../src/core/decode.js';
+import { access, mkdir, readFile, writeFile, readdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -1581,4 +1584,64 @@ test('C25-R CL05 leader exit does not confirm detachment of a surviving process 
       if(owner.pipes?.pid)try{kill(-owner.pipes.pid,'SIGKILL');}catch(error){if(error.code!=='ESRCH')throw error;}
       await owner.finished;
     }
+  }));
+
+
+test('C25-R2 OJ01–04 actual SDK direct / previous RO / current RO opaque JSON comparison',
+  {...linux,timeout:120000},()=>withOwnedRun('C25R2-opaque',async cwd=>{
+    const historical='9f419d0e923d6efdb647eae9403b7af320545de9';
+    const oldRoot=join(cwd,'previous');await mkdir(oldRoot);
+    execFileSync('tar',['-xf','-','-C',oldRoot],{input:execFileSync('git',['archive',historical,'src','package.json'],{maxBuffer:16*1024*1024})});
+    await symlink(fileURLToPath(new URL('../../node_modules',import.meta.url)),join(oldRoot,'node_modules'),'dir');
+    const old=await import(join(oldRoot,'src/main/index.js'));
+    const rows=[];
+    for(const [shape,depth] of [['object',500],['object',3000],['object',6000],['array',3000],['mixed',3000],['wide',10000],['large',200000]]){
+      const rawInput=opaqueDetails(shape,depth);
+      const stop=new AbortController(), toClient=new TransformStream(),toAgent=new TransformStream();
+      let stage='direct',expected,received=false,brokerEntered=false;
+      const external=client().onRequest(methods.client.session.requestPermission,({params})=>{
+        const raw=params.toolCall.rawInput;
+        const actual=stage==='direct'?raw:typeof raw.details==='string'?JSON.parse(raw.details).rawInput:raw.details.rawInput;
+        received=JSON.stringify(actual)===expected;
+        return {outcome:{outcome:'selected',optionId:'deny'}};
+      }).connect(ndJsonStream(toAgent.writable,toClient.readable));
+      const host=agent().connect(ndJsonStream(toClient.writable,toAgent.readable));
+      external.signal.addEventListener('abort',()=>host.close(external.signal.reason),{once:true});
+      const guard=setTimeout(()=>{stop.abort();host.close();external.close();},8000);
+      const row={shape,depth};
+      try{
+        try{expected=JSON.stringify(rawInput);row.bytes=Buffer.byteLength(expected);}
+        catch(error){row.direct='sender:'+error.name;rows.push(row);continue;}
+        try{
+          const direct=await host.client.request(methods.client.session.requestPermission,{sessionId:'external',
+            toolCall:{toolCallId:'deep',title:'Opaque permission',kind:'edit',rawInput},
+            options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]},
+            {cancellationSignal:stop.signal,stopWaitingOnCancel:true});
+          row.direct=received&&direct.outcome.outcome==='selected'?'selected':'not_selected';
+        }catch(error){row.direct='sdk:'+error.name;}
+        try{const d=decode(jsonValue,{rawInput});row.decoder=d.kind;}
+        catch(error){row.decoder=error.name;}
+        if(row.direct!=='selected'){rows.push(row);continue;}
+        const relay=createAcpRelay(()=>({sessionId:'external',signal:stop.signal,capabilities:{},client:host.client}));
+        for(const [name,implementation] of [['previous',old],['current',{createAcpProvider,createPermissionBroker,createAuthorityGrant}]]){
+          stage=name;received=false;brokerEntered=false;
+          const authority=implementation.createAuthorityGrant({reference:'grant',origin:'user',profileIds:['primary']});
+          let next=0;
+          const broker=implementation.createPermissionBroker({authority,ids:{newId:()=> 'opaque-'+ ++next},
+            async handleRequest(request,signal){brokerEntered=true;return relay.handleRequest(request,signal);}});
+          const permissions=broker.bind({operationId:'operation',attemptId:'attempt-test',authorityRef:'grant',profileId:'primary',signal:stop.signal});
+          try{
+            const endpoint=implementation.createAcpProvider({providerId:'acp',defaultCwd:cwd,configuration:{
+              adapter:'acp',launch:{command:process.execPath,args:[script,'c25-r2-deep-'+shape+'-'+depth]}}});
+            await using call=await invoke(endpoint,{permissions,timeoutMs:null,signal:stop.signal});
+            const result=await call.completion;
+            row[name]={output:result.output,terminal:result.outcome.terminal,brokerEntered,received};
+          }finally{permissions.close();}
+        }
+        rows.push(row);
+      }finally{clearTimeout(guard);stop.abort();host.close();external.close();}
+    }
+    console.log('C25R2_OPAQUE '+JSON.stringify({node:process.version,historical,rows}));
+    assert.ok(rows.some(r=>r.direct==='selected'&&r.previous?.received));
+    // Research checkpoint: report the actual failing boundary before changing production.
   }));
