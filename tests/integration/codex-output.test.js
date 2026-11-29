@@ -72,7 +72,7 @@ test('oversized JSONL frames do not consume the next frame or masquerade as acce
 
   const result = capture.finish();
   assert.deepEqual(result.frames, [{ line: 1, event: before }, { line: 2, event: atLimit }, { line: 4, event: after }]);
-  assert.deepEqual(result.diagnostics, [diagnostic('FRAME_LIMIT', 3)]);
+  assert.deepEqual(result.diagnostics, [{...diagnostic('FRAME_LIMIT', 3),code:'RESOURCE_LIMIT',limitBytes:exactBytes.length-1}]);
   assert.deepEqual(result.stdout.bytes, bytes);
 });
 

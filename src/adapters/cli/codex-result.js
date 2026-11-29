@@ -85,14 +85,19 @@ export function receiveCodexResult(result, { attemptId, kind, signal }, observe)
     }
   }
 
+  const frameLimit = diagnostics.find(item => item.reason === 'FRAME_LIMIT');
+  const frameLimitRef = frameLimit && publish({ref:'codex-frame-limit',kind:'host_transport',
+    sourceId:attemptId,completeness:'complete',value:{reason:frameLimit.reason,
+      limitBytes:frameLimit.limitBytes,count:frameLimit.count,firstLine:frameLimit.firstLine}});
   /** @type {ReasonCode | undefined} */
   let code;
   if (!process.started) code = process.reason === 'cancelled' ? 'CANCELLED' : 'PROVIDER_START_FAILED';
   else if (process.reason === 'cancelled') code = signal?.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : 'CANCELLED';
   else if (process.reason === 'timed_out') code = 'DEADLINE_EXCEEDED';
   else if (process.exitCode !== 0 || Object.keys(process.errors).length || terminal === 'turn.failed') code = 'PROVIDER_DISCONNECTED';
-  else if (invalidSequence || diagnostics.some(item => item.code === 'PROTOCOL_ERROR') ||
-    terminal !== 'turn.completed' || message === undefined) code = 'PROTOCOL_ERROR';
+  else if (invalidSequence || diagnostics.some(item => item.code === 'PROTOCOL_ERROR')) code = 'PROTOCOL_ERROR';
+  else if (frameLimit) code = 'RESOURCE_LIMIT';
+  else if (terminal !== 'turn.completed' || message === undefined) code = 'PROTOCOL_ERROR';
 
   if (code || diagnostics.length) {
     for (const [stream, output] of /** @type {const} */ ([['stdout', stdout], ['stderr', stderr]])) {
@@ -130,7 +135,7 @@ export function receiveCodexResult(result, { attemptId, kind, signal }, observe)
     dispatchCertainty: sent ? 'sent' : 'unknown',
     outcome: {
       schemaVersion: 1, attemptId, terminal: outcomeStatus, effect: 'unknown',
-      diagnostics: code ? [{ code, ref: providerErrorRef ?? processRef }, ...permissionDiagnostics] : permissionDiagnostics,
+      diagnostics: code ? [{ code, ref: code === 'RESOURCE_LIMIT' ? frameLimitRef ?? processRef : providerErrorRef ?? processRef }, ...permissionDiagnostics] : permissionDiagnostics,
       outputRefs, usage,
     },
     ...(code || message === undefined ? { output: undefined } : kind === 'controller' ? parseDecisionText(message) : { output: message }),
