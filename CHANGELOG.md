@@ -1,5 +1,11 @@
 # Changelog
 
+## C26 — Final Boundary Correction (feature branch; real native UNVERIFIED)
+
+- Compare accepted original/output strings exactly without lossy UTF-8 encoding; retain distinct output records and correct rejected-result references while preserving parsed-output correlation.
+- Detach bounded ordinary historical JSON payloads via the existing iterative copy after real Store persistence/reopen confirmed the deep clone failure. Keep existing metadata, byte budgets, scope and excerpt semantics.
+- No change to broader Invocation ownership, native execution, tool schemas, model instructions or retrieval obligations.
+
 ## C26-R2 — Evidence Boundary Consistency (feature branch; real native UNVERIFIED)
 
 - Preserve lone UTF-16 surrogates in live explicit and implicit byte ranges via existing JSON representation, matching historical inline retrieval.

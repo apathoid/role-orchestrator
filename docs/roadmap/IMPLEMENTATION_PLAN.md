@@ -1,5 +1,11 @@
 # Активный план реализации и приёмки
 
+## C26 — Final Boundary Correction (ENGINEERING VERIFIED; native UNVERIFIED; final acceptance pending)
+
+Branch `feature/evidence-accessibility`. `004e73069545355d60a5c1441dbaaf0cfecc0952` / [CI #46291760118](https://github.com/apathoid/role-orchestrator/actions/runs/46291760118) SUCCESS (41/41 steps; Node 24.21.0; root 867/867 = foundation 4, core 31, contracts 125, integration 703, acceptance 4; actual Linux PTY 15/15; zero failures in applicable suites; specification/checkJs/import, all resource probes and historical comparisons, locked Nix flake/build/install/package/NixOS/release and lock immutability).
+
+C26-R2 independently approved at `4a7be2d4dd9e01eaabf55eae49dd0214126f0031`. P2.1 exact output correlation and conditional P3.1 durable deep historical ordinary fetch corrected, P3.2 intentionally out of scope. See [STATUS](STATUS.md) and [C26 specification](C26_MODEL_FACING_EVIDENCE_ACCESSIBILITY.md) for OC/HV RED/GREEN, first probe failure, measured resources and unchanged model-facing contracts. P3.2 is an informational existing trusted in-process ProviderPort ownership boundary: `Invocation.context` may contain borrowed nested values from snapshot projections. Explicitly out of scope, unchanged; no global immutability guarantee. Only production files `src/application/orchestrator.js` and `src/application/context-access.js` (+10/-3 lines, including comment/import). No new module, storage, lifecycle, budgets, aliases, schema, native execution or host semantic gates. C26 engineering complete on exact implementation SHA; final acceptance/merge subject to independent review and separate authorization. No master merge or persistent session/context redesign.
+
 ## C26-R2 — Evidence Boundary Consistency (ENGINEERING VERIFIED; native UNVERIFIED; concluding review pending)
 
 Branch `feature/evidence-accessibility`. C26-R2.0–.5 engineering complete at exact implementation SHA. All three confirmed pre-existing boundary defects corrected, no new model-facing instructions, schemas, budgets, replay or lifecycle changes. Native A/B/C/D quality/provider/GUI experiments and concluding independent review UNVERIFIED. No master merge or persistent-session/context redesign.
