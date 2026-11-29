@@ -592,7 +592,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       const controllerDelivery = invocation.kind === 'controller' && configuration.controllerIntent
         ? (configuration.controllerIntent === 'prefer_mcp' && httpMcp ? 'intent_mcp' : 'intent_text') : undefined;
       if (httpMcp && (invocation.contextAccess || invocation.evidenceAccess || invocation.externalTools || controllerDelivery === 'intent_mcp')) {
-        mcp = await startMcpBridge({ ...invocation, controllerDelivery, signal });
+        // This adapter opens exactly one native session and accepts updates only
+        // from that session; its tool-call IDs have invocation-local scope.
+        mcp = await startMcpBridge({ ...invocation, controllerDelivery, signal, nativeToolCallIdsScoped:true });
       }
       signal.throwIfAborted();
       session = await agent.request(a.session.new, {

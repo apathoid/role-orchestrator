@@ -62,7 +62,7 @@ await withOwnedRun('C21-comparison',async directory=>{
         const second=await rpc('tools/call',{name:bridge.evidenceListToolName,arguments:{cursor:page.resumeCursor}});
         const rest=JSON.parse(second.result.content[0].text);
         assert.equal(rest.items.length,5);assert.equal(rest.resumeCursor,17);
-        const fetched=await rpc('tools/call',{name:bridge.evidenceFetchToolName,arguments:{ref:page.items[0].ref}});
+        const fetched=await rpc('tools/call',{name:bridge.evidenceFetchToolName,arguments:{ref:page.items[0].ref,offset:0}});
         const payload=JSON.parse(fetched.result.content[0].text);
         assert.equal(Buffer.from(payload.base64,'base64').toString('utf8'),records[0].value);
         const prompts={};

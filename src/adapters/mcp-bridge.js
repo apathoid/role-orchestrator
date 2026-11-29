@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { boundedFieldError, count, decode, id, optional, record } from '../core/decode.js';
+import { boundedFieldError, count, decode, id, invalid, oneOf, optional, record } from '../core/decode.js';
+import { liveEvidenceChunk } from '../application/live-evidence.js';
 import { controllerIntentInputDescription } from '../application/controller-intent-instructions.js';
 import { contextReference, historyCursor } from '../core/contracts.js';
 import { createPendingControllerDecisions } from './controller-proposals.js';
@@ -26,8 +27,26 @@ const fetchArgs = record({
   maxBytes: optional(count),
 });
 
-const evidenceListArgs = record({cursor:optional(count)});
-const evidenceFetchArgs = record({ref:id,offset:optional(count),maxBytes:optional(count)});
+/** @type {import('../core/decode.js').Decoder<number|'tail'>} */
+const evidenceCursor = (input,path) => input === 'tail' ? input : count(input,path);
+const evidencePosition = record({index:count});
+/** @type {import('../core/decode.js').Decoder<string|{index:number}>} */
+const evidenceReference = (input,path) => typeof input === 'string' ? id(input,path) : evidencePosition(input,path);
+const evidenceListFields = record({cursor:optional(evidenceCursor),nativeToolCallId:optional(id)});
+/** @type {typeof evidenceListFields} */
+const evidenceListArgs = (input,path) => {
+  const value = evidenceListFields(input,path);
+  if (value.cursor === 'tail' && value.nativeToolCallId !== undefined) invalid(path+'.cursor','a numeric cursor when filtering by nativeToolCallId');
+  return value;
+};
+const evidenceFetchFields = record({ref:evidenceReference,representation:optional(oneOf('value','chunk')),offset:optional(count),maxBytes:optional(count)});
+/** @type {typeof evidenceFetchFields} */
+const evidenceFetchArgs = (input,path) => {
+  const value = evidenceFetchFields(input,path);
+  if (value.representation === 'value' && (value.offset !== undefined || value.maxBytes !== undefined))
+    invalid(path+'.representation','chunk or omitted representation with offset/maxBytes');
+  return value;
+};
 const countSchema = { type: 'integer', minimum: 0 };
 const listTool = {
   name: 'context_list', description: 'Optionally list visible historical records by page. Copy nextCursor exactly to continue the same journal-prefix traversal; omit cursor or use 0 to start a fresh traversal. A directory page describes its traversal, not all later records. Capture completeness is independent of projection omissions.',
@@ -54,16 +73,17 @@ const fetchTool = {
   }, required: ['ref'], additionalProperties: false },
 };
 
+const evidenceListShortDescription = 'Optional accepted current-invocation observations. total is all accepted records at request time; cursor/index are absolute positions (default 0, tail starts latest 12). pass resumeCursor as cursor to read later, even after an empty/exhausted page; nextCursor signals more entries already captured. nativeToolCallId exact filter requires scoped native identity and numeric cursor; absence of matches is not absence of native calls. Capture completeness is not tool success.';
 const evidenceListTool = {
   name:'evidence_list',
-  description:'Optional directory of accepted observations in this invocation (append-only, up to 12 positions per page), not a native tool or capability inventory.\nIdentity: canonical ref identifies a record, not proof; source/provenance attribute the report. Native title/kind are provider-reported; inheritedFields marks earlier same-call values.\nAvailability: completeness describes capture, not tool success. hasCapturedValue, if present, indicates a stored value, not guaranteed fetch access. native.omittedFields marks capture-metadata omissions; omittedMetadataFields marks projection omissions. Positional unavailable entries are budget gaps, not tool failures.\nPaging: pass resumeCursor as cursor to read later, even after an empty/exhausted page; nextCursor signals more entries already captured.',
-  inputSchema:{type:'object',properties:{cursor:countSchema},additionalProperties:false},
+  description:evidenceListShortDescription + '\nIdentity: canonical ref identifies a record, not proof; source/provenance attribute the report. Native title/kind are provider-reported; inheritedFields marks earlier same-call values.\nAvailability: completeness describes capture, not tool success. hasCapturedValue, if present, indicates a stored value, not guaranteed fetch access. native.omittedFields marks capture-metadata omissions; omittedMetadataFields marks projection omissions. Positional unavailable entries are budget gaps, not tool failures.',
+  inputSchema:{type:'object',properties:{cursor:{anyOf:[countSchema,{type:'string',enum:['tail']}]},nativeToolCallId:{type:'string',minLength:1}},additionalProperties:false},
 };
-const evidenceFetchShortDescription = 'Read an accepted current-invocation observation by canonical ref. Chunk fields: base64 (bounded saved bytes), format (utf8/json), offset, totalBytes, nextOffset (byte offset for the next chunk). Missing ref, unavailable payload, closed scope and budget are access outcomes, not capture completeness or tool status. Exhausted bytes do not establish full source capture or durable commit.';
+const evidenceFetchShortDescription = 'Read an accepted current-invocation observation by canonical ref or {index} (live position, not a durable citation). Default: exact saved value if deliverable, otherwise first chunk; explicit value never falls back. representation:chunk or offset/maxBytes reads saved byte ranges. Chunk fields: base64, format (utf8/json), offset, totalBytes, nextOffset (byte offset for the next chunk). Missing ref, unavailable payload, closed scope and budget are access outcomes, not capture completeness or tool status. Full value or exhausted bytes do not establish full source capture or durable commit.';
 const evidenceFetchTool = {
   name:'evidence_fetch',
-  description:evidenceFetchShortDescription + ' Optional maxBytes limits saved bytes in a chunk; maxBytes alone reads from offset 0.',
-  inputSchema:{type:'object',properties:{ref:{type:'string',minLength:1},offset:countSchema,maxBytes:countSchema},required:['ref'],additionalProperties:false},
+  description:evidenceFetchShortDescription + ' Explicit value cannot be combined with offset/maxBytes. Optional maxBytes limits saved bytes in a chunk; maxBytes alone reads from offset 0.',
+  inputSchema:{type:'object',properties:{ref:{anyOf:[{type:'string',minLength:1},{type:'object',properties:{index:countSchema},required:['index'],additionalProperties:false}]},representation:{type:'string',enum:['value','chunk']},offset:countSchema,maxBytes:countSchema},required:['ref'],additionalProperties:false},
 };
 
 /** @param {boolean} enabled
@@ -96,12 +116,8 @@ function object(value) {
  * @param {unknown} value @param {string | number} requestId @param {boolean} [control]
  */
 function toolReply(value, requestId, control = false) {
-  const text = JSON.stringify(value);
-  const full = { content: [{ type: 'text', text }], ...(object(value)?.kind === 'rejected' && {isError:true}) };
-  // The JSON-RPC envelope and request id also consume response bytes.
-  if (Buffer.byteLength(JSON.stringify({ jsonrpc: '2.0', id: requestId, result: full })) <= maxResponseBytes) {
-    return full;
-  }
+  const full = fittingToolReply(value,requestId);
+  if (full) return full;
   // The tool has already run. Limit the MCP representation, not its
   // receipt or execution status. A missing output is a delivery error,
   // not evidence of a no-effect pre-dispatch refusal.
@@ -135,6 +151,39 @@ function toolReply(value, requestId, control = false) {
   return { content: [{ type: 'text', text: JSON.stringify(limited) }], isError: true };
 }
 
+/** The same JSON text and actual JSON-RPC envelope used by respond().
+ * @param {unknown} value @param {string|number} requestId
+ */
+function fittingToolReply(value,requestId) {
+  const text = JSON.stringify(value);
+  const result = {content:[{type:'text',text}],...(object(value)?.kind === 'rejected' && {isError:true})};
+  return Buffer.byteLength(JSON.stringify({jsonrpc:'2.0',id:requestId,result})) <= maxResponseBytes ? result : undefined;
+}
+
+/** Render only our own live fetch, without reacquiring a record or retrying external work.
+ * @param {unknown} value @param {string|number} requestId @param {unknown} args
+ */
+function evidenceFetchReply(value,requestId,args) {
+  if (object(value)?.kind !== 'value') return toolReply(value,requestId);
+  const full = fittingToolReply(value,requestId);
+  if (full) return full;
+  const budget = {kind:'unavailable',reason:'budget'};
+  if (object(args)?.representation === 'value') return toolReply(budget,requestId);
+  const chunk = liveEvidenceChunk(/** @type {import('../core/ports.js').LiveEvidenceValue} */ (value),{offset:0});
+  if (chunk.kind !== 'chunk') return toolReply(chunk,requestId);
+  const complete = fittingToolReply(chunk,requestId);
+  if (complete) return complete;
+  // If the actual envelope cannot carry the normal first chunk, shrink only
+  // its already encoded prefix; never repeatedly serialize the captured value.
+  const bytes = Buffer.from(chunk.base64,'base64');
+  for (let size = Math.floor(bytes.length/2);size>0;size=Math.floor(size/2)) {
+    const smaller = {...chunk,base64:bytes.subarray(0,size).toString('base64'),nextOffset:size};
+    const reply = fittingToolReply(smaller,requestId);
+    if (reply) return reply;
+  }
+  return toolReply(budget,requestId);
+}
+
 /** @param {IncomingMessage} request @param {number} limit */
 async function readRequest(request, limit) {
   let total = 0;
@@ -152,9 +201,9 @@ async function readRequest(request, limit) {
 /**
  * Stateless Streamable HTTP endpoint for one invocation. It binds only loopback,
  * uses an unguessable attempt URL and exposes only the supplied live ports.
- * @param {Pick<Invocation, 'contextAccess' | 'evidenceAccess' | 'preflightIntent' | 'externalTools' | 'signal' | 'controllerDelivery' | 'isActive'> & {attemptId?: string}} invocation
+ * @param {Pick<Invocation, 'contextAccess' | 'evidenceAccess' | 'preflightIntent' | 'externalTools' | 'signal' | 'controllerDelivery' | 'isActive'> & {attemptId?: string,nativeToolCallIdsScoped?:true}} invocation
  */
-export async function startMcpBridge({ contextAccess, evidenceAccess, preflightIntent, externalTools, signal, attemptId, controllerDelivery, isActive }) {
+export async function startMcpBridge({ contextAccess, evidenceAccess, preflightIntent, externalTools, signal, attemptId, controllerDelivery, isActive, nativeToolCallIdsScoped }) {
   signal.throwIfAborted();
   const path = '/' + randomUUID();
   let closed = false;
@@ -233,13 +282,18 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
       }
       if (name === evidenceListToolName && evidenceAccess) {
         const parsed = decode(evidenceListArgs, args);
-        return parsed.kind === 'accepted' ? evidenceAccess.list(parsed.value.cursor) : invalidInput(parsed.reason);
+        if (parsed.kind === 'rejected') return invalidInput(parsed.reason);
+        const {cursor,nativeToolCallId} = parsed.value;
+        return evidenceAccess.list(cursor,nativeToolCallId === undefined ? undefined : {
+          nativeToolCallId,invocationScoped:nativeToolCallIdsScoped,
+        });
       }
       if (name === evidenceFetchToolName && evidenceAccess) {
         const parsed = decode(evidenceFetchArgs, args);
         if (parsed.kind === 'rejected') return invalidInput(parsed.reason);
-        return evidenceAccess.fetch(parsed.value.ref,parsed.value.offset === undefined && parsed.value.maxBytes === undefined
-          ? undefined : {offset:parsed.value.offset ?? 0,maxBytes:parsed.value.maxBytes});
+        const {ref,representation,offset,maxBytes} = parsed.value;
+        return evidenceAccess.fetch(ref,representation === 'chunk' || offset !== undefined || maxBytes !== undefined
+          ? {offset:offset ?? 0,maxBytes} : undefined);
       }
       return externalTools ? await externalTools.call(name, args) : { kind: 'unavailable', reason: 'missing' };
     } finally {
@@ -321,7 +375,8 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
           page.tools = page.tools.map(tool => {
             const description = tool.name === decisionToolName ? decisionShortDescription :
               tool.name === contextFetchToolName ? fetchShortDescription :
-                tool.name === evidenceFetchToolName ? evidenceFetchShortDescription : undefined;
+                tool.name === evidenceFetchToolName ? evidenceFetchShortDescription :
+                  tool.name === evidenceListToolName ? evidenceListShortDescription : undefined;
             return description === undefined ? tool : {...tool,description};
           });
         }
@@ -373,7 +428,9 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
             // No completed ordinary result, arguments or Promise is retained.
             // Removal on settlement also covers failed calls and cancellation.
             const entry = {fingerprint,response:Promise.resolve(/** @type {unknown} */ (undefined))};
-            entry.response = callTool(params.name,args).then(value=>toolReply(value,requestId)).finally(()=>{
+            const liveFetch = params.name === evidenceFetchToolName;
+            entry.response = callTool(params.name,args).then(value=>liveFetch
+              ? evidenceFetchReply(value,requestId,args) : toolReply(value,requestId)).finally(()=>{
               if (calls.get(requestId) === entry) calls.delete(requestId);
             });
             calls.set(requestId,entry);

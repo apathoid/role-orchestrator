@@ -402,7 +402,7 @@ agent()
       assert.equal(directory.value.kind,'available');
       const records=directory.value.items.filter(item=>item.provenance?.sourceId==='call-123');
       assert.equal(records.length,2);
-      const fetched=await rpc(2,'evidence_fetch',{ref:records[1].ref});
+      const fetched=await rpc(2,'evidence_fetch',{ref:records[1].ref,offset:0});
       assert.equal(fetched.value.kind,'chunk');
       assert.deepEqual(fetched.value.item.native,records[1].native);
       assert.equal(fetched.value.item.ref,records[1].ref);
@@ -477,7 +477,7 @@ agent()
         {eventKind:'tool_call_update',nativeToolCallId:'unknown-native',status:'completed'});
       assert.deepEqual(records[5].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName});
       assert.deepEqual(records[6].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,status:'failed'});
-      const sparse=await call(21,'evidence_fetch',{ref:records[2].ref});
+      const sparse=await call(21,'evidence_fetch',{ref:records[2].ref,offset:0});
       assert.deepEqual(sparse.item.native,records[2].native);
       const originalSparse=JSON.parse(JSON.parse(Buffer.from(sparse.base64,'base64').toString('utf8')).json);
       assert.deepEqual(originalSparse,statusless);
@@ -486,7 +486,7 @@ agent()
       assert.match(native.ref,/^evidence:[a-f0-9]{64}$/);
       assert.equal(native.source,'provider_reported');
       assert.equal(native.provenance.kind,'provider_tool');
-      const bytes=await call(2,'evidence_fetch',{ref:native.ref});
+      const bytes=await call(2,'evidence_fetch',{ref:native.ref,offset:0});
       assert.equal(bytes.kind,'chunk');
       assert.equal(bytes.item.ref,native.ref);
       assert.deepEqual(bytes.item.native,native.native);

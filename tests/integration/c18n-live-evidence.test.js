@@ -67,7 +67,7 @@ test('C18N.2 closed, empty, capture gap and independent historical cursor',()=>{
   let active=true;
   const items=[];
   const port=bindLiveEvidenceAccess({observations:items,isActive:()=>active});
-  assert.deepEqual(port.list(),{kind:'available',cursor:0,items:[],resumeCursor:0});
+  assert.deepEqual(port.list(),{kind:'available',cursor:0,total:0,items:[],resumeCursor:0});
   items.push(sample('evidence:unavailable',undefined));
   assert.equal(port.list().items[0].completeness,'truncated');
   assert.equal(port.list().items[0].hasCapturedValue,false);
@@ -92,8 +92,8 @@ test('C18N.2/4 actual MCP list/fetch, nonblocking preflight and same-turn correc
     const tools=(await listTools(bridge.url,1)).result.tools;
     const list=tools.find(t=>t.name==='evidence_list');
     const fetch=tools.find(t=>t.name==='evidence_fetch');
-    assert.deepEqual(list.inputSchema,{type:'object',properties:{cursor:{type:'integer',minimum:0}},additionalProperties:false});
-    assert.deepEqual(Object.keys(fetch.inputSchema.properties),['ref','offset','maxBytes']);
+    assert.deepEqual(list.inputSchema,{type:'object',properties:{cursor:{anyOf:[{type:'integer',minimum:0},{type:'string',enum:['tail']}]},nativeToolCallId:{type:'string',minLength:1}},additionalProperties:false});
+    assert.deepEqual(Object.keys(fetch.inputSchema.properties),['ref','representation','offset','maxBytes']);
     assert.match(list.description,/inheritedFields/);
     assert.match(list.description,/hasCapturedValue/);
     assert.match(list.description,/pass resumeCursor as cursor to read later, even after an empty\/exhausted page/);
@@ -110,7 +110,7 @@ test('C18N.2/4 actual MCP list/fetch, nonblocking preflight and same-turn correc
     assert.match(fetch.description,/nextOffset \(byte offset for the next chunk\)/);
     assert.match(tools.find(t=>t.name==='submit_decision').description,/need not be repeated/);
     const listed=await call(bridge.url,2,'evidence_list',{});
-    assert.deepEqual(value(listed),{kind:'available',cursor:0,items:[],resumeCursor:0});
+    assert.deepEqual(value(listed),{kind:'available',cursor:0,total:0,items:[],resumeCursor:0});
     const unknown='evidence:future';
     const intent=(ref,answer)=>({finalAssessment:{overall:'complete',answer,
       requirements:[{requirementId:'r',status:'fulfilled',observationRefs:[ref]}]}});
@@ -130,7 +130,7 @@ test('C18N.2/4 actual MCP list/fetch, nonblocking preflight and same-turn correc
     assert.equal(resumed.items[0].completeness,'truncated');
     assert.deepEqual(value(await call(bridge.url,52,'evidence_fetch',{ref:'evidence:payload-less'})),
       {kind:'unavailable',reason:'payload'});
-    const fetched=value(await call(bridge.url,6,'evidence_fetch',{ref:unknown}));
+    const fetched=value(await call(bridge.url,6,'evidence_fetch',{ref:unknown,offset:0}));
     assert.equal(Buffer.from(fetched.base64,'base64').toString('utf8'),'tool complete');
     const corrected=await call(bridge.url,7,'submit_decision',{
       intent:intent(unknown,'after'),replaces:value(first).proposalRef});
@@ -267,7 +267,7 @@ test('C19 bounded metadata keeps prior refs/provenance and raw retrieval; omissi
   assert.ok(Buffer.byteLength(JSON.stringify(first))<=24*1024);
   const next=port.list(first.resumeCursor);
   assert.equal(next.items[0].ref,records.at(-1).ref);
-  const fetched=port.fetch(records[0].ref);
+  const fetched=port.fetch(records[0].ref,{offset:0});
   assert.equal(fetched.item.ref,records[0].ref);
   assert.equal(Buffer.from(fetched.base64,'base64').toString('utf8'),records[0].value);
 });
@@ -327,7 +327,7 @@ test('C19 synthetic directory/fetch representation cost compared with identical 
       omissions+=page.items.reduce((sum,row)=>sum+(row.omittedMetadataFields?.length??0),0);
       cursor=page.nextCursor;
     }while(cursor!==undefined);
-    const fetch=port.fetch(records[0].ref);
+    const fetch=port.fetch(records[0].ref,{offset:0});
     return {pages,bytes,omissions,fetchBytes:Buffer.byteLength(JSON.stringify(fetch)),elapsedMs:performance.now()-start};
   }
   const baseline=measure(withoutNative),current=measure(withNative);
@@ -446,7 +446,7 @@ test('C22 F2/F4 actual MCP argument errors and annotation-only Intent shape; no 
     const samples=[
       ['context_list',{cursor:false},'$.cursor','an object',undefined,/use 0.*\{revision, index\}.*legacy Decisions.*not valid retrieval cursors/],
       ['context_fetch',{},'$.ref','an object',undefined,/non-empty reference string or an object \{revision, index\}/],
-      ['evidence_list',{bogus:1},'$.bogus','a supported field',['cursor']],
+      ['evidence_list',{bogus:1},'$.bogus','a supported field',['cursor','nativeToolCallId']],
       ['evidence_fetch',{ref:'x',offset:-1},'$.offset','a non-negative safe integer'],
       ['context_fetch',{ref:'x',bogus:1},'$.bogus','a supported field',['ref','sourceOperationId','offset','maxBytes']],
     ];
@@ -464,7 +464,7 @@ test('C22 F2/F4 actual MCP argument errors and annotation-only Intent shape; no 
     const large=value(await call(bridge.url,++n,'evidence_list',{[key]:1}));
     assert.equal(large.reason,'invalid_input');
     assert.equal(large.diagnostic.path.length,512);
-    assert.deepEqual(large.diagnostic.allowedFields,['cursor']);
+    assert.deepEqual(large.diagnostic.allowedFields,['cursor','nativeToolCallId']);
     assert.equal(calls,0);
     assert.equal((await bridge.finalizeDecision()).kind,'missing');
   }finally{stop.abort();bridge.close();}

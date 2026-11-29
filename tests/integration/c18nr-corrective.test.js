@@ -174,7 +174,7 @@ test('C18N-R RED R5: oversized metadata does not strand entries; origin complete
     const remainder=value(await call(bridge.url,2,bridge.evidenceListToolName,
       {cursor:first.resumeCursor}));
     assert.ok([...first.items,...remainder.items].some(item=>item.ref==='evidence:next'));
-    const fetched=value(await call(bridge.url,3,bridge.evidenceFetchToolName,{ref:'evidence:large'}));
+    const fetched=value(await call(bridge.url,3,bridge.evidenceFetchToolName,{ref:'evidence:large',offset:0}));
     assert.equal(fetched.kind,'chunk');
     assert.equal(Buffer.from(fetched.base64,'base64').toString('utf8'),'body-🌍');
     assert.ok(Buffer.byteLength(JSON.stringify(first))<24*1024);
@@ -315,7 +315,7 @@ test('C18N-R R4/R5: more than 100 live reads, oversized reportedContext/summary/
     const late=value(await call(bridge.url,123,bridge.evidenceListToolName,{cursor:5}));
     assert.equal(late.items[0].ref,'evidence:after-120');
     assert.equal(late.resumeCursor,6);
-    const fetched=value(await call(bridge.url,124,bridge.evidenceFetchToolName,{ref:'evidence:after-120'}));
+    const fetched=value(await call(bridge.url,124,bridge.evidenceFetchToolName,{ref:'evidence:after-120',offset:0}));
     assert.equal(Buffer.from(fetched.base64,'base64').toString('utf8'),'🌍 value');
   }finally{stop.abort();bridge.close();}
 });
