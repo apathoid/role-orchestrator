@@ -1,5 +1,12 @@
 # Changelog
 
+## C25 — Native Transport Reliability & Resource Boundaries (feature branch; real native UNVERIFIED)
+
+- Provider-facing ACP delegates receive framing to the pinned SDK; aggregate capture, current result, tool identity, and C24 external client input bounds remain independent.
+- Typed SDK receive limit and Codex JSONL frame exhaustion use existing RESOURCE_LIMIT and bounded host_transport facts without admitting incomplete declarations or changing dispatch/effect/recovery.
+- Preserve known ACP result on later typed receive or process cleanup failure; unconfirmed detachment still retains the existing cleanup slot. Remove redundant ACP activity cloning for the synchronous trusted consumer; keep defensive copy for other callbacks.
+- Actual SDK large-message, sparse permission, finality, cancellation, Store and resource checks; engineering evidence and remaining native limitations are recorded in roadmap STATUS.
+
 ## C24 — Unified User Configuration & Native Input Capabilities (feature branch; native UNVERIFIED)
 
 - Shared logical feature templates, profile selection, exact native bindings and accepted settings provenance; прежние inline reasoning mappings удалены.
