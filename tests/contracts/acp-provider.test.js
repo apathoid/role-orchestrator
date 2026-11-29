@@ -1598,8 +1598,9 @@ test('C25-R2 OJ01–04 actual SDK direct / previous RO / current RO opaque JSON 
     for(const [shape,depth] of [['object',500],['object',3000],['object',6000],['array',3000],['mixed',3000],['wide',10000],['large',200000]]){
       const rawInput=opaqueDetails(shape,depth);
       const stop=new AbortController(), toClient=new TransformStream(),toAgent=new TransformStream();
-      let stage='direct',expected,received=false,brokerEntered=false;
+      let stage='direct',expected,received=false,brokerEntered=false,externalEntered=false,ownedSerialization,ownedClone;
       const external=client().onRequest(methods.client.session.requestPermission,({params})=>{
+        externalEntered=true;
         const raw=params.toolCall.rawInput;
         const actual=stage==='direct'?raw:typeof raw.details==='string'?JSON.parse(raw.details).rawInput:raw.details.rawInput;
         received=JSON.stringify(actual)===expected;
@@ -1624,18 +1625,23 @@ test('C25-R2 OJ01–04 actual SDK direct / previous RO / current RO opaque JSON 
         if(row.direct!=='selected'){rows.push(row);continue;}
         const relay=createAcpRelay(()=>({sessionId:'external',signal:stop.signal,capabilities:{},client:host.client}));
         for(const [name,implementation] of [['previous',old],['current',{createAcpProvider,createPermissionBroker,createAuthorityGrant}]]){
-          stage=name;received=false;brokerEntered=false;
+          stage=name;received=false;brokerEntered=false;externalEntered=false;ownedSerialization=undefined;ownedClone=undefined;
           const authority=implementation.createAuthorityGrant({reference:'grant',origin:'user',profileIds:['primary']});
           let next=0;
           const broker=implementation.createPermissionBroker({authority,ids:{newId:()=> 'opaque-'+ ++next},
-            async handleRequest(request,signal){brokerEntered=true;return relay.handleRequest(request,signal);}});
+            async handleRequest(request,signal){
+              brokerEntered=true;
+              try{ownedSerialization=Buffer.byteLength(JSON.stringify(request.action.details));}catch(error){ownedSerialization=error.name;}
+              try{ownedClone=Buffer.byteLength(JSON.stringify(structuredClone(request.action.details)));}catch(error){ownedClone=error.name;}
+              return relay.handleRequest(request,signal);
+            }});
           const permissions=broker.bind({operationId:'operation',attemptId:'attempt-test',authorityRef:'grant',profileId:'primary',signal:stop.signal});
           try{
             const endpoint=implementation.createAcpProvider({providerId:'acp',defaultCwd:cwd,configuration:{
               adapter:'acp',launch:{command:process.execPath,args:[script,'c25-r2-deep-'+shape+'-'+depth]}}});
             await using call=await invoke(endpoint,{permissions,timeoutMs:null,signal:stop.signal});
             const result=await call.completion;
-            row[name]={output:result.output,terminal:result.outcome.terminal,brokerEntered,received};
+            row[name]={output:result.output,terminal:result.outcome.terminal,brokerEntered,externalEntered,received,ownedSerialization,ownedClone};
           }finally{permissions.close();}
         }
         rows.push(row);
