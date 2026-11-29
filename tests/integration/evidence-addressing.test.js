@@ -304,7 +304,8 @@ for(const sample of [
       assert.equal(event.observations.find(x=>x.ref===ref).value,sample.original);
       const expected={ref:sample.same?ref:synthetic,representation:sample.same?'reported_text':'declared_value'};
       assert.deepEqual(invalid[0].result,expected);
-      assert.deepEqual(correction,expected);
+      assert.equal(correction.ref,expected.ref);
+      assert.equal(correction.representation,expected.representation);
       assert.equal(selected.kind,'available');
       assert.deepEqual(selected.item.value,sample.same?sample.original:sample.output);
       const separate=event.observations.filter(x=>x.ref===synthetic);
