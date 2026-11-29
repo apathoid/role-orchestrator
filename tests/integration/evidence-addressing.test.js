@@ -261,3 +261,55 @@ test('C26-R RI08–12: live consumer cannot rewrite deduplication or durable evi
     assert.deepEqual(continued.assessment.observationRefs,[ref]);
   }finally{await fixture.api.close();}
 });
+
+
+for(const sample of [
+  {name:'OC01 ordinary equal',original:'ordinary',output:'ordinary',same:true},
+  {name:'OC02 lone surrogate equal',original:'A\uD800B',output:'A\uD800B',same:true},
+  {name:'OC03 surrogate vs replacement',original:'A\uD800B',output:'A\uFFFDB',same:false,collision:true},
+  {name:'OC04 distinct lone surrogates',original:'A\uD800B',output:'A\uDFFFB',same:false,collision:true},
+  {name:'OC05 valid surrogate pair',original:'A😀B',output:'A😀B',same:true},
+  {name:'OC06 distinct ordinary strings',original:'first',output:'second',same:false},
+  {name:'OC07 independent equal claim',original:'same',output:'same',same:false,independent:true},
+  {name:'OC08 parsed structured correlation',original:'{"invalid":true}',output:{invalid:true},same:true,parsed:true},
+  {name:'OC09 conflicting report',original:'same',output:'same',same:false,conflict:true},
+]){
+  test('C26 final '+sample.name+' / OC10 correction reads exact registered result',async()=>{
+    let ref,synthetic,correction,selected;
+    const fixture=setup({maxInvocations:2,async respond(invocation,count,observe){
+      if(count===1){
+        const report={ref:'native-final',kind:'model',sourceId:'native',completeness:'complete',value:sample.original};
+        ref=observe(report);assert.ok(ref);
+        assert.equal(observe(report),ref);
+        if(sample.conflict)assert.equal(observe({...report,value:'conflicting'}),undefined);
+        synthetic='controller-output:'+invocation.attemptId;
+        if(sample.collision){
+          assert.notEqual(sample.original,sample.output);
+          assert.deepEqual(Buffer.from(sample.original),Buffer.from(sample.output));
+        }
+        return {dispatchCertainty:'sent',outcome:outcome(invocation.attemptId,{outputRefs:[{ref,source:'model_claim',kind:'output'}]}),
+          output:sample.output,...(!sample.independent&&{outputObservationRef:ref}),
+          ...(sample.parsed?{outputObservationParsed:true}:{decisionTextError:'invalid_json'})};
+      }
+      correction=invocation.context.find(x=>x.ref==='host:decision-error').value.result;
+      selected=await invocation.contextAccess.fetch(correction.ref);
+      return final(invocation);
+    }});
+    try{
+      const state=await(await fixture.api.submit(request())).completion;
+      assert.equal(state.status,'finished',fixture.respondErrors.map(String).join('\n'));
+      const invalid=state.events.filter(e=>e.kind==='controller.invalid_proposal');
+      assert.equal(invalid.length,1);
+      const event=state.events.find(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===invalid[0].attemptId);
+      assert.equal(event.observations.find(x=>x.ref===ref).value,sample.original);
+      const expected={ref:sample.same?ref:synthetic,representation:sample.same?'reported_text':'declared_value'};
+      assert.deepEqual(invalid[0].result,expected);
+      assert.deepEqual(correction,expected);
+      assert.equal(selected.kind,'available');
+      assert.deepEqual(selected.item.value,sample.same?sample.original:sample.output);
+      const separate=event.observations.filter(x=>x.ref===synthetic);
+      assert.equal(separate.length,sample.same&&!sample.parsed?0:1);
+      if(separate.length)assert.deepEqual(separate[0].value,sample.output);
+    }finally{await fixture.api.close();}
+  });
+}

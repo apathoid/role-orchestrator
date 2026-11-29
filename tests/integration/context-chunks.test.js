@@ -846,3 +846,86 @@ test('C26-R2 HM10: historical chunk consumer cannot rewrite operation provenance
     assert.equal(fixture.invocations.length,3);
   }finally{await fixture.api.close();await store.close();}
 }));
+
+
+test('C26 final HV01–09: actual durable observation depth and ordinary historical retrieval',()=>withOwnedRun('C26-final-history-depth',async cwd=>{
+  const {applyEvent}=await import('../../src/core/operation.js');
+  const results=[];const failures=[];
+  const shapes=['object','array','mixed'];
+  for(const shape of shapes){
+    for(const depth of [100,1000,1500,2000]){
+      const store=createLocalStateStore(cwd);await store.open();
+      try{
+        let payload=JSON.parse('{"leaf":"\\ud800","__proto__":{"own":true},"constructor":{"v":1}}');
+        for(let i=0;i<depth;i++)payload=shape==='object'||(shape==='mixed'&&i%2===0)?{v:payload}:[payload];
+        const expected=JSON.stringify(payload);
+        let stage='ingress';
+        let record;
+        try{
+          record=receiveProviderObservation({ref:'deep',kind:'provider_tool',sourceId:'native',exitCode:1,
+            completeness:'complete',value:payload},1);
+          assert.ok(record);
+        }catch(e){if(depth<1500||!(e instanceof RangeError))throw e;results.push({shape,depth,stage,error:e.name});continue;}
+        let state=createOperation('hv-'+shape+'-'+depth,request({requestId:'hv-'+shape+'-'+depth}),'grant',
+          {maxInvocations:3,maxConcurrentInvocations:1});
+        assert.deepEqual(await store.commit(state.operationId,null,state),{kind:'committed'});
+        let n=0;
+        const append=async event=>{
+          const next=applyEvent(state,{eventId:'hv-'+(++n),operationId:state.operationId,receivedAt:n,...event});
+          assert.equal(next.kind,'applied');
+          const committed=await store.commit(state.operationId,state.revision,next.state);
+          if(committed.kind!=='committed')return false;
+          state=next.state;return true;
+        };
+        assert.ok(await append({kind:'attempt.reserved',attemptId:'controller',actionId:'controller'}));
+        assert.ok(await append({kind:'attempt.dispatched',attemptId:'controller'}));
+        stage='commit';
+        if(!await append({kind:'attempt.outcome',outcome:outcome('controller'),dispatchCertainty:'sent',observations:[record]})){
+          assert.ok(depth>=1500);results.push({shape,depth,stage,result:'unavailable'});continue;
+        }
+        await store.close();await store.open();
+        stage='load';
+        let saved;
+        try{saved=await store.load(state.operationId);}catch(e){
+          if(depth<1500||e.reason!=='corrupt_snapshot')throw e;
+          results.push({shape,depth,stage,error:e.reason});continue;
+        }
+        const original=saved.events.find(e=>e.kind==='attempt.outcome').observations[0];
+        assert.equal(JSON.stringify(original.value),expected);
+        const port=portFor(saved,65536,store);
+        const chunk=await port.fetch(record.ref,undefined,{offset:0});
+        assert.equal(chunk.kind,'chunk');assert.equal(chunk.format,'json');
+        assert.equal(Buffer.from(chunk.base64,'base64').toString('utf8'),expected);
+        const position=port.list().items.find(x=>x.ref===record.ref).receivedSequence;
+        const bounded=await portFor(saved,512,store).fetch(record.ref);
+        assert.equal(bounded.kind,'available');assert.equal(bounded.item.completeness,'truncated');
+        assert.ok(bounded.item.excerpt);
+        stage='ordinary-fetch';
+        try{
+          const reply=await port.fetch(record.ref);
+          assert.equal(reply.kind,'available');assert.equal(reply.item.completeness,'complete');
+          assert.equal(JSON.stringify(reply.item.value),expected);
+          assert.equal(reply.item.provenance.exit.code,1);
+          let leaf=reply.item.value;
+          for(let i=0;i<depth;i++)leaf=Array.isArray(leaf)?leaf[0]:leaf.v;
+          assert.equal(leaf.leaf,'\ud800');assert.equal(leaf.__proto__.own,true);assert.equal(leaf.constructor.v,1);
+          leaf.leaf='changed';leaf.__proto__.own=false;reply.item.provenance.exit.code=0;
+          for(const ref of [record.ref,position]){
+            const again=await port.fetch(ref);
+            assert.equal(again.kind,'available');assert.equal(JSON.stringify(again.item.value),expected);
+            assert.equal(again.item.provenance.exit.code,1);
+          }
+          assert.equal(JSON.stringify(original.value),expected);assert.equal(original.provenance.exit.code,1);
+          assert.equal(JSON.stringify((await store.load(state.operationId)).events.find(e=>e.kind==='attempt.outcome').observations[0].value),expected);
+          results.push({shape,depth,stage,bytes:Buffer.byteLength(expected),result:'available'});
+        }catch(e){
+          if(!(e instanceof RangeError))throw e;
+          failures.push({shape,depth,stage,error:e.name,stack:e.stack?.split('\n').slice(0,4)});
+          results.push({shape,depth,stage,bytes:Buffer.byteLength(expected),error:e.name});
+        }
+      }finally{await store.close();}
+    }
+  }
+  console.log('C26_FINAL_HV '+JSON.stringify({node:process.version,results,failures}));
+  assert.deepEqual(failures,[],'successfully persisted and reloaded JSON must support ordinary historical fetch: '+JSON.stringify(results));
+}));
