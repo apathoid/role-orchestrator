@@ -29,10 +29,10 @@ function boundedMetadata(field, value) {
   return true;
 }
 
-/** @param {Observation} item @param {number} index @returns {(LiveEvidenceItem & {index:number}) | undefined} */
-function directoryItem(item,index) {
-  /** @type {LiveEvidenceItem & {index:number}} */
-  const entry = {ref:item.ref,source:item.source,completeness:item.completeness,index};
+/** @param {Observation} item @param {number} [index] @returns {(LiveEvidenceItem & {index?:number}) | undefined} */
+function evidenceMetadata(item,index) {
+  /** @type {LiveEvidenceItem & {index?:number}} */
+  const entry = {ref:item.ref,source:item.source,completeness:item.completeness,...(index !== undefined && {index})};
   // An extreme canonical ref itself might not fit. Caller returns an
   // explicit positional gap and still advances, never a fabricated ref.
   if (item.ref.length > itemBytes - 160 ||
@@ -56,7 +56,35 @@ function directoryItem(item,index) {
   // A cheap capture fact, not a fetch/access promise. It is secondary to
   // existing identity, provenance and native metadata and may itself omit.
   const withValue = {...projected,hasCapturedValue:item.value !== undefined};
-  return Buffer.byteLength(JSON.stringify(withValue)) <= itemBytes ? withValue : projected;
+  // Copy only the bounded projection, not the original potentially large metadata.
+  // Its containers have fixed shallow shapes, including native attribution arrays.
+  return structuredClone(Buffer.byteLength(JSON.stringify(withValue)) <= itemBytes ? withValue : projected);
+}
+
+/** Copy an already accepted JSON payload for a value consumer. Accepted
+ * containers are ordinary acyclic data; do not decode, normalize, freeze or
+ * introduce another recursion limit. Own keys (including __proto__) already
+ * exist in each shallow copy before replacement. Nothing is retained by the port.
+ * @param {unknown} value @returns {unknown}
+ */
+function copyCapturedValue(value) {
+  if (value === null || typeof value !== 'object') return value;
+  /** @param {object} container @returns {Record<string,unknown>} */
+  const shallow = container => /** @type {Record<string,unknown>} */ (
+    /** @type {unknown} */ (Array.isArray(container) ? container.slice() : {...container}));
+  const root = shallow(value);
+  /** @type {{source:Record<string,unknown>,target:Record<string,unknown>}[]} */
+  const pending = [{source:/** @type {Record<string,unknown>} */ (value),target:root}];
+  for (let frame; (frame = pending.pop());) {
+    for (const key of Object.keys(frame.source)) {
+      const child = frame.source[key];
+      if (child === null || typeof child !== 'object') continue;
+      const target = shallow(child);
+      frame.target[key] = target;
+      pending.push({source:/** @type {Record<string,unknown>} */ (child),target});
+    }
+  }
+  return root;
 }
 
 /** Render bytes from the same captured value, including an implicit transport fallback.
@@ -101,7 +129,8 @@ export function bindLiveEvidenceAccess({observations, isActive}) {
           next++;
           continue;
         }
-        const entry = directoryItem(item,next) ??
+        const metadata = evidenceMetadata(item,next);
+        const entry = metadata ? {...metadata,index:next} :
           {kind:/** @type {const} */ ('unavailable'),index:next,reason:/** @type {const} */ ('budget')};
         const candidate = {kind:'available',cursor:start,total,items:[...items,entry],
           resumeCursor:next+1,...(next+1 < total && {nextCursor:next+1})};
@@ -125,12 +154,15 @@ export function bindLiveEvidenceAccess({observations, isActive}) {
       const item = observations[index];
       if (!item) return unavailable('missing');
       if (item.value === undefined) return unavailable('payload');
-      const metadata = directoryItem(item,index);
+      // Only a directory row carries an index. Both fetch addresses use the
+      // same actual metadata budget and return detached metadata.
+      const metadata = evidenceMetadata(item);
       if (!metadata) return unavailable('budget');
-      const {index:_index,...entry} = metadata;
       /** @type {LiveEvidenceValue} */
-      const result = {kind:'value',item:entry,value:item.value};
-      return range === undefined ? result : liveEvidenceChunk(result,range);
+      const result = {kind:'value',item:metadata,value:item.value};
+      // Explicit byte ranges only borrow the payload synchronously for
+      // serialization; never copy the full container merely to make bytes.
+      return range === undefined ? {...result,value:copyCapturedValue(result.value)} : liveEvidenceChunk(result,range);
     },
   };
 }

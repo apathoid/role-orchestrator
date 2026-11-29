@@ -194,7 +194,59 @@ await withOwnedRun('C21-comparison',async directory=>{
       rows.at(-1).nativeSparse={start:start.native,completion:completion.native,ref:completion.ref,
         directoryWireBytes:live.wireBytes,fetchWireBytes:fetched.wireBytes,rawPayloadBytes:bytes(original)};
     }finally{await nativeFixture.api.close()}
+    // C26-R TD01/02: compare the actual maximum registered catalog, not a
+    // mock AttemptTools that bypasses ToolDefinition validation.
+    if(label==='C25B'||label==='D'){
+      const {compileExternalTool,createExternalToolPort}=await at(dir,'src/application/configuration/external-tools.js');
+      const names=['context_list','context_fetch','submit_decision','evidence_list','evidence_fetch',
+        'role_orchestrator_evidence_list','role_orchestrator_evidence_fetch'];
+      const schema={type:'object',description:''};
+      const room=32768-bytes(schema);
+      schema.description=String.fromCharCode(0).repeat(Math.floor(room/6))+'x'.repeat(room%6);
+      assert.equal(bytes(schema),32768);
+      const description=String.fromCharCode(0).repeat(1024);
+      const registered=new Map();
+      for(const id of names){
+        const tool=await compileExternalTool({id,description,resource:'fixture:'+id,effect:'read',inputSchema:schema,async invoke(){return id;}});
+        assert.ok(tool,'production registration must accept '+id);
+        registered.set(id,tool);
+      }
+      const stop=new AbortController();
+      const externalTools=createExternalToolPort(registered).bind({
+        attemptId:'c26r-td',operationId:'op',signal:stop.signal,isActive:()=>true,
+        permissions:{async request(){return {kind:'selected',option:'allow'};}},
+        newId:()=> 'call',maxBytes:4096,receive:()=> 'host:tool:call'});
+      const bridge=await startMcpBridge({signal:stop.signal,externalTools,evidenceAccess,attemptId:'c26r-td',
+        controllerDelivery:'intent_mcp',contextAccess:{list:()=>({kind:'available',cursor:{revision:0,index:0},items:[]}),
+          fetch:async()=>({kind:'unavailable',reason:'missing'}),captureArtifact:async()=>undefined}});
+      try{
+        let cursor;const actual=[],pages=[];
+        do{
+          const request={jsonrpc:'2.0',id:'',method:'tools/list',params:cursor===undefined?{}:{cursor}};
+          const remaining=32768-bytes(request);
+          request.id=String.fromCharCode(0).repeat(Math.floor(remaining/6))+'x'.repeat(remaining%6);
+          assert.equal(bytes(request),32768);
+          const response=await fetch(bridge.url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(request)});
+          assert.equal(response.status,200);
+          const raw=await response.text(),packet=JSON.parse(raw);
+          assert.equal(packet.id,request.id);
+          assert.ok(Buffer.byteLength(raw)<=256*1024);
+          actual.push(...packet.result.tools);
+          pages.push({cursor:cursor??'0',nextCursor:packet.result.nextCursor??null,requestBytes:bytes(request),responseBytes:Buffer.byteLength(raw)});
+          cursor=packet.result.nextCursor;
+        }while(cursor!==undefined);
+        assert.deepEqual(actual.map(t=>t.name),[bridge.contextListToolName,bridge.contextFetchToolName,bridge.decisionToolName,
+          ...names,bridge.evidenceListToolName,bridge.evidenceFetchToolName]);
+        assert.equal(new Set(actual.map(t=>t.name)).size,actual.length);
+        for(const id of names){
+          const tool=actual.find(t=>t.name===id);
+          assert.equal(tool.description,description);assert.deepEqual(tool.inputSchema,schema);
+        }
+        rows.at(-1).c26rRegisteredCatalog={pages,names:actual.map(t=>t.name),schemaBytes:bytes(schema),descriptionChars:description.length};
+      }finally{stop.abort();bridge.close();}
+    }
   }
+  assert.deepEqual(rows.find(r=>r.label==='C25B').c26rRegisteredCatalog.names,rows.find(r=>r.label==='D').c26rRegisteredCatalog.names);
   for(const row of rows){
     if(row.label==='D'){
       // C26 intentionally extends only the two live retrieval schemas. Keep

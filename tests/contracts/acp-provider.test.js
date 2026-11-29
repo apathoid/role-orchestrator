@@ -1518,7 +1518,10 @@ test('C25-R CL01–05 actual blocked group signal does not withhold trusted dura
     try{
       submission=await api.submit(request({workspaceContext:{cwd}}));
       await ready(cwd,'c25r-leader.pid');
-      const leader=Number(await readFile(join(cwd,'c25r-leader.pid'),'utf8'));
+      const leaderRecord=await readFile(join(cwd,'c25r-leader.pid'),'utf8');
+      assert.match(leaderRecord,/^[1-9][0-9]*$/u);
+      const leader=Number(leaderRecord);
+      assert.ok(Number.isSafeInteger(leader));
       const state=await Promise.race([submission.completion,sleep(4500).then(()=>null)]);
       assert.ok(state,'trusted result must not await physical process exit');
       assert.equal(group,leader);

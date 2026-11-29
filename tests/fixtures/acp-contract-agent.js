@@ -6,7 +6,7 @@ import { decisionContract } from '../../src/application/decision-instructions.js
 import { controllerInstructions } from '../../src/application/controller-context.js';
 import { agent, RequestError, methods, ndJsonStream, DEFAULT_MAX_MESSAGE_BYTES } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
-import { access, writeFile, appendFile } from 'node:fs/promises';
+import { access, writeFile, appendFile, rename } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const { agent: a, client: c } = methods;
@@ -669,7 +669,9 @@ agent()
       if(scenario==='c25-r-cleanup-live'){
         // Keep the leader alive even after the protocol pipes close.
         setInterval(()=>{},1000);
-        await writeFile('c25r-leader.pid',String(process.pid));
+        // ready() observes existence: publish only a completely written PID.
+        await writeFile('c25r-leader.pid.tmp',String(process.pid));
+        await rename('c25r-leader.pid.tmp','c25r-leader.pid');
         await message('c25-final',JSON.stringify({finalAssessment:{overall:'complete',answer:'trusted terminal answer'}}));
         return {stopReason:'end_turn'};
       }

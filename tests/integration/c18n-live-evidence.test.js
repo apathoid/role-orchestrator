@@ -840,3 +840,70 @@ test('C26-R MP01–07: directory-only index does not consume fetch projection bu
     assert.equal(reply.kind,'chunk');assert.deepEqual(reply.item,JSON.parse(JSON.stringify(canonical.item)));
   }finally{stop.abort();bridge.close();}
 });
+
+test('C26-R RI13–14: accepted deep and wide JSON remains exact without a new clone depth boundary',()=>{
+  const results=[];
+  for(const shape of ['object','array','mixed']){
+    let accepted=0;
+    for(const depth of [100,500,1000,1500,2000,2500,3000]){
+      let payload={leaf:'opaque {"x":1}',zero:-0};
+      for(let i=0;i<depth;i++)payload=shape==='object'||(shape==='mixed'&&i%2===0)?{v:payload}:[payload];
+      let record,original;
+      try{
+        record=receiveProviderObservation({ref:'evidence:depth',kind:'provider_tool',sourceId:'native',completeness:'complete',value:payload},123);
+        assert.ok(record);
+        original=JSON.stringify(record.value);
+      }catch(error){
+        if(!(error instanceof RangeError))throw error;
+        results.push({shape,depth,ingressOrOldSerialization:'RangeError'});continue;
+      }
+      accepted++;
+      let standardClone='ok';
+      try{structuredClone(record.value)}catch(error){if(!(error instanceof RangeError))throw error;standardClone=error.name;}
+      const port=bindLiveEvidenceAccess({observations:[record],isActive:()=>true});
+      const result=port.fetch(record.ref);
+      assert.equal(result.kind,'value');
+      assert.equal(JSON.stringify(result.value),original);
+      let leaf=result.value;
+      for(let i=0;i<depth;i++)leaf=Array.isArray(leaf)?leaf[0]:leaf.v;
+      assert.equal(Object.is(leaf.zero,-0),true);
+      leaf.leaf='changed';
+      assert.equal(JSON.stringify(port.fetch({index:0}).value),original);
+      let offset=0;const chunks=[];
+      do{
+        const chunk=port.fetch({index:0},{offset});
+        assert.equal(chunk.kind,'chunk');chunks.push(Buffer.from(chunk.base64,'base64'));offset=chunk.nextOffset;
+      }while(offset!==undefined);
+      assert.equal(Buffer.concat(chunks).toString('utf8'),original);
+      results.push({shape,depth,accepted:true,standardClone,bytes:Buffer.byteLength(original)});
+    }
+    assert.ok(accepted>=3);
+  }
+  const payload=Object.fromEntries(Array.from({length:20000},(_,i)=>['k'+i,{v:i,a:[null,false,{},[]]}]));
+  const record=receiveProviderObservation({ref:'evidence:wide',kind:'provider_tool',sourceId:'native',completeness:'complete',value:payload},123);
+  const original=JSON.stringify(record.value);
+  const port=bindLiveEvidenceAccess({observations:[record],isActive:()=>true});
+  const result=port.fetch({index:0});
+  assert.equal(JSON.stringify(result.value),original);
+  result.value.k19999.a.push('changed');
+  assert.equal(JSON.stringify(port.fetch(record.ref).value),original);
+  console.log('C26R_JSON_RANGE '+JSON.stringify({node:process.version,results,wideBytes:Buffer.byteLength(original)}));
+});
+
+test('C26-R MP03: exact primary provenance threshold uses no directory index on either fetch path',()=>{
+  const record=receiveProviderObservation({ref:'evidence:'+'r'.repeat(220),kind:'provider_tool',sourceId:'s'.repeat(900),
+    completeness:'complete',value:'x'},123);
+  record.providerRef='alias';
+  const base={ref:record.ref,source:record.source,completeness:record.completeness,providerRef:record.providerRef,provenance:record.provenance};
+  const pad=1376-Buffer.byteLength(JSON.stringify(base));
+  assert.ok(pad>0&&900+pad<=1024);
+  record.provenance.sourceId+='s'.repeat(pad);
+  assert.equal(Buffer.byteLength(JSON.stringify(base)),1376);
+  const port=bindLiveEvidenceAccess({observations:[record],isActive:()=>true});
+  const row=port.list().items[0];
+  assert.equal(row.index,0);assert.equal(row.provenance,undefined);assert.ok(row.omittedMetadataFields.includes('provenance'));
+  const canonical=port.fetch(record.ref),positional=port.fetch({index:0});
+  assert.deepEqual(canonical,positional);
+  assert.deepEqual(canonical.item.provenance,record.provenance);
+  assert.deepEqual(port.fetch(record.ref,{offset:0}).item,canonical.item);
+});
