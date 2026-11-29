@@ -5,7 +5,7 @@ import { decisionContract } from '../../src/application/decision-instructions.js
 import { controllerInstructions } from '../../src/application/controller-context.js';
 import { agent, RequestError, methods, ndJsonStream, DEFAULT_MAX_MESSAGE_BYTES } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
-import { access, writeFile } from 'node:fs/promises';
+import { access, writeFile, appendFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const { agent: a, client: c } = methods;
@@ -22,8 +22,10 @@ function fixtureOutput() {
     async write(chunk) {
       if (chunk.byteLength > 1024 * 1024) {
         await writeFile('c25-frame-bytes', String(chunk.byteLength - 1));
+        await appendFile('c25-frame-log', String(chunk.byteLength - 1) + '\n');
         const middle = Math.floor(chunk.byteLength / 2);
         await writer.write(chunk.subarray(0, middle));
+        if (scenario === 'c25-cancel-receive') { await writeFile('c25-half.ready', ''); await sleep(2000); }
         await writer.write(chunk.subarray(middle));
       } else await writer.write(chunk);
     },
@@ -66,7 +68,7 @@ agent()
     if (scenario === 'init-exit') process.exit(1);
     if (scenario === 'c25-limit-before') return { protocolVersion: 1, _meta: { payload: c25OverLimit() } };
     return { protocolVersion: scenario === 'bad-version' ? 2 : 1,
-      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
+      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
   })
   .onRequest(a.session.new, async ({ params }) => {
     if (scenario === 'c20-silent-session-new') {
@@ -74,7 +76,7 @@ agent()
       return new Promise(()=>{});
     }
     if (params.cwd !== process.cwd()) throw Error('cwd mismatch');
-    if (scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
+    if (scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
       assert.equal(params.mcpServers[0]?.type, 'http');
       mcpUrl = params.mcpServers[0].url;
     }
@@ -114,7 +116,7 @@ agent()
       sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'after terminal' },
     } });
     await writeFile('closed', '');
-    return {};
+    return scenario === 'c25-limit-cleanup' ? { _meta: { payload: c25OverLimit() } } : {};
   })
   .onRequest(a.session.prompt, async ({ params, client }) => {
     const prompt = params.prompt[0].text;
@@ -579,27 +581,47 @@ agent()
       return {stopReason:'end_turn'};
     }
     if (scenario.startsWith('c25-')) {
-      if (scenario === 'c25-limit-after' || scenario === 'c25-large-notification') {
-        await client.notify(c.session.update, { sessionId, update: {
-          sessionUpdate: 'tool_call', toolCallId: 'c25-tool', title: 'Large native tool',
-          kind: 'read', status: 'in_progress',
-          content: [{ type: 'content', content: { type: 'text',
-            text: scenario === 'c25-limit-after' ? c25OverLimit() : c25Payload() } }],
-        } });
-        await client.notify(c.session.update, { sessionId, update: {
-          sessionUpdate: 'tool_call_update', toolCallId: 'c25-tool', status: 'completed',
-        } });
+      if (scenario === 'c25-fake-limit') throw new RequestError(-32000, 'Incoming ACP data exceeds the configured 1048576 byte limit');
+      if (scenario === 'c25-limit-after' || ['c25-large-notification','c25-large-series','c25-large-mcp','c25-large-text','c25-large-incomplete','c25-large-host','c25-cancel-receive'].includes(scenario)) {
+        const count = scenario === 'c25-large-series' ? 8 : 1;
+        for (let i = 0; i < count; i++) {
+          const toolCallId = i === 0 ? 'c25-tool' : 'c25-tool-' + i;
+          await client.notify(c.session.update, { sessionId, update: {
+            sessionUpdate: 'tool_call', toolCallId, title: 'Large native tool',
+            kind: 'read', status: 'in_progress',
+            content: [{ type: 'content', content: { type: 'text',
+              text: scenario === 'c25-limit-after' ? c25OverLimit() : c25Payload() } }],
+          } });
+          await client.notify(c.session.update, { sessionId, update: {
+            sessionUpdate: 'tool_call_update', toolCallId, status: 'completed',
+          } });
+        }
       }
-      if (scenario === 'c25-large-permission') {
+      if (scenario === 'c25-large-permission' || scenario === 'c25-large-host') {
         const reply = await client.request(c.session.requestPermission, { sessionId,
           _meta: { payload: c25Payload() },
-          toolCall: { toolCallId: 'c25-permission', title: 'Native permission', kind: 'edit',
+          toolCall: { toolCallId: scenario === 'c25-large-host' ? 'c25-tool' : 'c25-permission', title: 'Native permission', kind: 'edit',
             locations: [{ path: '/project/config.json' }], rawInput: { text: 'enabled' } },
           options: [{ optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
         });
         assert.deepEqual(reply.outcome, { outcome: 'selected', optionId: 'deny' });
       }
-      await message('c25-final', 'native work completed');
+      if (scenario === 'c25-large-mcp') {
+        const response = await fetch(mcpUrl,{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({jsonrpc:'2.0',id:77,method:'tools/call',params:{
+            name:'submit_decision',arguments:{intent:{finalAssessment:{overall:'complete',answer:'native work completed'}}}}})});
+        assert.equal(JSON.parse((await response.json()).result.content[0].text).kind,'proposal_pending');
+        await writeFile('c25-proposal.ready','');
+        for (;;) {
+          try { await access('c25-proposal.release'); break; }
+          catch (error) { if (error.code !== 'ENOENT') throw error; await sleep(10); }
+        }
+      }
+      if (scenario === 'c25-large-text' || scenario === 'c25-large-incomplete' || scenario === 'c25-large-host') {
+        const answer = scenario === 'c25-large-text' ? '\\'.repeat(300000) :
+          scenario === 'c25-large-incomplete' ? 'x'.repeat(1100000) : 'native work completed';
+        await message('c25-final', JSON.stringify({finalAssessment:{overall:'complete',answer}}));
+      } else await message('c25-final', 'native work completed');
       return { stopReason: 'end_turn', ...(scenario === 'c25-large-response' && { _meta: { payload: c25Payload() } }) };
     }
     if (scenario.startsWith('c20-overflow-')) {

@@ -8,6 +8,7 @@ import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, DEFAULT_MAX_MESSAGE_BYTES } from '@agentclientprotocol/sdk';
 import { startCliProcess } from '../../src/adapters/cli/owned-process.js';
 import { createAcpProvider, createAuthorityGrant, createPermissionBroker } from '../../src/main/index.js';
+import { createActivityStream } from '../../src/application/activity.js';
 import { setup, final } from '../fixtures/application.js';
 import { createCatalog } from '../../src/application/configuration/catalog.js';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
@@ -1195,3 +1196,81 @@ for (const [phase, certainty] of [['before', 'not_sent'], ['after', 'unknown']])
       assert.equal(result.outputObservationRef, undefined);
     }));
 }
+
+test('C25 TR05 no subscriber avoids copying the large ACP activity payload', {...linux, timeout:30000}, () =>
+  withOwnedRun('C25-activity-copy', async cwd => {
+    const stream=createActivityStream();
+    const activity=stream.bind({operationId:'operation',attemptId:'attempt-test',profileId:'primary',providerId:'acp'},()=>true);
+    const clone=globalThis.structuredClone;
+    let copies=0;
+    globalThis.structuredClone=(value,options)=>{
+      if(value?.sessionUpdate==='tool_call'&&value.toolCallId==='c25-tool')copies++;
+      return clone(value,options);
+    };
+    try {
+      await using call=await invoke(provider(cwd,'c25-large-notification'),{timeoutMs:null},activity);
+      assert.equal((await call.completion).outcome.terminal,'completed');
+      assert.equal(copies,0,'unconsumed large activity clones');
+    } finally {globalThis.structuredClone=clone;stream.close();}
+  }));
+
+for(const scenario of ['c25-large-mcp','c25-large-text','c25-large-incomplete']){
+  test('C25 TR03 controller finality independent of large native capture: '+scenario,{...linux,timeout:30000},()=>
+    withOwnedRun(scenario,async cwd=>{
+      const mcp=scenario==='c25-large-mcp';
+      const endpoint=provider(cwd,scenario,{mcpBridge:mcp,controllerIntent:mcp?'prefer_mcp':'text'});
+      const {api}=setup({provider:endpoint,profile,maxInvocations:1,invocationTimeoutMs:null});
+      try{
+        const submission=await api.submit(request({workspaceContext:{cwd}}));
+        if(mcp){
+          await ready(cwd,'c25-proposal.ready');
+          const mid=await api.inspect(submission.operation.operationId);
+          assert.equal(mid.events.filter(e=>e.kind==='controller.responded').length,0);
+          await writeFile(join(cwd,'c25-proposal.release'),'');
+        }
+        const state=await submission.completion;
+        const observations=state.events.flatMap(e=>e.observations??[]);
+        assert.ok(observations.some(o=>o.providerRef==='acp-output-limit'));
+        assert.ok((await c25FrameBytes(cwd))>1024*1024);
+        const complete=scenario!=='c25-large-incomplete';
+        assert.equal(state.events.filter(e=>e.kind==='controller.responded').length,complete?1:0);
+        if(complete){
+          assert.equal(state.status,'finished');
+          assert.equal(state.assessment.answer,mcp?'native work completed':'\\'.repeat(300000));
+        }else{
+          assert.notEqual(state.status,'finished');
+          assert.ok(observations.some(o=>o.value?.resultTruncated===true));
+        }
+      }finally{await api.close();}
+    }));
+}
+
+test('C25 TR04 typed cleanup failure does not revoke a trusted result',{...linux,timeout:30000},()=>
+  withOwnedRun('C25-cleanup',async cwd=>{
+    await using call=await invoke(provider(cwd,'c25-limit-cleanup'),{timeoutMs:null});
+    const result=await call.completion;
+    assert.equal(result.outcome.terminal,'completed');
+    assert.equal(result.output,'native work completed');
+    assert.ok(call.observations.some(o=>o.ref==='acp-receive-limit'&&o.value.phase==='cleanup'));
+  }));
+
+test('C25 TR04 provider RPC error text is not an SDK receive failure',linux,()=>
+  withOwnedRun('C25-fake-limit',async cwd=>{
+    await using call=await invoke(provider(cwd,'c25-fake-limit'));
+    const result=await call.completion;
+    assert.notEqual(result.outcome.diagnostics[0]?.code,'RESOURCE_LIMIT');
+    assert.ok(!call.observations.some(o=>o.ref==='acp-receive-limit'));
+  }));
+
+test('C25 TR05 cancellation while a fragmented large frame is arriving',{...linux,timeout:30000},()=>
+  withOwnedRun('C25-cancel-receive',async cwd=>{
+    const stop=new AbortController();
+    await using call=await invoke(provider(cwd,'c25-cancel-receive'),{signal:stop.signal,timeoutMs:null});
+    await ready(cwd,'c25-half.ready');
+    stop.abort('user');
+    const result=await call.completion;
+    assert.equal(result.outcome.diagnostics[0]?.code,'CANCELLED');
+    assert.equal(result.outcome.effect,'unknown');
+    assert.equal(result.outputObservationRef,undefined);
+    assert.ok(call.observations.some(o=>o.ref==='acp-process'));
+  }));
