@@ -1456,6 +1456,11 @@ test('C25-R PR09–10 direct SDK and actual native→broker→relay SDK wire com
     }).connect(ndJsonStream(toAgent.writable,toClient.readable));
     const host=agent().connect(ndJsonStream(toClient.writable,toAgent.readable));
     const stop=new AbortController();
+    // In-memory bidirectional streams have no shared process EOF. Explicitly
+    // propagate the actual SDK receiver failure to the sending peer, as a
+    // closed external client connection would; never fabricate the failure.
+    external.signal.addEventListener('abort',()=>host.close(external.signal.reason),{once:true});
+    const guard=setTimeout(()=>{stop.abort();host.close();external.close();},12000);
     const relay=createAcpRelay(()=>({sessionId:'external',signal:stop.signal,capabilities:{},client:host.client}));
     const authority=createAuthorityGrant({reference:'grant',origin:'user',profileIds:['primary']});
     let next=0,internalBytes=0;
@@ -1470,10 +1475,10 @@ test('C25-R PR09–10 direct SDK and actual native→broker→relay SDK wire com
       const direct=await host.client.request(methods.client.session.requestPermission,{sessionId:'external',
         toolCall:{toolCallId:'wire',title:'Actual large permission',kind:'edit',rawInput:{text:expected},
           content:[{type:'content',content:{type:'text',text:'界\\"'}}]},
-        options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
+        options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]}, {cancellationSignal:stop.signal,stopWaitingOnCancel:true});
       assert.deepEqual(direct.outcome,{outcome:'selected',optionId:'deny'});
       assert.equal(received[0].matches,true);
-      await using call=await invoke(provider(cwd,'c25-r-wire-permission'),{permissions,timeoutMs:null});
+      await using call=await invoke(provider(cwd,'c25-r-wire-permission'),{permissions,timeoutMs:null,signal:stop.signal});
       const result=await call.completion;
       const nativeBytes=await c25FrameBytes(cwd);
       console.log('C25R_PERMISSION_WIRE '+JSON.stringify({directBytes:frames[0],nativeBytes,internalBytes,relayBytes:frames[1],sdkLimit:DEFAULT_MAX_MESSAGE_BYTES,terminal:result.outcome.terminal}));
@@ -1482,7 +1487,7 @@ test('C25-R PR09–10 direct SDK and actual native→broker→relay SDK wire com
       assert.equal(received.length,2);
       assert.equal(received[1].matches,true);
       assert.ok(frames[1]<DEFAULT_MAX_MESSAGE_BYTES);
-    }finally{permissions.close();stop.abort();host.close();external.close();}
+    }finally{clearTimeout(guard);permissions.close();stop.abort();host.close();external.close();}
   }));
 
 test('C25-R CL01–05 actual blocked group signal does not withhold trusted durable result',
