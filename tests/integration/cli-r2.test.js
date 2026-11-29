@@ -4,8 +4,8 @@ import { PassThrough } from 'node:stream';
 import { setImmediate as tick } from 'node:timers/promises';
 import { createCliInput } from '../../src/hosts/cli-input.js';
 import { cliPresentation } from '../../src/hosts/cli-presentation.js';
-import { formFieldView, permissionChoicesView } from '../../src/hosts/cli-input-view.js';
-import { boundedNativePreview } from '../../src/hosts/cli-details.js';
+import { formFieldView, permissionChoicesView, permissionIntroView } from '../../src/hosts/cli-input-view.js';
+import { boundedNativePreview, structuredPermissionDetailsPage } from '../../src/hosts/cli-details.js';
 
 const permission=options=>({kind:'permission',request:{requestId:'r1',operationId:'op',attemptId:'a',profileId:'p',
   providerRequestId:'native',resource:'tool',options}});
@@ -225,4 +225,94 @@ test('R2-F1 already viewed form choice pages retain their positions without chan
   input.write('1\n');
   assert.deepEqual(await answer,{kind:'answered',payload:{action:'accept',content:{picked:'native-1'}}});
   terminal.close();
+});
+
+test('C25-R structured permission preview does not serialize the entire native payload',()=>{
+  const raw={text:'actual native input '+ 'x'.repeat(2*1024*1024)};
+  let enumerations=0;
+  const details={rawInput:new Proxy(raw,{ownKeys(){enumerations++;throw Error('must not enumerate');}}),content:[{type:'content',text:'native content'}]};
+  const request={...permission(choices).request,action:{title:'Native action',details}};
+  const intro=textOf(permissionIntroView(request,'#1','profile p','accent'));
+  assert.match(intro,/actual native input/);
+  assert.match(intro,/Some native metadata may not be displayed/);
+  assert.ok(intro.length<2000);
+  const preview=boundedNativePreview({action:request.action});
+  assert.match(preview.text,/rawInput/);
+  assert.match(preview.text,/native content/);
+  assert.equal(enumerations,0);
+  assert.equal(raw.text.length,2*1024*1024+'actual native input '.length);
+  const legacy=textOf(permissionIntroView({...request,action:{details:'legacy text'}},'#1','profile p','accent'));
+  assert.match(legacy,/legacy text/);
+});
+
+
+test('C25-R2 PT01–10 CLI explicit details preserve arbitrary names and later pages',async()=>{
+  const details=JSON.parse('{"rawInput":{"command":"git status --short","cwd":"/project","未知":[{"__proto__":{"safe":false},"constructor":0,"opaque":null},{}],"nested":{"arbitrary":"value"},"control":"\\u001b[31m"},"content":[]}');
+  details.rawInput.long='😀界'.repeat(2500);
+  details.rawInput.afterLong='LAST-OPAQUE-VALUE';
+  const original=JSON.stringify(details);
+  const input=new PassThrough(),output=new PassThrough();let shown='';
+  output.on('data',b=>shown+=b.toString());
+  const cli=createCliInput(input,output,true,()=>{});
+  const pending=cli.ask({...permission(choices),request:{...permission(choices).request,action:{title:'Native action',details}}},new AbortController().signal);
+  try{
+    assert.match(shown,/:details/);
+    let all='';
+    for(let page=1;page<=10;page++){
+      shown='';input.write(':details '+page+'\n');await tick();all+=shown;
+      if(/No further|outside bounded/.test(shown))break;
+    }
+    assert.match(all,/git status --short/);
+    assert.match(all,/\/project/);
+    assert.match(all,/未知/);
+    assert.match(all,/__proto__/);
+    assert.match(all,/constructor/);
+    assert.match(all,/LAST-OPAQUE-VALUE/);
+    assert.doesNotMatch(all,/\x1b\[31m/);
+    assert.doesNotMatch(all,/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u);
+    assert.equal(JSON.stringify(details),original);
+    input.write('id:option-1\n');
+    assert.deepEqual(await pending,{kind:'answered',payload:{optionId:'option-1'}});
+  }finally{cli.close();}
+});
+
+
+test('C25-R2 structured explicit pages cover wide, long and deep JSON without semantic key filters',()=>{
+  const wide=Object.fromEntries(Array.from({length:300000},(_,i)=>['opaque-'+i,i]));
+  const raw={rawInput:wide};
+  let enumerations=0;
+  const probe={rawInput:new Proxy(wide,{ownKeys(){enumerations++;return Reflect.ownKeys(wide);}})};
+  const request={...permission(choices).request,action:{details:probe}};
+  const initialStart=performance.now();
+  const intro=textOf(permissionIntroView(request,'#1','profile p','accent'));
+  const initialMs=performance.now()-initialStart;
+  assert.equal(enumerations,0);
+  assert.match(intro,/:details/);
+  const explicitStart=performance.now();
+  const first=structuredPermissionDetailsPage(raw,1,'Details');
+  const firstMs=performance.now()-explicitStart;
+  assert.match(first,/opaque-0/);
+  assert.match(first,/more data available/);
+  const payload={unknown:'😀界\u009b\u202e'.repeat(25000),after:'LAST',nested:[]};
+  let deepest=payload.nested;
+  for(let i=0;i<3500;i++){const next=[];deepest.push(next);deepest=next;}
+  deepest.push('DEEP');
+  let rendered='',pages=0;
+  for(let p=1;p<1000;p++){
+    const response=structuredPermissionDetailsPage(payload,p,'Details');
+    assert.doesNotMatch(response,/could not|No further/);
+    const body=response.slice(response.indexOf('\n')+1).split('\nUse :details ')[0];
+    assert.ok(body.length<=2001);
+    assert.doesNotMatch(body,/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u);
+    rendered+=body;pages++;
+    if(response.includes('end of details'))break;
+  }
+  const parsed=JSON.parse(rendered);
+  assert.equal(parsed.unknown,payload.unknown);
+  assert.equal(parsed.after,'LAST');
+  let leaf=parsed.nested;for(let i=0;i<3500;i++)leaf=leaf[0];
+  assert.equal(leaf[0],'DEEP');
+  assert.match(structuredPermissionDetailsPage(payload,pages+1,'Details'),/No further/);
+  assert.match(structuredPermissionDetailsPage(payload,1,'Details'),/page 1/);
+  console.log('C25R2_CLI '+JSON.stringify({node:process.version,wideKeys:300000,initialMs,firstMs,pages,renderedChars:rendered.length}));
 });

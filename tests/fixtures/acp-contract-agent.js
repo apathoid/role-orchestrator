@@ -1,15 +1,46 @@
+import { opaqueDetails } from './opaque-permission.js';
 import { readInvocationPrompt } from './read-invocation-prompt.js';
 import assert from 'node:assert/strict';
 import { retrieveContext } from './mcp-client.js';
 import { decisionContract } from '../../src/application/decision-instructions.js';
 import { controllerInstructions } from '../../src/application/controller-context.js';
-import { agent, RequestError, methods, ndJsonStream } from '@agentclientprotocol/sdk';
+import { agent, RequestError, methods, ndJsonStream, DEFAULT_MAX_MESSAGE_BYTES } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
-import { access, writeFile } from 'node:fs/promises';
+import { access, writeFile, appendFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const { agent: a, client: c } = methods;
 const scenario = process.argv[2];
+// C25: measure the bytes actually emitted by the pinned SDK (without LF).
+// Fragment the large frame at the byte boundary, not the JS string boundary.
+const c25Payload = () => '界\\"'.repeat(180_000);
+const c25OverLimit = () => 'x'.repeat(DEFAULT_MAX_MESSAGE_BYTES);
+function fixtureOutput() {
+  const output = Writable.toWeb(process.stdout);
+  if (!scenario.startsWith('c25-')) return output;
+  const writer = output.getWriter();
+  return new WritableStream({
+    async write(chunk) {
+      if (chunk.byteLength > 1024 * 1024) {
+        await writeFile('c25-frame-bytes', String(chunk.byteLength - 1));
+        await appendFile('c25-frame-log', String(chunk.byteLength - 1) + '\n');
+        const middle = scenario === 'c25-race-limit' ? DEFAULT_MAX_MESSAGE_BYTES - 1024 : Math.floor(chunk.byteLength / 2);
+        await writer.write(chunk.subarray(0, middle));
+        if (scenario === 'c25-cancel-receive') { await writeFile('c25-half.ready', ''); await sleep(2000); }
+        if (scenario === 'c25-race-limit') {
+          await writeFile('c25-half.ready','');
+          for (;;) {
+            try { await access('c25-half.release'); break; }
+            catch (error) { if(error.code!=='ENOENT')throw error; await sleep(1); }
+          }
+        }
+        await writer.write(chunk.subarray(middle));
+      } else await writer.write(chunk);
+    },
+    close() { return writer.close(); },
+    abort(reason) { return writer.abort(reason); },
+  });
+}
 const stop = Promise.withResolvers();
 const sessionId = 'native-fixture';
 const configOptions = (currentValue, id = 'model') => [{
@@ -43,8 +74,9 @@ agent()
     }
     if (scenario === 'init-rpc-error') throw new RequestError(-32000, 'ACP fixture initialization rejected');
     if (scenario === 'init-exit') process.exit(1);
+    if (scenario === 'c25-limit-before') return { protocolVersion: 1, _meta: { payload: c25OverLimit() } };
     return { protocolVersion: scenario === 'bad-version' ? 2 : 1,
-      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
+      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
   })
   .onRequest(a.session.new, async ({ params }) => {
     if (scenario === 'c20-silent-session-new') {
@@ -52,10 +84,11 @@ agent()
       return new Promise(()=>{});
     }
     if (params.cwd !== process.cwd()) throw Error('cwd mismatch');
-    if (scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
+    if (scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
       assert.equal(params.mcpServers[0]?.type, 'http');
       mcpUrl = params.mcpServers[0].url;
     }
+    if (scenario === 'c25-limit-new') return { sessionId, _meta: { payload: c25OverLimit() } };
     return { sessionId, configOptions: reasoningScenario ? configuredOptions() : configOptions(model), ...(modeScenario && {
       modes: { currentModeId: mode, availableModes: [{ id: 'default', name: 'Default' }, { id: 'review', name: 'Review' }] },
     }) };
@@ -67,6 +100,7 @@ agent()
       if (scenario === 'reasoning-reroutes') model = 'other';
       return {configOptions:configuredOptions()};
     }
+    if (scenario === 'c25-limit-settings') return {configOptions:configOptions(params.value),_meta:{payload:c25OverLimit()}};
     if (params.configId !== modelSelector) throw Error('unexpected model selector');
     if (!['ignore-model', 'mode-model-unavailable'].includes(scenario)) model = params.value;
     return { configOptions: reasoningScenario ? configuredOptions() : configOptions(model, modelSelector) };
@@ -92,7 +126,7 @@ agent()
       sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'after terminal' },
     } });
     await writeFile('closed', '');
-    return {};
+    return scenario === 'c25-limit-cleanup' ? { _meta: { payload: c25OverLimit() } } : {};
   })
   .onRequest(a.session.prompt, async ({ params, client }) => {
     const prompt = params.prompt[0].text;
@@ -556,6 +590,166 @@ agent()
       }else throw Error('unknown C20-R fixture '+mode);
       return {stopReason:'end_turn'};
     }
+    if (scenario.startsWith('c25-')) {
+      if(scenario.startsWith('c25-r2-deep-')){
+        const [,shape,depth]=scenario.match(/deep-(\w+)-(\d+)$/);
+        const rawInput=opaqueDetails(shape,Number(depth));
+        const reply=await client.request(c.session.requestPermission,{sessionId,
+          toolCall:{toolCallId:'deep',title:'Opaque permission',kind:'edit',rawInput},
+          options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
+        await message('c25-final',reply.outcome.outcome==='selected'?'selected':'cancelled');
+        return {stopReason:'end_turn'};
+      }
+      if(scenario==='c25-r2-client-gap'){
+        const toolCallId='gap-tool';
+        await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call',toolCallId,
+          title:'Initial location',kind:'edit',locations:[{path:'/old'}],status:'pending'}});
+        const permit=async()=>client.request(c.session.requestPermission,{sessionId,toolCall:{toolCallId,status:'pending'},
+          options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
+        assert.equal((await permit()).outcome.outcome,'selected');
+        await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call_update',toolCallId,
+          title:'Changed location',locations:[{path:'/new'}],rawInput:{opaque:c25Payload()}}});
+        assert.equal((await permit()).outcome.outcome,'selected');
+        await message('c25-final',JSON.stringify({finalAssessment:{overall:'complete',answer:'native work completed'}}));
+        return {stopReason:'end_turn'};
+      }
+      if(scenario==='c25-r-stale'){
+        const update=async u=>client.notify(c.session.update,{sessionId,update:u});
+        await update({sessionUpdate:'tool_call',toolCallId:'changed',title:'Old title',kind:'read',
+          locations:[{path:'/old'}],rawInput:{old:true},content:[{type:'content',content:{type:'text',text:'old content'}}]});
+        await update({sessionUpdate:'tool_call',toolCallId:'stable',title:'Stable title',kind:'edit',
+          locations:[{path:'/stable'}],rawInput:{stable:true}});
+        await update({sessionUpdate:'tool_call',toolCallId:'large',title:'Large initial',kind:'edit',
+          locations:[{path:'/large'}],rawInput:{text:c25Payload()}});
+        await update({sessionUpdate:'tool_call_update',toolCallId:'changed',title:'New title',kind:'edit',
+          locations:[{path:'/new'}],rawInput:{new:true},content:[]});
+        // Null rawInput means no change; empty collections replace.
+        await update({sessionUpdate:'tool_call_update',toolCallId:'stable',rawInput:null,content:[],locations:null});
+        for(const toolCall of [
+          {toolCallId:'changed',status:'pending'},
+          {toolCallId:'stable',status:'pending'},
+          {toolCallId:'large',status:'pending'},
+          {toolCallId:'changed',title:'Permission title',kind:'delete',locations:[],rawInput:{own:true},content:[]},
+          {toolCallId:'stable',title:'Own changed title',kind:'delete',locations:[],rawInput:{own:true},content:[]},
+          {toolCallId:'stable',status:'pending'},
+          {toolCallId:'changed',title:null,kind:null,status:'pending',locations:[],content:[]},
+        ]){
+          const reply=await client.request(c.session.requestPermission,{sessionId,toolCall,
+            options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
+          assert.deepEqual(reply.outcome,{outcome:'selected',optionId:'deny'});
+        }
+        await message('c25-final','native work completed');
+        return {stopReason:'end_turn'};
+      }
+      if(scenario.startsWith('c25-r-wire-permission')){
+        const contentOnly=scenario.endsWith('-content'), combined=scenario.endsWith('-combined');
+        const text='\\'.repeat((combined?5:10)*1024*1024)+'界"';
+        const rawInput=contentOnly?{text:'界\\"'}:{text};
+        const content=[{type:'content',content:{type:'text',text:contentOnly||combined?text:'界\\"'}}];
+        const reply=await client.request(c.session.requestPermission,{sessionId,
+          toolCall:{toolCallId:'wire',title:'Actual large permission',kind:'edit',rawInput,content},
+          options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
+        assert.deepEqual(reply.outcome,{outcome:'selected',optionId:'deny'});
+        await message('c25-final',kind==='controller'?JSON.stringify({finalAssessment:{overall:'complete',answer:'native work completed'}}):'native work completed');
+        return {stopReason:'end_turn'};
+      }
+      if(scenario==='c25-r-cleanup-live'){
+        // Keep the leader alive even after the protocol pipes close.
+        setInterval(()=>{},1000);
+        await writeFile('c25r-leader.pid',String(process.pid));
+        await message('c25-final',JSON.stringify({finalAssessment:{overall:'complete',answer:'trusted terminal answer'}}));
+        return {stopReason:'end_turn'};
+      }
+      // C25-R: use actual meaningful permission data, not _meta padding.
+      if(scenario==='c25-r-permission-pending'){
+        await Promise.all([0,1].map(i=>client.request(c.session.requestPermission,{sessionId,
+          toolCall:{toolCallId:'pending-'+i,title:'Pending '+i,kind:'edit',
+            rawInput:{text:String(i)+'界\\'.repeat(1_200_000)}},
+          options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]})));
+        return {stopReason:'cancelled'};
+      }
+      if (scenario.startsWith('c25-r-permission-')) {
+        const large = scenario === 'c25-r-permission-large';
+        for (let i=0;i<6;i++) {
+          const text = String(i) + '界\\'.repeat(large ? 600_000 : 60);
+          const reply = await client.request(c.session.requestPermission,{sessionId,
+            toolCall:{toolCallId:'c25r-permission-'+i,title:'Permission '+i,kind:'edit',
+              rawInput:{text},content:[{type:'content',content:{type:'text',text}}]},
+            options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
+          assert.deepEqual(reply.outcome,{outcome:'selected',optionId:'deny'});
+          await writeFile('c25r-permission-'+i+'.ready','');
+          for(;;){
+            try{await access('c25r-permission-'+i+'.release');break;}
+            catch(error){if(error.code!=='ENOENT')throw error;await sleep(5);}
+          }
+        }
+        await message('c25-final','native work completed');
+        return {stopReason:'end_turn'};
+      }
+      if (scenario.startsWith('c25-r-frame-')) {
+        const mib=Number(scenario.slice('c25-r-frame-'.length));
+        await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call',toolCallId:'c25r-frame',
+          title:'Large native tool',kind:'read',status:'in_progress',
+          content:[{type:'content',content:{type:'text',text:'x'.repeat(mib*1024*1024-1024)}}]}});
+        await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call_update',toolCallId:'c25r-frame',status:'completed'}});
+        await message('c25-final','native work completed');
+        return {stopReason:'end_turn'};
+      }
+      if (scenario === 'c25-fake-limit') throw new RequestError(-32000, 'Incoming ACP data exceeds the configured 1048576 byte limit');
+      if (scenario === 'c25-large-host') await client.notify(c.session.update, { sessionId, update: {
+        sessionUpdate: 'tool_call', toolCallId: 'c25-known', title: 'Previously retained tool', kind: 'edit',
+        locations: [{path:'/project/known.txt'}], rawInput: {text:'known'}, status:'pending',
+      } });
+      if (scenario === 'c25-limit-after' || scenario === 'c25-race-limit' || ['c25-large-notification','c25-large-series','c25-large-mcp','c25-large-text','c25-large-incomplete','c25-large-host','c25-cancel-receive'].includes(scenario)) {
+        const count = scenario === 'c25-large-series' ? 8 : 1;
+        for (let i = 0; i < count; i++) {
+          const toolCallId = i === 0 ? 'c25-tool' : 'c25-tool-' + i;
+          await client.notify(c.session.update, { sessionId, update: {
+            sessionUpdate: 'tool_call', toolCallId, title: 'Large native tool',
+            kind: 'read', status: 'in_progress',
+            content: [{ type: 'content', content: { type: 'text',
+              text: scenario === 'c25-limit-after' || scenario === 'c25-race-limit' ? c25OverLimit() : c25Payload() } }],
+          } });
+          await client.notify(c.session.update, { sessionId, update: {
+            sessionUpdate: 'tool_call_update', toolCallId, status: 'completed',
+          } });
+        }
+      }
+      if (scenario === 'c25-large-permission' || scenario === 'c25-large-host') {
+        const reply = await client.request(c.session.requestPermission, { sessionId,
+          _meta: { payload: c25Payload() },
+          toolCall: { toolCallId: scenario === 'c25-large-host' ? 'c25-tool' : 'c25-permission', title: 'Native permission', kind: 'edit',
+            locations: [{ path: '/project/config.json' }], rawInput: { text: 'enabled' },
+            ...(scenario === 'c25-large-host' && {content:[{type:'content',content:{type:'text',text:'permission content'}}]}) },
+          options: [{ optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
+        });
+        assert.deepEqual(reply.outcome, { outcome: 'selected', optionId: 'deny' });
+      }
+      if (scenario === 'c25-large-host') {
+        await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call_update',toolCallId:'c25-known',status:'in_progress'}});
+        const reply=await client.request(c.session.requestPermission,{sessionId,
+          toolCall:{toolCallId:'c25-known',status:'pending'},
+          options:[{optionId:'deny',name:'Deny known',kind:'reject_once'}]});
+        assert.deepEqual(reply.outcome,{outcome:'selected',optionId:'deny'});
+      }
+      if (scenario === 'c25-large-mcp') {
+        const response = await fetch(mcpUrl,{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({jsonrpc:'2.0',id:77,method:'tools/call',params:{
+            name:'submit_decision',arguments:{intent:{finalAssessment:{overall:'complete',answer:'native work completed'}}}}})});
+        assert.equal(JSON.parse((await response.json()).result.content[0].text).kind,'proposal_pending');
+        await writeFile('c25-proposal.ready','');
+        for (;;) {
+          try { await access('c25-proposal.release'); break; }
+          catch (error) { if (error.code !== 'ENOENT') throw error; await sleep(10); }
+        }
+      }
+      if (scenario === 'c25-large-text' || scenario === 'c25-large-incomplete' || scenario === 'c25-large-host') {
+        const answer = scenario === 'c25-large-text' ? '\\'.repeat(300000) :
+          scenario === 'c25-large-incomplete' ? 'x'.repeat(1100000) : 'native work completed';
+        await message('c25-final', JSON.stringify({finalAssessment:{overall:'complete',answer}}));
+      } else await message('c25-final', 'native work completed');
+      return { stopReason: 'end_turn', ...(scenario === 'c25-large-response' && { _meta: { payload: c25Payload() } }) };
+    }
     if (scenario.startsWith('c20-overflow-')) {
       // Complete the long ordinary event stream *before* sending the valid
       // final result. All individual frames are below the transport bound.
@@ -785,4 +979,4 @@ agent()
     }
     return { stopReason: 'end_turn' };
   })
-  .connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));
+  .connect(ndJsonStream(fixtureOutput(), Readable.toWeb(process.stdin)));

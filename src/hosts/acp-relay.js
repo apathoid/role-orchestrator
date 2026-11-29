@@ -1,5 +1,6 @@
 import { methods, RequestError, CreateElicitationRequest } from '@agentclientprotocol/sdk';
 import { scopedNativeId } from './presentation.js';
+import { permissionDetailsForWire } from '../application/configuration/permissions.js';
 
 /** @import {ClientRequestMethod, ClientRequestParamsByMethod, ClientRequestResponsesByMethod, RequestPermissionResponse} from '@agentclientprotocol/sdk' */
 /** @import {PermissionHandler} from '../application/configuration/permissions.js' */
@@ -67,7 +68,7 @@ export function createAcpRelay(route, extensionMethods = []) {
           title: request.action?.title ?? request.resource,
           status: 'pending',
           locations: request.action?.locations?.map(({ path, line }) => ({ path, line })),
-          rawInput: { resource: request.resource, details: request.action?.details },
+          rawInput: { resource: request.resource, details: permissionDetailsForWire(request.action?.details) },
         },
         options: request.options.map(option => ({
           optionId: option.id, name: option.label ?? option.id,

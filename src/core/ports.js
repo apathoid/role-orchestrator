@@ -29,7 +29,8 @@
  *   controllerDelivery?: 'intent_text' | 'intent_mcp', controllerDecisionToolName?: string}} Invocation
  * @typedef {{kind: 'reasoning' | 'user_message' | 'tool' | 'plan' | 'finding', payload: unknown,
  *   nativeId?: string, nativeKind?: string}} ProviderActivity
- * @typedef {(item: ProviderActivity) => void} ActivityCallback
+ * Activity callbacks may explicitly accept a borrowed payload only if they synchronously copy or discard it without mutation or retention.
+ * @typedef {((item: ProviderActivity) => void) & {acceptsBorrowedPayload?: true}} ActivityCallback
  * @typedef {ProviderActivity & {operationId: string, attemptId: string, profileId: string, providerId: string,
  *   source: 'provider_activity', sequence: number, actionId?:string, invocationKind?:'controller'|'delegate'}} ActivityEvent
  * @typedef {{operationId: string, attemptId?: string}} ActivityScope
@@ -161,7 +162,7 @@
  *   report?: (event: string, reason: string) => void}) => AttemptInteractions}} InteractionPort
  * @typedef {{id: string, kind: 'allow' | 'deny', label?: string, scope?: 'once' | 'always'}} PermissionOption
  * @typedef {{source: 'provider_reported', title?: string, kind?: string, nativeToolCallId?: string,
- *   locations?: readonly {path: string, line?: number}[], details?: string}} PermissionAction
+ *   locations?: readonly {path: string, line?: number}[], details?: string | Readonly<Record<string, unknown>>}} PermissionAction
  * @typedef {{providerRequestId: string, resource: string, options: readonly PermissionOption[], action?: PermissionAction}} PermissionRequest
  * @typedef {{kind: 'selected', option: string} | {kind: 'denied' | 'cancelled' | 'unavailable' | 'invalid'}} PermissionResult
  * @typedef {{request: (request: PermissionRequest) => Promise<PermissionResult>, close: () => void}} AttemptPermissions

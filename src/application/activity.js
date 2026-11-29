@@ -70,7 +70,8 @@ export function createActivityStream() {
         profileId: source.profileId, providerId: source.providerId,
         ...(source.actionId!==undefined&&{actionId:source.actionId}),...(source.invocationKind!==undefined&&{invocationKind:source.invocationKind}) };
       let sequence = 0;
-      return item => {
+      /** @type {ActivityCallback} */
+      const report = item => {
         try {
           if (closed || !item || !kinds.has(item.kind)) return;
           const current = ++sequence;
@@ -90,6 +91,8 @@ export function createActivityStream() {
           for (const sub of matching) sub.delivery.enqueue(event, bytes);
         } catch { /* Malformed/oversized activity is never a provider failure. */ }
       };
+      // decode(jsonValue) creates the owned copy only for a matching subscriber.
+      return Object.assign(report, { acceptsBorrowedPayload: /** @type {const} */ (true) });
     },
     close() {
       closed = true;

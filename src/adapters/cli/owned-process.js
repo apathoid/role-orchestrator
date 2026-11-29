@@ -6,7 +6,7 @@ import { addAbortListener } from 'node:events';
 /** @typedef {'exited' | 'start_failed' | 'cancelled' | 'timed_out' | 'io_failed'} ProcessEnd */
 /** @typedef {Partial<Record<'start' | 'stdin' | OutputStream | 'cleanup', string>>} ProcessErrors */
 /** @typedef {{started: boolean, reason: ProcessEnd, exitCode: number | null, signal: NodeJS.Signals | null, errors: ProcessErrors}} ProcessResult */
-/** @typedef {{finished: Promise<ProcessResult>, cancel: () => void, close: () => Promise<ProcessResult>}} OwnedProcess */
+/** @typedef {{finished: Promise<ProcessResult>, cleanupFailure: Promise<string>, cancel: () => void, close: (options?: {confirmAfterSignalFailure?: boolean}) => Promise<ProcessResult>}} OwnedProcess */
 
 const maxTimerDelayMs = 2_147_483_647;
 const drainAfterExitMs = 1_000;
@@ -38,6 +38,8 @@ export function startCliProcess(launch, { timeoutMs, signal, onOutput, expectedS
 
   /** @type {ReturnType<typeof Promise.withResolvers<ProcessResult>>} */
   const { promise: finished, resolve: finish } = Promise.withResolvers();
+  /** @type {ReturnType<typeof Promise.withResolvers<string>>} */
+  const cleanupFailure = Promise.withResolvers();
   const { stdin, stdout, stderr, pid } = child;
   /** @type {ProcessErrors} */
   const errors = {};
@@ -58,7 +60,12 @@ export function startCliProcess(launch, { timeoutMs, signal, onOutput, expectedS
       process.kill(-pid, 'SIGKILL');
     } catch (error) {
       const code = errorCode(error);
-      if (code !== 'ESRCH') errors.cleanup = code;
+      if (code !== 'ESRCH') {
+        errors.cleanup = code;
+        // Report the observed signalling failure immediately. This is not a
+        // ProcessResult and cannot resolve finished while the child is alive.
+        cleanupFailure.resolve(code);
+      }
     }
   }
 
@@ -134,12 +141,21 @@ export function startCliProcess(launch, { timeoutMs, signal, onOutput, expectedS
 
   return {
     finished,
+    cleanupFailure: cleanupFailure.promise,
     ...(launch.stdin === undefined && { pipes: child }),
     cancel,
-    async close() {
+    async close({confirmAfterSignalFailure = false} = {}) {
       cancel();
       const result = await finished;
       if (result.errors.cleanup !== undefined) {
+        // Only at the actual process/stdio close boundary, optionally check
+        // absence of the group after a failed signal. Signal 0 does not kill
+        // anything. A live or inaccessible group remains unconfirmed; never
+        // release merely because the leader exited. No polling or retry.
+        if (confirmAfterSignalFailure && pid !== undefined) {
+          try { process.kill(-pid, 0); }
+          catch (error) { if (errorCode(error) === 'ESRCH') return result; }
+        }
         throw new Error('CLI process group cleanup failed: ' + result.errors.cleanup);
       }
       return result;
@@ -150,7 +166,7 @@ export function startCliProcess(launch, { timeoutMs, signal, onOutput, expectedS
 /** @param {'cancelled' | 'start_failed'} reason @param {ProcessErrors} errors @returns {OwnedProcess} */
 function withoutProcess(reason, errors) {
   const finished = Promise.resolve({ started: false, reason, exitCode: null, signal: null, errors });
-  return { finished, cancel() {}, close: () => finished };
+  return { finished, cleanupFailure: new Promise(() => {}), cancel() {}, close: () => finished };
 }
 
 /** @param {unknown} error */

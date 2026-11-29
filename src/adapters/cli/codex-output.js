@@ -7,7 +7,7 @@ import { startCliProcess } from './owned-process.js';
 /** @typedef {{maxFrameBytes: number, maxStdoutBytes: number, maxStderrBytes: number}} OutputLimits */
 /** @typedef {Record<string, unknown> & {type: string}} CodexEnvelope */
 /** @typedef {'FRAME_LIMIT' | 'INVALID_UTF8' | 'INVALID_JSON' | 'INVALID_ENVELOPE' | 'INCOMPLETE_FRAME' | 'STDOUT_LIMIT' | 'STDERR_LIMIT' | 'EVIDENCE_LIMIT'} OutputIssue */
-/** @typedef {{code: 'PROTOCOL_ERROR' | 'OUTPUT_TRUNCATED', stream: OutputStream, reason: OutputIssue, count: number, firstLine?: number}} OutputDiagnostic */
+/** @typedef {{code: 'PROTOCOL_ERROR' | 'OUTPUT_TRUNCATED' | 'RESOURCE_LIMIT', stream: OutputStream, reason: OutputIssue, count: number, firstLine?: number, limitBytes?: number}} OutputDiagnostic */
 
 const defaultLimits = {
   maxFrameBytes: 256 * 1024,
@@ -49,7 +49,9 @@ export function createCodexOutputCapture(limits = defaultLimits, onFrame) {
     }
     issues.set(reason, reason === 'STDERR_LIMIT' || reason === 'STDOUT_LIMIT'
       ? { code: 'OUTPUT_TRUNCATED', stream: reason === 'STDERR_LIMIT' ? 'stderr' : 'stdout', reason, count: 1 }
-      : { code: 'PROTOCOL_ERROR', stream: 'stdout', reason, count: 1, firstLine: line });
+      : reason === 'FRAME_LIMIT'
+        ? { code: 'RESOURCE_LIMIT', stream: 'stdout', reason, count: 1, firstLine: line, limitBytes: maxFrameBytes }
+        : { code: 'PROTOCOL_ERROR', stream: 'stdout', reason, count: 1, firstLine: line });
   }
 
   /** @param {Buffer} bytes */

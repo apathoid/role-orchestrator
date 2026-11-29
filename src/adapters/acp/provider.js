@@ -20,7 +20,7 @@ import { attachmentBlocks, configureReasoning, configureSession, modelOption, su
 /** @typedef {{capabilities: (operationId: string) => {requests: string[], notifications: string[]},
  * request: (method: string, params: Record<string, unknown>, scope: ToolScope) => Promise<unknown>,
  * notify: (method: string, params: Record<string, unknown>, scope: ToolScope) => Promise<void>}} ExtensionRelay */
-/** @typedef {{attemptId: string, stop: AbortController, result: Promise<ProviderResult>}} Call */
+/** @typedef {{attemptId: string, stop: AbortController, result: Promise<ProviderResult>, cleanup?: Promise<unknown>}} Call */
 /** @typedef {{profile: Profile, call?: Call, closing?: Promise<void>}} Session */
 
 const maxOutputBytes = 1024 * 1024;
@@ -100,7 +100,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       const stop = new AbortController();
       const signal = AbortSignal.any([stop.signal, invocation.signal]);
       /** @type {Call} */
-      const call = { attemptId: invocation.attemptId, stop, result: Promise.resolve().then(() => run(invocation, signal, observe, activity)) };
+      const call = { attemptId: invocation.attemptId, stop, result: Promise.resolve().then(() => run(invocation, signal, observe, activity, cleanup => { call.cleanup = cleanup; })) };
       state.call = call;
       return call.result;
     },
@@ -116,6 +116,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         if (call) {
           call.stop.abort();
           await call.result;
+          // Invocation finality and confirmation of process detachment are separate.
+          await call.cleanup;
         }
         sessions.delete(handle);
       })();
@@ -123,11 +125,11 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     },
   };
 
-  /** @param {Invocation} invocation @param {AbortSignal} signal @param {Parameters<ProviderPort['invoke']>[2]} observe @param {Parameters<ProviderPort['invoke']>[3]} [activity] */
-  async function run(invocation, signal, observe, activity) {
+  /** @param {Invocation} invocation @param {AbortSignal} signal @param {Parameters<ProviderPort['invoke']>[2]} observe @param {Parameters<ProviderPort['invoke']>[3]} activity @param {(cleanup: Promise<unknown>) => void} registerCleanup */
+  async function run(invocation, signal, observe, activity, registerCleanup) {
     if (signal.aborted) return resultFor(invocation, 'CANCELLED', 'cancelled');
     const required = invocation.requiredCapabilities ?? [];
-    const { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError, CreateElicitationRequest, CreateElicitationResponse } = await import('@agentclientprotocol/sdk');
+    const { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError, MessageTooLargeError, CreateElicitationRequest, CreateElicitationResponse } = await import('@agentclientprotocol/sdk');
     if (signal.aborted) return resultFor(invocation, 'CANCELLED', 'cancelled');
     const supported = new Set(['input.text', 'output.decision', 'cancel']);
     if (resolveAttachment||orderedContent) supported.add('input.image');
@@ -314,10 +316,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         try {
           const nativeKind = update.sessionUpdate;
           if (nativeKind === 'agent_thought_chunk') activity({ kind: 'reasoning', nativeKind,
-            nativeId: update.messageId ?? undefined, payload: structuredClone(update) });
-          else if (nativeKind === 'plan') activity({ kind: 'plan', nativeKind, payload: structuredClone(update) });
+            nativeId: update.messageId ?? undefined, payload: activity.acceptsBorrowedPayload ? update : structuredClone(update) });
+          else if (nativeKind === 'plan') activity({ kind: 'plan', nativeKind, payload: activity.acceptsBorrowedPayload ? update : structuredClone(update) });
           else if (nativeKind === 'tool_call' || nativeKind === 'tool_call_update') activity({ kind: 'tool', nativeKind,
-            nativeId: update.toolCallId, payload: structuredClone(update) });
+            nativeId: update.toolCallId, payload: activity.acceptsBorrowedPayload ? update : structuredClone(update) });
         } catch { /* Activity delivery is not execution. */ }
       }
       if (update.sessionUpdate !== 'agent_message_chunk' &&
@@ -352,14 +354,14 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         }
         return;
       }
-      if (encoded !== undefined && updates.has(encoded)) return;
+      const duplicate = encoded !== undefined && updates.has(encoded);
       if (retained && encoded !== undefined) updates.add(encoded);
-      flushMessage(!historyMissedText && !resultTruncated);
+      if (!duplicate) flushMessage(!historyMissedText && !resultTruncated);
       const known = tools.has(update.toolCallId);
       // Existing Controller-only anonymous boundary rule. If we cannot prove
       // novelty after exhausting bounded identity retention, do not reset and
       // do not claim the resulting ambiguous text is complete.
-      if (invocation.kind === 'controller' && messageId === null &&
+      if (!duplicate && invocation.kind === 'controller' && messageId === null &&
           update.sessionUpdate === 'tool_call' && !known) {
         if (!toolIdentityIncomplete) resetResult();
         else if (output || resultTruncated) {
@@ -378,14 +380,20 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         if (!known) toolIdentityBytes += Buffer.byteLength(JSON.stringify(update.toolCallId)) + 16;
         tools.set(update.toolCallId, mergeToolCall(update.sessionUpdate === 'tool_call_update'
           ? tools.get(update.toolCallId) : undefined, update));
-      } else if (!known && !toolIdentityIncomplete) {
+      } else if (known) {
+        // Capture omission is not proof that previously retained fields are
+        // still current. Invalidate only fields actually superseded; never
+        // retain an uncaptured nonempty payload in the identity map.
+        tools.set(update.toolCallId, omittedToolCall(update.sessionUpdate === 'tool_call_update'
+          ? tools.get(update.toolCallId) : undefined, update));
+      } else if (!toolIdentityIncomplete) {
         const bytes = Buffer.byteLength(JSON.stringify(update.toolCallId)) + 16;
         if (toolIdentityBytes + bytes <= maxOutputBytes) {
           toolIdentityBytes += bytes;
           tools.set(update.toolCallId, {toolCallId:update.toolCallId});
         } else toolIdentityIncomplete = true;
       }
-      if (!retained || encoded === undefined) return;
+      if (duplicate || !retained || encoded === undefined) return;
       // Snapshot only identification from the existing same-call state. A
       // missing update field may inherit; an explicit clear may not. Never
       // inherit status or content, and do not enrich a new call or empty ID.
@@ -479,14 +487,18 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           const interrupted = Promise.withResolvers();
           const listener = addAbortListener(permissionSignal, () => interrupted.resolve({ kind: 'cancelled' }));
           try {
-            const tool = mergeToolCall(tools.get(params.toolCall.toolCallId), params.toolCall);
+            const previous = tools.get(params.toolCall.toolCallId);
+            const tool = mergeToolCall(previous, params.toolCall);
+            // A permission request is itself a ToolCallUpdate. It must not
+            // make a subsequent sparse request fall back to superseded data.
+            if (previous) tools.set(params.toolCall.toolCallId, omittedToolCall(previous, params.toolCall));
             const { title, kind, locations, rawInput, content } = tool;
             const reply = await Promise.race([interrupted.promise, invocation.permissions.request({
               providerRequestId: JSON.stringify([sessionId, requestId]),
               resource: 'acp-tool:' + JSON.stringify([sessionId, tool.toolCallId]), options,
               action: { source: 'provider_reported', title: title ?? undefined, kind: kind ?? undefined, nativeToolCallId: tool.toolCallId,
                 locations: locations?.map(({ path, line }) => ({ path, line: line ?? undefined })),
-                details: rawInput != null || content != null ? JSON.stringify({ rawInput, content }) : undefined },
+                details: rawInput != null || content != null ? { ...(rawInput != null && {rawInput}), ...(content != null && {content}) } : undefined },
             })]);
             if (!permissionSignal.aborted && reply.kind === 'selected' && options.some(option => option.id === reply.option)) {
               return { outcome: { outcome: 'selected', optionId: reply.option } };
@@ -538,8 +550,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           } catch { /* Notifications have no response. No retry or false ACK. */ }
         });
       }
-      connection = app.connect(ndJsonStream(Writable.toWeb(owner.pipes.stdin), Readable.toWeb(owner.pipes.stdout),
-        { maxMessageBytes: maxOutputBytes }));
+      // Native receive framing belongs to the pinned SDK. Independent RO
+      // history, result and tool identity capture bounds do not limit it.
+      connection = app.connect(ndJsonStream(Writable.toWeb(owner.pipes.stdin), Readable.toWeb(owner.pipes.stdout)));
       const agent = connection.agent;
       /** @type {InitializeResponse} */
       const initialized = await agent.request(a.initialize, {
@@ -761,10 +774,24 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
 
     let result;
     let errorRef;
+    /** @type {{kind:'finished',process:import('../cli/owned-process.js').ProcessResult}|{kind:'cleanup_failed',code:string}|undefined} */
+    let cleanupOutcome;
+    let receiveLimitReported = false;
+    /** @param {InstanceType<typeof MessageTooLargeError>} error @param {'exchange'|'cleanup'} phase */
+    function reportReceiveLimit(error, phase) {
+      receiveLimitReported = true;
+      return publish({ ref: 'acp-receive-limit', sourceId: invocation.attemptId,
+        kind: 'host_transport', completeness: 'complete',
+        value: { reason: 'incoming_message_limit', limitBytes: error.maxMessageBytes, phase } });
+    }
     try {
       result = await exchange();
     } catch (error) {
-      if (error instanceof Error) {
+      // The SDK rejects pending RPCs with the actual connection close reason.
+      // A provider RequestError containing similar text is not this failure.
+      const resourceFailure = error instanceof MessageTooLargeError;
+      if (resourceFailure) errorRef = reportReceiveLimit(error, 'exchange');
+      else if (error instanceof Error) {
         const text = Buffer.from(error.message);
         errorRef = publish({ ref: 'acp-error', sourceId: invocation.attemptId,
           kind: error instanceof RequestError && !connection?.signal.aborted ? 'provider_report' : 'host_transport',
@@ -772,19 +799,38 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           value: { message: text.subarray(0, maxErrorBytes).toString('utf8'), code: error instanceof RequestError ? error.code : null } });
       }
       const code = signal.aborted || (sent && error instanceof RequestError && error.code === -32800) ? 'CANCELLED' :
+        resourceFailure ? 'RESOURCE_LIMIT' :
         error instanceof RequestError && !connection?.signal.aborted && sent ? 'PROTOCOL_ERROR' :
           sent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED';
       result = resultFor(invocation, code, sent ? 'unknown' : signal.aborted ? 'cancelled' : 'failed', sent ? 'unknown' : 'not_sent');
+      if (code === 'RESOURCE_LIMIT') result.outcome.diagnostics[0].ref = errorRef;
     } finally {
+      // A receive failure during native session.close must not revoke a
+      // result already established by the trusted prompt response.
+      if (!receiveLimitReported && connection?.signal.reason instanceof MessageTooLargeError) {
+        reportReceiveLimit(connection.signal.reason, 'cleanup');
+      }
       active = false;
       permissionStop.abort();
       cancellation[Symbol.dispose]();
       clearTimeout(cancelDeadline);
       mcp?.close();
       closeConnection('after_exchange');
-      await owner.close();
+      // Keep process/stdio finality independent from a known native outcome.
+      // Normally preserve the existing process observation before returning.
+      // On an observed signalling failure, return the actual invocation
+      // result without waiting for a still-live process. The existing
+      // ProviderPort.close and Application grace still own detachment.
+      const cleanup = owner.close({confirmAfterSignalFailure:true});
+      registerCleanup(cleanup);
+      void cleanup.catch(() => {}); // close() will expose the same rejection.
+      cleanupOutcome = await Promise.race([
+        owner.finished.then(process => ({kind: /** @type {const} */ ('finished'),process})),
+        owner.cleanupFailure.then(code => ({kind: /** @type {const} */ ('cleanup_failed'),code})),
+      ]);
     }
-    const processResult = await owner.finished;
+    const processResult = cleanupOutcome?.kind === 'finished' ? cleanupOutcome.process : undefined;
+    const cleanupCode = cleanupOutcome?.kind === 'cleanup_failed' ? cleanupOutcome.code : processResult?.errors.cleanup;
     if (signal.reason === 'deadline' && result.outcome.terminal !== 'completed') {
       result.outcome.diagnostics = [{ code: 'DEADLINE_EXCEEDED', ref: undefined }];
     }
@@ -792,14 +838,18 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const captured = stderr.result();
     const stderrRef = result.outcome.diagnostics.length && captured.bytes.length ? publish({
       ref: 'acp-stderr', sourceId: invocation.attemptId, kind: 'provider_report',
-      completeness: captured.truncated || processResult.errors.stderr ? 'truncated' : 'complete',
+      completeness: captured.truncated || !processResult || processResult.errors.stderr ? 'truncated' : 'complete',
       value: { text: captured.bytes.toString('utf8'), receivedBytes: captured.receivedBytes },
     }) : undefined;
-    const processRef = publish({ ref: 'acp-process', sourceId: invocation.attemptId, completeness: 'complete',
+    const cleanupRef = cleanupCode === undefined ? undefined : publish({
+      ref:'acp-cleanup-signal', sourceId:invocation.attemptId, kind:'host_transport', completeness:'complete',
+      value:{reason:'group_signal_failed',code:cleanupCode,processResultAvailable:processResult !== undefined},
+    });
+    const processRef = processResult && publish({ ref: 'acp-process', sourceId: invocation.attemptId, completeness: 'complete',
       ...(processResult.exitCode === null ? { kind: 'host_transport' } : { kind: 'agent_exit', exitCode: processResult.exitCode }),
       value: { reason: processResult.reason, exitCode: processResult.exitCode, signal: processResult.signal,
         errors: processResult.errors, cancelRequested: signal.aborted, ...(teardown === undefined ? {} : { teardown }) } });
-    for (const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stderrRef || errorRef || processRef;
+    for (const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stderrRef || errorRef || processRef || cleanupRef;
     result.outcome.outputRefs = refs;
     return result;
   }
@@ -814,5 +864,22 @@ function mergeToolCall(previous, update) {
     locations: update.locations ?? previous?.locations,
     rawInput: update.rawInput ?? previous?.rawInput,
     content: update.content ?? previous?.content,
+  };
+}
+
+/** Retain unchanged metadata without spending any additional payload budget.
+ * ACP v1 rawInput null/omission leave the existing value unchanged; the
+ * collection merge follows the existing nullable-update contract, while an
+ * explicit empty collection replaces it. Title/kind preserve explicit clears.
+ * @param {ToolCallUpdate | undefined} previous @param {ToolCallUpdate} update @returns {ToolCallUpdate}
+ */
+function omittedToolCall(previous, update) {
+  return {
+    toolCallId: update.toolCallId,
+    title: update.title === undefined || update.title === previous?.title ? previous?.title : update.title === null ? null : undefined,
+    kind: update.kind === undefined || update.kind === previous?.kind ? previous?.kind : update.kind === null ? null : undefined,
+    locations: update.locations == null ? previous?.locations : update.locations.length === 0 ? [] : undefined,
+    rawInput: update.rawInput == null || update.rawInput === previous?.rawInput ? previous?.rawInput : undefined,
+    content: update.content == null ? previous?.content : update.content.length === 0 ? [] : undefined,
   };
 }

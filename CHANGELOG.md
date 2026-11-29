@@ -1,5 +1,25 @@
 # Changelog
 
+## C25-R2 — Permission Payload Transparency (feature branch; real native UNVERIFIED)
+
+- Expose arbitrary structured native permission fields in explicit CLI `:details [N]` pages without enumerating whole objects for the automatic preview or retaining a rendered cache.
+- Preserve immutable permission ownership and canonical redelivery identity with stack-safe traversal; temporary ordinary JSON containers at existing ACP and attached CLI wire boundaries avoid the observed frozen-array serialization regression without double-encoded JSON.
+- Verify actual outgoing sparse permission after a metadata delivery gap; document client-owned merge and the existing single-check cleanup limitation, without client-state or process runtime changes.
+
+## C25-R — Review corrections (feature branch; real native UNVERIFIED)
+
+- Invalidate superseded permission metadata independently of optional capture; keep own native request fields authoritative without a new cache.
+- Carry opaque structured permission details through the existing relay and retain compact delivery identities rather than completed payloads; preserve legacy string and exact comparison fallback.
+- Expose observed group-signal failure independently of physical exit and keep existing cleanup ownership until detachment is confirmed.
+- Actual SDK RED/GREEN permission and cleanup fixtures, pending/cancel and upper-range resource measurements; see roadmap STATUS for exact-SHA evidence.
+
+## C25 — Native Transport Reliability & Resource Boundaries (feature branch; real native UNVERIFIED)
+
+- Provider-facing ACP delegates receive framing to the pinned SDK; aggregate capture, current result, tool identity, and C24 external client input bounds remain independent.
+- Typed SDK receive limit and Codex JSONL frame exhaustion use existing RESOURCE_LIMIT and bounded host_transport facts without admitting incomplete declarations or changing dispatch/effect/recovery.
+- Preserve known ACP result on later typed receive or process cleanup failure; unconfirmed detachment still retains the existing cleanup slot. Remove redundant ACP activity cloning for the synchronous trusted consumer; keep defensive copy for other callbacks.
+- Actual SDK large-message, sparse permission, finality, cancellation, Store and resource checks; engineering evidence and remaining native limitations are recorded in roadmap STATUS.
+
 ## C24 — Unified User Configuration & Native Input Capabilities (feature branch; native UNVERIFIED)
 
 - Shared logical feature templates, profile selection, exact native bindings and accepted settings provenance; прежние inline reasoning mappings удалены.

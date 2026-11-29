@@ -1,4 +1,5 @@
 import { permissionResult, interactionResult, supportedForm } from './cli-input.js';
+import { permissionDetailsForWire } from '../application/configuration/permissions.js';
 
 /** @import {PendingInput, InputResult} from './cli-input.js' */
 /** @import {InteractionReply, PendingInteraction} from '../core/ports.js' */
@@ -53,7 +54,14 @@ export function cliOwner(terminal) {
     /** @param {PendingInteraction} request @param {AbortSignal} signal */
     handleInteraction: async (request,signal) => interactionResult(await ask({kind:'input',request},signal)),
     /** @param {string} operationId */
-    pending: operationId => [...pending.values()].filter(x => x.entry.request.operationId === operationId).map(x => x.entry),
+    pending: operationId => [...pending.values()].filter(x => x.entry.request.operationId === operationId).map(({entry})=>{
+      // Only remote pending inputs are kept here. JSON serialization belongs
+      // to local-control; do not expose the broker's deeply frozen containers
+      // to its serializer or change the live request used to validate replies.
+      if(entry.kind!=='permission'||!entry.request.action||typeof entry.request.action.details!=='object')return entry;
+      return {...entry,request:{...entry.request,action:{...entry.request.action,
+        details:permissionDetailsForWire(entry.request.action.details)}}};
+    }),
     /** @param {InteractionReply} reply */
     respond(reply) {
       const found = pending.get(reply.requestId), request = found?.entry.request;

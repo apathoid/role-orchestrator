@@ -602,3 +602,24 @@ test('C13R.4R small subprocess evidence survives journal, output refs and contex
   const baseline=await run('none');
   for(const mode of ['fast','slow','throwing'])assert.deepEqual(await run(mode),baseline);
 });
+
+test('C25 TR07 Codex JSONL frame resource failure never admits a later decision',linux,async()=>{
+  const {api}=codexSetup(
+    "emit('item.completed',{item:{type:'command_execution',id:'large',command:'native',aggregated_output:'x'.repeat(270000),status:'completed',exit_code:0}});\n"+
+    "message(JSON.stringify(decision({finalAssessment:assessment({answer:'must not admit'})}))); complete();",
+    {maxInvocations:3});
+  try{
+    const state=await(await api.submit(request())).completion;
+    assert.notEqual(state.status,'finished');
+    assert.equal(state.events.filter(e=>e.kind==='controller.responded').length,0);
+    assert.equal(state.attempts.length,1);
+    const attempt=state.attempts[0];
+    assert.equal(attempt.outcome.diagnostics[0]?.code,'RESOURCE_LIMIT');
+    assert.equal(attempt.outcome.effect,'unknown');
+    assert.equal(attempt.outcome.terminal,'unknown');
+    const receipt=state.events.find(e=>e.kind==='attempt.outcome');
+    const fact=receipt.observations.find(o=>o.ref===attempt.outcome.diagnostics[0].ref);
+    assert.equal(fact?.provenance?.kind,'host_transport');
+    assert.equal(fact?.value?.reason,'FRAME_LIMIT');
+  }finally{await api.close();}
+});

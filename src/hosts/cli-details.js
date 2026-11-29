@@ -11,7 +11,7 @@ const maxChars=32000,maxNodes=512,maxDepth=24,maxString=12000,pageSize=2000;
  * may be omitted and are disclosed instead of being enumerated. */
 const previewKeys=[
   'key','required','shape','resource','action','options','payload',
-  'title','description','type','kind','details','locations','path','line','scope','id','label',
+  'title','description','type','kind','details','rawInput','content','locations','path','line','scope','id','label',
   'mode','message','requestedSchema','properties','value','const','oneOf','enum','anyOf','items',
   'minLength','maxLength','minimum','maximum','minItems','maxItems','pattern','format',
   'default','additionalProperties','annotations','metadata','name','text',
@@ -112,4 +112,95 @@ export function nativeDetailsPage(value,page,label){
     (preview.omitted?'\nSome native metadata is not displayed in the CLI preview; the original request is unchanged.':'')+
     (preview.partial?'\nOnly recognized native fields are previewed; other metadata may be omitted.':'')+
     (page<total?'\nUse :details '+(page+1)+' for the next page.':'');
+}
+
+
+// Explicit permission pages are a view of the existing structured payload,
+// not the automatic fixed-key preview. Enumerate arbitrary own JSON fields
+// only on explicit user request. Retain neither a full rendered string nor a
+// second payload/tree. Later pages rescan the prefix; wide object key
+// enumeration is O(width), and is deliberately absent from initial display.
+const stringChunkSize=1024;
+/** @param {string} value */
+function* permissionString(value){
+  yield '"';
+  for(let offset=0;offset<value.length;){
+    let end=Math.min(offset+stringChunkSize,value.length);
+    if(end<value.length&&value.charCodeAt(end-1)>=0xd800&&value.charCodeAt(end-1)<=0xdbff&&
+      value.charCodeAt(end)>=0xdc00&&value.charCodeAt(end)<=0xdfff)end--;
+    // Escape terminal control and bidi formatting code points, including
+    // those JSON.stringify normally leaves literal. No data is silently lost.
+    yield JSON.stringify(value.slice(offset,end)).slice(1,-1)
+      .replace(/[\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,ch=>'\\u'+ch.charCodeAt(0).toString(16).padStart(4,'0'));
+    offset=end;
+  }
+  yield '"';
+}
+
+/** @typedef {{value:object,keys:string[]|undefined,index:number,first:boolean}} PermissionFrame */
+/** @param {unknown} root @returns {Generator<string>} */
+function* permissionChunks(root){
+  /** @type {PermissionFrame[]} */
+  const stack=[];
+  const ancestors=new Set();
+  let current=root,visit=true;
+  while(visit||stack.length){
+    if(visit){
+      visit=false;
+      if(typeof current==='string'){yield* permissionString(current);continue;}
+      if(current===null||typeof current==='boolean'||(typeof current==='number'&&Number.isFinite(current))){
+        yield JSON.stringify(current);continue;
+      }
+      if(!current||typeof current!=='object'||ancestors.has(current))throw Error('Non-JSON permission details');
+      const array=Array.isArray(current),proto=Object.getPrototypeOf(current);
+      if(array?proto!==Array.prototype:proto!==Object.prototype&&proto!==null)throw Error('Non-JSON permission details');
+      ancestors.add(current);
+      stack.push({value:current,keys:array?undefined:Object.keys(current),index:0,first:true});
+      yield array?'[':'{';
+      continue;
+    }
+    const frame=stack[stack.length-1];
+    const array=Array.isArray(frame.value);
+    const length=array?/** @type {unknown[]} */(frame.value).length:frame.keys?.length??0;
+    if(frame.index===length){
+      stack.pop();ancestors.delete(frame.value);yield array?']':'}';continue;
+    }
+    const key=array?String(frame.index++):/** @type {string[]} */(frame.keys)[frame.index++];
+    const descriptor=Object.getOwnPropertyDescriptor(frame.value,key);
+    if(!descriptor||!('value' in descriptor))throw Error('Non-JSON permission details');
+    if(!array&&descriptor.value===undefined)continue;
+    if(!frame.first)yield ', ';
+    frame.first=false;
+    if(!array){yield* permissionString(key);yield ': ';}
+    current=descriptor.value;visit=true;
+  }
+}
+
+/** Explicit, page-sized structured permission data. No fixed key/depth or
+ * total page cap. A page may start/end inside a JSON string; adjacent pages
+ * preserve all code units, with boundaries moved before a surrogate pair.
+ * @param {unknown} value @param {number} page @param {string} label */
+export function structuredPermissionDetailsPage(value,page,label){
+  const start=(page-1)*pageSize,end=start+pageSize;
+  if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(end+1))
+    return 'Details page outside supported index range. Native request remains unchanged.';
+  const from=Math.max(0,start-1);
+  let length=0,fragment='';
+  try{
+    for(const chunk of permissionChunks(value)){
+      const next=length+chunk.length;
+      if(next>from&&length<end+1)fragment+=chunk.slice(Math.max(0,from-length),Math.min(chunk.length,end+1-length));
+      length=next;
+      if(length>end)break;
+    }
+  }catch{return 'Native permission details could not be displayed as JSON. Native request remains unchanged.';}
+  if(length<=start)return 'No further details pages. Native request remains unchanged.';
+  let left=start-from,right=Math.min(end,length)-from;
+  const splitsPair=/** @param {number} index */ index=>index>0&&fragment.charCodeAt(index-1)>=0xd800&&fragment.charCodeAt(index-1)<=0xdbff&&
+    fragment.charCodeAt(index)>=0xdc00&&fragment.charCodeAt(index)<=0xdfff;
+  if(splitsPair(left))left--;
+  if(splitsPair(right))right--;
+  const more=length>end;
+  return label+' · page '+page+(more?' · more data available':' · end of details')+'\n'+
+    terminalText(fragment.slice(left,right))+(more?'\nUse :details '+(page+1)+' for the next page.':'');
 }

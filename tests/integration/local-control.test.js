@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { createAuthorityGrant, createPermissionBroker } from '../../src/main/index.js';
 import { cliOwner } from '../../src/hosts/cli-owner.js';
 import { createCliInput } from '../../src/hosts/cli-input.js';
 import { PassThrough, Writable } from 'node:stream';
@@ -471,3 +472,44 @@ test('C24 local control forwards explicit settings, skill and attachments and in
     assert.equal(executions,1);
   }finally{await server.close();}
 }));
+
+
+test('C25-R2 deep structured permission survives actual attached CLI pending wire and correlated reply',
+  {timeout:15000,skip:localSocketCheck},()=>withOwnedRun('C25R2-attached',async directory=>{
+    const gate=Promise.withResolvers(),ready=Promise.withResolvers();
+    const cli=cliOwner(createCliInput(new PassThrough(),new PassThrough(),false,()=>{}));
+    const server=await openControl(directory,'config',async(_command,accepted)=>{accepted('op');await gate.promise;return {done:true};},undefined,{
+      subscribe:()=>()=>{},pending:cli.pending,respond:cli.respond,
+      ownerAccepted:(id,requestId,interactive)=>cli.accept(id,requestId,true,interactive),
+      ownerDetached:(id,requestId)=>cli.detach(id,requestId)
+    });
+    const stop=new AbortController();
+    const authority=createAuthorityGrant({reference:'grant',origin:'user',profileIds:['primary']});
+    const broker=createPermissionBroker({authority,ids:{newId:()=> 'permission'},handleRequest:cli.handlePermission});
+    const bound=broker.bind({operationId:'op',attemptId:'a',authorityRef:'grant',profileId:'primary',signal:stop.signal});
+    let work;
+    try{
+      const descriptor=await readDescriptor(directory);
+      work=callControl(descriptor,'config',{action:'run',requestId:'work',text:'task'},(id,key)=>ready.resolve({id,key}),undefined,{interactive:true,signal:stop.signal});
+      const {id,key}=await ready.promise;
+      let rawInput={opaque:'deep leaf'};
+      for(let i=0;i<3000;i++)rawInput=[rawInput];
+      const result=bound.request({providerRequestId:'native',resource:'tool',options:[{id:'deny',kind:'deny'}],
+        action:{source:'provider_reported',details:{rawInput}}});
+      let entries=[];
+      for(let i=0;i<100&&!entries.length;i++){
+        entries=await callControl(descriptor,'config',{action:'pending',operationId:id,requestId:'pending-'+i});
+        if(!entries.length)await delay(5);
+      }
+      assert.equal(entries.length,1);
+      let value=entries[0].request.action.details.rawInput;
+      for(let i=0;i<3000;i++)value=value[0];
+      assert.deepEqual(value,{opaque:'deep leaf'});
+      const request=entries[0].request;
+      assert.equal((await callControl(descriptor,'config',{action:'answer',operationId:id,requestId:'answer',
+        ownerRequestId:'work',answerKey:key,reply:{requestId:request.requestId,operationId:id,attemptId:'a',
+          providerRequestId:'native',payload:{kind:'answered',payload:{optionId:'deny'}}}})).kind,'accepted');
+      assert.deepEqual(await result,{kind:'selected',option:'deny'});
+      gate.resolve();assert.deepEqual(await work,{done:true});
+    }finally{bound.close();stop.abort();gate.resolve();await work?.catch(()=>{});await server.close();}
+  }));

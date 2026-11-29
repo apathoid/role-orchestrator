@@ -1549,3 +1549,84 @@ for(const handoffMaxBytes of [64*1024,1]){
     }finally{await host.close();}
   }));
 }
+
+test('C25 TR02/TR05 external ACP SDK receives permission and final answer after oversized activity omission',
+  {timeout:30000},()=>withOwnedRun('C25-external-acp',async cwd=>{
+    const config=await fixture(cwd,{providers:{test:{adapter:'acp',controllerIntent:'text',launch:{command:process.execPath,
+      args:[fileURLToPath(new URL('../fixtures/acp-contract-agent.js',import.meta.url)),'c25-large-host']}}},plugins:[]});
+    const permissions=[];
+    const host=launch(cwd,config,app=>app.onRequest(c.session.requestPermission,({params})=>{
+      permissions.push(params);
+      return {outcome:{outcome:'selected',optionId:'deny'}};
+    }),['--presentation','detailed']);
+    try{
+      await initialize(host.agent);
+      const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      assert.equal((await prompt(host.agent,sessionId,'large native output')).stopReason,'end_turn');
+      assert.equal(permissions.length,2);
+      assert.deepEqual(permissions.map(r=>[r.sessionId,r.toolCall.title,r.toolCall.locations[0].path,r.options[0].optionId]),
+        [[sessionId,'Native permission','/project/config.json','deny'],[sessionId,'Previously retained tool','/project/known.txt','deny']]);
+      assert.deepEqual(permissions[0].toolCall.rawInput.details.rawInput,{text:'enabled'});
+      const updates=host.messages.map(x=>x.update);
+      assert.ok(updates.some(u=>u.content?.text?.includes('Presentation gap')));
+      assert.ok(!updates.some(u=>u.sessionUpdate==='tool_call'&&u.title==='Large native tool'));
+      assert.equal(updates.filter(u=>u.sessionUpdate==='agent_message_chunk'&&!u._meta?.roleOrchestratorSource).map(u=>u.content.text).join(''),'native work completed');
+    }finally{await host.close();}
+  }));
+
+
+test('C25-R actual external ACP host transfers combined escaping-heavy permission without a second wire expansion',
+  {timeout:30000},()=>withOwnedRun('C25R-host-large-permission',async cwd=>{
+    const config=await fixture(cwd,{providers:{test:{adapter:'acp',controllerIntent:'text',launch:{command:process.execPath,
+      args:[fileURLToPath(new URL('../fixtures/acp-contract-agent.js',import.meta.url)),'c25-r-wire-permission-combined']}}},plugins:[]});
+    const expected='\\'.repeat(5*1024*1024)+'界"';
+    let count=0,matched=false;
+    const host=launch(cwd,config,app=>app.onRequest(c.session.requestPermission,({params})=>{
+      count++;
+      const details=params.toolCall.rawInput.details;
+      matched=details.rawInput.text===expected&&details.content[0].content.text===expected;
+      return {outcome:{outcome:'selected',optionId:'deny'}};
+    }));
+    let completed=false;
+    try{
+      await initialize(host.agent);
+      const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      assert.equal((await host.agent.request(a.session.prompt,{sessionId,prompt:[{type:'text',text:'native permission'}]},
+        {cancellationSignal:AbortSignal.timeout(12000),stopWaitingOnCancel:true})).stopReason,'end_turn');
+      assert.equal(count,1);
+      assert.equal(matched,true);
+      assert.equal(host.messages.filter(x=>x.update.sessionUpdate==='agent_message_chunk'&&!x.update._meta?.roleOrchestratorSource).map(x=>x.update.content.text).join(''),'native work completed');
+      completed=true;
+    }finally{
+      if(completed)await host.close();
+      else if(host.child.exitCode===null&&host.child.signalCode===null){const closed=once(host.child,'close');host.child.kill('SIGKILL');await closed;}
+    }
+  }));
+
+
+test('C25-R2 CP01–02 actual external ACP permission omits unknown metadata after delivery gap',
+  {timeout:30000},()=>withOwnedRun('C25R2-client-gap',async cwd=>{
+    const config=await fixture(cwd,{providers:{test:{adapter:'acp',controllerIntent:'text',launch:{command:process.execPath,
+      args:[fileURLToPath(new URL('../fixtures/acp-contract-agent.js',import.meta.url)),'c25-r2-client-gap']}}},plugins:[]});
+    const requests=[];
+    const host=launch(cwd,config,app=>app.onRequest(c.session.requestPermission,({params})=>{
+      requests.push(params);
+      return {outcome:{outcome:'selected',optionId:'deny'}};
+    }),['--presentation','detailed']);
+    try{
+      await initialize(host.agent);
+      const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      assert.equal((await prompt(host.agent,sessionId,'inspect native metadata')).stopReason,'end_turn');
+      assert.equal(requests.length,2);
+      const [first,second]=requests.map(r=>r.toolCall);
+      assert.equal(first.toolCallId,second.toolCallId);
+      assert.equal(first.locations[0].path,'/old');
+      assert.equal(second.locations,undefined);
+      assert.equal(second.rawInput.details,undefined);
+      assert.notEqual(second.title,'Initial location');
+      const updates=host.messages.map(m=>m.update);
+      assert.ok(updates.some(u=>u.sessionUpdate==='tool_call'&&u.toolCallId===first.toolCallId&&u.locations?.[0]?.path==='/old'));
+      assert.ok(updates.some(u=>u.content?.text?.includes('Presentation gap')));
+      assert.ok(!updates.some(u=>u.sessionUpdate==='tool_call_update'&&u.locations?.some(l=>l.path==='/new')));
+    }finally{await host.close();}
+  }));
