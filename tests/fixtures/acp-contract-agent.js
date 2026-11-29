@@ -3,13 +3,34 @@ import assert from 'node:assert/strict';
 import { retrieveContext } from './mcp-client.js';
 import { decisionContract } from '../../src/application/decision-instructions.js';
 import { controllerInstructions } from '../../src/application/controller-context.js';
-import { agent, RequestError, methods, ndJsonStream } from '@agentclientprotocol/sdk';
+import { agent, RequestError, methods, ndJsonStream, DEFAULT_MAX_MESSAGE_BYTES } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
 import { access, writeFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const { agent: a, client: c } = methods;
 const scenario = process.argv[2];
+// C25: measure the bytes actually emitted by the pinned SDK (without LF).
+// Fragment the large frame at the byte boundary, not the JS string boundary.
+const c25Payload = () => '界\\"'.repeat(180_000);
+const c25OverLimit = () => 'x'.repeat(DEFAULT_MAX_MESSAGE_BYTES);
+function fixtureOutput() {
+  const output = Writable.toWeb(process.stdout);
+  if (!scenario.startsWith('c25-')) return output;
+  const writer = output.getWriter();
+  return new WritableStream({
+    async write(chunk) {
+      if (chunk.byteLength > 1024 * 1024) {
+        await writeFile('c25-frame-bytes', String(chunk.byteLength - 1));
+        const middle = Math.floor(chunk.byteLength / 2);
+        await writer.write(chunk.subarray(0, middle));
+        await writer.write(chunk.subarray(middle));
+      } else await writer.write(chunk);
+    },
+    close() { return writer.close(); },
+    abort(reason) { return writer.abort(reason); },
+  });
+}
 const stop = Promise.withResolvers();
 const sessionId = 'native-fixture';
 const configOptions = (currentValue, id = 'model') => [{
@@ -43,6 +64,7 @@ agent()
     }
     if (scenario === 'init-rpc-error') throw new RequestError(-32000, 'ACP fixture initialization rejected');
     if (scenario === 'init-exit') process.exit(1);
+    if (scenario === 'c25-limit-before') return { protocolVersion: 1, _meta: { payload: c25OverLimit() } };
     return { protocolVersion: scenario === 'bad-version' ? 2 : 1,
       agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
   })
@@ -556,6 +578,30 @@ agent()
       }else throw Error('unknown C20-R fixture '+mode);
       return {stopReason:'end_turn'};
     }
+    if (scenario.startsWith('c25-')) {
+      if (scenario === 'c25-limit-after' || scenario === 'c25-large-notification') {
+        await client.notify(c.session.update, { sessionId, update: {
+          sessionUpdate: 'tool_call', toolCallId: 'c25-tool', title: 'Large native tool',
+          kind: 'read', status: 'in_progress',
+          content: [{ type: 'content', content: { type: 'text',
+            text: scenario === 'c25-limit-after' ? c25OverLimit() : c25Payload() } }],
+        } });
+        await client.notify(c.session.update, { sessionId, update: {
+          sessionUpdate: 'tool_call_update', toolCallId: 'c25-tool', status: 'completed',
+        } });
+      }
+      if (scenario === 'c25-large-permission') {
+        const reply = await client.request(c.session.requestPermission, { sessionId,
+          _meta: { payload: c25Payload() },
+          toolCall: { toolCallId: 'c25-permission', title: 'Native permission', kind: 'edit',
+            locations: [{ path: '/project/config.json' }], rawInput: { text: 'enabled' } },
+          options: [{ optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
+        });
+        assert.deepEqual(reply.outcome, { outcome: 'selected', optionId: 'deny' });
+      }
+      await message('c25-final', 'native work completed');
+      return { stopReason: 'end_turn', ...(scenario === 'c25-large-response' && { _meta: { payload: c25Payload() } }) };
+    }
     if (scenario.startsWith('c20-overflow-')) {
       // Complete the long ordinary event stream *before* sending the valid
       // final result. All individual frames are below the transport bound.
@@ -785,4 +831,4 @@ agent()
     }
     return { stopReason: 'end_turn' };
   })
-  .connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));
+  .connect(ndJsonStream(fixtureOutput(), Readable.toWeb(process.stdin)));

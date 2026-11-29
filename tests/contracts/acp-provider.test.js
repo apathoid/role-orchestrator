@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { Readable, Writable } from 'node:stream';
-import { client, methods, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
+import { client, methods, ndJsonStream, PROTOCOL_VERSION, DEFAULT_MAX_MESSAGE_BYTES } from '@agentclientprotocol/sdk';
 import { startCliProcess } from '../../src/adapters/cli/owned-process.js';
 import { createAcpProvider, createAuthorityGrant, createPermissionBroker } from '../../src/main/index.js';
 import { setup, final } from '../fixtures/application.js';
@@ -1093,3 +1093,105 @@ test('C20-R actual Worker result survives Controller retrieval and durable reope
       assert.deepEqual(JSON.parse(JSON.stringify(find(restored))),JSON.parse(JSON.stringify(find(state))));
     }finally{await reopened.close();}
   }));
+
+ 
+// C25.0: actual pinned ACP SDK on both ends, subprocess transport, exact
+// encoded byte count. These assertions describe the desired behavior and
+// intentionally fail on the former RO receive override.
+async function c25FrameBytes(cwd) {
+  return Number(await readFile(join(cwd, 'c25-frame-bytes'), 'utf8'));
+}
+
+for (const subscribed of [false, true]) {
+  test('C25 TR01 large native notification does not terminate the invocation; activity=' + subscribed,
+    {...linux, timeout: 30000}, () => withOwnedRun('C25-wire-notification', async cwd => {
+      const events = [];
+      await using call = await invoke(provider(cwd, 'c25-large-notification'), { timeoutMs: null },
+        subscribed ? event => events.push([event.nativeKind, event.payload.status]) : undefined);
+      const result = await call.completion;
+      const bytes = await c25FrameBytes(cwd);
+      assert.ok(bytes > 1024 * 1024 && bytes < DEFAULT_MAX_MESSAGE_BYTES, 'actual SDK frame bytes: ' + bytes);
+      assert.equal(result.outcome.terminal, 'completed', JSON.stringify({
+        bytes, diagnostics: result.outcome.diagnostics,
+        error: call.observations.find(o => o.ref === 'acp-error')?.value,
+      }));
+      assert.equal(result.dispatchCertainty, 'sent');
+      assert.equal(result.output, 'native work completed');
+      const stop = call.observations.find(o => o.ref === 'acp-stop').value;
+      assert.equal(stop.historyTruncated, true);
+      assert.equal(stop.resultTruncated, false);
+      assert.ok(call.observations.some(o => o.ref === 'acp-output-limit'));
+      const native = call.observations.find(o => o.ref === result.outputObservationRef);
+      assert.equal(native?.value, result.output);
+      assert.equal(native?.completeness, 'complete');
+      if (subscribed) assert.deepEqual(events, [['tool_call', 'in_progress'], ['tool_call_update', 'completed']]);
+    }));
+}
+
+test('C25 TR01 large native response does not terminate the invocation', {...linux, timeout: 30000}, () =>
+  withOwnedRun('C25-wire-response', async cwd => {
+    await using call = await invoke(provider(cwd, 'c25-large-response'), { timeoutMs: null });
+    const result = await call.completion;
+    const bytes = await c25FrameBytes(cwd);
+    assert.ok(bytes > 1024 * 1024 && bytes < DEFAULT_MAX_MESSAGE_BYTES);
+    assert.equal(result.outcome.terminal, 'completed', JSON.stringify({
+      bytes, diagnostics: result.outcome.diagnostics,
+      error: call.observations.find(o => o.ref === 'acp-error')?.value,
+    }));
+    assert.equal(result.output, 'native work completed');
+  }));
+
+test('C25 TR01 large native permission request preserves trusted selection', {...linux, timeout: 30000}, () =>
+  withOwnedRun('C25-wire-permission', async cwd => {
+    const delivered = [];
+    const authority = createAuthorityGrant({ reference: 'grant', origin: 'user', profileIds: [profile.profileId] });
+    const broker = createPermissionBroker({ authority, ids: { newId: () => 'c25-permission' },
+      onRequest(request) {
+        delivered.push(request);
+        broker.respond({ requestId: request.requestId, attemptId: request.attemptId,
+          providerRequestId: request.providerRequestId, optionId: 'deny' });
+      },
+    });
+    const signal = new AbortController().signal;
+    const permissions = broker.bind({ attemptId: 'attempt-test', authorityRef: 'grant', profileId: profile.profileId, signal });
+    try {
+      await using call = await invoke(provider(cwd, 'c25-large-permission'), { permissions, timeoutMs: null });
+      const result = await call.completion;
+      const bytes = await c25FrameBytes(cwd);
+      assert.ok(bytes > 1024 * 1024 && bytes < DEFAULT_MAX_MESSAGE_BYTES);
+      assert.equal(result.outcome.terminal, 'completed', JSON.stringify({
+        bytes, diagnostics: result.outcome.diagnostics,
+        error: call.observations.find(o => o.ref === 'acp-error')?.value,
+      }));
+      assert.equal(result.output, 'native work completed');
+      assert.equal(delivered.length, 1);
+      const entry = delivered[0];
+      assert.equal(entry.action.source, 'provider_reported');
+      assert.equal(entry.action.title, 'Native permission');
+      assert.equal(entry.action.kind, 'edit');
+      assert.deepEqual(entry.action.locations.map(location => location.path), ['/project/config.json']);
+      assert.deepEqual(JSON.parse(entry.action.details), { rawInput: { text: 'enabled' } });
+    } finally { permissions.close(); }
+  }));
+
+for (const [phase, certainty] of [['before', 'not_sent'], ['after', 'unknown']]) {
+  test('C25 TR04 actual SDK receive resource failure ' + phase + ' dispatch', {...linux, timeout: 30000}, () =>
+    withOwnedRun('C25-wire-limit-' + phase, async cwd => {
+      await using call = await invoke(provider(cwd, 'c25-limit-' + phase), { timeoutMs: null });
+      const result = await call.completion;
+      const bytes = await c25FrameBytes(cwd);
+      assert.ok(bytes > DEFAULT_MAX_MESSAGE_BYTES);
+      assert.equal(result.dispatchCertainty, certainty);
+      assert.equal(result.outcome.effect, phase === 'before' ? 'none' : 'unknown');
+      assert.equal(result.outcome.terminal, phase === 'before' ? 'failed' : 'unknown');
+      const diagnostic = result.outcome.diagnostics[0];
+      assert.equal(diagnostic.code, 'RESOURCE_LIMIT', JSON.stringify({
+        bytes, diagnostic, error: call.observations.find(o => o.ref === 'acp-error')?.value,
+      }));
+      const fact = call.observations.find(o => o.ref === diagnostic.ref);
+      assert.equal(fact?.kind, 'host_transport');
+      assert.equal(fact?.value?.reason, 'incoming_message_limit');
+      assert.equal(fact?.value?.limitBytes, DEFAULT_MAX_MESSAGE_BYTES);
+      assert.equal(result.outputObservationRef, undefined);
+    }));
+}
