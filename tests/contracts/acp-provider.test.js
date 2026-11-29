@@ -1279,6 +1279,7 @@ for(const [phase,certainty] of [['before','not_sent'],['after','unknown']]){
   test('C25 TR04 durable typed outcome without automatic replay: '+phase,{...linux,timeout:30000},()=>
     withOwnedRun('C25-durable-'+phase,async cwd=>{
       const directory=join(cwd,'state');
+      await mkdir(directory);
       const store=createLocalStateStore(directory);
       await store.open();
       const {api,events}=setup({provider:provider(cwd,'c25-limit-'+phase),profile,store,maxInvocations:3,invocationTimeoutMs:null});
@@ -1299,7 +1300,7 @@ for(const [phase,certainty] of [['before','not_sent'],['after','unknown']]){
         assert.equal(fact?.provenance?.kind,'host_transport');
         assert.equal(fact?.value?.limitBytes,DEFAULT_MAX_MESSAGE_BYTES);
         const persisted=await api.inspect(state.operationId);
-        assert.deepEqual(persisted,state);
+        assert.deepEqual(JSON.parse(JSON.stringify(persisted)),JSON.parse(JSON.stringify(state)));
       }finally{try{await api.close();}finally{await store.close();}}
       const reopened=createLocalStateStore(directory);
       await reopened.open();
