@@ -1,5 +1,11 @@
 # Changelog
 
+## C25-R2 — Permission Payload Transparency (feature branch; real native UNVERIFIED)
+
+- Expose arbitrary structured native permission fields in explicit CLI `:details [N]` pages without enumerating whole objects for the automatic preview or retaining a rendered cache.
+- Preserve immutable permission ownership and canonical redelivery identity with stack-safe traversal; temporary ordinary JSON containers at existing ACP and attached CLI wire boundaries avoid the observed frozen-array serialization regression without double-encoded JSON.
+- Verify actual outgoing sparse permission after a metadata delivery gap; document client-owned merge and the existing single-check cleanup limitation, without client-state or process runtime changes.
+
 ## C25-R — Review corrections (feature branch; real native UNVERIFIED)
 
 - Invalidate superseded permission metadata independently of optional capture; keep own native request fields authoritative without a new cache.
