@@ -469,3 +469,127 @@ test('C22 F2/F4 actual MCP argument errors and annotation-only Intent shape; no 
     assert.equal((await bridge.finalizeDecision()).kind,'missing');
   }finally{stop.abort();bridge.close();}
 });
+
+test('C26 EV01–EV05: total, absolute indices, tail, positional gap and growth',()=>{
+  const records=Array.from({length:19},(_,i)=>sample('evidence:c26-'+i,'body '+i));
+  records[12]=sample('evidence:'+ 'x'.repeat(2000),'gap');
+  const port=bindLiveEvidenceAccess({observations:records,isActive:()=>true});
+  const first=port.list();
+  assert.equal(first.total,19);
+  assert.deepEqual(first.items.map(item=>item.index),Array.from({length:12},(_,i)=>i));
+  const tail=port.list('tail');
+  assert.equal(tail.cursor,7);
+  assert.equal(tail.total,19);
+  assert.deepEqual(tail.items.map(item=>item.index),Array.from({length:12},(_,i)=>i+7));
+  assert.deepEqual(tail.items[5],{kind:'unavailable',index:12,reason:'budget'});
+  assert.equal(tail.resumeCursor,19);
+  assert.equal(tail.nextCursor,undefined);
+  records.push(sample('evidence:c26-later','new'));
+  const next=port.list(tail.resumeCursor);
+  assert.equal(next.total,20);
+  assert.equal(next.items[0].index,19);
+  assert.equal(next.resumeCursor,20);
+  assert.equal(port.list(20).total,20);
+  assert.equal(port.list(21).reason,'invalid_cursor');
+  const empty=bindLiveEvidenceAccess({observations:[],isActive:()=>true}).list('tail');
+  assert.deepEqual(empty,{kind:'available',cursor:0,total:0,items:[],resumeCursor:0});
+});
+
+test('C26 NC01–NC05: exact scoped native filter and absolute continuation at actual MCP boundary',async()=>{
+  const records=Array.from({length:40},(_,i)=>receiveProviderObservation({
+    ref:'evidence:c26-native-'+i,kind:'provider_tool',sourceId:'native',completeness:'complete',
+    value:{status:i===39?'completed':'in_progress',json:'{"delta":"opaque"}'},
+    native:i===1?undefined:{eventKind:'tool_call_update',nativeToolCallId:i%3===0?'same':'other',
+      ...(i===0?{title:'界'.repeat(950)}:{})}},123));
+  let active=true;
+  const access=bindLiveEvidenceAccess({observations:records,isActive:()=>active});
+  const stop=new AbortController();
+  const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:access,nativeToolCallIdsScoped:true});
+  const unsupported=await startMcpBridge({signal:stop.signal,evidenceAccess:access});
+  try {
+    const first=value(await call(bridge.url,1,'evidence_list',{nativeToolCallId:'same'}));
+    assert.equal(first.kind,'available');
+    assert.equal(first.total,40);
+    assert.deepEqual(first.items.map(item=>item.index),Array.from({length:12},(_,i)=>i*3));
+    assert.ok(first.nextCursor>=34&&first.nextCursor<=36);
+    records.push(receiveProviderObservation({ref:'evidence:c26-native-late',kind:'provider_tool',sourceId:'native',
+      completeness:'complete',native:{nativeToolCallId:'same'},value:'late'},123));
+    const next=value(await call(bridge.url,2,'evidence_list',{cursor:first.resumeCursor,nativeToolCallId:'same'}));
+    assert.equal(next.total,41);
+    assert.deepEqual(next.items.map(item=>item.index),[36,39,40]);
+    assert.equal(next.resumeCursor,41);
+    assert.equal(next.nextCursor,undefined);
+    const zero=value(await call(bridge.url,3,'evidence_list',{nativeToolCallId:'SAME'}));
+    assert.deepEqual(zero,{kind:'available',cursor:0,total:41,items:[],resumeCursor:41});
+    assert.equal(value(await call(bridge.url,4,'evidence_list',{cursor:'tail',nativeToolCallId:'same'})).reason,'invalid_input');
+    assert.equal(value(await call(unsupported.url,5,'evidence_list',{nativeToolCallId:'same'})).reason,'native_identity_scope');
+    assert.equal(value(await call(unsupported.url,6,'evidence_list',{})).kind,'available');
+    active=false;
+    assert.equal(value(await call(bridge.url,7,'evidence_list',{nativeToolCallId:'same'})).reason,'closed');
+  } finally {stop.abort();bridge.close();unsupported.close();}
+});
+
+test('C26 RF/VL: live positions resolve canonical identity and exact saved values, not durable citations',async()=>{
+  const payloads=['',false,0,null,'Данные🌍',{status:'completed',type:'tool_call_update',json:'{"output":"46 tests passed"}'},[0,false,null]];
+  const records=payloads.map((payload,i)=>observation({ref:'evidence:c26-value-'+i,
+    completeness:i===5?'truncated':'complete',value:payload},{kind:'provider_tool',sourceId:'fixture',receivedAt:123}));
+  records.push(sample('evidence:missing-value',undefined));
+  let active=true;
+  const access=bindLiveEvidenceAccess({observations:records,isActive:()=>active});
+  const stop=new AbortController();
+  const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:access,attemptId:'c26',controllerDelivery:'intent_mcp'});
+  try {
+    for(const [i,payload] of payloads.entries()){
+      const positional=value(await call(bridge.url,1,'evidence_fetch',{ref:{index:i}}));
+      const canonical=value(await call(bridge.url,2,'evidence_fetch',{ref:records[i].ref,representation:'value'}));
+      assert.equal(positional.kind,'value');
+      assert.deepEqual(positional,canonical);
+      assert.deepEqual(positional.value,payload);
+      assert.equal(positional.item.ref,records[i].ref);
+      assert.equal(positional.item.completeness,records[i].completeness);
+      assert.deepEqual(positional.item.provenance,records[i].provenance);
+      assert.equal(Object.hasOwn(positional,'base64'),false);
+    }
+    assert.equal(value(await call(bridge.url,3,'evidence_fetch',{ref:{index:7}})).reason,'payload');
+    assert.equal(value(await call(bridge.url,4,'evidence_fetch',{ref:{index:100}})).reason,'missing');
+    for(const ref of [{index:-1},{index:0,revision:0},{index:0.1}])
+      assert.equal(value(await call(bridge.url,5,'evidence_fetch',{ref})).reason,'invalid_input');
+    for(const range of [{offset:0},{maxBytes:0}])
+      assert.equal(value(await call(bridge.url,6,'evidence_fetch',{ref:{index:4},representation:'value',...range})).reason,'invalid_input');
+    const first=value(await call(bridge.url,7,'evidence_fetch',{ref:{index:4},maxBytes:3}));
+    const second=value(await call(bridge.url,8,'evidence_fetch',{ref:{index:4},representation:'chunk',offset:first.nextOffset}));
+    assert.equal(first.kind,'chunk');
+    assert.equal(second.kind,'chunk');
+    assert.equal(Buffer.concat([Buffer.from(first.base64,'base64'),Buffer.from(second.base64,'base64')]).toString('utf8'),payloads[4]);
+    const decision=value(await call(bridge.url,9,'submit_decision',{intent:{finalAssessment:{overall:'complete',answer:'done',observationRefs:[{index:0}]}}}));
+    assert.equal(decision.kind,'rejected');
+    active=false;
+    assert.equal(value(await call(bridge.url,10,'evidence_fetch',{ref:{index:0}})).reason,'closed');
+  }finally{stop.abort();bridge.close();}
+});
+
+test('C26 VL: actual wire fits full value or implicit positive first chunk; explicit value is not silently changed',async()=>{
+  const values=['x'.repeat(32*1024),'\\\"'.repeat(100*1024),'界🌍'.repeat(90*1024)];
+  const records=values.map((v,i)=>sample('evidence:c26-wire-'+i,v));
+  const stop=new AbortController();
+  const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:bindLiveEvidenceAccess({observations:records,isActive:()=>true})});
+  try{
+    const full=value(await call(bridge.url,1,'evidence_fetch',{ref:records[0].ref}));
+    assert.equal(full.kind,'value');assert.equal(full.value,values[0]);
+    const explicit=value(await call(bridge.url,2,'evidence_fetch',{ref:records[1].ref,representation:'value'}));
+    assert.equal(explicit.kind,'unavailable');assert.equal(explicit.reason,'budget');
+    for(const i of [1,2]){
+      const id='\\\"'.repeat(7000);
+      const response=await call(bridge.url,id,'evidence_fetch',{ref:records[i].ref});
+      assert.equal(response.status,200);
+      assert.equal(response.body.id,id);
+      assert.ok(Buffer.byteLength(JSON.stringify(response.body))<=256*1024);
+      const fallback=value(response);
+      assert.equal(fallback.kind,'chunk');
+      assert.equal(fallback.offset,0);assert.ok(fallback.nextOffset>0);
+      assert.equal(fallback.totalBytes,Buffer.byteLength(values[i]));
+      assert.deepEqual(Buffer.from(fallback.base64,'base64'),Buffer.from(values[i]).subarray(0,fallback.nextOffset));
+      assert.equal(Object.hasOwn(fallback,'value'),false);
+    }
+  }finally{stop.abort();bridge.close();}
+});
