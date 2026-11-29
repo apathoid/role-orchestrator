@@ -23,9 +23,16 @@ function fixtureOutput() {
       if (chunk.byteLength > 1024 * 1024) {
         await writeFile('c25-frame-bytes', String(chunk.byteLength - 1));
         await appendFile('c25-frame-log', String(chunk.byteLength - 1) + '\n');
-        const middle = Math.floor(chunk.byteLength / 2);
+        const middle = scenario === 'c25-race-limit' ? DEFAULT_MAX_MESSAGE_BYTES - 1024 : Math.floor(chunk.byteLength / 2);
         await writer.write(chunk.subarray(0, middle));
         if (scenario === 'c25-cancel-receive') { await writeFile('c25-half.ready', ''); await sleep(2000); }
+        if (scenario === 'c25-race-limit') {
+          await writeFile('c25-half.ready','');
+          for (;;) {
+            try { await access('c25-half.release'); break; }
+            catch (error) { if(error.code!=='ENOENT')throw error; await sleep(1); }
+          }
+        }
         await writer.write(chunk.subarray(middle));
       } else await writer.write(chunk);
     },
@@ -80,6 +87,7 @@ agent()
       assert.equal(params.mcpServers[0]?.type, 'http');
       mcpUrl = params.mcpServers[0].url;
     }
+    if (scenario === 'c25-limit-new') return { sessionId, _meta: { payload: c25OverLimit() } };
     return { sessionId, configOptions: reasoningScenario ? configuredOptions() : configOptions(model), ...(modeScenario && {
       modes: { currentModeId: mode, availableModes: [{ id: 'default', name: 'Default' }, { id: 'review', name: 'Review' }] },
     }) };
@@ -91,6 +99,7 @@ agent()
       if (scenario === 'reasoning-reroutes') model = 'other';
       return {configOptions:configuredOptions()};
     }
+    if (scenario === 'c25-limit-settings') return {configOptions:configOptions(params.value),_meta:{payload:c25OverLimit()}};
     if (params.configId !== modelSelector) throw Error('unexpected model selector');
     if (!['ignore-model', 'mode-model-unavailable'].includes(scenario)) model = params.value;
     return { configOptions: reasoningScenario ? configuredOptions() : configOptions(model, modelSelector) };
@@ -586,7 +595,7 @@ agent()
         sessionUpdate: 'tool_call', toolCallId: 'c25-known', title: 'Previously retained tool', kind: 'edit',
         locations: [{path:'/project/known.txt'}], rawInput: {text:'known'}, status:'pending',
       } });
-      if (scenario === 'c25-limit-after' || ['c25-large-notification','c25-large-series','c25-large-mcp','c25-large-text','c25-large-incomplete','c25-large-host','c25-cancel-receive'].includes(scenario)) {
+      if (scenario === 'c25-limit-after' || scenario === 'c25-race-limit' || ['c25-large-notification','c25-large-series','c25-large-mcp','c25-large-text','c25-large-incomplete','c25-large-host','c25-cancel-receive'].includes(scenario)) {
         const count = scenario === 'c25-large-series' ? 8 : 1;
         for (let i = 0; i < count; i++) {
           const toolCallId = i === 0 ? 'c25-tool' : 'c25-tool-' + i;
@@ -594,7 +603,7 @@ agent()
             sessionUpdate: 'tool_call', toolCallId, title: 'Large native tool',
             kind: 'read', status: 'in_progress',
             content: [{ type: 'content', content: { type: 'text',
-              text: scenario === 'c25-limit-after' ? c25OverLimit() : c25Payload() } }],
+              text: scenario === 'c25-limit-after' || scenario === 'c25-race-limit' ? c25OverLimit() : c25Payload() } }],
           } });
           await client.notify(c.session.update, { sessionId, update: {
             sessionUpdate: 'tool_call_update', toolCallId, status: 'completed',

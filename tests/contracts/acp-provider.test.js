@@ -1356,3 +1356,32 @@ test('C25 TR04 process cleanup error is not loss of an already trusted terminal 
       if(call)await call.close().catch(()=>{});
     }
   }));
+
+for(const phase of ['new','settings']){
+  test('C25 TR04 actual SDK limit during native '+phase+' remains pre-dispatch',{...linux,timeout:30000},()=>
+    withOwnedRun('C25-setup-'+phase,async cwd=>{
+      await using call=await invoke(provider(cwd,'c25-limit-'+phase),{timeoutMs:null,
+        ...(phase==='settings'&&{profile:{...profile,model:'other'}})});
+      const result=await call.completion;
+      assert.equal(result.dispatchCertainty,'not_sent');
+      assert.equal(result.outcome.effect,'none');
+      assert.equal(result.outcome.diagnostics[0].code,'RESOURCE_LIMIT');
+      assert.equal(call.observations.find(o=>o.ref==='acp-receive-limit')?.value.limitBytes,DEFAULT_MAX_MESSAGE_BYTES);
+      assert.equal(result.outputObservationRef,undefined);
+    }));
+}
+test('C25 TR04 simultaneous user cancellation and SDK receive failure retain distinct facts',
+  {...linux,timeout:30000},()=>withOwnedRun('C25-cancel-limit',async cwd=>{
+    const stop=new AbortController();
+    await using call=await invoke(provider(cwd,'c25-race-limit'),{timeoutMs:null,signal:stop.signal});
+    await ready(cwd,'c25-half.ready');
+    stop.abort('user');
+    await writeFile(join(cwd,'c25-half.release'),'');
+    const result=await call.completion;
+    assert.equal(result.outcome.diagnostics[0]?.code,'CANCELLED');
+    assert.equal(result.outcome.effect,'unknown');
+    assert.equal(result.dispatchCertainty,'unknown');
+    assert.equal(result.outputObservationRef,undefined);
+    assert.ok(call.observations.some(o=>o.ref==='acp-receive-limit'&&o.value.limitBytes===DEFAULT_MAX_MESSAGE_BYTES));
+    assert.equal(call.observations.find(o=>o.ref==='acp-process')?.value.cancelRequested,true);
+  }));
