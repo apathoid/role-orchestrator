@@ -142,3 +142,47 @@ for (const cancelled of [true, false]) {
       }
     }));
 }
+
+
+test('C26-R2 ER01–07: actual external tool reply is detached from accepted receipt through durable reopen',()=>withOwnedRun('C26R2-receipt',async cwd=>{
+  const store=createLocalStateStore(cwd);await store.open();
+  const original=JSON.parse('{"rows":[1,2],"nested":{"status":"original","text":"\\ud800"},"__proto__":{"own":true},"constructor":{"literal":true}}');
+  const expected=structuredClone(original);let ref,callId,attemptId,executions=0;
+  const tools=await toolPort({async invoke(){executions++;return original;}});
+  const {authority,permissions}=broker({standing:[{profileId:'primary',resource,optionId:'allow',kind:'allow'}]});
+  const mutate=fn=>{try{fn()}catch(e){if(!(e instanceof TypeError))throw e;}};
+  const fixture=setup({store,authority,permissions,tools,maxInvocations:3,async respond(invocation,count){
+    if(count===1){
+      const result=await invocation.externalTools.call('publish',{});
+      assert.equal(result.status,'completed');assert.equal(result.effect,'possible');
+      ({ref,callId}=result);attemptId=invocation.attemptId;
+      assert.deepEqual(result.output,expected);
+      original.rows.push(3);original.nested.status='implementation changed';
+      const first=invocation.evidenceAccess.fetch(ref);assert.deepEqual(first.value.output,expected);
+      mutate(()=>result.output.rows.length=0);mutate(()=>result.output.nested.status='consumer changed');
+      mutate(()=>result.output.__proto__.own=false);mutate(()=>delete result.output.constructor);
+      mutate(()=>first.value.output.rows.push(9));
+      const second=invocation.evidenceAccess.fetch(ref);
+      assert.deepEqual(second.value.output,expected);
+      assert.deepEqual(second.value,{status:'completed',effect:'possible',output:expected,callId,toolId:'publish',attemptId});
+      assert.equal(second.item.provenance.sourceId,'publish');
+      return final(invocation);
+    }
+    const historical=await invocation.contextAccess.fetch(ref);
+    assert.equal(historical.kind,'available');assert.deepEqual(historical.item.value.output,expected);
+    mutate(()=>historical.item.value.output.rows.length=0);
+    assert.deepEqual((await invocation.contextAccess.fetch(ref)).item.value.output,expected);
+    return final(invocation);
+  }});
+  try{
+    const state=await(await fixture.api.submit(request())).completion;
+    assert.equal(state.status,'finished',fixture.respondErrors.map(String).join('\n'));
+    await store.close();await store.open();
+    const receipts=(await store.load(state.operationId)).events.flatMap(e=>e.observations??[]).filter(x=>x.ref===ref);
+    assert.equal(receipts.length,1);assert.equal(receipts[0].completeness,'complete');
+    assert.equal(receipts[0].source,'host_observed');assert.equal(receipts[0].provenance.sourceId,'publish');
+    assert.deepEqual(receipts[0].value,{status:'completed',effect:'possible',output:expected,callId,toolId:'publish',attemptId});
+    const resumed=await(await fixture.api.resume(state.operationId,{requestId:'c26r2-receipt-reopen',text:'Read receipt'})).completion;
+    assert.equal(resumed.status,'finished',fixture.respondErrors.map(String).join('\n'));assert.equal(executions,1);
+  }finally{await fixture.api.close();await store.close();}
+}));
