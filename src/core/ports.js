@@ -29,7 +29,8 @@
  *   controllerDelivery?: 'intent_text' | 'intent_mcp', controllerDecisionToolName?: string}} Invocation
  * @typedef {{kind: 'reasoning' | 'user_message' | 'tool' | 'plan' | 'finding', payload: unknown,
  *   nativeId?: string, nativeKind?: string}} ProviderActivity
- * @typedef {(item: ProviderActivity) => void} ActivityCallback
+ * Activity callbacks may explicitly accept a borrowed payload only if they synchronously copy or discard it without mutation or retention.
+ * @typedef {((item: ProviderActivity) => void) & {acceptsBorrowedPayload?: true}} ActivityCallback
  * @typedef {ProviderActivity & {operationId: string, attemptId: string, profileId: string, providerId: string,
  *   source: 'provider_activity', sequence: number, actionId?:string, invocationKind?:'controller'|'delegate'}} ActivityEvent
  * @typedef {{operationId: string, attemptId?: string}} ActivityScope

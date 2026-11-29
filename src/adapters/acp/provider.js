@@ -314,10 +314,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         try {
           const nativeKind = update.sessionUpdate;
           if (nativeKind === 'agent_thought_chunk') activity({ kind: 'reasoning', nativeKind,
-            nativeId: update.messageId ?? undefined, payload: structuredClone(update) });
-          else if (nativeKind === 'plan') activity({ kind: 'plan', nativeKind, payload: structuredClone(update) });
+            nativeId: update.messageId ?? undefined, payload: activity.acceptsBorrowedPayload ? update : structuredClone(update) });
+          else if (nativeKind === 'plan') activity({ kind: 'plan', nativeKind, payload: activity.acceptsBorrowedPayload ? update : structuredClone(update) });
           else if (nativeKind === 'tool_call' || nativeKind === 'tool_call_update') activity({ kind: 'tool', nativeKind,
-            nativeId: update.toolCallId, payload: structuredClone(update) });
+            nativeId: update.toolCallId, payload: activity.acceptsBorrowedPayload ? update : structuredClone(update) });
         } catch { /* Activity delivery is not execution. */ }
       }
       if (update.sessionUpdate !== 'agent_message_chunk' &&
