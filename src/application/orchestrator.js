@@ -760,7 +760,7 @@ export function createOrchestrator(deps) {
         if (result.output !== undefined) {
           const output = decode(jsonValue, result.output);
           // Adapter-proven final message identity: a published observation
-          // from this attempt with the same original bytes is already durable.
+          // from this attempt with the same exact string value is already recorded.
           // A parallel model claim or equal-text independent report is NOT an
           // identity proof. Keep the legacy synthetic output when unmatched.
           const original = reply.outputObservationRef && observations.find(item =>
@@ -770,7 +770,7 @@ export function createOrchestrator(deps) {
             parsed.value.outputRefs.some(pointer => pointer.ref === item.ref || pointer.ref === item.providerRef));
           const alreadyRecorded = output.kind === 'accepted' && original &&
             typeof original.value === 'string' && typeof output.value === 'string' &&
-            Buffer.from(original.value, 'utf8').equals(Buffer.from(output.value, 'utf8'));
+            original.value === output.value;
           const addressable = !handoff && !signal.aborted &&
             parsed.value.terminal === 'completed' && result.dispatchCertainty !== 'not_sent' &&
             output.kind === 'accepted';

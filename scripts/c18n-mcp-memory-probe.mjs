@@ -206,3 +206,65 @@ await withOwnedRun('C26R2-boundary-resources',async directory=>{
     return {results,peakHeapSample:peakHeap,peakRssSample:peakRss};
   }
 });
+
+
+// Final C26 correction: measure only the changed ordinary historical value
+// ownership boundary, using the existing accepted decoder and history view.
+// Actual durable acceptance/reopen is exercised independently in HV01–09.
+await withOwnedRun('C26-final-history-resources',async directory=>{
+  const historical='4a7be2d4dd9e01eaabf55eae49dd0214126f0031';
+  const base=join(directory,'baseline');await mkdir(base);
+  execFileSync('tar',['-xf','-','-C',base],{input:execFileSync('git',['archive',historical],{maxBuffer:32*1024*1024})});
+  const old=await import(pathToFileURL(join(base,'src/application/context-access.js')).href);
+  const current=await import('../src/application/context-access.js');
+  const cases=[];
+  for(const [shape,depth] of [['object',1000],['object',2000],['array',2000],['mixed',2000]]){
+    let value={leaf:'\ud800',zero:-0};
+    for(let i=0;i<depth;i++)value=shape==='object'||(shape==='mixed'&&i%2===0)?{v:value}:[value];
+    cases.push({name:shape+'-'+depth,value});
+  }
+  const wide=Object.fromEntries(Array.from({length:1200},(_,i)=>['k'+i,{v:i,rows:[false,null,'\ud800']}]));
+  wide.pad='';const pad=62000-Buffer.byteLength(JSON.stringify(wide));assert.ok(pad>0);wide.pad='x'.repeat(pad);
+  cases.push({name:'wide-62k',value:wide});
+  const rows=[];
+  for(const [label,bind] of [['baseline',old.bindContextAccess],['current',current.bindContextAccess]]){
+    globalThis.gc();const before=process.memoryUsage();
+    const metrics=await measure(label,bind);
+    await new Promise(resolve=>setImmediate(resolve));globalThis.gc();const after=process.memoryUsage();
+    rows.push({label,...metrics,heapBefore:before.heapUsed,heapAfter:after.heapUsed,
+      retainedHeapDelta:after.heapUsed-before.heapUsed,rssBefore:before.rss,rssAfter:after.rss});
+  }
+  console.log('C26_FINAL_RESOURCE '+JSON.stringify({node:process.version,historical,scope:'same-process sequential samples, includes serialization assertions; not portable or native latency',rows}));
+
+  async function measure(label,bind){
+    const records=cases.map(({name,value})=>receiveProviderObservation({ref:name,kind:'provider_tool',sourceId:'probe',
+      exitCode:1,completeness:'complete',value},1));
+    const state=createOperation('probe',request(),'grant',{maxInvocations:3,maxConcurrentInvocations:1});
+    state.events.push({kind:'attempt.outcome',eventId:'event',operationId:state.operationId,receivedAt:1,
+      outcome:outcome('attempt'),dispatchCertainty:'sent',observations:records});
+    let active=true;
+    const port=bind({state,store:{},maxBytes:65536,profileId:'primary',attemptId:'probe',
+      isActive:()=>active,newId:()=> 'unused',now:()=>1,receive(){}});
+    let peakHeap=0,peakRss=0;
+    const metrics=[];
+    for(const record of records){
+      const expected=JSON.stringify(record.value);let failures=0,available=0;const repeat=100;
+      const t=performance.now();
+      for(let n=0;n<repeat;n++){
+        let result;
+        try{result=await port.fetch(record.ref);}catch(e){
+          if(label!=='baseline'||record.ref!=='object-2000'||!(e instanceof RangeError))throw e;
+          failures++;continue;
+        }
+        assert.equal(result.kind,'available');assert.equal(result.item.completeness,'complete');
+        assert.equal(JSON.stringify(result.item.value),expected);
+        const m=process.memoryUsage();peakHeap=Math.max(peakHeap,m.heapUsed);peakRss=Math.max(peakRss,m.rss);
+        available++;
+      }
+      metrics.push({case:record.ref,repeat,available,failures,ms:performance.now()-t,savedBytes:Buffer.byteLength(expected)});
+    }
+    active=false;
+    assert.equal((await port.fetch(records[0].ref)).reason,'closed');
+    return {metrics,peakHeapSample:peakHeap,peakRssSample:peakRss};
+  }
+});

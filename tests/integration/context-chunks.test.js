@@ -927,5 +927,7 @@ test('C26 final HV01–09: actual durable observation depth and ordinary histori
     }
   }
   console.log('C26_FINAL_HV '+JSON.stringify({node:process.version,results,failures}));
+  assert.ok(results.some(x=>x.shape==='object'&&x.depth===2000&&x.stage==='ordinary-fetch'),
+    'the confirmed persisted deep object must reach the retrieval boundary');
   assert.deepEqual(failures,[],'successfully persisted and reloaded JSON must support ordinary historical fetch: '+JSON.stringify(results));
 }));
