@@ -4,17 +4,19 @@ import { isAbsolute, join } from 'node:path';
 import { agent, methods, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk';
 import { decode, id, invalid as invalidField, optional, record } from '../core/decode.js';
 import { hostError } from './commands.js';
+import { userSettings, agentSkill } from '../core/contracts.js';
+import { featureKinds } from '../application/configuration/user-settings.js';
 import { acpActivity, acpExecutionNotices, acpExecutionInline, acpAccepted, acpProgressGap, acpOwnMessage } from './presentation.js';
 
 import { operationRequestId, operationReply, responseBoundary, historicalReply, replayHistory, turnRange } from './acp-history.js';
 import { createBoundedDelivery } from '../application/delivery.js';
 
-/** @import {AgentContext, AgentConnection, ClientCapabilities, Stream, SessionUpdate} from '@agentclientprotocol/sdk' */
+/** @import {AgentContext, AgentConnection, ClientCapabilities, Stream, SessionUpdate, SessionConfigOption} from '@agentclientprotocol/sdk' */
 /** @import {ActivityListener, ActivityScope} from '../core/ports.js' */
 /** @import {PresentationMode, ProgressDisplay} from './presentation.js' */
 /** @import {Session} from './acp-history.js' */
 /** @import {HostApi} from './commands.js' */
-/** @typedef {HostApi & {findRequest: import('./commands.js').Coordinator['findRequest'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
+/** @typedef {HostApi & {settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
 /** @typedef {{operationId?: string, cancelled: boolean, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
 
 const a = methods.agent;
@@ -28,13 +30,16 @@ const turnOptions = record({
 /** @param {string} message @param {unknown} [data] */
 const invalid = (message, data) => new RequestError(-32602, message, data);
 
-/** @param {AcpApi} api @param {string} directory @param {Stream} stream @param {PresentationMode} [mode] @param {ProgressDisplay} [progressDisplay] */
-export function serveAcp(api, directory, stream, mode = 'compact', progressDisplay = 'inline') {
+/** @param {AcpApi} api @param {string} directory @param {Stream} stream @param {PresentationMode} [mode] @param {ProgressDisplay} [progressDisplay] @param {import('./acp-history.js').ReplayContent} [replayContent] @param {{image:boolean,audio:boolean,embeddedContext:boolean}} [inputCapabilities] */
+export function serveAcp(api, directory, stream, mode = 'compact', progressDisplay = 'inline', replayContent,inputCapabilities) {
   /** @type {Map<string, Session>} */
   const sessions = new Map();
   /** @type {Map<string, Turn>} */
   const turns = new Map();
   const loading = new Set();
+  const changingSettings = new Set();
+  /** @type {Map<string, Promise<void>>} */
+  const sessionWrites = new Map();
   let initialized = false;
   /** @type {ClientCapabilities} */
   let capabilities = {};
@@ -65,17 +70,55 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     return join(directory, 'client-session-' + sessionId + '.json');
   }
 
-  /** @param {Session} session */
-  async function save(session) {
-    const file = sessionPath(session.sessionId);
-    const temporary = file + '.' + randomUUID();
-    try {
-      await writeFile(temporary, JSON.stringify(session), { mode: 0o600, flag: 'wx', flush: true });
-      await rename(temporary, file);
-      const handle = await open(directory, 'r');
-      try { await handle.sync(); } finally { await handle.close(); }
-    } finally { await rm(temporary, { force: true }); }
+  /** Serialize the existing session journal writes, including preference updates.
+   * The new preference becomes visible only after the write succeeds.
+   * @param {Session} session @param {Pick<Session,'controllerProfile'|'userSettings'>} [preferences]
+   */
+  async function save(session, preferences) {
+    const previous = sessionWrites.get(session.sessionId) ?? Promise.resolve();
+    const writing = previous.catch(() => {}).then(async () => {
+      const file = sessionPath(session.sessionId);
+      const temporary = file + '.' + randomUUID();
+      try {
+        await writeFile(temporary, JSON.stringify(preferences === undefined ? session : { ...session, ...preferences }), { mode: 0o600, flag: 'wx', flush: true });
+        await rename(temporary, file);
+        const handle = await open(directory, 'r');
+        try { await handle.sync(); } finally { await handle.close(); }
+        if (preferences !== undefined) Object.assign(session,preferences);
+      } finally { await rm(temporary, { force: true }); }
+    });
+    sessionWrites.set(session.sessionId, writing);
+    try { await writing; }
+    finally { if (sessionWrites.get(session.sessionId) === writing) sessionWrites.delete(session.sessionId); }
   }
+
+  /** @param {import('../application/configuration/user-settings.js').UserSettingsView} view
+   * @param {string} [unavailable] @returns {SessionConfigOption[]}
+   */
+  function configOptions(view,unavailable) {
+    /** @type {SessionConfigOption[]} */
+    const options=[];
+    const profile=view.controllerProfile;
+    const current=profile.current??profile.unavailable;
+    if(current===undefined)return options;
+    options.push({id:'controllerProfile',name:'Controller profile',category:'model',type:'select',
+      ...(profile.unavailable?{description:'Current profile unavailable; select an available profile before prompting.'}:unavailable?{description:'Previous profile unavailable: '+unavailable+'. Current default selected for future prompts.'}:{}),
+      currentValue:current,options:[...(profile.current===undefined?[{value:current,name:current+' (unavailable)'}]:[]),...profile.options.map(item=>({value:item.id,name:item.name}))]});
+    for(const kind of featureKinds) {
+      const descriptor=view[kind];
+      if(!descriptor||descriptor.current===undefined)continue;
+      options.push({id:kind,type:'select',name:kind==='reasoningEffort'?'Reasoning effort':kind==='collaborationMode'?'Collaboration mode':'Approval mode',
+        ...(kind==='reasoningEffort'&&{category:/** @type {const} */('thought_level')}),
+        ...(kind==='collaborationMode'&&{category:/** @type {const} */('mode')}),
+        ...(descriptor.unavailable&&{description:'Current override is unsupported by the adapter; select an available option.'}),
+        currentValue:descriptor.current,options:[...(descriptor.unavailable?[{value:descriptor.current,name:descriptor.current+' (unavailable)'}]:[]),...descriptor.options.map(item=>({value:item.id,name:item.name,
+          ...(item.description!==undefined&&{description:item.description})}))]});
+    }
+    return options;
+  }
+
+  /** @param {Session} session */
+  const settingsView=session=>api.settings({cwd:session.cwd},session.controllerProfile,session.userSettings);
 
   /** @param {string} cwd @param {readonly unknown[]} servers */
   function checkSession(cwd, servers) {
@@ -116,6 +159,21 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     if (!session.operations.includes(operationId)) session.operations.push(operationId);
   }
 
+  /** @param {AgentContext} client @param {Session} session */
+  async function publishSkills(client,session) {
+    if(!api.skills)return;
+    try {
+      const {commands}=await api.skills(session.cwd);
+      const had=session.skillsAdvertised===true;
+      if(!commands.length&&!had)return;
+      if(had!==Boolean(commands.length)){
+        if(commands.length)session.skillsAdvertised=true;
+        else delete session.skillsAdvertised;
+        await save(session);
+      }
+      await sendUpdate(client,session.sessionId,{sessionUpdate:'available_commands_update',availableCommands:commands.map(item=>({name:item.name,description:item.description,input:{hint:'Optional instruction'}}))});
+    }catch{/* Discovery never prevents an ordinary session. */}
+  }
   const app = agent()
     .onRequest(a.initialize, ({ params, requestId }) => {
       if (initialized) throw invalid('ACP connection is already initialized');
@@ -126,20 +184,22 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       declarations.clear();
       return {
         protocolVersion: PROTOCOL_VERSION, agentInfo: { name: 'role-orchestrator', version: '0.1.0-dev.0' },
-        agentCapabilities: { loadSession: true, promptCapabilities: { image: false, audio: false, embeddedContext: false } },
+        agentCapabilities: { loadSession: true, promptCapabilities: replayContent&&inputCapabilities?inputCapabilities:{image:false,audio:false,embeddedContext:false} },
       };
     })
-    .onRequest(a.session.new, async ({ params }) => {
+    .onRequest(a.session.new, async ({ params,client }) => {
       checkSession(params.cwd, params.mcpServers);
       const session = { sessionId: randomUUID(), cwd: params.cwd, operations: [], requests: [] };
+      const options = configOptions(await settingsView(session));
       await save(session);
       sessions.set(session.sessionId, session);
-      return { sessionId: session.sessionId };
+      await publishSkills(client,session);
+      return { sessionId: session.sessionId, configOptions: options };
     })
     .onRequest(a.session.load, async ({ params, client }) => {
       const { sessionId, cwd } = params;
       checkSession(cwd, params.mcpServers);
-      if (turns.has(sessionId) || loading.has(sessionId)) throw invalid('Session is busy');
+      if (turns.has(sessionId) || loading.has(sessionId) || changingSettings.has(sessionId)) throw invalid('Session is busy');
       loading.add(sessionId);
       try {
         const file = sessionPath(sessionId);
@@ -147,8 +207,13 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         const session = await readFile(file, 'utf8').then(JSON.parse).catch(() => { throw invalid('Unknown session'); });
         if (session.sessionId !== sessionId || !Array.isArray(session.operations) ||
             !session.operations.every(id => typeof id === 'string')) throw invalid('Invalid stored session');
+        if (session.controllerProfile !== undefined && typeof session.controllerProfile !== 'string') throw invalid('Invalid stored profile selection');
+        if (session.userSettings !== undefined && decode(userSettings,session.userSettings).kind!=='accepted') throw invalid('Invalid stored user settings');
         session.requests ??= [];
         if(!Array.isArray(session.requests)||session.requests.some(request=>!request||typeof request.requestId!=='string'||typeof request.fingerprint!=='string'||
+          (request.controllerProfile!==undefined&&typeof request.controllerProfile!=='string')||
+          (request.userSettings!==undefined&&decode(userSettings,request.userSettings).kind!=='accepted')||
+          (request.agentSkill!==undefined&&decode(agentSkill,request.agentSkill).kind!=='accepted')||
           (request.operationId!==undefined&&!session.operations.includes(request.operationId))))throw invalid('Invalid stored session requests');
         for (const request of session.requests) {
           if (request.operationId) continue;
@@ -156,19 +221,75 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           if (operation&&turnRange(operation,operationRequestId(sessionId,request.requestId))) attach(session, request, operation.operationId);
         }
         session.cwd = cwd;
+        let view=await settingsView(session);
+        const unavailable=view.controllerProfile.unavailable;
+        if(unavailable&&session.controllerProfile!==undefined) {
+          session.controllerProfile=undefined;
+          view=await settingsView(session);
+        }
+        const previousOverrides=session.userSettings??{};
+        const changed=featureKinds.flatMap(kind=>previousOverrides[kind]!==undefined&&previousOverrides[kind]!==view.overrides[kind]?[kind+': '+previousOverrides[kind]+' → '+(view[kind]?.current??'not available')]:[]);
+        session.userSettings=view.overrides;
+        const options=configOptions(view,unavailable);
         await save(session);
-        await replayHistory(session,id=>api.inspect(id),update=>sendUpdate(client,sessionId,update),mode,progressDisplay,connection.signal);
+        await replayHistory(session,id=>api.inspect(id),update=>sendUpdate(client,sessionId,update),mode,progressDisplay,connection.signal,replayContent);
         sessions.set(sessionId, session);
-        return {};
+        if(changed.length)await sendUpdate(client,sessionId,acpOwnMessage('Stored settings no longer available for future prompts: '+changed.join('; '),{source:'history',recovered:true},sessionId));
+        await publishSkills(client,session);
+        return { configOptions: options };
       } finally { loading.delete(sessionId); }
+    })
+    .onRequest(a.session.setConfigOption, async ({ params }) => {
+      const { sessionId, configId, value } = params;
+      const session = sessions.get(sessionId);
+      if (!session || loading.has(sessionId) || changingSettings.has(sessionId)) throw invalid('Session is unavailable or settings are busy');
+      if (typeof value !== 'string') throw invalid('Unknown logical setting value');
+      changingSettings.add(sessionId);
+      try {
+        const view=await settingsView(session);
+        /** @type {Pick<Session,'controllerProfile'|'userSettings'>} */
+        const preferences={controllerProfile:session.controllerProfile,userSettings:session.userSettings};
+        if(configId==='controllerProfile') {
+          if(!view.controllerProfile.options.some(item=>item.id===value))throw invalid('Unavailable Controller profile');
+          preferences.controllerProfile=value;
+        } else {
+          const kind=featureKinds.find(item=>item===configId);
+          if(!kind||!view[kind]?.options.some(item=>item.id===value))throw invalid('Unavailable user setting');
+          preferences.userSettings={...view.overrides,[kind]:value};
+        }
+        const updated=await settingsView({...session,...preferences});
+        if(updated.controllerProfile.current===undefined)throw invalid('Unavailable Controller profile');
+        preferences.userSettings=updated.overrides;
+        await save(session,preferences);
+        return {configOptions:configOptions(updated)};
+      } finally { changingSettings.delete(sessionId); }
     })
     .onRequest(a.session.prompt, async ({ params, client }) => {
       const { sessionId, prompt } = params;
       const session = sessions.get(sessionId);
       if (!session || loading.has(sessionId)) throw invalid('Create or load the session before prompting');
-      if (prompt.some(block => block.type !== 'text')) throw invalid('This host supports text prompt blocks');
-      const text = prompt.map(block => block.type === 'text' ? block.text : '').join('\n');
-      if (!text.trim()) throw invalid('A nonempty prompt is required');
+      const ordered=prompt.some(block=>block.type!=='text'||block.annotations!==undefined||block._meta!==undefined)||prompt.length>1;
+      if(ordered&&!replayContent)throw invalid('Ordered content transport is unavailable');
+      if(!prompt.length)throw invalid('A nonempty prompt is required');
+      const text=prompt.map(block=>block.type==='text'?block.text:'').join('\n');
+      if(!ordered&&!text.trim())throw invalid('A nonempty prompt is required');
+      const content=ordered?prompt.map(block=>{
+        if(block.type==='text'){const {type,text,...metadata}=block;return {kind:'text',text,metadata};}
+        if(block.type==='image'||block.type==='audio'){const {type,data,mimeType,...metadata}=block;return {kind:type,data,mediaType:mimeType,encoding:'binary',metadata};}
+        if(block.type==='resource_link'){const {type,uri,mimeType,...metadata}=block;return {kind:'link',uri,mediaType:mimeType,metadata};}
+        const {type,resource,...outer}=block;
+        const raw=/** @type {Record<string,unknown>} */ (resource);
+        const {uri,mimeType,text:body,blob,...metadata}=raw;
+        return {kind:'resource',uri,mediaType:mimeType,data:typeof body==='string'?body:blob,encoding:typeof body==='string'?'utf8':'binary',metadata:{outer,resource:metadata}};
+      }):undefined;
+      // Keep the existing wire fingerprint stable for already recorded ACP
+      // request IDs; normalize URI in newly accepted durable input.
+      const userInput=content?{content:content.map(item=>{
+        if(item.kind!=='image'&&item.kind!=='audio')return item;
+        const metadata=/** @type {Record<string,unknown>} */ (item.metadata);
+        const {uri,...opaque}=metadata;
+        return {...item,metadata:opaque,...(typeof uri==='string'&&uri&&{uri})};
+      })}:{text};
       const parsed = decode(turnOptions, params._meta?.roleOrchestrator ?? {});
       if (parsed.kind === 'rejected') throw invalid('Invalid Role Orchestrator turn options', parsed.reason.path);
       const { continueOperationId, supersedeOperationId, newOperation, requestId = randomUUID() } = parsed.value;
@@ -176,7 +297,10 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         throw invalid('Choose one turn action');
       }
       const durableRequestId = operationRequestId(sessionId, requestId);
-      const fingerprint = createHash('sha256').update(JSON.stringify([text, continueOperationId, supersedeOperationId, newOperation])).digest('hex');
+      const fingerprint = createHash('sha256').update(JSON.stringify([content??text, continueOperationId, supersedeOperationId, newOperation])).digest('hex');
+      // Snapshot the committed UI preference before any asynchronous work.
+      const selectedProfile = session.controllerProfile;
+      const selectedSettings = structuredClone(session.userSettings);
       let request = session.requests.find(item => item.requestId === requestId);
       if (request && request.fingerprint !== fingerprint) throw invalid('Request id reused');
       const previous = turns.get(sessionId);
@@ -208,7 +332,12 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       connection.signal.addEventListener('abort',stopDisplay,{once:true});
       try {
         if (!request) {
-          request = { requestId, fingerprint };
+          const shortcut=/^\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)/u.exec(text);
+          const skill=shortcut&&api.selectSkill?await api.selectSkill(session.cwd,shortcut[1]):undefined;
+          const view=await api.settings({cwd:session.cwd},selectedProfile,selectedSettings);
+          const selection=view.controllerProfile;
+          if(selection.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
+          request={requestId,fingerprint,controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
           session.requests.push(request);
           await save(session);
         }
@@ -254,11 +383,11 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             });
           };
           const submission = prior && (continueOperationId || prior.status === 'waiting' || prior.status === 'finished')
-            ? await api.resume(prior.operationId, { requestId: durableRequestId, text, workspaceContext,
+            ? await api.resume(prior.operationId, { requestId: durableRequestId, ...userInput, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill, replaceSettings:true,
               questionId: prior.waiting?.kind === 'question' ? prior.waiting.questionId : undefined }, accepted)
             : await api.submit({
-              schemaVersion: 1, requestId: durableRequestId, text, attachments: [], userConstraints: [],
-              configurationRef: api.configurationRef, workspaceContext,
+              schemaVersion: 1, requestId: durableRequestId, ...userInput, attachments: [], userConstraints: [],
+              configurationRef: api.configurationRef, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill,
             }, accepted);
           accepted(submission.operation.operationId);
           if (turn.cancelled) await cancel(sessionId);

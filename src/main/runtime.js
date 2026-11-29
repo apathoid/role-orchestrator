@@ -8,6 +8,9 @@ import { decodeConfiguration } from '../application/configuration/decode-config.
 import { createInteractionBroker } from '../application/interactions.js';
 import { createPermissionBroker } from '../application/configuration/permissions.js';
 import { createOrchestrator } from '../application/orchestrator.js';
+import { describeUserSettings, resolveFeatureChoices, workerApproval, workerApprovalApplicability } from '../application/configuration/user-settings.js';
+import { defaultUserContentMaxBytes, userAttachments } from '../application/user-content.js';
+import { sameRecord } from '../core/operation.js';
 import { createEventStream } from '../application/events.js';
 import { operationTrace } from '../hosts/commands.js';
 import { loadExtensions } from './extensions.js';
@@ -18,6 +21,7 @@ import { createNdjsonSink, defaultDiagnosticMaxFileBytes, defaultDiagnosticQueue
 /** @import {AuthorityPort} from '../core/ports.js' */
 
 import { RuntimeError } from './runtime-error.js';
+import { discoverAgentSkills, selectAgentSkill } from '../adapters/configuration/agent-skills.js';
 
 /**
  * @typedef {{
@@ -81,17 +85,52 @@ export async function openRuntime(options, onStoreOpen) {
     }
     const base = requireConfiguration(selection);
     /** @param {import('../core/contracts.js').Request['workspaceContext']} workspace */
-    async function resolveExecution(workspace) {
+    async function workspaceConfiguration(workspace) {
       const project = await loadProjectPreferences(options.project?.path !== undefined
         ? options.project : { cwd: workspace?.cwd ?? options.project?.cwd });
       if (project.kind === 'unavailable') throw new RuntimeError('INVALID_CONFIGURATION', 'Cannot read project preferences', project.path);
-      const selectedConfig = project.kind === 'available' ? requireConfiguration(registry.resolveProject(project.text)) : base;
-      const selected = await registry.selectController(selectedConfig.controllerProfile);
+      return project.kind === 'available' ? requireConfiguration(registry.resolveProject(project.text)) : base;
+    }
+    /** @param {import('../core/contracts.js').Request['workspaceContext']} workspace
+     * @param {string} [controllerProfile] @param {import('../core/contracts.js').UserSettings} [overrides]
+     */
+    async function settings(workspace, controllerProfile, overrides) {
+      return describeUserSettings(await workspaceConfiguration(workspace),catalog,authority,registry.providerFor,controllerProfile,overrides);
+    }
+    /** @param {import('../core/contracts.js').Request['workspaceContext']} workspace @param {string} [controllerProfile]
+     * @param {import('../core/ports.js').SettingsInput} [input]
+     */
+    async function resolveExecution(workspace, controllerProfile, input={}) {
+      const selectedConfig = await workspaceConfiguration(workspace);
+      const requested=input.recovery?.profileId??controllerProfile;
+      if (requested !== undefined) {
+        const decision = authority.authorize(authority.reference, requested);
+        if (decision !== 'ALLOWED') throw new RuntimeError(decision, 'Controller profile is outside the active grant', '/controllerProfile');
+      }
+      const selected = await registry.selectController(requested ?? selectedConfig.controllerProfile);
       if (selected.kind === 'unavailable') {
         throw new RuntimeError('CAPABILITY_UNAVAILABLE', selected.reason, '/controllerProfile');
       }
+      const resolved=resolveFeatureChoices(selectedConfig,selected.profile.profileId,input.recovery?.overrides??input.explicit,input.inherited);
+      if(resolved.kind==='rejected')throw new RuntimeError('CAPABILITY_UNAVAILABLE','Unknown logical user setting',resolved.path);
+      const {choices,overrides}=resolved;
+      /** @type {import('../core/ports.js').AcceptedSettings|undefined} */
+      let accepted={
+        profileId:selected.profile.profileId,providerId:selected.profile.providerId,model:selected.profile.model,configurationRef,
+        ...(Object.keys(overrides).length&&{overrides}),...choices,
+      };
+      if(input.recovery) {
+        if(!accepted)throw new RuntimeError('CAPABILITY_UNAVAILABLE','Accepted settings missing','/userSettings');
+        const {configurationRef:_current,...effective}=accepted;
+        const {configurationRef:_historical,approvalMappingsRef:_legacyMappings,...historical}=input.recovery;
+        if(!sameRecord(effective,historical))throw new RuntimeError('CAPABILITY_UNAVAILABLE','Accepted Controller settings are no longer compatible','/userSettings');
+        accepted=input.recovery;
+      }
       return {
         catalog: registry.projectCatalog(selectedConfig), profile: selected.profile, provider: selected.provider,
+        settings:accepted, reasoningBindingFor:(/** @type {import('../core/ports.js').Profile} */ profile)=>selectedConfig.providers[profile.providerId]?.featureBindings?.reasoningEffort,
+        workerApproval:(/** @type {string} */ profileId,/** @type {import('../core/ports.js').NativeSetting|undefined} */ choice)=>workerApproval(selectedConfig,profileId,choice),
+        approvalApplicability:(/** @type {string} */ profileId,/** @type {import('../core/ports.js').NativeSetting|undefined} */ choice)=>workerApprovalApplicability(selectedConfig,profileId,choice),
         limits: {
           maxInvocations: selectedConfig.resources.maxInvocationsPerOperation,
           maxConcurrentInvocations: selectedConfig.resources.maxConcurrentInvocations,
@@ -103,7 +142,9 @@ export async function openRuntime(options, onStoreOpen) {
         invocationTimeoutMs: selectedConfig.resources.invocationTimeoutMs,
       };
     }
-    if (options.project) await resolveExecution(undefined);
+    // Validate explicit project preferences at startup, but do not require
+    // their default provider to be executable just to inspect/select settings.
+    if (options.project) await workspaceConfiguration(undefined);
     const permissions = createPermissionBroker({
       standing: config.value.permissions?.standing, ...options.permissions, authority, ids,
     });
@@ -111,6 +152,7 @@ export async function openRuntime(options, onStoreOpen) {
     const coordinator = createOrchestrator({
       store, resolveExecution, providerFor: registry.providerFor,
       clock, ids, authority, permissions, interactions: options.interactions ? interactions : undefined, configurationRef, diagnostics, committedDiagnostic:diagnostics.emit, tools: registry.tools,
+      userContentMaxBytes:config.value.input?.maxBytes??defaultUserContentMaxBytes,
       context: base.context, limits: {
         maxInvocations: base.resources.maxInvocationsPerOperation,
         maxConcurrentInvocations: base.resources.maxConcurrentInvocations,
@@ -131,7 +173,30 @@ export async function openRuntime(options, onStoreOpen) {
     const { submit, resume, inspect, inspectFinding, findRequest, cancel, subscribeActivity } = coordinator;
     /** @param {string} operationId */
     const trace = async operationId => operationTrace(await inspect(operationId), redaction);
-    const api = Object.freeze({ submit, resume, inspect, inspectFinding, findRequest, cancel,
+    const api = Object.freeze({ submit, resume, inspect, inspectFinding, findRequest, cancel, settings,
+      async inputCapabilities(){
+        const entries=await catalog.list();
+        const candidates=entries.flatMap(entry=>{
+          if(entry.kind!=='profile'||entry.value.unavailable||
+            authority.authorize(authority.reference,entry.value.profileId)!=='ALLOWED')return [];
+          const executor=registry.providerFor(entry.value);
+          return executor?.supportsOrderedContent===true?[{capabilities:entry.value.capabilities??{},executor}]:[];
+        });
+        // Use the same support/negotiation contract as invocation admission.
+        /** @param {string} key */
+        const supports=key=>candidates.some(({capabilities,executor})=>capabilities[key]?.support==='supported'||
+          (capabilities[key]?.support==='unknown'&&executor.negotiatesCapabilities?.includes(key)));
+        return {image:supports('input.image'),audio:supports('input.audio'),embeddedContext:supports('input.attachments')};
+      },
+      async readUserPayload(/** @type {string} */ operationId, /** @type {string} */ ref){
+        const operation=await inspect(operationId);
+        const item=userAttachments(operation).find(item=>item.ref===ref);
+        if(!item||!('payload' in item)||!item.payload)return;
+        const result=await store.readArtifact(item.payload,item.payload.size);
+        if(result.kind==='available')return result.bytes;
+      },
+      skills: (/** @type {string} */ cwd) => discoverAgentSkills(cwd),
+      selectSkill: (/** @type {string} */ cwd, /** @type {string} */ selection) => selectAgentSkill(cwd,selection),
       trace,
       subscribe: diagnostics.subscribe, subscribeExecution: (/** @type {import('../core/ports.js').ActivityScope} */ scope, /** @type {import('../application/events.js').EventListener} */ listener) => diagnostics.subscribe(listener, scope), subscribeActivity, pendingInteractions: interactions.pending,
       respondInteraction: interactions.respond, configurationRef, close });
@@ -150,4 +215,20 @@ export async function openRuntime(options, onStoreOpen) {
 /** @param {RuntimeOptions} options */
 export async function openOrchestrator(options) {
   return (await openRuntime(options)).api;
+}
+
+/** Read the same user descriptors without acquiring a State Store writer.
+ * @param {string} configuration @param {string} directory @param {string} cwd @param {string} [controllerProfile]
+ */
+export async function readUserSettings(configuration,directory,cwd,controllerProfile) {
+  const config=await decodeConfiguration(configuration);
+  if(config.kind==='rejected')throw new RuntimeError(config.reason.code,config.reason.constraint,config.reason.path);
+  const project=await loadProjectPreferences({cwd});
+  if(project.kind==='unavailable')throw new RuntimeError('INVALID_CONFIGURATION','Cannot read project preferences',project.path);
+  const registry=await loadExtensions(config.value,{directory,clock:{now:Date.now,monotonicNow:()=>performance.now()},ids:{newId:randomUUID},projectText:project.kind==='available'?project.text:undefined});
+  try {
+    if(registry.selection.kind==='rejected')throw new RuntimeError('INVALID_CONFIGURATION',registry.selection.constraint,registry.selection.path);
+    const authority=createAuthorityGrant({reference:'local-user',origin:'user',profileIds:Object.keys(config.value.profiles)});
+    return await describeUserSettings(registry.selection.value,registry.catalog,authority,registry.providerFor,controllerProfile);
+  }finally{await registry.close();}
 }

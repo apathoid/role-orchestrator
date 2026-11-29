@@ -1,8 +1,8 @@
 import { admitFindings, eventFindings, evidenceRefs, findingRef, findings, recordObservationRefs } from './finding.js';
-import { action, assessment, decision, followup, outcome, reasonCode, request } from './contracts.js';
-import { arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
+import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
+import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, pendingControllerDecision } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, Operation} from './operation.js' */
@@ -37,7 +37,7 @@ const reason = record({
   code: reasonCode, operationId: id, actionId: optional(id), attemptId: optional(id),
   dispatchCertainty: optional(certainty), effect: optional(effect),
   profileId: optional(id), reasoningLevel: optional(id), availableLevels: optional(arrayOf(id)),
-  reasoningCause: optional(id), resource: optional(id),
+  reasoningCause: optional(id), resource: optional(id), feature:optional(oneOf('collaborationMode','approvalMode')),featureOption:optional(id),featureCause:optional(id),
 });
 const waiting = tagged('kind', {
   question: record({ kind: oneOf('question'), questionId: id, question: id }),
@@ -46,14 +46,20 @@ const waiting = tagged('kind', {
 /** @type {Decoder<number>} */
 const limit = (input, path) => count(input, path) || invalid(path, 'a positive safe integer');
 const limits = record({ maxInvocations: nullable(limit), maxConcurrentInvocations: limit });
-const trusted = record({ authorityRef: id, configurationRef: id, limits });
+/** @param {unknown} value @param {string} path */
+const nativeValue = (value, path) => typeof value === 'boolean' ? value : id(value,path);
+const nativeSetting = record({id,source:oneOf('user','default'),nativeValue:optional(nativeValue),binding:optional(jsonValue)});
+const acceptedSettings = record({profileId:id,providerId:id,model:id,configurationRef:id,
+  overrides:optional(userSettings),approvalMappingsRef:optional(id),reasoningEffort:optional(nativeSetting),collaborationMode:optional(nativeSetting),approvalMode:optional(nativeSetting)});
+const trusted = record({ authorityRef: id, configurationRef: id, limits, settings:optional(acceptedSettings) });
 const reasoning = tagged('mode', {
-  native: record({mode: oneOf('native')}),
+  native: record({mode: oneOf('native'), level: optional(oneOf('native')), selectionSource: optional(oneOf('model','default','user'))}),
   selectable: record({mode: oneOf('selectable'), level: id, nativeValue: id,
-    selectionSource: oneOf('model','default')}),
+    selectionSource: oneOf('model','default','user')}),
 });
 const route = record({ configurationRef: id, profileId: id, providerId: id, model: id,
-  idempotencyKey: optional(id), requestHash: optional(id), reasoning: optional(reasoning) });
+  idempotencyKey: optional(id), requestHash: optional(id), reasoning: optional(reasoning), reasoningBinding:optional(jsonValue),
+  collaborationMode:optional(nativeSetting),approvalMode:optional(nativeSetting) });
 const attemptFields = {
   attemptId: id, actionId: id, generation: count, reservedAt: measurement, reasoningDecisionId: optional(id),
   dispatchedAt: optional(measurement), route: optional(route), dispatchCertainty: certainty, cancellation: optional(cancellation),
@@ -66,7 +72,7 @@ const attempt = tagged('status', {
 });
 /** @type {Decoder<Admission>} */
 const admission = tagged('kind', {
-  accepted: record({ kind: oneOf('accepted'), action }),
+  accepted: record({ kind: oneOf('accepted'), action, approval: optional(record({choice:optional(nativeSetting),setting:optional(nativeSetting)})) }),
   duplicate: record({ kind: oneOf('duplicate'), actionId: id }),
   rejected: record({
     kind: oneOf('rejected'), actionId: id, code: reasonCode, dependencyId: optional(id),
@@ -115,7 +121,7 @@ const event = tagged('kind', {
 });
 const operation = record({
   schemaVersion: version, operationId: id, request, generation: count, revision: count,
-  authorityRef: id, transcriptRefs: arrayOf(id), acceptedAt: optional(measurement),
+  authorityRef: id, transcriptRefs: arrayOf(id), acceptedAt: optional(measurement), acceptedSettings:optional(acceptedSettings),
   limits,
   attempts: arrayOf(attempt), events: arrayOf(event), assessment: optional(assessment),
   waiting: optional(waiting), cancellation: optional(cancellation), status,
@@ -170,10 +176,14 @@ function validateSnapshot(value,path,onOutcome) {
   let cancelled=false;
   /** @type {{decisionId: string, reasoningLevel?: string} | undefined} */
   let pendingController;
+  let restoredController=false;
   const decisions = new Map(value.events.flatMap(item => item.kind === 'controller.responded'
     ? [[item.decision.decisionId, item.decision]] : []));
   // Only admitted Actions are the historical authority for a worker route.
   // Never infer its logical request from the current catalog's native mapping.
+  /** @type {Map<string, Extract<Admission,{kind:'accepted'}>>} */
+  const priorAdmissions=new Map();
+  let currentSettings=value.acceptedSettings;
   const acceptedActions = new Map(value.events.flatMap(item => item.kind === 'controller.responded'
     ? (item.admissions ?? []).flatMap(admission => admission.kind === 'accepted'
       ? [[admission.action.actionId, admission.action]] : []) : []));
@@ -213,9 +223,30 @@ function validateSnapshot(value,path,onOutcome) {
     if (item.kind === 'operation.continued' || item.kind === 'operation.recovered') {
       generation++;
       // A crash/reopen is not a user decision to supersede an unconsumed choice.
-      if (item.kind === 'operation.continued') pendingController = undefined;
+      if (item.kind === 'operation.continued'){
+        pendingController=undefined;restoredController=false;
+        currentSettings=item.trusted?.settings;
+      }else{
+        currentSettings=item.trusted.settings??currentSettings;
+        if(!pendingController){
+          const selected=pendingControllerDecision(value.events,index+1);
+          if(selected){pendingController={decisionId:selected.decisionId,reasoningLevel:selected.nextController?.reasoningLevel};restoredController=true;}
+        }
+      }
     }
     if (item.kind === 'controller.responded') {
+      restoredController=false;
+      for(const [position,admission] of (item.admissions??[]).entries()){
+        if(admission.kind!=='accepted')continue;
+        if(admission.approval){
+          const field=at+'.admissions['+position+'].approval';
+          if(!item.decision.additions.some(action=>sameRecord(action,admission.action)))invalid(field,'the Action in the accepted Decision');
+          const {choice,setting}=admission.approval;
+          if(currentSettings&&!sameRecord(choice,currentSettings.approvalMode))invalid(field+'.choice','the accepted generation approval choice');
+          if(setting&&(!choice||setting.id!==choice.id||setting.source!==choice.source))invalid(field+'.setting','the admitted logical choice mapped to the Worker');
+        }
+        priorAdmissions.set(admission.action.actionId,admission);
+      }
       pendingController = item.decision.nextController
         ? {decisionId: item.decision.decisionId, reasoningLevel: item.decision.nextController.reasoningLevel}
         : undefined;
@@ -248,10 +279,13 @@ function validateSnapshot(value,path,onOutcome) {
     if (item.kind === 'attempt.reserved') {
       if (prior) invalid(at + '.attemptId', 'a single reservation per attempt');
       if (item.actionId === item.attemptId) {
-        if (item.reasoningDecisionId !== pendingController?.decisionId) {
+        // Older snapshots consumed at reservation even in a pre-dispatch
+        // recovery gap. Keep them readable; new reservations bind the choice.
+        if (item.reasoningDecisionId !== pendingController?.decisionId &&
+            !(restoredController&&item.reasoningDecisionId===undefined)) {
           invalid(at + '.reasoningDecisionId', 'the pending Controller selection, if any');
         }
-        pendingController = undefined;
+        pendingController = undefined;restoredController=false;
       } else if (item.reasoningDecisionId !== undefined) {
         invalid(at + '.reasoningDecisionId', 'a Controller reservation only');
       }
@@ -272,6 +306,10 @@ function validateSnapshot(value,path,onOutcome) {
       }
       if (item.kind === 'attempt.dispatched') {
         if (prior.status !== 'reserved') invalid(at + '.kind', 'a dispatch of a reserved attempt');
+        const admitted=priorAdmissions.get(prior.actionId);
+        if(prior.actionId!==attemptId&&admitted?.approval&&
+          (!item.route||item.route.profileId!==admitted.action.profileId||!sameRecord(item.route.approvalMode,admitted.approval.setting)))
+          invalid(at+'.route.approvalMode','the recorded Worker admission mapping and profile');
         const routeReasoning = item.route?.reasoning;
         if (!routeReasoning && prior.actionId !== attemptId &&
             acceptedActions.get(prior.actionId)?.reasoningLevel) {
@@ -282,27 +320,30 @@ function validateSnapshot(value,path,onOutcome) {
           invalid(at + '.route.reasoning', 'recorded reasoning for an explicitly selected Controller level');
         }
         if (routeReasoning) {
+          if (routeReasoning.mode === 'native' && (routeReasoning.level === undefined) !== (routeReasoning.selectionSource === undefined)) {
+            invalid(at + '.route.reasoning', 'native level and source together, or neither');
+          }
           if (prior.actionId === attemptId) {
             const selected = prior.reasoningDecisionId ? decisions.get(prior.reasoningDecisionId)?.nextController : undefined;
-            if (routeReasoning.mode === 'selectable' &&
+            if ((routeReasoning.mode === 'selectable' || routeReasoning.level !== undefined) &&
                 (routeReasoning.selectionSource === 'model') !== Boolean(selected?.reasoningLevel)) {
               invalid(at + '.route.reasoning.selectionSource', 'the recorded Controller preference or default');
             }
             if (selected?.reasoningLevel &&
-                (routeReasoning.mode !== 'selectable' || selected.reasoningLevel !== routeReasoning.level)) {
+                selected.reasoningLevel !== routeReasoning.level) {
               invalid(at + '.route.reasoning.level', 'the Controller decision requested level');
             }
           } else {
             const requested = acceptedActions.get(prior.actionId);
             if (!requested) invalid(at + '.route.reasoning', 'a previously admitted worker action');
             if (requested.reasoningLevel) {
-              if (routeReasoning.mode !== 'selectable' || routeReasoning.level !== requested.reasoningLevel) {
+              if (routeReasoning.level !== requested.reasoningLevel) {
                 invalid(at + '.route.reasoning.level', 'the admitted worker action level');
               }
               if (routeReasoning.selectionSource !== 'model') {
                 invalid(at + '.route.reasoning.selectionSource', 'model selection for the explicit worker level');
               }
-            } else if (routeReasoning.mode === 'selectable' && routeReasoning.selectionSource !== 'default') {
+            } else if ((routeReasoning.mode === 'selectable' || routeReasoning.level !== undefined) && routeReasoning.selectionSource !== 'default') {
               invalid(at + '.route.reasoning.selectionSource', 'the worker profile default');
             }
           }

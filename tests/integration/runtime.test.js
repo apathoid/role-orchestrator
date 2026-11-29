@@ -222,3 +222,232 @@ test('C23 A127 API owners overlap in one process; closing/failing one does not c
       assert.equal(final.assessment.answer,'Ответ: still active');
     }finally{await Promise.all([first.close(),second.close()]);}
   }));
+
+test('C24-R accepted generation records effective default Controller even without features',()=>withOwnedRun('C24R-settings',async directory=>{
+  const {request}=await import('../fixtures/core.js');
+  const configuration=JSON.stringify({schemaVersion:1,controllerProfile:'primary',profiles:{primary:{provider:'test',model:'fixture'}},
+    providers:{test:{adapter:'host-fixture'}},plugins:[{id:'host-fixture',module:fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url))}]});
+  const runtime=await openRuntime({configuration,stateDirectory:directory});
+  try{
+    const result=await runtime.api.submit(request({configurationRef:runtime.api.configurationRef}));
+    assert.equal(result.operation.acceptedSettings?.profileId,'primary');
+    assert.equal((await result.completion).acceptedSettings?.profileId,'primary');
+  }finally{await runtime.close();}
+}));
+
+
+test('C24-R technical recovery keeps accepted Controller despite a new default and legacy global approval hash',()=>withOwnedRun('C24R-recover',async directory=>{
+  const {request}=await import('../fixtures/core.js');
+  const {createOperation}=await import('../../src/core/operation.js');
+  const {createLocalStateStore}=await import('../../src/adapters/state/local-store.js');
+  const {mkdir}=await import('node:fs/promises');
+  const configuration={schemaVersion:1,controllerProfile:'primary',profiles:{primary:{provider:'test',model:'fixture'},other:{provider:'test',model:'fixture'}},providers:{test:{adapter:'host-fixture'}},plugins:[{id:'host-fixture',module:fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url))}]};
+  const first=await openRuntime({configuration:JSON.stringify(configuration),stateDirectory:join(directory,'first')});
+  let accepted;
+  try{const submission=await first.api.submit(request({configurationRef:first.configurationRef,text:'settings'}));accepted=submission.operation;await submission.completion;}finally{await first.close();}
+  const stateDirectory=join(directory,'recovery');await mkdir(stateDirectory);const store=createLocalStateStore(stateDirectory);await store.open();
+  try{
+    const restored=createOperation('recovery-op',accepted.request,accepted.authorityRef,accepted.limits,accepted.acceptedAt,{...accepted.acceptedSettings,approvalMappingsRef:'legacy-global-hash'});
+    assert.equal((await store.commit(restored.operationId,null,restored)).kind,'committed');
+  }finally{await store.close();}
+  const second=await openRuntime({configuration:JSON.stringify({...configuration,controllerProfile:'other'}),stateDirectory});
+  try{const result=await(await second.api.resume('recovery-op')).completion;assert.equal(result.status,'finished');assert.deepEqual(JSON.parse(result.assessment.answer),['primary',null]);assert.equal(result.attempts[0].route.profileId,'primary');}finally{await second.close();}
+}));
+
+test('C24-R settings inspection closes trusted plugin factory without opening execution or Store',()=>withOwnedRun('C24R-inspection',async directory=>{
+  const {readUserSettings}=await import('../../src/main/runtime.js');
+  const {access}=await import('node:fs/promises');
+  const marker=join(directory,'lifecycle');const module=join(directory,'fixture.mjs');
+  await writeFile(module,`import {appendFile} from 'node:fs/promises';const mark=text=>appendFile(${JSON.stringify(marker)},text+'\\n');export const manifest={id:'test',version:'1',apiVersion:1,exports:['createProvider']};export async function createProvider({providerId,onClose}){await mark('create');onClose(()=>mark('close'));return {describe:async()=>{await mark('describe');return {providerId,maxConcurrency:null,capabilities:{}}},open:()=>mark('open'),invoke:()=>mark('invoke'),cancel(){},close(){}};}`);
+  const configuration=JSON.stringify({schemaVersion:1,controllerProfile:'primary',profiles:{primary:{provider:'test',model:'fixture'}},providers:{test:{adapter:'test'}},plugins:[{id:'test',module}],storage:{directory:join(directory,'state')}});
+  const view=await readUserSettings(configuration,directory,directory);assert.equal(view.controllerProfile.current,'primary');
+  const calls=(await readFile(marker,'utf8')).trim().split('\n');assert.equal(calls[0],'create');assert.equal(calls.at(-1),'close');assert.ok(calls.includes('describe'));assert.ok(!calls.includes('open')&&!calls.includes('invoke'));await assert.rejects(access(join(directory,'state')),{code:'ENOENT'});
+}));
+
+test('C24-R2 T05/T06 recovered accepted Worker checks only its admitted approval mapping before native dispatch',{timeout:60000},()=>withOwnedRun('C24R2-worker-approval',async directory=>{
+  const {request}=await import('../fixtures/core.js');
+  const {createOperation,applyEvent}=await import('../../src/core/operation.js');
+  const {createLocalStateStore}=await import('../../src/adapters/state/local-store.js');
+  const {mkdir}=await import('node:fs/promises');
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const configuration={schemaVersion:1,controllerProfile:'primary',
+    profiles:{primary:{provider:'test',model:'fixture',features:{approvalMode:'controller'}},
+      worker:{provider:'test',model:'fixture',features:{approvalMode:'worker'}},
+      unused:{provider:'test',model:'fixture',features:{approvalMode:'unused'}}},
+    providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'approval-recovery']},featureBindings:{approvalMode:{kind:'configOption',id:'opaque-approval'}}}},
+    features:{approvalMode:Object.fromEntries(['controller','worker','unused'].map(name=>[name,{default:'review',options:[{id:'review',nativeValue:'native-review'}]}]))}};
+  const open=(config,stateDirectory)=>openRuntime({configuration:JSON.stringify(config),configurationDirectory:directory,stateDirectory});
+  const first=await open(configuration,join(directory,'original'));
+  let original;
+  try{
+    original=await(await first.api.submit(request({configurationRef:first.api.configurationRef,workspaceContext:{cwd:directory}}))).completion;
+    assert.equal(original.status,'finished');
+    const admitted=original.events.find(e=>e.kind==='controller.responded'&&e.admissions?.some(a=>a.kind==='accepted')).admissions[0];
+    assert.equal(admitted.approval.setting.nativeValue,'native-review');
+    assert.equal(original.attempts.find(a=>a.actionId==='c24-approval-worker').route.approvalMode.nativeValue,'native-review');
+    // T29: modify both event and summary so the route/ledger check alone
+    // cannot catch the mismatch. The admission itself is the durable fact.
+    const {encodeSnapshot,decodeSnapshot}=await import('../../src/core/snapshot.js');
+    const valid=encodeSnapshot(original);
+    const altered=JSON.parse(valid);
+    const worker=altered.attempts.find(a=>a.actionId==='c24-approval-worker');
+    worker.route.approvalMode.nativeValue='native-open';
+    altered.events.find(e=>e.kind==='attempt.dispatched'&&e.attemptId===worker.attemptId).route.approvalMode.nativeValue='native-open';
+    const corrupt=decodeSnapshot(JSON.stringify(altered));
+    assert.equal(corrupt.kind,'corrupt');assert.match(corrupt.reason.path,/route\.approvalMode$/);
+    const legacy=JSON.parse(valid);
+    for(const event of legacy.events)for(const item of event.admissions??[])delete item.approval;
+    assert.equal(decodeSnapshot(JSON.stringify(legacy)).kind,'accepted');
+  }finally{await first.close();}
+  const wire=async()=> (await readFile(join(directory,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+  for(const [changed,reserved,expected] of [['worker',false,false],['worker',true,false],['unused',true,true]]){
+    const config=structuredClone(configuration);
+    config.features.approvalMode[changed].options[0].nativeValue='native-open';
+    const stateDirectory=join(directory,changed+'-'+reserved);await mkdir(stateDirectory);
+    let restored=createOperation(original.operationId,original.request,original.authorityRef,original.limits,original.acceptedAt,original.acceptedSettings);
+    const store=createLocalStateStore(stateDirectory);await store.open();
+    try{
+      assert.equal((await store.commit(restored.operationId,null,restored)).kind,'committed');
+      for(const event of original.events){
+        const revision=restored.revision;
+        const applied=applyEvent(restored,event);
+        assert.equal(applied.kind,'applied');
+        restored=applied.state;
+        assert.equal((await store.commit(restored.operationId,revision,restored)).kind,'committed');
+        if(!reserved&&event.kind==='controller.responded'&&event.admissions?.some(a=>a.kind==='accepted'))break;
+        if(reserved&&event.kind==='attempt.reserved'&&event.actionId==='c24-approval-worker')break;
+      }
+    }finally{await store.close();}
+    const count=(await wire()).length;
+    const second=await open(config,stateDirectory);
+    try{
+      const result=await(await second.api.resume(restored.operationId)).completion;
+      assert.equal(result.status,'finished');
+      const attempt=result.attempts.find(a=>a.actionId==='c24-approval-worker');
+      assert.equal(attempt.status,'terminal');
+      const delegated=(await wire()).slice(count).filter(item=>item.kind==='delegate');
+      if(expected){
+        assert.equal(delegated.length,1);
+        assert.equal(delegated[0].settings['opaque-approval'],'native-review');
+        assert.equal(attempt.route.approvalMode.nativeValue,'native-review');
+      }else{
+        assert.equal(delegated.length,0);
+        assert.equal(attempt.dispatchCertainty,'not_sent');
+        assert.equal(attempt.outcome.diagnostics[0].code,'CAPABILITY_UNAVAILABLE');
+        assert.ok(result.events.some(e=>e.kind==='attempt.outcome'&&e.observations?.some(o=>o.value?.reason==='accepted_worker_setting_changed')));
+      }
+    }finally{await second.close();}
+  }
+}));
+test('C24-R2 T13 ordered-capable plugin advertises unknown input only when it declares negotiation',()=>withOwnedRun('C24R2-input-capability',async directory=>{
+  const {request}=await import('../fixtures/core.js');
+  const module=join(directory,'fixture.mjs');
+  await writeFile(module,`export const manifest={id:'capability-fixture',version:'1',apiVersion:1,exports:['createProvider']};
+    export function createProvider({providerId}){
+      return {supportsOrderedContent:true,describe:async()=>({providerId,maxConcurrency:null,capabilities:{'input.image':{support:'unknown',source:'configured'},'input.audio':{support:'supported',source:'configured'}}}),
+        open:()=>{throw new Error('must not open')},invoke:()=>{throw new Error('must not invoke')},cancel(){},close(){}};
+    }`);
+  const configuration=JSON.stringify({schemaVersion:1,controllerProfile:'primary',profiles:{primary:{provider:'test',model:'fixture'}},
+    providers:{test:{adapter:'capability-fixture'}},plugins:[{id:'capability-fixture',module}]});
+  const runtime=await openRuntime({configuration,stateDirectory:join(directory,'state')});
+  try{
+    const capabilities=await runtime.api.inputCapabilities();
+    assert.equal(capabilities.image,false);assert.equal(capabilities.audio,true);
+    const {text,...base}=request({configurationRef:runtime.api.configurationRef});
+    const result=await(await runtime.api.submit({...base,content:[{kind:'image',mediaType:'image/png',data:'AQID',encoding:'binary'}]})).completion;
+    assert.equal(result.status,'waiting');
+    assert.equal(result.waiting.reason.code,'CAPABILITY_UNAVAILABLE');
+    assert.match(result.waiting.reason.resource,/user_content:capability_unavailable:input.image/);
+    assert.equal(result.attempts[0].dispatchCertainty,'not_sent');
+  }finally{await runtime.close();}
+}));
+
+test('C24-R3 T27 accepted payload redelivery after reducing input limit is read-only, changed or new requests are rejected',()=>withOwnedRun('C24R3-redelivery',async directory=>{
+  const {request}=await import('../fixtures/core.js');
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const config={schemaVersion:1,controllerProfile:'primary',profiles:{primary:{provider:'test',model:'fixture'}},
+    providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'controller']}}},input:{maxBytes:1024*1024}};
+  const open=()=>openRuntime({configuration:JSON.stringify(config),configurationDirectory:directory,stateDirectory:join(directory,'state')});
+  const payload=[{kind:'text',text:'initial'},{kind:'image',mediaType:'image/png',encoding:'binary',data:Buffer.alloc(128*1024,7).toString('base64')}];
+  const first=await open();
+  const {text,...fields}=request({configurationRef:first.api.configurationRef,workspaceContext:{cwd:directory}});
+  const input={...fields,content:payload};
+  const follow={requestId:'r3-follow',content:[{...payload[1]},{kind:'text',text:'follow'}]};
+  let original;
+  try{
+    const accepted=await(await first.api.submit(input)).completion;
+    original=await(await first.api.resume(accepted.operationId,follow)).completion;
+    assert.equal(original.status,'finished');
+    // Compare canonical persisted snapshots, not optional undefined keys of live objects.
+    original=await first.api.inspect(original.operationId);
+  }finally{await first.close();}
+  const wire=()=>readFile(join(directory,'c24-wire.jsonl'),'utf8');
+  const before=await wire();
+  config.input.maxBytes=64;
+  const second=await open();
+  try{
+    const replay={...input,configurationRef:second.api.configurationRef};
+    const same=await(await second.api.submit(replay)).completion;
+    const sameFollow=await(await second.api.resume(original.operationId,follow)).completion;
+    assert.deepEqual(same,original);assert.deepEqual(sameFollow,original);
+    assert.equal(same.request.configurationRef,input.configurationRef);
+    await assert.rejects(second.api.submit({...replay,requestId:'r3-new'}),{code:'INVALID_PROPOSAL'});
+    await assert.rejects(second.api.submit({...replay,content:[payload[0],{...payload[1],data:Buffer.alloc(128*1024,8).toString('base64')}]}),{code:'IDENTITY_CONFLICT'});
+    await assert.rejects(second.api.submit({...replay,configurationRef:input.configurationRef}),{code:'PERMISSION_DENIED'});
+    await assert.rejects(second.api.resume(original.operationId,{...follow,requestId:'r3-new-follow'}),{code:'INVALID_PROPOSAL'});
+    assert.equal(await wire(),before);
+  }finally{await second.close();}
+}));
+
+test('C24 final T33/T34 explicit project startup validates structure without demanding an executable default',()=>withOwnedRun('C24-final-runtime-project',async directory=>{
+  const {request}=await import('../fixtures/core.js');
+  const {createAuthorityGrant}=await import('../../src/application/configuration/authority.js');
+  const configuration=JSON.stringify({schemaVersion:1,controllerProfile:'primary',
+    profiles:{primary:{provider:'test',model:'fixture'},missing:{provider:'missing',model:'fixture'}},
+    providers:{test:{adapter:'host-fixture'},missing:{adapter:'not-installed'}},
+    plugins:[{id:'host-fixture',module:fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url))}]});
+  const project=join(directory,'.role-orchestrator.json');
+  await writeFile(project,JSON.stringify({schemaVersion:1,controllerProfile:'missing'}));
+  const options={configuration,project:{path:project},stateDirectory:join(directory,'state')};
+  const runtime=await openRuntime(options);
+  try{
+    const view=await runtime.api.settings({cwd:directory});
+    assert.equal(view.controllerProfile.unavailable,'missing');
+    assert.deepEqual(view.controllerProfile.options.map(item=>item.id),['primary']);
+    const input=request({configurationRef:runtime.api.configurationRef,workspaceContext:{cwd:directory}});
+    await assert.rejects(runtime.api.submit(input),{code:'CAPABILITY_UNAVAILABLE'});
+    const done=await(await runtime.api.submit({...input,controllerProfile:'primary'})).completion;
+    assert.equal(done.status,'finished');
+    assert.equal(done.acceptedSettings.profileId,'primary');
+  }finally{await runtime.close();}
+  const restricted=await openRuntime({...options,authority:createAuthorityGrant({reference:'restricted',origin:'user',profileIds:['missing']})});
+  try{
+    assert.deepEqual((await restricted.api.settings({cwd:directory})).controllerProfile.options,[]);
+    await assert.rejects(restricted.api.submit(request({requestId:'denied',configurationRef:restricted.api.configurationRef,controllerProfile:'primary',workspaceContext:{cwd:directory}})),{code:'PERMISSION_DENIED'});
+  }finally{await restricted.close();}
+  await writeFile(project,JSON.stringify({schemaVersion:1,controllerProfile:'unknown-profile'}));
+  await assert.rejects(openRuntime(options),{code:'INVALID_CONFIGURATION'});
+}));
+
+test('C24 T39 an exactly admitted attachment remains explicitly retrievable at the same decoded limit',()=>withOwnedRun('C24-boundary-retrieval',async directory=>{
+  const {request}=await import('../fixtures/core.js');
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const configuration=JSON.stringify({schemaVersion:1,controllerProfile:'primary',profiles:{primary:{provider:'test',model:'fixture'}},
+    providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'history-boundary']}}},
+    input:{maxBytes:1024},resources:{maxInvocationsPerOperation:5}});
+  const runtime=await openRuntime({configuration,configurationDirectory:directory,stateDirectory:join(directory,'state')});
+  try{
+    const {text,...base}=request({configurationRef:runtime.api.configurationRef,workspaceContext:{cwd:directory}});
+    const image=byte=>({kind:'image',mediaType:'image/png',encoding:'binary',data:Buffer.alloc(byte===7?1015:8,byte).toString('base64')});
+    const first=await(await runtime.api.submit({...base,content:[image(7)]})).completion;
+    assert.equal(first.status,'finished');
+    const done=await(await runtime.api.resume(first.operationId,{requestId:'boundary-followup',content:[image(8),{kind:'text',text:'retrieve boundary image'}]})).completion;
+    assert.equal(done.status,'finished');
+    const records=(await readFile(join(directory,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(records.length,3);
+    const original=records[0].blocks.find(item=>item.type==='image');
+    assert.equal(original.size,1015);
+    assert.ok(!records[1].blocks.some(item=>item.hash===original.hash),'new turn consumes historical budget');
+    assert.deepEqual(records[2].blocks.filter(item=>item.type==='image').map(item=>item.hash),[original.hash]);
+  }finally{await runtime.close();}
+}));

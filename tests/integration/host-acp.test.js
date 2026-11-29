@@ -43,7 +43,7 @@ function launch(cwd, config, setup = app => app, flags = [], env = process.env) 
     messages.push(params);
     if (params.update.sessionUpdate === 'agent_thought_chunk') progress.resolve(params);
   }));
-  const connection = app.connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout)));
+  const connection = app.connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout),{maxMessageBytes:24*1024*1024}));
   return {
     agent: connection.agent, messages, progress: progress.promise, child,
     async close() {
@@ -67,13 +67,17 @@ test('external ACP v1 serves separate non-Git sessions, progress, cancellation a
     let sessionId;
     try {
       await assert.rejects(first.agent.request(a.initialize, { protocolVersion: 99 }), /Unsupported ACP/);
-      assert.equal((await initialize(first.agent)).agentCapabilities.loadSession, true);
+      const initialized=await initialize(first.agent);
+      assert.equal(initialized.agentCapabilities.loadSession, true);
+      assert.deepEqual(initialized.agentCapabilities.promptCapabilities,{image:false,audio:false,embeddedContext:false});
       ({ sessionId } = await first.agent.request(a.session.new, { cwd, mcpServers: [] }));
       const second = await first.agent.request(a.session.new, { cwd, mcpServers: [] });
       assert.notEqual(sessionId, second.sessionId);
-      await assert.rejects(first.agent.request(a.session.prompt, {
-        sessionId, prompt: [{ type: 'image', data: 'AA==', mimeType: 'image/png' }],
-      }), /text prompt blocks/);
+      const unsupported=await first.agent.request(a.session.new,{cwd,mcpServers:[]});
+      assert.equal((await first.agent.request(a.session.prompt,{
+        sessionId:unsupported.sessionId,prompt:[{type:'image',data:'AA==',mimeType:'image/png'}],
+      })).stopReason,'refusal');
+      assert.ok(first.messages.some(message=>message.sessionId===unsupported.sessionId&&message.update.content?.text?.includes('CAPABILITY_UNAVAILABLE')));
       assert.equal((await prompt(first.agent, sessionId, 'Привет')).stopReason, 'end_turn');
       assert.ok(first.messages.some(message => message.sessionId === sessionId && message.update.content?.text === 'Ответ: Привет'));
       assert.ok(!first.messages.some(message=>message.sessionId===sessionId&&message.update.sessionUpdate==='agent_thought_chunk'));
@@ -983,3 +987,565 @@ test('C23 A127/A130 two ACP processes and one CLI overlap; restart changed confi
         ...(reopened&&!reopenedClosed?[reopened.close()]:[]),...(cliClosed?[cliClosed]:[])]);
     }
   }));
+
+test('C24 ACP exposes and persists Controller profile selection before prompting', { timeout: 12_000 }, () =>
+  withOwnedRun('C24-acp-profile', async cwd => {
+    const config = await fixture(cwd, {
+      profiles: {
+        primary: { provider: 'test', model: 'fixture' },
+        secondary: { provider: 'test', model: 'fixture' },
+      },
+    });
+    const first = launch(cwd, config);
+    let sessionId;
+    const profileOption = response => {
+      const option = response.configOptions?.find(item => item.id === 'controllerProfile');
+      assert.ok(option, 'session must expose the Controller profile selector before prompting');
+      assert.equal(option.category, 'model');
+      assert.equal(option.type, 'select');
+      assert.deepEqual(new Set(option.options.flatMap(item => 'options' in item ? item.options : [item]).map(item => item.value)),
+        new Set(['primary', 'secondary']));
+      return option;
+    };
+    try {
+      await initialize(first.agent);
+      const created = await first.agent.request(a.session.new, { cwd, mcpServers: [] });
+      sessionId = created.sessionId;
+      assert.equal(profileOption(created).currentValue, 'primary');
+      const changed = await first.agent.request(a.session.setConfigOption, {
+        sessionId, configId: 'controllerProfile', value: 'secondary',
+      });
+      assert.equal(profileOption(changed).currentValue, 'secondary');
+      await assert.rejects(first.agent.request(a.session.setConfigOption, {
+        sessionId, configId: 'controllerProfile', value: 'missing',
+      }));
+      const meta = { roleOrchestrator: { requestId: 'c24-profile-selected' } };
+      assert.equal((await prompt(first.agent, sessionId, 'settings', meta)).stopReason, 'end_turn');
+      const answer = () => JSON.parse(first.messages.filter(item => item.sessionId === sessionId &&
+        item.update.sessionUpdate === 'agent_message_chunk').at(-1).update.content.text)[0];
+      assert.equal(answer(), 'secondary');
+      await first.agent.request(a.session.setConfigOption, { sessionId, configId: 'controllerProfile', value: 'primary' });
+      assert.equal((await prompt(first.agent, sessionId, 'settings', meta)).stopReason, 'end_turn');
+      assert.equal(answer(), 'secondary', 'redelivery uses the accepted selection');
+      assert.equal((await prompt(first.agent, sessionId, 'settings')).stopReason, 'end_turn');
+      assert.equal(answer(), 'primary', 'new continuation uses the new selection');
+      await first.agent.request(a.session.setConfigOption, { sessionId, configId: 'controllerProfile', value: 'secondary' });
+    } finally { await first.close(); }
+
+    const reopened = launch(cwd, config);
+    try {
+      await initialize(reopened.agent);
+      const loaded = await reopened.agent.request(a.session.load, { sessionId, cwd, mcpServers: [] });
+      assert.equal(profileOption(loaded).currentValue, 'secondary');
+      const other = await reopened.agent.request(a.session.new, { cwd, mcpServers: [] });
+      assert.equal(profileOption(other).currentValue, 'primary');
+    } finally { await reopened.close(); }
+  }));
+
+test('C24 mixed ACP wire blocks survive acceptance, follow-up, selected Worker and session reload', {timeout:30_000}, ()=>
+  withOwnedRun('C24-ordered-content',async cwd=>{
+    const agentPath=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+    const config=await fixture(cwd,{
+      providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[agentPath,'controller']}},
+        worker:{adapter:'acp',launch:{command:process.execPath,args:[agentPath,'worker']}}},
+      profiles:{primary:{provider:'test',model:'fixture'},worker:{provider:'worker',model:'fixture'}},plugins:[],
+      storage:{directory:'state',artifactRetention:{maxAgeMs:0,maxBytes:0}},
+    });
+    const image={type:'image',mimeType:'image/png',uri:'file:///first.png',data:Buffer.alloc(900*1024,7).toString('base64')};
+    const secondImage={type:'image',mimeType:'image/png',uri:'file:///second.png',data:'AQIDBA=='};
+    const firstBlocks=[{type:'text',text:'before'},image,{type:'text',text:'after'},
+      {type:'resource_link',uri:'file:///not-read-by-host.txt',name:'literal-link',mimeType:'text/plain'}];
+    const secondBlocks=[secondImage,{type:'audio',data:'AQID',mimeType:'audio/wav',_meta:{sourceUri:'file:///audio.wav'}},
+      {type:'resource',resource:{uri:'file:///embedded.txt',mimeType:'text/plain',text:'embedded text'}},{type:'text',text:'compare'}];
+    const first=launch(cwd,config);
+    let sessionId;
+    const wire=async()=> (await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+    const send=(host,blocks,requestId)=>host.agent.request(a.session.prompt,{sessionId,prompt:blocks,_meta:{roleOrchestrator:{requestId}}});
+    try{
+      const init=await initialize(first.agent);
+      assert.equal(init.agentCapabilities.promptCapabilities.image,true);
+      assert.equal(init.agentCapabilities.promptCapabilities.audio,true);
+      assert.equal(init.agentCapabilities.promptCapabilities.embeddedContext,true);
+      ({sessionId}=await first.agent.request(a.session.new,{cwd,mcpServers:[]}));
+      assert.equal((await send(first,firstBlocks,'ordered-a')).stopReason,'end_turn');
+      const initial=(await wire()).at(-1);
+      assert.deepEqual(initial.blocks.map(b=>b.type),['text','image','text','resource_link']);
+      assert.deepEqual(initial.blocks.filter(b=>b.type==='text').map(b=>b.text),['before','after']);
+      assert.equal(initial.blocks[1].size,900*1024);
+      assert.equal(initial.blocks[1].uri,image.uri);
+      assert.equal(initial.blocks[3].uri,'file:///not-read-by-host.txt');
+      assert.equal((await send(first,secondBlocks,'ordered-b')).stopReason,'end_turn');
+      const comparison=(await wire()).at(-1);
+      assert.deepEqual(comparison.blocks.map(b=>b.type),[...initial.blocks.map(b=>b.type),'image','audio','resource','text']);
+      assert.equal(comparison.blocks[6].text,'embedded text');
+      assert.equal(comparison.blocks[4].uri,secondImage.uri);
+      // ACP v1 AudioContent has no top-level URI (unlike ImageContent).
+      assert.equal(comparison.blocks[5].uri,undefined);
+      assert.deepEqual(comparison.blocks[5].meta,secondBlocks[1]._meta);
+      const count=(await wire()).length;
+      assert.equal((await send(first,secondBlocks,'ordered-b')).stopReason,'end_turn');
+      assert.equal((await wire()).length,count,'redelivery does not dispatch again');
+      await assert.rejects(send(first,[{type:'text',text:'changed'}],'ordered-b'));
+      assert.equal((await send(first,[{type:'text',text:'delegate selected image'}],'ordered-c')).stopReason,'end_turn');
+      const worker=(await wire()).find(item=>item.kind==='delegate');
+      assert.ok(worker);
+      assert.deepEqual(worker.blocks.map(b=>b.type),['image']);
+      assert.equal(worker.blocks[0].size,4);
+      assert.equal(worker.blocks[0].uri,secondImage.uri);
+      const files=await readdir(join(cwd,'state'));
+      const journals=await Promise.all(files.filter(name=>name.endsWith('.json')).map(name=>readFile(join(cwd,'state',name),'utf8')));
+      assert.ok(journals.every(body=>!body.includes(image.data)&&!body.includes(secondImage.data)));
+      const saved=journals.map(JSON.parse).find(item=>item.request?.content);
+      assert.equal(saved.request.content.find(item=>item.kind==='image').uri,image.uri);
+      const savedAudio=saved.events.find(item=>item.kind==='operation.continued').input.content.find(item=>item.kind==='audio');
+      assert.equal(savedAudio.uri,undefined);
+      assert.deepEqual(savedAudio.metadata._meta,secondBlocks[1]._meta);
+      assert.ok(files.filter(name=>name.startsWith('artifact-')&&name.endsWith('.blob')).length>=3);
+      const imageOnly=await first.agent.request(a.session.new,{cwd,mcpServers:[]});
+      assert.equal((await first.agent.request(a.session.prompt,{sessionId:imageOnly.sessionId,prompt:[secondImage]})).stopReason,'end_turn');
+    }finally{await first.close();}
+    const reopened=launch(cwd,config);
+    try{
+      await initialize(reopened.agent);
+      await reopened.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+      const replay=reopened.messages.filter(item=>item.update.sessionUpdate==='user_message_chunk').map(item=>item.update.content);
+      assert.deepEqual(replay.map(b=>b.type),[...firstBlocks.map(b=>b.type),...secondBlocks.map(b=>b.type),'text']);
+      assert.equal(replay[1].data,image.data);
+      assert.equal(replay[4].data,secondImage.data);
+      assert.equal(replay[1].uri,image.uri);assert.equal(replay[4].uri,secondImage.uri);assert.equal(replay[5].uri,undefined);assert.deepEqual(replay[5]._meta,secondBlocks[1]._meta);
+      assert.equal(replay[6].resource.text,'embedded text');
+    }finally{await reopened.close();}
+  }));
+
+test('C24 native settings selectors apply exact opaque IDs and scope Controller and Worker settings', {timeout:30_000}, ()=>
+  withOwnedRun('C24-native-settings',async cwd=>{
+    const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+    const config=await fixture(cwd,{
+      providers:{
+        test:{adapter:'acp',launch:{command:process.execPath,args:[native,'controller']},
+          featureBindings:{reasoningEffort:{kind:'configOption',id:'arbitrary-thought-id'},
+            collaborationMode:{kind:'configOption',id:'opaque-collaboration'},
+            approvalMode:{kind:'configOption',id:'opaque-approval'}}},
+        worker:{adapter:'acp',launch:{command:process.execPath,args:[native,'worker']},
+          featureBindings:{approvalMode:{kind:'sessionMode'}}},
+      },
+      features:{
+        reasoningEffort:{shared:{default:'low',options:[{id:'native'},{id:'low',nativeValue:'native-low'},{id:'high',nativeValue:'native-high'}]}},
+        collaborationMode:{plans:{default:'default',options:[{id:'default',nativeValue:'native-default'},{id:'plan',nativeValue:'native-plan'}]}},
+        approvalMode:{first:{default:'review',options:[{id:'native'},{id:'review',nativeValue:'native-review'},{id:'open',nativeValue:'native-open'}]},
+          second:{default:'review',options:[{id:'review',nativeValue:'worker-review'},{id:'open',nativeValue:'worker-open'}]}},
+      },
+      profiles:{primary:{provider:'test',model:'fixture',features:{reasoningEffort:'shared',collaborationMode:'plans',approvalMode:'first'}},
+        worker:{provider:'worker',model:'fixture',features:{reasoningEffort:'shared',approvalMode:'second'}},
+        plain:{provider:'worker',model:'fixture'}},plugins:[],
+    });
+    const host=launch(cwd,config);
+    try{
+      await initialize(host.agent);
+      const created=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      const sessionId=created.sessionId;
+      const current=(result,id)=>result.configOptions?.find(item=>item.id===id)?.currentValue;
+      const select=(configId,value)=>host.agent.request(a.session.setConfigOption,{sessionId,configId,value});
+      assert.equal(current(created,'reasoningEffort'),'low');
+      assert.equal(current(created,'collaborationMode'),'default');
+      assert.equal(current(created,'approvalMode'),'review');
+      await assert.rejects(readFile(join(cwd,'c24-wire.jsonl')), {code:'ENOENT'});
+      await select('reasoningEffort','high');
+      await select('collaborationMode','plan');
+      await select('approvalMode','open');
+      await assert.rejects(select('approvalMode','missing'));
+      const worker=await select('controllerProfile','worker');
+      assert.equal(current(worker,'reasoningEffort'),'high');
+      assert.equal(current(worker,'approvalMode'),'open');
+      assert.equal(current(worker,'collaborationMode'),undefined);
+      const plain=await select('controllerProfile','plain');
+      assert.equal(current(plain,'reasoningEffort'),undefined);
+      const back=await select('controllerProfile','primary');
+      assert.equal(current(back,'reasoningEffort'),'low');
+      assert.equal(current(back,'approvalMode'),'review');
+      await select('reasoningEffort','high');await select('collaborationMode','plan');await select('approvalMode','open');
+      const input=[{type:'image',mimeType:'image/png',data:'AQID'},{type:'text',text:'delegate selected image'}];
+      assert.equal((await host.agent.request(a.session.prompt,{sessionId,prompt:input})).stopReason,'end_turn');
+      const records=(await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+      const controller=records.find(x=>x.kind==='controller');
+      const delegated=records.find(x=>x.kind==='delegate');
+      assert.equal(controller.settings['arbitrary-thought-id'],'native-high');
+      assert.equal(controller.settings['opaque-collaboration'],'native-plan');
+      assert.equal(controller.settings['opaque-approval'],'native-open');
+      assert.equal(delegated.settings['arbitrary-thought-id'],'native-low','Controller user default must not leak to Worker');
+      assert.equal(delegated.settings['opaque-collaboration'],'native-default');
+      assert.equal(delegated.mode,'worker-open','Worker receives its own mapping of the logical approval option');
+      assert.equal(delegated.blocks.length,1);
+    }finally{await host.close();}
+  }));
+
+test('C24 ordinary continuation remains usable after an earlier image on a different profile', {timeout:20_000},()=>
+  withOwnedRun('C24-history-capability',async cwd=>{
+    const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+    const config=await fixture(cwd,{
+      providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'controller']}},plain:{adapter:'host-fixture'}},
+      profiles:{primary:{provider:'test',model:'fixture'},plain:{provider:'plain',model:'fixture'}}
+    });
+    const host=launch(cwd,config);
+    try{
+      await initialize(host.agent);
+      const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      assert.equal((await host.agent.request(a.session.prompt,{sessionId,prompt:[{type:'image',mimeType:'image/png',data:'AQID'}]})).stopReason,'end_turn');
+      await host.agent.request(a.session.setConfigOption,{sessionId,configId:'controllerProfile',value:'plain'});
+      assert.equal((await prompt(host.agent,sessionId,'settings')).stopReason,'end_turn');
+      const answer=host.messages.filter(item=>item.sessionId===sessionId&&item.update.sessionUpdate==='agent_message_chunk').at(-1).update.content.text;
+      assert.equal(JSON.parse(answer)[0],'plain');
+    }finally{await host.close();}
+  }));
+
+test('C24 ACP advertises project skills, preserves explicit selection and clears removed commands on reload',{timeout:20_000},()=>
+  withOwnedRun('C24-acp-skills',async cwd=>{
+    const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+    const config=await fixture(cwd,{providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'controller']}}},plugins:[]});
+    const directory=join(cwd,'.agents','skills','c24-project');
+    await mkdir(directory,{recursive:true});
+    const path=join(directory,'SKILL.md');
+    await writeFile(path,'---\nname: c24-project\ndescription: Example project skill\n---\nPrivate body\n');
+    const host=launch(cwd,config,undefined,[],{...process.env,HOME:cwd});
+    try{
+      await initialize(host.agent);
+      const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      const commands=()=>host.messages.filter(x=>x.update.sessionUpdate==='available_commands_update').at(-1)?.update.availableCommands;
+      assert.ok(commands().some(x=>x.name==='c24-project'));
+      await assert.rejects(readFile(join(cwd,'c24-wire.jsonl')), {code:'ENOENT'});
+      assert.equal((await prompt(host.agent,sessionId,'/c24-project task')).stopReason,'end_turn');
+      assert.equal((await prompt(host.agent,sessionId,'/unknown-c24 ordinary')).stopReason,'end_turn');
+      const records=(await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+      assert.equal(records[0].userSelectedSkills[0].path,path);
+      assert.equal(records[0].userSelectedSkills[0].source,'project');
+      assert.equal(records[1].userSelectedSkills.length,1);
+      assert.equal(records[1].userText,'/unknown-c24 ordinary');
+      await writeFile(path,'not a skill');
+      await host.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+      assert.deepEqual(commands(),[]);
+    }finally{await host.close();}
+  }));
+
+test('C24 decoded input limit rejects oversized embedded data before native dispatch',{timeout:12_000},()=>withOwnedRun('C24-input-limit',async cwd=>{
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const config=await fixture(cwd,{input:{maxBytes:64},providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'controller']}}},plugins:[]});
+  const host=launch(cwd,config);
+  try{
+    await initialize(host.agent);
+    const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    await assert.rejects(host.agent.request(a.session.prompt,{sessionId,prompt:[{type:'image',mimeType:'image/png',data:Buffer.alloc(65).toString('base64')}]}));
+    await assert.rejects(readFile(join(cwd,'c24-wire.jsonl')),{code:'ENOENT'});
+    assert.equal((await prompt(host.agent,sessionId,'ordinary')).stopReason,'end_turn');
+  }finally{await host.close();}
+}));
+
+test('C24-R unavailable default leaves available profile selectable without silent fallback', {timeout:12000},()=>withOwnedRun('C24R-profile',async cwd=>{
+  const config=await fixture(cwd,{controllerProfile:'missing',providers:{test:{adapter:'host-fixture'},missing:{adapter:'not-installed'}},
+    profiles:{primary:{provider:'test',model:'fixture'},missing:{provider:'missing',model:'fixture'}}});
+  const host=launch(cwd,config);
+  try{
+    await initialize(host.agent);
+    const created=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const selector=created.configOptions.find(item=>item.id==='controllerProfile');
+    assert.ok(selector);
+    assert.equal(selector.currentValue,'missing');
+    assert.ok(selector.options.some(item=>item.value==='primary'));
+    await assert.rejects(prompt(host.agent,created.sessionId,'settings'));
+    await host.agent.request(a.session.setConfigOption,{sessionId:created.sessionId,configId:'controllerProfile',value:'primary'});
+    assert.equal((await prompt(host.agent,created.sessionId,'settings')).stopReason,'end_turn');
+  }finally{await host.close();}
+}));
+
+test('C24-R unsupported feature still permits explicit native no-override', {timeout:12000},()=>withOwnedRun('C24R-native',async cwd=>{
+  const config=await fixture(cwd,{profiles:{primary:{provider:'test',model:'fixture',features:{approvalMode:'review'}}},
+    features:{approvalMode:{review:{default:'review',options:[{id:'native'},{id:'review',nativeValue:'ask'}]}}}});
+  const host=launch(cwd,config);
+  try{
+    await initialize(host.agent);
+    const created=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    assert.equal(created.configOptions.find(item=>item.id==='approvalMode').currentValue,'review');
+    const result=await host.agent.request(a.session.setConfigOption,{sessionId:created.sessionId,configId:'approvalMode',value:'native'});
+    assert.equal(result.configOptions.find(item=>item.id==='approvalMode').currentValue,'native');
+    assert.equal((await prompt(host.agent,created.sessionId,'settings')).stopReason,'end_turn');
+  }finally{await host.close();}
+}));
+
+test('C24-R Controller selects historical native image beyond automatic input budget', {timeout:30000},()=>withOwnedRun('C24R-history',async cwd=>{
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const config=await fixture(cwd,{input:{maxBytes:1024*1024},resources:{maxInvocationsPerOperation:4},
+    providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'history-request']}}},plugins:[]});
+  const host=launch(cwd,config);
+  const image=byte=>({type:'image',mimeType:'image/png',data:Buffer.alloc(700*1024,byte).toString('base64')});
+  try{
+    await initialize(host.agent);
+    const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const send=blocks=>host.agent.request(a.session.prompt,{sessionId,prompt:blocks});
+    assert.equal((await send([{type:'text',text:'first picture'},image(7)])).stopReason,'end_turn');
+    assert.equal((await send([image(8),{type:'text',text:'retrieve first image'}])).stopReason,'end_turn');
+    const records=(await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(records.length,3);
+    const first=records[0].blocks.find(item=>item.type==='image').hash;
+    assert.notEqual(records[1].blocks.find(item=>item.type==='image').hash,first);
+    assert.equal(records[2].blocks.find(item=>item.type==='image').hash,first);
+    assert.equal(records[2].blocks.filter(item=>item.type==='image').length,1);
+    assert.ok(records.every(item=>item.kind==='controller'));
+  }finally{await host.close();}
+}));
+
+
+test('C24-R large mixed input retains one literal copy and optional resource MIME stays absent',{timeout:30000},()=>withOwnedRun('C24R-large',async cwd=>{
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const config=await fixture(cwd,{input:{maxBytes:4*1024*1024},providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'large']}}},plugins:[]});
+  const host=launch(cwd,config);
+  try{
+    await initialize(host.agent);
+    const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const text='C24-UNIQUE-LITERAL-START'+'x'.repeat(3*1024*1024);
+    const blocks=[{type:'text',text},{type:'resource_link',uri:'file:///explicit-link',name:'link',_meta:{tag:'link'}},{type:'resource',resource:{uri:'file:///embedded',text:'embedded'},_meta:{tag:'resource'}}];
+    assert.equal((await host.agent.request(a.session.prompt,{sessionId,prompt:blocks})).stopReason,'end_turn');
+    const result=JSON.parse((await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim());
+    assert.equal(result.literalCopies,1);
+    assert.equal(result.blocks[0].text,text);
+    assert.equal(result.blocks[1].mimeType,undefined);
+    assert.equal(result.blocks[1]._meta.tag,'link');
+    assert.equal(result.blocks[2].mimeType,undefined);
+    assert.equal(result.blocks[2].meta.tag,'resource');
+  }finally{await host.close();}
+}));
+
+test('C24-R partial historical replay survives a missing payload and reduced new input limit',{timeout:30000},()=>withOwnedRun('C24R-replay',async cwd=>{
+  const {unlink}=await import('node:fs/promises');
+  const {createHash}=await import('node:crypto');
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const config=await fixture(cwd,{providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'controller']}}},plugins:[]});
+  const initial=launch(cwd,config);
+  const aBytes=Buffer.alloc(700*1024,7), bBytes=Buffer.alloc(800*1024,8);
+  let sessionId;
+  try{
+    await initialize(initial.agent);
+    ({sessionId}=await initial.agent.request(a.session.new,{cwd,mcpServers:[]}));
+    assert.equal((await initial.agent.request(a.session.prompt,{sessionId,prompt:[{type:'text',text:'before'},{type:'image',mimeType:'image/png',data:aBytes.toString('base64')},{type:'text',text:'between'},{type:'image',mimeType:'image/png',data:bBytes.toString('base64')}]})).stopReason,'end_turn');
+  }finally{await initial.close();}
+  await unlink(join(cwd,'state','artifact-'+createHash('sha256').update(aBytes).digest('hex')+'.blob'));
+  const updated=JSON.parse(await readFile(config,'utf8'));updated.input={maxBytes:64};await writeFile(config,JSON.stringify(updated));
+  const reopened=launch(cwd,config);
+  try{
+    await initialize(reopened.agent);
+    await reopened.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    const blocks=reopened.messages.filter(item=>item.update.sessionUpdate==='user_message_chunk').map(item=>item.update.content);
+    assert.deepEqual(blocks.map(item=>item.type),['text','text','image']);
+    assert.equal(blocks[0].text,'before');assert.equal(blocks[1].text,'between');assert.equal(blocks[2].data,bBytes.toString('base64'));
+    assert.ok(reopened.messages.some(item=>item.update.content?.text?.includes('Historical user block unavailable: user-content:')));
+  }finally{await reopened.close();}
+}));
+
+test('C24-R native feature refusal has an addressable logical cause and sends no prompt',{timeout:12000},()=>withOwnedRun('C24R-setting-cause',async cwd=>{
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const config=await fixture(cwd,{providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'controller']},featureBindings:{approvalMode:{kind:'configOption',id:'absent-selector'}}}},
+    profiles:{primary:{provider:'test',model:'fixture',features:{approvalMode:'policy'}}},features:{approvalMode:{policy:{default:'review',options:[{id:'native'},{id:'review',nativeValue:'native-review'}]}}},plugins:[]});
+  const host=launch(cwd,config);
+  try{
+    await initialize(host.agent);
+    const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    await prompt(host.agent,sessionId,'task');
+    assert.ok(host.messages.some(item=>item.update.content?.text?.includes('feature=approvalMode option=review cause=native_selector_missing')));
+    await assert.rejects(readFile(join(cwd,'c24-wire.jsonl')),{code:'ENOENT'});
+  }finally{await host.close();}
+}));
+
+
+for(const [variant,cause] of [['mode-reject','native_request_rejected'],['mode-reset-before','native_mode_changed'],['mode-change-during',undefined]]){
+  test('C24-R legacy native mode '+variant,{timeout:12000},()=>withOwnedRun('C24R-mode',async cwd=>{
+    const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+    const config=await fixture(cwd,{providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,variant]},featureBindings:{approvalMode:{kind:'sessionMode'}}}},profiles:{primary:{provider:'test',model:'fixture',features:{approvalMode:'policy'}}},features:{approvalMode:{policy:{default:'review',options:[{id:'review',nativeValue:'worker-review'}]}}},plugins:[]});
+    const host=launch(cwd,config);
+    try{
+      await initialize(host.agent);const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      const reply=await prompt(host.agent,sessionId,'task');
+      if(cause){assert.equal(reply.stopReason,'refusal');assert.ok(host.messages.some(item=>item.update.content?.text?.includes('feature=approvalMode option=review cause='+cause)));await assert.rejects(readFile(join(cwd,'c24-wire.jsonl')),{code:'ENOENT'});}
+      else {assert.equal(reply.stopReason,'end_turn');const record=JSON.parse((await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim());assert.equal(record.mode,'worker-review');}
+    }finally{await host.close();}
+  }));
+}
+
+test('C24-R2 T01/T02 and R3 T22/T23 large historical selection keeps literal boundaries and no synthetic frame gate', {timeout:60000},()=>withOwnedRun('C24R2-large-history',async cwd=>{
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const config=await fixture(cwd,{input:{maxBytes:14*1024*1024},resources:{maxInvocationsPerOperation:4},
+    providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'history-request-large']}}},plugins:[]});
+  const host=launch(cwd,config);
+  const image=byte=>({type:'image',mimeType:'image/png',data:Buffer.alloc(700*1024,byte).toString('base64')});
+  try{
+    await initialize(host.agent);
+    const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const send=blocks=>host.agent.request(a.session.prompt,{sessionId,prompt:blocks});
+    const text='C24-UNIQUE-LITERAL-START'+'x'.repeat(13*1024*1024);
+    assert.equal((await send([{type:'text',text},image(7),{type:'text',text:'C24-END-BLOCK'}])).stopReason,'end_turn');
+    const largeImage={...image(8),data:Buffer.alloc(13*1024*1024,8).toString('base64')};
+    assert.equal((await send([largeImage,{type:'text',text:'retrieve first image'}])).stopReason,'end_turn');
+    const records=(await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(records.length,3);
+    assert.deepEqual(records.map(item=>item.literalCopies),[1,1,1]);
+    assert.deepEqual(records.map(item=>item.fallbackBoundary),[false,true,true]);
+    assert.ok(records[2].promptBytes>30*1024*1024);
+    const first=records[0].blocks.find(item=>item.type==='image').hash;
+    assert.notEqual(records[1].blocks.find(item=>item.type==='image').hash,first);
+    assert.equal(records[2].blocks.find(item=>item.type==='image').hash,first);
+  }finally{await host.close();}
+}));
+
+ test('C24-R2 T09 legacy provider receives boundaries between ACP text blocks',{timeout:12000},()=>withOwnedRun('C24R2-legacy-text',async cwd=>{
+  const host=launch(cwd,await fixture(cwd));
+  try{
+    await initialize(host.agent);
+    const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const result=await host.agent.request(a.session.prompt,{sessionId,prompt:[{type:'text',text:'left'},{type:'text',text:'right'}]});
+    assert.equal(result.stopReason,'end_turn');
+    assert.ok(host.messages.some(message=>message.sessionId===sessionId&&message.update.content?.text==='Ответ: left\nright'));
+  }finally{await host.close();}
+}));
+
+test('C24-R3 T21 two individually accepted turns do not encounter a synthetic outgoing frame gate',{timeout:60000},()=>withOwnedRun('C24R3-two-turns',async cwd=>{
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const host=launch(cwd,await fixture(cwd,{providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'large']}}},plugins:[]}));
+  try{
+    await initialize(host.agent);
+    const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const send=prompt=>host.agent.request(a.session.prompt,{sessionId,prompt});
+    const text='C24-UNIQUE-LITERAL-START'+'x'.repeat(13*1024*1024);
+    assert.equal((await send([{type:'text',text},{type:'image',mimeType:'image/png',data:'AQID'}])).stopReason,'end_turn');
+    assert.equal((await send([{type:'image',mimeType:'image/png',data:Buffer.alloc(13*1024*1024,8).toString('base64')},{type:'text',text:'next'}])).stopReason,'end_turn');
+    const records=(await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(records.length,2);
+    assert.equal(records[1].literalCopies,1);
+    assert.equal(records[1].blocks.find(b=>b.type==='image').size,13*1024*1024);
+    assert.ok(records[1].promptBytes>30*1024*1024);
+  }finally{await host.close();}
+}));
+
+test('C24-R3 T19/T20 first native Controller after a text-only continuation receives the literal input with crowded history',{timeout:30000},()=>withOwnedRun('C24R3-current-user',async cwd=>{
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const host=launch(cwd,await fixture(cwd,{context:{controllerMaxBytes:3000},providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'controller']}}},plugins:[]}));
+  try{
+    await initialize(host.agent);
+    const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const send=prompt=>host.agent.request(a.session.prompt,{sessionId,prompt});
+    assert.equal((await send([{type:'text',text:'Inspect the repository'},...Array.from({length:300},(_,i)=>({type:'resource_link',name:'link-'+i,uri:'file:///a'+i}))])).stopReason,'end_turn');
+    assert.equal((await send([{type:'text',text:'Do not edit the repository'}])).stopReason,'end_turn');
+    const records=(await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(records.length,2);
+    assert.equal(records[1].userText,'Do not edit the repository');
+  }finally{await host.close();}
+}));
+
+test('C24 final T32 ACP redelivery remains read-only after reducing decoded admission limit',{timeout:30000},()=>withOwnedRun('C24-final-redelivery',async cwd=>{
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const config=await fixture(cwd,{input:{maxBytes:4*1024*1024},providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'controller']}}},plugins:[]});
+  const image={type:'image',mimeType:'image/png',data:Buffer.alloc(3*1024*1024,7).toString('base64')};
+  const blocks=[{type:'text',text:'accepted image'},image];
+  const send=(host,sessionId,requestId,promptBlocks=blocks)=>host.agent.request(a.session.prompt,{sessionId,prompt:promptBlocks,_meta:{roleOrchestrator:{requestId}}});
+  const first=launch(cwd,config);let sessionId;
+  try{
+    await initialize(first.agent);
+    ({sessionId}=await first.agent.request(a.session.new,{cwd,mcpServers:[]}));
+    assert.equal((await send(first,sessionId,'accepted-initial')).stopReason,'end_turn');
+    assert.equal((await send(first,sessionId,'accepted-followup')).stopReason,'end_turn');
+  }finally{await first.close();}
+  const wire=()=>readFile(join(cwd,'c24-wire.jsonl'),'utf8');
+  const before=await wire();
+  const updated=JSON.parse(await readFile(config,'utf8'));updated.input={maxBytes:64};await writeFile(config,JSON.stringify(updated));
+  const second=launch(cwd,config);
+  try{
+    await initialize(second.agent);
+    await second.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    assert.equal((await send(second,sessionId,'accepted-initial')).stopReason,'end_turn');
+    assert.equal((await send(second,sessionId,'accepted-followup')).stopReason,'end_turn');
+    await assert.rejects(send(second,sessionId,'accepted-initial',[blocks[0],{...image,data:Buffer.alloc(3*1024*1024,8).toString('base64')}]));
+    await assert.rejects(send(second,sessionId,'new-large'));
+    assert.equal(await wire(),before,'no duplicate or rejected native dispatch');
+    assert.equal((await send(second,sessionId,'new-small',[{type:'text',text:'new small turn'}])).stopReason,'end_turn');
+    assert.equal((await wire()).trim().split('\n').length,3);
+  }finally{await second.close();}
+}));
+
+test('C24 final T33/T34 unavailable known project preference exposes alternatives and permits explicit selection',{timeout:12000},()=>withOwnedRun('C24-final-project-profile',async cwd=>{
+  const config=await fixture(cwd,{providers:{test:{adapter:'host-fixture'},missing:{adapter:'not-installed'}},
+    profiles:{primary:{provider:'test',model:'fixture'},missing:{provider:'missing',model:'fixture'}}});
+  const project=join(cwd,'.role-orchestrator.json');
+  await writeFile(project,JSON.stringify({schemaVersion:1,controllerProfile:'missing'}));
+  const {readUserSettings}=await import('../../src/main/index.js');
+  const spec=await readFile(config,'utf8');
+  const settings=await readUserSettings(spec,cwd,cwd);
+  assert.equal(settings.controllerProfile.current,undefined);
+  assert.equal(settings.controllerProfile.unavailable,'missing');
+  assert.deepEqual(settings.controllerProfile.options.map(item=>item.id),['primary']);
+  const host=launch(cwd,config);
+  try{
+    await initialize(host.agent);
+    const created=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const selector=created.configOptions.find(item=>item.id==='controllerProfile');
+    assert.equal(selector.currentValue,'missing');
+    assert.ok(selector.options.some(item=>item.value==='primary'));
+    await assert.rejects(prompt(host.agent,created.sessionId,'settings'));
+    await host.agent.request(a.session.setConfigOption,{sessionId:created.sessionId,configId:'controllerProfile',value:'primary'});
+    assert.equal((await prompt(host.agent,created.sessionId,'settings')).stopReason,'end_turn');
+    assert.ok(host.messages.some(message=>message.update.content?.text?.includes('primary')));
+    await writeFile(project,JSON.stringify({schemaVersion:1,controllerProfile:'unknown-profile'}));
+    await assert.rejects(host.agent.request(a.session.new,{cwd,mcpServers:[]}));
+    await assert.rejects(readUserSettings(spec,cwd,cwd),{code:'INVALID_CONFIGURATION'});
+  }finally{await host.close();}
+}));
+
+test('C24 final T35 receive frame and decoded ordered admission have independent byte limits',{timeout:30000},()=>withOwnedRun('C24-final-escaped-input',async cwd=>{
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const limit=512*1024;
+  const config=await fixture(cwd,{input:{maxBytes:limit},providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'controller']}}},plugins:[]});
+  const text='\u0000'.repeat(500*1024);
+  const blocks=[{type:'text',text},{type:'text',text:'end'}];
+  assert.ok(Buffer.byteLength(text+'end')<limit);
+  assert.ok(Buffer.byteLength(JSON.stringify(blocks))>Math.ceil(limit/3)*4+2*1024*1024);
+  const host=launch(cwd,config);
+  try{
+    await initialize(host.agent);
+    const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    assert.equal((await host.agent.request(a.session.prompt,{sessionId,prompt:blocks})).stopReason,'end_turn');
+    const wire=JSON.parse((await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim());
+    assert.equal(wire.blocks[0].text,text);
+    assert.equal(wire.blocks[1].text,'end');
+  }finally{await host.close();}
+}));
+
+for(const handoffMaxBytes of [64*1024,1]){
+  test('C24 T37/T38 exact Worker attachment attribution with handoff budget '+handoffMaxBytes,{timeout:30000},()=>withOwnedRun('C24-worker-attribution',async cwd=>{
+    const {createHash}=await import('node:crypto');
+    const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+    const endpoint={adapter:'acp',launch:{command:process.execPath,args:[native,'worker-attribution']}};
+    const config=await fixture(cwd,{providers:{test:endpoint,worker:endpoint},
+      profiles:{primary:{provider:'test',model:'fixture'},worker:{provider:'worker',model:'fixture'}},
+      plugins:[],context:{handoffMaxBytes}});
+    const host=launch(cwd,config);
+    const image=byte=>({type:'image',mimeType:'image/png',data:Buffer.alloc(32,byte).toString('base64')});
+    try{
+      await initialize(host.agent);
+      const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      const send=blocks=>host.agent.request(a.session.prompt,{sessionId,prompt:blocks});
+      assert.equal((await send([image(1)])).stopReason,'end_turn');
+      assert.equal((await send([image(2),image(3)])).stopReason,'end_turn');
+      assert.equal((await send([{type:'text',text:'delegate two images'}])).stopReason,'end_turn');
+      const records=(await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+      const worker=records.find(item=>item.kind==='delegate');
+      assert.ok(worker);
+      const files=await readdir(join(cwd,'state'));
+      const states=await Promise.all(files.filter(name=>name.endsWith('.json')).map(async name=>JSON.parse(await readFile(join(cwd,'state',name),'utf8'))));
+      const saved=states.find(item=>item.request?.content);
+      const A=saved.request.content[0].ref;
+      const B=saved.events.find(event=>event.kind==='operation.continued').input.content[0].ref;
+      const action=saved.events.flatMap(event=>event.kind==='controller.responded'?event.decision.additions:[]).find(item=>item.actionId==='c24-selected-worker');
+      assert.deepEqual(action.contextRefs,[B,A]);
+      assert.deepEqual(worker.blocks.map(item=>item.hash),[1,2].map(byte=>createHash('sha256').update(Buffer.alloc(32,byte)).digest('hex')));
+      const selectedContext=worker.contextRefs.filter(ref=>ref===A||ref===B);
+      assert.deepEqual(selectedContext,handoffMaxBytes===1?[]:[B,A]);
+      assert.deepEqual(worker.orderedInput?.flatMap(group=>group.refs),[{ref:A,block:1},{ref:B,block:2}],
+        'model-facing native block indexes must identify the actual prompt, not the handoff order');
+    }finally{await host.close();}
+  }));
+}

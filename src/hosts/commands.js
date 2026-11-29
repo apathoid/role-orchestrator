@@ -1,13 +1,15 @@
+import { pathToFileURL } from 'node:url';
+import { basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { journalReasonCode, pendingControllerReasoning, resourceSnapshot } from '../core/operation.js';
+import { journalReasonCode, pendingControllerReasoning, resourceSnapshot, workspaceContextFor } from '../core/operation.js';
 import { redactDiagnostic } from '../application/redact-diagnostic.js';
 
 /** @import {Operation} from '../core/operation.js' */
 /** @typedef {ReturnType<typeof import('../application/orchestrator.js').createOrchestrator>} Coordinator */
-/** @typedef {Pick<Coordinator, 'submit' | 'resume' | 'inspect' | 'cancel'> & {configurationRef: string, trace?: (operationId: string) => Promise<ReturnType<typeof operationTrace>>}} HostApi */
+/** @typedef {Pick<Coordinator, 'submit' | 'resume' | 'inspect' | 'cancel'> & {configurationRef: string, findRequest?:Coordinator['findRequest'], selectSkill?:(cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, trace?: (operationId: string) => Promise<ReturnType<typeof operationTrace>>}} HostApi */
 /** @typedef {{
- *   action: 'run' | 'resume' | 'inspect' | 'cancel' | 'trace' | 'export-diagnostics' | 'diagnose',
- *   requestId: string, operationId?: string, text?: string, cwd?: string, questionId?: string, cancellationSource?: 'client'
+ *   action: 'run' | 'resume' | 'inspect' | 'cancel' | 'trace' | 'export-diagnostics' | 'diagnose' | 'settings' | 'skills',
+ *   requestId: string, operationId?: string, text?: string, cwd?: string, questionId?: string, cancellationSource?: 'client', controllerProfile?: string, userSettings?:import('../core/contracts.js').UserSettings,agentSkillSelection?:string,agentSkill?:ReturnType<typeof import('../core/contracts.js').agentSkill>,attachmentPaths?:string[]
  * }} Command */
 
 /** @param {string} action */
@@ -25,25 +27,48 @@ export class HostError extends Error {
 
 /** @param {HostApi} api @param {Command} command @param {(id: string) => void} [accepted] */
 export async function dispatchCommand(api, command, accepted) {
-  const { action, operationId, requestId, text, cwd, questionId, cancellationSource } = command;
+  const { action, operationId, requestId, text, cwd, questionId, cancellationSource, controllerProfile, userSettings, agentSkillSelection, attachmentPaths } = command;
+  let agentSkill=command.agentSkill;
+  if(agentSkillSelection!==undefined){
+    if(agentSkill||!api.selectSkill||!['run','resume'].includes(action))throw new HostError('INVALID_ARGUMENT','Agent Skill selection unavailable');
+    // Advisory lookup: submit/resume still enforce durable request identity.
+    // Unrelated unreadable snapshots must not add a CLI-only admission gate.
+    const prior=await api.findRequest?.(requestId,false);
+    if(prior){
+      const continued=prior.events.find(event=>event.kind==='operation.continued'&&event.input.requestId===requestId);
+      const stored=action==='run'&&prior.request.requestId===requestId?prior.request:
+        action==='resume'&&prior.operationId===operationId&&continued?.kind==='operation.continued'?continued.input:undefined;
+      const skill=stored?.agentSkill;
+      if(!skill||!(skill.selection!==undefined?skill.selection===agentSkillSelection:skill.name===agentSkillSelection||skill.path===agentSkillSelection))
+        throw new HostError('IDENTITY_CONFLICT','Request identity already exists with a different Agent Skill selection');
+      agentSkill=skill;
+    }else{
+      const workspace=action==='resume'&&operationId?workspaceContextFor(await api.inspect(operationId))?.cwd:cwd;
+      const selected=await api.selectSkill(workspace??process.cwd(),agentSkillSelection);
+      if(!selected)throw new HostError('INVALID_ARGUMENT','Unknown or ambiguous Agent Skill shortcut');
+      agentSkill={name:selected.name,path:selected.path,source:selected.source,selection:agentSkillSelection};
+    }
+  }
   // New dispatch notifies before launch; existing or synthetic submissions may
   // return without invoking the callback. Preserve one acceptance in both cases.
   let notified = false;
   /** @param {string} id */
   const notify = id => { if (!notified) { notified = true; accepted?.(id); } };
+  const input=attachmentPaths?.length?{content:[...(text!==undefined?[{kind:'text',text}]:[]),...attachmentPaths.map(path=>({kind:'link',uri:pathToFileURL(path).href,metadata:{name:basename(path)}}))]}:{text};
   if (action === 'run') {
-    if (!text?.trim()) throw new HostError('INVALID_ARGUMENT', 'A nonempty request is required');
+    if (!text?.trim()&&!attachmentPaths?.length) throw new HostError('INVALID_ARGUMENT', 'A nonempty request is required');
     const submission = await api.submit({
-      schemaVersion: 1, requestId, text, attachments: [], userConstraints: [],
-      configurationRef: api.configurationRef, ...(cwd && { workspaceContext: { cwd } }),
+      schemaVersion: 1, requestId, ...input, attachments: [], userConstraints: [],
+      configurationRef: api.configurationRef, ...(controllerProfile!==undefined&&{controllerProfile}), ...(userSettings&&{userSettings}), ...(agentSkill&&{agentSkill}), ...(cwd && { workspaceContext: { cwd } }),
     }, notify);
     notify(submission.operation.operationId);
     return submission.completion;
   }
   if (!operationId) throw new HostError('INVALID_ARGUMENT', 'An operation id is required');
   if (action === 'resume') {
-    if (text !== undefined && !text.trim()) throw new HostError('INVALID_ARGUMENT', 'Follow-up text is empty');
-    const submission = await api.resume(operationId, text === undefined ? undefined : { requestId, text, questionId }, notify);
+    if (text !== undefined && !text.trim()&&!attachmentPaths?.length) throw new HostError('INVALID_ARGUMENT', 'Follow-up text is empty');
+    if(text===undefined&&!attachmentPaths?.length&&(controllerProfile!==undefined||userSettings||agentSkill))throw new HostError('INVALID_ARGUMENT','User settings require an explicit continuation');
+    const submission = await api.resume(operationId, text === undefined&&!attachmentPaths?.length ? undefined : { requestId, ...input, questionId, controllerProfile, userSettings, agentSkill }, notify);
     notify(submission.operation.operationId);
     return submission.completion;
   }
@@ -96,7 +121,7 @@ export function operationTrace(operation, redaction = {}) {
       !Array.isArray(observation.value) &&
       'status' in observation.value && observation.value.status === 'config_option_confirmed');
     return {
-      requestedLevel, source: selection?.mode === 'selectable' ? selection.selectionSource : undefined,
+      requestedLevel, source: selection?.selectionSource,
       effective: selection ?? 'not_recorded', configurationRef: route?.configurationRef,
       nativeConfigAcknowledgment: acknowledged ? 'adapter_confirmed' : 'not_recorded',
       submission: attempt.dispatchCertainty,
@@ -110,7 +135,8 @@ export function operationTrace(operation, redaction = {}) {
       effect: operation.waiting.reason.effect,
       profileId: operation.waiting.reason.profileId, reasoningLevel: operation.waiting.reason.reasoningLevel,
       availableLevels: operation.waiting.reason.availableLevels,
-      reasoningCause: operation.waiting.reason.reasoningCause, resource: operation.waiting.reason.resource }
+      reasoningCause: operation.waiting.reason.reasoningCause, resource: operation.waiting.reason.resource,
+      feature:operation.waiting.reason.feature,featureOption:operation.waiting.reason.featureOption,featureCause:operation.waiting.reason.featureCause }
     : operation.waiting?.kind === 'question'
       ? { kind: 'question', questionId: operation.waiting.questionId } : undefined;
   const projection = {
@@ -126,7 +152,10 @@ export function operationTrace(operation, redaction = {}) {
     attempts: visibleAttempts.map(attempt => ({
       attemptId: attempt.attemptId, actionId: attempt.actionId, status: attempt.status,
       profileId: attempt.route?.profileId, providerId: attempt.route?.providerId,
-      reasoning: reasoningInfo(attempt), dispatchCertainty: attempt.dispatchCertainty,
+      reasoning: reasoningInfo(attempt),
+      ...((attempt.route?.collaborationMode||attempt.route?.approvalMode)&&{nativeSettings:{collaborationMode:attempt.route?.collaborationMode,approvalMode:attempt.route?.approvalMode}}),
+      settingFacts:(receipts.get(attempt.attemptId)??[]).filter(item=>item.provenance?.kind==='host_transport'&&(item.providerRef?.startsWith('acp-setting-')||item.ref.startsWith('host:approval-applicability:')||item.ref.startsWith('host:setting:'))).map(item=>item.value),
+      dispatchCertainty: attempt.dispatchCertainty,
       effect: attempt.outcome?.effect ?? (attempt.status === 'dispatched' ? 'unknown' : undefined),
       terminal: attempt.outcome?.terminal,
       reasonCode: attempt.outcome?.diagnostics[0]?.code,

@@ -54,7 +54,7 @@ role-orchestrator export-diagnostics OPERATION_ID --state-dir /path/to/old/state
 
 Независимые Stores допускают параллельные CLI/ACP экземпляры, один физический Store — одного writer. При отсутствии доступного endpoint inspect/trace/export читают сохранённый snapshot без writer lock, не обязательно последнюю revision; offline cancel отдельно проверяет ownership. После обновления RO штатно перезапустите ранее запущенные ACP runtime: mixed-version execution и административный control могут быть несовместимы. RO не блокирует workspace или внешние инструменты. Trace/export сохраняют базовую redaction, дополняют её доступными текущими известными значениями секретов и сообщают coverage; перед передачей проверяйте данные.
 
-Для управляемого reasoning effort в `profiles.<id>` задаются `reasoningEffort` (массив `{level,effort}`) и `defaultReasoningLevel`; отсутствие поля или `"native"` сохраняет нативные настройки. Controller может передать `nextController: {continue: true, reasoningLevel: "high"}`, а delegate — `reasoningLevel`. Это необязательные поля прежней config/schema v1. [Пример и ограничения](docs/PROVIDERS_AND_CONFIGURATION.md#reasoning-effort-в-profiles).
+Для управляемого reasoning effort задайте `features.reasoningEffort.<template>` с `default` и `options` (`{id,nativeValue}`), а в `profiles.<id>.features.reasoningEffort` — имя template. Отсутствие ссылки или явно объявленный `native` сохраняет нативные настройки. Старая декларация в profile больше не принимается. Controller может передать `nextController: {continue: true, reasoningLevel: "high"}`, а delegate — `reasoningLevel`. Config/schema остаётся v1; миграции нет. [Пример и ограничения](docs/PROVIDERS_AND_CONFIGURATION.md#reasoning-effort-в-profiles).
 
 Программный клиент вызывает `openOrchestrator({ configuration, stateDirectory })`, где `configuration` содержит доверенный JSON, и передаёт выданный `configurationRef` в `submit`. Операция возвращается после принятия, итог доступен через `completion`. Для остановки экземпляра вызовите `close`.
 
@@ -75,3 +75,14 @@ role-orchestrator acp --config /path/to/config.json --presentation detailed
 
 ### Интерактивный вывод (C13R/C14R)
 `role-orchestrator run --presentation compact|detailed|debug` и `role-orchestrator acp --presentation compact|detailed|debug` меняют только presentation. В CLI — нативные thinking fragments, события исполнения, принятые findings и доступные интерактивные запросы; final/clarification в человекочитаемом TTY очищается от управляющих последовательностей, JSON/redirected stdout сохраняются. Attached input при потере ответа проверяет pending state, не повторяет автоматически ответ; reconnect только исходного live binding. В ACP SDK 2.4.0 default inline показывает accepted findings/lifecycle/gaps в transcript; explicit `--progress-display notices` показывает стандартные notices при объявленной client session.notices. Нет искусственных thinking/tool events. Реальная поддержка и визуализация Zed/native quality остаются UNVERIFIED. [Подробнее](docs/roadmap/C13R_C14R_INTERACTION_RELIABILITY.md).
+
+## C24 — Настройки, shortcuts и вложения
+
+~~~sh
+role-orchestrator settings --config config.json --format json
+role-orchestrator skills --format json
+role-orchestrator run "Проверь изменения" --profile primary --reasoning-effort high --agent-skill changed --attachment ./notes.md
+role-orchestrator resume OPERATION_ID "Уточнение" --approval-mode review
+~~~
+
+Флаги используют логические IDs, объявленные в trusted config. Plain technical resume не принимает новые settings. `--attachment PATH` передаёт file URI (не читает/копирует внешний файл); возможность обработки зависит от выбранного провайдера. `--agent-skill` выбирает обнаруженный shortcut/точный абсолютный путь к SKILL.md, не заменяет зарегистрированный `--skill`. В ACP стандартные configOptions и commands появляются при new/load; известный slash shortcut сохраняет provenance. Unknown slash prompt остаётся обычным текстом. Ordered text/image/audio/resource/link и replay поддерживаются мостом ACP; конкретные capabilities проверяются на native invocation. Реальные Zed/LLM сравнения остаются UNVERIFIED. [Конфигурация](docs/PROVIDERS_AND_CONFIGURATION.md#c24--общие-настройки-пользователя).

@@ -61,6 +61,7 @@ async function diagnoseState(directory) {
 process.exitCode = process.argv[2] === 'acp' ? await (await import('./acp.js')).runAcpStdio(process.argv.slice(3))
   : await runCli(process.argv.slice(2), { cwd, stdin: process.stdin, stdout: process.stdout, stderr: process.stderr },
   async invocation => {
+    if(invocation.command.action==='skills')return (await import('../adapters/configuration/agent-skills.js')).discoverAgentSkills(cwd);
     const administrative = isAdministrativeAction(invocation.command.action);
     const configured = administrative && invocation.stateDirectory !== undefined
       ? undefined : await cliConfiguration(invocation.config, invocation.stateDirectory).catch(error => {
@@ -87,6 +88,11 @@ process.exitCode = process.argv[2] === 'acp' ? await (await import('./acp.js')).
         providers, sideEffects: 'none',
         launchProbe: 'static_file_type_and_permissions_only',
       };
+    }
+    if(invocation.command.action==='settings') {
+      if(!configured)throw new HostError('INVALID_CONFIGURATION','Configuration is required');
+      const {readUserSettings}=await import('./runtime.js');
+      return readUserSettings(configured.configuration,configured.configurationDirectory,cwd,invocation.command.controllerProfile);
     }
     const stop = new AbortController();
     const interrupt = () => stop.abort();

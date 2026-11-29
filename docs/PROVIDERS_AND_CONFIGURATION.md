@@ -117,7 +117,7 @@ CLI и ACP выбирают каталог в порядке: явный `--stat
 
 ## Plugins, skills и MCP
 
-Доверенный пользовательский конфиг перечисляет модули и доступные ресурсы. Проект может выбирать установленные профили, роли и skills в рамках этого списка. Он не загружает код и не предоставляет разрешения. Практический пример подключения, контракт фабрики, жизненный цикл и формат skill описаны в [руководстве по расширениям](EXTENSIONS.md).
+Доверенный пользовательский конфиг перечисляет модули и доступные ресурсы. Проект может указывать известные профили и роли, а также доступные skills в рамках этого списка. Временно недоступный известный профиль не блокирует просмотр настроек; запуск требует доступного разрешённого профиля. Он не загружает код и не предоставляет разрешения. Практический пример подключения, контракт фабрики, жизненный цикл и формат skill описаны в [руководстве по расширениям](EXTENSIONS.md).
 
 Опциональное `providers.<id>.mcpBridge: true` включает канал для `context_list`, `context_fetch` и настроенных внешних инструментов. Generic ACP передаёт HTTP endpoint в `session/new` после согласования `mcpCapabilities.http`. До согласования возможность помечена `unknown`. Если агент не поддерживает HTTP MCP, модель получает сообщение о недоступности retrieval. Обязательная возможность в таком случае даёт адресный отказ. Codex CLI получает MCP endpoint в аргументах конкретного `exec` и требует готовности сервера. При выключенном bridge модель получает только переданный контекст.
 
@@ -131,29 +131,24 @@ CLI и ACP выбирают каталог в порядке: явный `--stat
 
 ## Reasoning effort в profiles
 
-[Действующий контракт](REASONING_EFFORT.md) расширяет **config schemaVersion 1** без обязательной миграции. Отсутствие `reasoningEffort` эквивалентно `"native"`: adapter не получает override. В selectable-профиле задаётся непустой массив `{level, effort}`. Для нескольких уровней обязателен `defaultReasoningLevel`, для единственного можно его опустить.
+[Действующий контракт](REASONING_EFFORT.md): config schemaVersion 1, без миграции. Общие trusted templates задают logical IDs, native values и обязательный default; профили явно подключают template. Отсутствие ссылки не ограничивает нативную возможность. Старые inline mapping/default отклоняются.
 
-Пример **только секции profiles** (заменить провайдеры/модели и native values на значения своих исполнителей):
+Пример фрагмента (native values иллюстративны):
 
 ```json
 {
-  "primary": {
-    "provider": "codex", "model": "configured-model",
-    "reasoningEffort": [
-      {"level": "low", "effort": "low"},
-      {"level": "high", "effort": "high"}
-    ],
-    "defaultReasoningLevel": "low"
+  "features":{
+    "reasoningEffort":{
+      "standard":{"default":"low","options":[
+        {"id":"native"},{"id":"low","nativeValue":"low"},{"id":"high","nativeValue":"high"}
+      ]}
+    }
   },
-  "reviewer": {
-    "provider": "acp-agent", "model": "agent-published-model",
-    "reasoningEffort": [
-      {"level": "high", "effort": "high-native"},
-      {"level": "xhigh", "effort": "ultra-native"}
-    ],
-    "defaultReasoningLevel": "high"
-  },
-  "legacy": {"provider": "codex", "model": "configured-model", "reasoningEffort": "native"}
+  "profiles":{
+    "primary":{"provider":"codex","model":"configured-model","features":{"reasoningEffort":"standard"}},
+    "reviewer":{"provider":"codex","model":"configured-model","features":{"reasoningEffort":"standard"}},
+    "unmanaged":{"provider":"codex","model":"configured-model"}
+  }
 }
 ```
 
@@ -229,3 +224,50 @@ Omitted resource fields inherit their trusted value or default: 5 concurrent inv
 ACP history retains up to 1 MiB of encoded relevant native updates. Current native text has an independent 1 MiB UTF-8 bound. History overflow alone does not reject a complete text/legacy/Worker result after native end_turn; MCP still requires its separate finalized declaration. A result that itself exceeds the bound or lacks a provable anonymous message boundary remains incomplete. Tool IDs are retained within a separate byte budget, not unlimited payload retention. Existing ACP SDK per-frame 1 MiB and downstream context/artifact bounds remain. No changes to resource defaults, timers, provider-native tools or settings.
 
 After history overflow, later tool payload/metadata may be omitted (including previous details used in permission display); actual native request payload, granted options and authority are unchanged. Identity-only retention uses 1 MiB serialized-ID-plus-overhead accounting, not a total heap bound. Exact-SHA engineering evidence and native limitations are in [STATUS](roadmap/STATUS.md).
+
+## C24 — Общие настройки пользователя
+
+Схема v1: `features.<kind>.<template>` содержит `default` (logical ID) и `options` (id, необязательные name/description, nativeValue). `profiles.<id>.features.<kind>` ссылается на template, `providers.<id>.featureBindings.<kind>` явно задаёт транспортный selector. Виды: reasoningEffort, collaborationMode, approvalMode. Отсутствующая feature не требует selector; объявленная опция `{ "id": "native" }` оставляет native configuration без override. Старые inline reasoning mappings не принимаются, миграции нет.
+
+Проверенный на ACP fixture (не идентификаторы реальных агентов) пример:
+
+~~~json
+{
+  "schemaVersion": 1,
+  "controllerProfile": "primary",
+  "providers": {
+    "fixture": {
+      "adapter": "acp",
+      "launch": {"command": "node", "args": ["/path/to/c24-native-agent.js", "controller"]},
+      "featureBindings": {
+        "reasoningEffort": {"kind":"configOption","id":"arbitrary-thought-id"},
+        "collaborationMode": {"kind":"configOption","id":"opaque-collaboration"},
+        "approvalMode": {"kind":"configOption","id":"opaque-approval"}
+      }
+    }
+  },
+  "profiles": {
+    "primary": {"provider":"fixture","model":"fixture","features":{"reasoningEffort":"shared","collaborationMode":"plans","approvalMode":"review"}}
+  },
+  "features": {
+    "reasoningEffort": {"shared":{"default":"low","options":[{"id":"native"},{"id":"low","nativeValue":"native-low"},{"id":"high","nativeValue":"native-high"}]}},
+    "collaborationMode": {"plans":{"default":"default","options":[{"id":"default","nativeValue":"native-default"},{"id":"plan","nativeValue":"native-plan"}]}},
+    "approvalMode": {"review":{"default":"review","options":[{"id":"review","nativeValue":"native-review"},{"id":"open","nativeValue":"native-open"}]}}
+  },
+  "input": {"maxBytes":16777216}
+}
+~~~
+
+ACP binding configOption использует точный id, optionType (select по умолчанию, boolean при соответствующем nativeValue), наблюдаемые options и подтверждение после setConfigOption. Legacy sessionMode — точный ID mode без предположения о readback. Без явного reasoning binding сохраняется прежний уникальный thought_level selector. Codex CLI использует прежний native argv reasoning contract; явный поддержанный binding — kind codexConfig/id model_reasoning_effort. Другие CLI features/селекторы не эмулируются. Конфликтующие активные bindings отклоняются. Нативные permissions, sandbox и plan принадлежат провайдеру.
+
+`settings` и ACP configOptions читают общий logical descriptor без открытия native session. При смене profile пересчитываются доступные options, ранее явно выбранный ID переносится только при его наличии, иначе применяется default. Пользовательский reasoning default относится к Controller; модели по-прежнему выбирают reasoning для следующих turns/Workers. Collaboration только Controller; approval передаёт логический ID Worker только по его собственной объявленной mapping. Недоступная обязательная настройка даёт адресный технический отказ, а не fallback. Нативная совместимость конкретной версии агента проверяется отдельно.
+
+`input.maxBytes`: trusted decoded ordered input budget, default 16 MiB, максимум 64 MiB. External ACP receive-frame ceiling is fixed at 91,575,640 bytes (the former maximum supported limit, `4 * ceil(64 MiB / 3) + 2 MiB`), independent of the current decoded admission limit. This finite wire ceiling is not a universal bound on JSON expansion, block envelopes, or process memory. Frames above it are rejected by the transport before request identity/admission; same-frame read-only redelivery after lowering `input.maxBytes` is not blocked by that lower setting. Historical projection расходует тот же input budget, outgoing provider prompt не ограничивается этим расчётом. Это технический предел, не запрет модели использовать файлы/tools.
+
+### Effective accepted settings (C24 corrective contract)
+
+Each new accepted generation records its effective Controller profile and logical/native settings, even when the profile was selected by default. Technical recovery checks that effective selection, including settings first recorded by legacy recovery, not a global fingerprint of approval mappings. A newly admitted Worker records only its applicable approval choice and effective mapping (including absence); recovery compares that action's recorded mapping to the current trusted configuration. A changed mapping fails that Worker before provider dispatch, without rejecting unrelated profiles or silently using either stale or changed permission settings. Legacy actions without this record remain legacy; no retrospective mapping is invented. Explicit continuation establishes new accepted settings for new actions. Unavailable current profiles/settings are represented explicitly with available alternatives; a known but currently unavailable project preference remains visible at configuration inspection and can be overridden explicitly by an available authorized profile. Unknown profile IDs, invalid project preferences, resource increases and unavailable preferred skills remain rejected. No implicit profile fallback; execution still checks availability and authority. An explicit configured native (no override) option remains selectable without native selector support. No speculative native probing or policy emulation.
+
+### C24-R3 — accepted Worker and input limits
+
+Snapshot validation checks present Worker approval admission choice against the accepted generation setting, the mapped logical choice against the Action, and recorded dispatch route against the admitted mapping/profile. Legacy records without approval facts remain readable; offline inspection requires no current configuration. The decoded input limit controls new input and historical native projection, not the assembled outgoing provider request. Both use the same normalized segment accounting: UTF-8 bytes of each text block, decoded payload bytes, MIME and URI bytes, and JSON metadata bytes when present (absent = 0, explicit null = 4, empty object = 2). The projection sums only the selected segments; it does not charge newline fallback separators, a fictitious null, base64 expansion or JSON block envelopes. ACP SDK maxMessageBytes is a receive-side contract; no synthetic outgoing frame gate derived from decoded input. Provider transport/model limits remain provider-owned.

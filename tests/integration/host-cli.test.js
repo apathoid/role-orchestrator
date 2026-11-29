@@ -138,3 +138,63 @@ test('C17R configured capture reaches local sink only and leaves CLI machine out
   assert.equal(capture.details.captureCompleteness,'complete_before_redaction');
   assert.equal(capture.details.captureLimitBytes,262144);
 }));
+
+test('C24 CLI lists shared settings and skills without a Store, applies explicit flags and forwards file references',()=>withOwnedRun('C24-cli',async(cwd,spawn)=>{
+  const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+  const config=join(cwd,'config.json');
+  const skillDir=join(cwd,'.agents','skills','c24-cli');
+  await mkdir(skillDir,{recursive:true});
+  const skill=join(skillDir,'SKILL.md');
+  await writeFile(skill,'---\nname: c24-cli\ndescription: CLI skill\n---\nInstructions\n');
+  const spec={schemaVersion:1,controllerProfile:'primary',profiles:{primary:{provider:'test',model:'fixture',features:{reasoningEffort:'shared',approvalMode:'approval'}}},
+    providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[native,'controller']},featureBindings:{reasoningEffort:{kind:'configOption',id:'arbitrary-thought-id'},approvalMode:{kind:'configOption',id:'opaque-approval'}}}},
+    features:{reasoningEffort:{shared:{default:'low',options:[{id:'low',nativeValue:'native-low'},{id:'high',nativeValue:'native-high'}]}},approvalMode:{approval:{default:'review',options:[{id:'review',nativeValue:'native-review'},{id:'open',nativeValue:'native-open'}]}}},storage:{directory:'state'}};
+  await writeFile(config,JSON.stringify(spec));
+  const call=args=>spawn(process.execPath,[entry,...args,'--config',config,'--format','json'],{cwd});
+  const settings=call(['settings']);
+  assert.equal(settings.status,0,settings.stderr);
+  const {readUserSettings}=await import('../../src/main/index.js');
+  assert.deepEqual(JSON.parse(settings.stdout),JSON.parse(JSON.stringify(await readUserSettings(JSON.stringify(spec),cwd,cwd))));
+  const skills=call(['skills']);
+  assert.equal(skills.status,0,skills.stderr);
+  assert.ok(JSON.parse(skills.stdout).commands.some(x=>x.path===skill));
+  await assert.rejects(readFile(join(cwd,'c24-wire.jsonl')),{code:'ENOENT'});
+  const {stat}=await import('node:fs/promises');
+  await assert.rejects(stat(join(cwd,'state')),{code:'ENOENT'});
+  const path=join(cwd,'not-created file.txt');
+  const runArgs=['run','task','--request-id','c24-r2-skill-delivery','--profile','primary','--reasoning-effort','high','--agent-skill','c24-cli','--attachment',path];
+  const run=call(runArgs);
+  assert.equal(run.status,0,run.stderr);
+  const result=JSON.parse(run.stdout);
+  assert.equal(result.status,'finished');
+  const read=async()=> (await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+  const first=(await read())[0];
+  assert.equal(first.settings['arbitrary-thought-id'],'native-high');
+  assert.equal(first.userSelectedSkills[0].path,skill);
+  const {pathToFileURL}=await import('node:url');
+  assert.equal(first.blocks.find(x=>x.type==='resource_link').uri,pathToFileURL(path).href);
+  const other=join(cwd,'other');await mkdir(join(other,'.agents','skills','c24-cli'),{recursive:true});
+  await writeFile(join(other,'.agents','skills','c24-cli','SKILL.md'),'---\nname: c24-cli\ndescription: Other workspace skill\n---\nOther');
+  const resume=spawn(process.execPath,[entry,'resume',result.operationId,'follow-up','--approval-mode','open','--agent-skill','c24-cli','--config',config,'--format','json'],{cwd:other});
+  assert.equal(resume.status,0,resume.stderr);
+  assert.equal((await read()).at(-1).settings['opaque-approval'],'native-open');
+  assert.ok((await read()).at(-1).userSelectedSkills.every(item=>item.path===skill));
+  assert.equal(call(['resume',result.operationId,'--reasoning-effort','low']).status,2);
+  const {rename}=await import('node:fs/promises');
+  await rename(skill,skill+'.moved');
+  const count=(await read()).length;
+  // C24-R3 T26: same Store, different trusted defaults, removed skill file.
+  spec.features.reasoningEffort.shared.default='high';
+  spec.features.approvalMode.approval.default='open';
+  await writeFile(config,JSON.stringify(spec));
+  const redelivery=call(runArgs);
+  assert.equal(redelivery.status,0,redelivery.stderr);
+  assert.equal(JSON.parse(redelivery.stdout).operationId,result.operationId);
+  assert.equal((await read()).length,count);
+  const changed=call(runArgs.map(arg=>arg==='task'?'different task':arg));
+  assert.notEqual(changed.status,0);
+  assert.match(changed.stderr,/IDENTITY_CONFLICT/);
+  const changedSkill=call(runArgs.map(arg=>arg==='c24-cli'?skill:arg));
+  assert.notEqual(changedSkill.status,0);
+  assert.match(changedSkill.stderr,/IDENTITY_CONFLICT/);
+}));

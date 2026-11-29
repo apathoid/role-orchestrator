@@ -5,12 +5,13 @@ import { executionFact } from '../application/execution-facts.js';
 import { boundedText, acpAccepted, acpExecutionInline, acpOwnMessage } from './presentation.js';
 
 /** @import {Event, Operation} from '../core/operation.js' */
-/** @import {SessionUpdate, StopReason} from '@agentclientprotocol/sdk' */
+/** @import {ContentBlock, SessionUpdate, StopReason} from '@agentclientprotocol/sdk' */
 /** @import {PresentationMode, ProgressDisplay} from './presentation.js' */
-/** @typedef {{requestId:string,fingerprint:string,operationId?:string,responseEventId?:string,progressDisplay?:ProgressDisplay}} SessionRequest */
-/** @typedef {{sessionId:string,cwd:string,operations:string[],requests:SessionRequest[]}} Session */
+/** @typedef {{requestId:string,fingerprint:string,controllerProfile?:string,userSettings?:import('../core/contracts.js').UserSettings,agentSkill?:ReturnType<typeof import('../core/contracts.js').agentSkill>,operationId?:string,responseEventId?:string,progressDisplay?:ProgressDisplay}} SessionRequest */
+/** @typedef {{sessionId:string,cwd:string,controllerProfile?:string,userSettings?:import('../core/contracts.js').UserSettings,skillsAdvertised?:boolean,operations:string[],requests:SessionRequest[]}} Session */
 /** @typedef {Pick<Operation,'operationId'|'status'|'waiting'|'assessment'>} ReplyState */
 /** @typedef {{text?:string,stopReason:StopReason}} Reply */
+/** @typedef {(operationId:string,turn:import('../core/ports.js').OrderedTurn,signal:AbortSignal,onOmitted:(ref:string)=>void)=>Promise<ContentBlock[]|undefined>} ReplayContent */
 
 /** @param {string} sessionId @param {string} requestId */
 export const operationRequestId=(sessionId,requestId)=>'acp:'+sessionId+':'+requestId;
@@ -26,8 +27,9 @@ export function operationReply(operation){
     const reason=operation.waiting.reason;
     return {stopReason:reason.code==='RESOURCE_LIMIT'?'max_turn_requests':'refusal',text:reason.profileId?
       'Error: '+reason.code+' operation='+operation.operationId+' profile='+reason.profileId+
-        ' reasoningLevel='+(reason.reasoningLevel??'(default)')+' available='+(reason.availableLevels??[]).join(',')+
-        (reason.reasoningCause?' cause='+reason.reasoningCause:''):
+        (reason.feature?' feature='+reason.feature+' option='+reason.featureOption+' cause='+reason.featureCause:
+          reason.resource?.startsWith('user_content:')?' resource='+reason.resource:
+           ' reasoningLevel='+(reason.reasoningLevel??'(default)')+' available='+(reason.availableLevels??[]).join(',')+(reason.reasoningCause?' cause='+reason.reasoningCause:'')):
       'Waiting: '+reason.code};
   }
   return {stopReason:'end_turn'};
@@ -38,16 +40,16 @@ export function operationReply(operation){
  */
 export function turnRange(operation,durableId){
   const events=operation.events;
-  let start=0,text=operation.request.text,continuing=false;
+  let start=0,text=operation.request.text,content=operation.request.content,continuing=false;
   if(operation.request.requestId!==durableId){
     const index=events.findIndex(event=>event.kind==='operation.continued'&&event.input.requestId===durableId);
     if(index<0)return;
     const event=events[index];
     if(event.kind!=='operation.continued')return;
-    start=index+1;text=event.input.text;continuing=true;
+    start=index+1;text=event.input.text;content=event.input.content;continuing=true;
   }
   const next=events.findIndex((event,index)=>index>=start&&event.kind==='operation.continued');
-  return {start,end:next<0?events.length:next,text,continuing};
+  return {start,end:next<0?events.length:next,text,content,continuing};
 }
 
 /** @param {Event} event @returns {Reply|undefined} */
@@ -127,9 +129,9 @@ function journalUpdates(operation,index,mode,reports){
  * released on switch/last request. No copied journal or replayed tools.
  * @param {Session} session @param {(id:string)=>Promise<Operation>} inspect
  * @param {(update:SessionUpdate)=>Promise<void>} emit @param {PresentationMode} mode
- * @param {ProgressDisplay} display @param {AbortSignal} [signal]
+ * @param {ProgressDisplay} display @param {AbortSignal} [signal] @param {ReplayContent} [replayContent]
  */
-export async function replayHistory(session,inspect,emit,mode,display,signal){
+export async function replayHistory(session,inspect,emit,mode,display,signal,replayContent){
   // Keep at most one full snapshot, even when many Operations interleave.
   // A revisit reads the append-only journal again; recorded response IDs remain exact.
   /** @type {Operation|undefined} */
@@ -148,15 +150,27 @@ export async function replayHistory(session,inspect,emit,mode,display,signal){
     if(!ids)associated.set(req.operationId,ids=new Set());
     ids.add(operationRequestId(session.sessionId,req.requestId));
   }
-  /** @param {Operation} operation @param {string} id @param {string} text @param {string} origin */
-  async function unassociated(operation,id,text,origin){
+  /** @param {Operation} operation @param {string} id @param {string} text @param {string} origin @param {Operation['request']['content']} [ordered] */
+  async function unassociated(operation,id,text,origin,ordered){
+    if(signal?.aborted)return;
+    const source={source:'history',operationId:operation.operationId,recovered:true,requestId:id};
+    /** @type {string[]} */ const omitted=[];
+    const blocks=ordered?await replayContent?.(operation.operationId,{requestId:id,text,content:ordered},signal??new AbortController().signal,ref=>omitted.push(ref)):undefined;
     if(signal?.aborted)return;
     await emit(acpOwnMessage(
       'Recovered '+origin+' for Operation '+operation.operationId+
       ' (not associated with a recorded session turn; chronological position/answer unknown)'+
-      (text?'\n'+boundedText(text,2048):''),
-      {source:'history',operationId:operation.operationId,recovered:true,requestId:id},
-      'orphan:'+id));
+      (!blocks&&text?'\n'+boundedText(text,2048):'')+
+      (ordered&&!blocks?'\nHistorical user content unavailable; embedded payloads were not reconstructed':''),
+      source,'orphan:'+id));
+    for(const content of blocks??[]){
+      if(signal?.aborted)return;
+      await emit({sessionUpdate:'agent_message_chunk',content,_meta:{roleOrchestratorSource:source}});
+    }
+    for(const ref of omitted){
+      if(signal?.aborted)return;
+      await emit(acpOwnMessage('Historical user block unavailable: '+ref,source,'orphan:'+id));
+    }
   }
   for(const request of session.requests)if(request.operationId)remaining.set(request.operationId,(remaining.get(request.operationId)??0)+1);
   /** Recovered user records are independent of inline/notices presentation mode.
@@ -165,13 +179,13 @@ export async function replayHistory(session,inspect,emit,mode,display,signal){
    */
   async function orphanRecords(operation,from,to){
     const known=associated.get(operation.operationId);
-    if(from===0&&to>0&&!known?.has(operation.request.requestId)){
-      await unassociated(operation,operation.request.requestId,operation.request.text,'initial Request');
+    if(from===0&&!known?.has(operation.request.requestId)){
+      await unassociated(operation,operation.request.requestId,operation.request.text,'initial Request',operation.request.content);
     }
     for(let index=from;!signal?.aborted&&index<to;index++){
       const item=operation.events[index];
       if(item.kind==='operation.continued'&&!known?.has(item.input.requestId)){
-        await unassociated(operation,item.input.requestId,item.input.text,'continuation');
+        await unassociated(operation,item.input.requestId,item.input.text,'continuation',item.input.content);
       }
     }
   }
@@ -210,7 +224,17 @@ export async function replayHistory(session,inspect,emit,mode,display,signal){
         await orphanRecords(operation,prior??0,earlier);
         if(inline)await background(operation,prior??0,earlier);
       }
-      await replayText(range.text,true,emit,signal);
+      if(range.content){
+        /** @type {string[]} */ const omitted=[];
+        const blocks=await replayContent?.(id,{requestId:durableId,text:range.text,content:range.content},signal??new AbortController().signal,ref=>omitted.push(ref));
+        if(blocks)for(const content of blocks){if(signal?.aborted)return;await emit({sessionUpdate:'user_message_chunk',content});}
+        else {
+          await replayText(range.text,true,emit,signal);
+          await emit(acpOwnMessage('Historical user content unavailable; embedded payloads were not reconstructed',
+            {source:'history',operationId:id,requestId:durableId,recovered:true},durableId));
+        }
+        for(const ref of omitted)await emit(acpOwnMessage('Historical user block unavailable: '+ref,{source:'history',operationId:id,requestId:durableId,recovered:true},durableId));
+      }else await replayText(range.text,true,emit,signal);
       if(signal?.aborted)return;
       if(inline){const accepted=acpAccepted(id,durableId,range.continuing,'inline',true,mode);
         if(accepted)await emit(accepted);}

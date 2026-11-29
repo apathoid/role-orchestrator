@@ -1,3 +1,4 @@
+import { userAttachments } from './user-content.js';
 import { workspaceContextFor } from '../core/operation.js';
 import { compactContext, unavailableContext } from './context-bundle.js';
 import { coordinationFacts, operationHistory } from './controller-context.js';
@@ -56,7 +57,7 @@ export function prepareHandoff(operation, action, catalog) {
       objective: action.objective, instructions, ...(skillInstructions.length ? { skillInstructions } : {}),
       profile: profile.value, workspaceContext: workspaceContextFor(operation),
       userConstraints: operation.request.userConstraints, authorityRef: operation.authorityRef,
-      attachments: operation.request.attachments.filter(attachment => action.contextRefs.includes(attachment.ref)),
+      attachments: userAttachments(operation).filter(attachment => action.contextRefs.includes(attachment.ref)),
       requiredCapabilities: action.requiredCapabilities,
       expectedResult: action.expectedResult, continuationReference: action.continuationReference,
     },
@@ -128,9 +129,9 @@ export async function materializeSkillInstructions(selected, catalog, maxBytes, 
 
 /**
  * @param {Operation} operation @param {readonly string[]} refs @param {number} maxBytes
- * @param {ReadonlyMap<string, LookupStatus>} [lookups] @returns {ContextItem[]}
+ * @param {ReadonlyMap<string, LookupStatus>} [lookups] @param {boolean} [projectText] @returns {ContextItem[]}
  */
-export function handoffContext(operation, refs, maxBytes, lookups) {
+export function handoffContext(operation, refs, maxBytes, lookups,projectText=false) {
   const selected = new Set(refs);
   const facts = coordinationFacts(operation, lookups);
   const includeFacts = facts.unresolvedAttempts.length || facts.cancellations.length;
@@ -138,10 +139,10 @@ export function handoffContext(operation, refs, maxBytes, lookups) {
   if (includeFacts) selected.delete(factsRef);
   /** @type {Map<string, ContextItem>} */
   const found = new Map();
-  for (const item of operationHistory(operation)) {
+  for (const item of operationHistory(operation,operation.events.length,projectText)) {
     if (selected.has(item.ref) && !found.has(item.ref)) found.set(item.ref, item);
   }
-  const attachments = new Set(operation.request.attachments.map(item => item.ref));
+  const attachments = new Set(userAttachments(operation).map(item => item.ref));
   const records = [...selected].filter(ref => found.has(ref) || !attachments.has(ref))
     .map(ref => found.get(ref) ?? unavailableContext(ref, 'missing'));
   let bounded = compactContext(records, maxBytes, true);

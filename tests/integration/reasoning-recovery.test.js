@@ -67,8 +67,9 @@ test('C11R.9 file-store crash barriers preserve pending/consumed selection, rout
 test('C11R.9 changed mapping denies old idempotency key; unrelated worker runs',async()=>{
   let nativeValue='native-old';
   const config=createCatalog({schemaVersion:1,providers:{fixture:{adapter:'fixture'}},
+    features:{reasoningEffort:{reasoning1:{default:'fast',options:[{id:'fast',nativeValue:'native-old'}]}}},
     profiles:{primary:{provider:'fixture',model:'same',
-      reasoningEffort:[{level:'fast',effort:'native-old'}]}},controllerProfile:'primary'});
+      features:{reasoningEffort:'reasoning1'}}},controllerProfile:'primary'});
   const catalog={...config,selectReasoning(id,level){
     const result=config.selectReasoning(id,level);
     return result.kind==='selected'&&result.selection.mode==='selectable'
@@ -145,9 +146,8 @@ test('C11R review P1: crash after Decision, reopen and resume preserves one-shot
   assert.equal(pendingControllerReasoning(restored)?.reasoningLevel,'high');
   const profile={profileId:'primary',providerId:'fixture',model:'same'};
   const catalog=createCatalog({schemaVersion:1,providers:{fixture:{adapter:'fixture'}},
-    profiles:{primary:{provider:'fixture',model:'same',reasoningEffort:[
-      {level:'low',effort:'native-low'}, {level:'high',effort:'native-high'}],
-      defaultReasoningLevel:'low'}},controllerProfile:'primary'});
+    features:{reasoningEffort:{reasoning2:{default:'low',options:[{id:'low',nativeValue:'native-low'},{id:'high',nativeValue:'native-high'}]}}},
+    profiles:{primary:{provider:'fixture',model:'same',features:{reasoningEffort:'reasoning2'}}},controllerProfile:'primary'});
   const {api,invocations}=setup({store:reopened,profile,catalog,maxInvocations:5,
     respond:invocation=>final(invocation,{decisionId:'final-after-recovery'})});
   const result=await(await api.resume(id)).completion;
@@ -185,3 +185,49 @@ test('C11R review P1: repeated technical recovery does not consume a selection',
   assert.equal(pendingControllerReasoning(state),undefined);
   assert.equal(decodeSnapshot(encodeSnapshot(state)).kind,'accepted');
 });
+
+test('C24-R3 T25 crash after reservation, reopen and resume preserves one Decision selections',async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'role-orchestrator-effort-resume-'));
+  t.after(()=>fs.rm(directory,{recursive:true,force:true}));
+  const initial=createLocalStateStore(directory);
+  await initial.open();
+  const id='operation-recovery-effort';
+  let state=createOperation(id,request({requestId:'recovery-effort'}),'fixture-authority',
+    {maxInvocations:5,maxConcurrentInvocations:2});
+  assert.deepEqual(await initial.commit(id,null,state),{kind:'committed'});
+  const selected=decision({operationId:id,decisionId:'pending-high',
+    finalAssessment:undefined,nextController:{continue:true,reasoningLevel:'high',contextRequest:{refs:['recovery-effort']}}});
+  state=apply(state,'controller.responded',1,{decision:selected});
+  assert.deepEqual(await initial.commit(id,0,state),{kind:'committed'});
+  state=apply(state,'attempt.reserved',2,{attemptId:'abandoned',actionId:'abandoned',reasoningDecisionId:'pending-high'});
+  assert.deepEqual(await initial.commit(id,1,state),{kind:'committed'});
+  await initial.close();
+
+  const reopened=createLocalStateStore(directory);
+  t.after(()=>reopened.close());
+  await reopened.open();
+  const restored=await reopened.load(id);
+  assert.equal(pendingControllerReasoning(restored),undefined);
+  const profile={profileId:'primary',providerId:'fixture',model:'same'};
+  const catalog=createCatalog({schemaVersion:1,providers:{fixture:{adapter:'fixture'}},
+    features:{reasoningEffort:{reasoning2:{default:'low',options:[{id:'low',nativeValue:'native-low'},{id:'high',nativeValue:'native-high'}]}}},
+    profiles:{primary:{provider:'fixture',model:'same',features:{reasoningEffort:'reasoning2'}}},controllerProfile:'primary'});
+  const {api,invocations}=setup({store:reopened,profile,catalog,maxInvocations:5,
+    respond:invocation=>final(invocation,{decisionId:'final-after-recovery'})});
+  const result=await(await api.resume(id)).completion;
+  assert.equal(result.status,'finished');
+  assert.equal(invocations.length,1);
+  assert.equal(invocations[0].reasoning.level,'high');
+  assert.equal(invocations[0].reasoning.nativeValue,'native-high');
+  assert.equal(result.events.filter(event=>event.kind==='operation.recovered').length,1);
+  assert.equal(result.attempts[0].dispatchCertainty,'not_sent');
+  const attempt=result.attempts.at(-1);
+  assert.equal(invocations[0].context.find(item=>item.ref==='host:invocation-context').value.historyRequestCoverage.requestedRefs,1);
+  assert.equal(attempt.reasoningDecisionId,'pending-high');
+  assert.equal(attempt.route.reasoning.selectionSource,'model');
+  assert.equal(attempt.route.reasoning.level,'high');
+  assert.equal(pendingControllerReasoning(result),undefined);
+  assert.equal(decodeSnapshot(encodeSnapshot(result)).kind,'accepted');
+  await api.close();
+});
+

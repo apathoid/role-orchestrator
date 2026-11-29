@@ -104,7 +104,7 @@ Coordinator ограничивает ожидание открытия сесс�
 
 ## Реализованное расширение reasoning effort (native-пробы отдельно)
 
-[Полный контракт](REASONING_EFFORT.md) определяет необязательные Profile.reasoningEffort/defaultReasoningLevel, Action.reasoningLevel, Decision.nextController, разрешённый выбор Invocation и дополнение существующего Attempt.route. Config остаётся v1; отсутствие поля в новом config означает native, отсутствие поля в исторической route — not recorded.
+[Полный контракт](REASONING_EFFORT.md) определяет trusted reasoning templates и profile feature references, Action.reasoningLevel, Decision.nextController, разрешённый выбор Invocation и дополнение существующего Attempt.route. Config остаётся v1; отсутствие поля в новом config означает native, отсутствие поля в исторической route — not recorded.
 
 nextController.continue разрешает самостоятельный ход без внешнего события. Выбор следующего effort одноразовый, привязан к одной новой попытке; один Controller lifecycle и общий ledger сохраняются. Недоступный собственный effort возвращается пользователю через технический результат без автоматического fallback; для worker отказ адресуется Controller. Observation о настройке не является новым условием допуска, а idempotent retry учитывает эффективный native параметр.
 
@@ -222,3 +222,26 @@ A parsed, attributable control request whose fingerprint or existing registry by
 Preflight checks resolved Action.contextRefs against existing attachment identities as well as observations/findings; attachment selection does not make an attachment evidence. Generic shared admission errors retain path/expected without a fabricated availability classification. Explicit missing Action context refs and existing ambiguous aliases keep their accurate availability labels. Conflict receipts may carry selectedProposalRef (the existing selected ref at processing, not a recommendation or guarantee); optional annotations can be omitted at the existing wire bound.
 
 Historical context_fetch accepts a positional ref only for the current operation (including explicit current sourceOperationId); another operation requires a string ref and existing trusted sharing permission. The short and full descriptions retain this distinction without modifying schemas or scope.
+
+## C24 — User input and client settings
+
+Request/explicit continuation дополнительно принимают optional controllerProfile, userSettings (logical IDs reasoningEffort/collaborationMode/approvalMode), agentSkill (name/path/source) и альтернативный ordered content. На API ingress ordered content вместо legacy text/attachments:
+
+~~~json
+[
+  {"kind":"text","text":"Compare"},
+  {"kind":"image","mediaType":"image/png","encoding":"binary","data":"AQID"},
+  {"kind":"text","text":"with this"},
+  {"kind":"link","uri":"file:///workspace/reference.txt","mediaType":"text/plain"}
+]
+~~~
+
+Image/audio используют canonical base64 binary; resource — binary или utf8 и URI; link — URI без data; metadata — JSON. Journal хранит текст один раз с ordered ranges, typed refs/metadata и digest/size embedded payload, не base64. Source attribution user и request ID сохраняются. ProviderPort optional supportsOrderedContent получает orderedTurns и readUserPayload, выбранный Worker — только selected attachment refs. StorePort optional supportsUserPayloadCommit обеспечивает атомарную durable acceptance с payloads; legacy providers/stores не обязаны реализовать новые capabilities для обычного текста. Клиент не передаёт native values в logical userSettings. Public exports readUserSettings(configuration JSON text, directory, cwd, optional profile), listAgentSkills(cwd), runtime API использует те же contracts.
+
+### C24 corrective contract: input and identity
+
+Accepted Request/follow-up text ranges describe the stored concatenated text, not the legacy adapter's newline-separated representation. Ordered native content preserves its literal blocks, order, metadata and identity; typed native fields own URI, kind/type, MIME and payload, including absent optional MIME and mutually exclusive resource text/blob. Opaque non-conflicting metadata remains intact. `host:ordered-input` describes delivered turns and exact native prompt block indexes for delivered non-text refs. Indexes are zero-based in the actual ACP prompt (index 0 is the orchestration text); direct attachments, including Worker-selected refs and legacy resolved attachments, use an additional `kind: 'attachments'` group with `startBlock`, `count`, `literalText: false` and `refs: [{ref, block}]`, without inventing a user-turn requestId. Only successfully assembled native blocks are mapped; this technical identity is independent of optional handoff ContextItem bytes and does not change the order or selection of attachments. A partially delivered initial ordered turn uses the literal Invocation objective once; its ContextItem retains identity through a reference to that representation. CLI skill selection records the original selector and resolves accepted request redelivery against the durable skill reference before discovery. Old records without the selector can recognize the recorded name/path but cannot reconstruct which form was originally supplied. Actual changed input still goes through ordinary request identity checks. Recovered unassociated ordered records are explicitly marked RO history, not fabricated session turns.
+
+### C24-R3 — redelivery identity and typed content
+
+A trusted current configurationRef is still required on submit. Within the same authority, an exact already accepted user Request can return its existing Operation after trusted configuration contents change; compare user fields independently of the current configurationRef, preserve the original stored Request and accepted settings, and do not launch or recover. An already accepted payload may be compared above a reduced new-input limit up to the supported maximum only for an existing request identity; changed input still conflicts and new input is subject to the current ceiling. Explicit continuation redelivery follows the same content rule. Transport receive limits remain independent: external ACP uses the former maximum receive-frame ceiling regardless of current decoded admission size. Redelivery is read-only only for a request that reaches the identity check (frames beyond the independent wire ceiling are not guaranteed deliverable). ACP session request fingerprint and historical response boundary remain unchanged. Incoming ACP image URI is normalized into the typed field without altering existing ACP session fingerprints. The shared typed image/audio renderer preserves a supplied URI (including legacy metadata), but pinned ACP SDK v2.4.0 v1 `AudioContent` has no top-level URI; only its supported fields and opaque `_meta` round-trip through that transport. No SDK bypass or invented URI mapping. Historical C24 metadata URI is a compatibility fallback when a typed URI is absent; typed URI takes precedence. Raw metadata and byte ranges of accepted records are not rewritten.

@@ -8,16 +8,22 @@
  * @typedef {{providerId: string, maxConcurrency: number | null, capabilities: Readonly<Record<string, Capability>>}} ProviderDescription
  * @typedef {{mode: 'native'} | {mode: 'selectable', levels: readonly string[], defaultLevel: string,
  *   capability?: Capability}} ReasoningCatalog
- * @typedef {{mode: 'native'} | {mode: 'selectable', level: string, nativeValue: string,
- *   selectionSource: 'model' | 'default'}} ReasoningSelection
+ * @typedef {{mode: 'native', level?: 'native', selectionSource?: 'model' | 'default' | 'user'} | {mode: 'selectable', level: string, nativeValue: string,
+ *   selectionSource: 'model' | 'default' | 'user'}} ReasoningSelection
+ * @typedef {{id:string, source:'user'|'default', nativeValue?:string|boolean, binding?:unknown}} NativeSetting
+ * @typedef {{profileId:string,providerId:string,model:string,configurationRef:string,
+ *   overrides?:import('./contracts.js').UserSettings,approvalMappingsRef?:string,reasoningEffort?:NativeSetting,collaborationMode?:NativeSetting,approvalMode?:NativeSetting}} AcceptedSettings
+ * @typedef {{explicit?:import('./contracts.js').UserSettings,inherited?:import('./contracts.js').UserSettings,recovery?:AcceptedSettings}} SettingsInput
  * @typedef {{kind: 'selected', selection: ReasoningSelection} |
  *   {kind: 'rejected', profileId: string, requestedLevel?: string, availableLevels: readonly string[]}} ReasoningResolution
  * @typedef {{profileId: string, providerId: string, model: string, capabilities?: Readonly<Record<string, Capability>>,
  *   reasoning?: ReasoningCatalog, unavailable?: string}} Profile
  * @typedef {{sessionId: string}} ProviderSession
+ * @typedef {Request['attachments'][number]|import('./contracts.js').ContentAttachment} UserAttachment
+ * @typedef {{requestId:string,text:string,content:readonly import('./contracts.js').ContentSegment[],required?:boolean}} OrderedTurn
  * @typedef {{attemptId: string, operationId: string, actionId: string, kind: 'controller' | 'delegate',
  *   objective: string, expectedResult?: string, continuationReference?: string, instructions: readonly string[], profile: Profile, workspaceContext?: Request['workspaceContext'],
- *   attachments?: readonly Request['attachments'][number][], requiredCapabilities?: readonly string[], reasoning?: ReasoningSelection,
+ *   attachments?: readonly UserAttachment[], orderedTurns?:readonly OrderedTurn[], userContentMaxBytes?:number, readUserPayload?:(ref:string)=>Promise<Uint8Array|undefined>, requiredCapabilities?: readonly string[], reasoning?: ReasoningSelection, collaborationMode?: NativeSetting, approvalMode?: NativeSetting,
  *   userConstraints: readonly string[], skillInstructions?: readonly SkillInstructions[], context: readonly ContextItem[], authorityRef: string, timeoutMs: number | null,
  *   signal: AbortSignal, isActive?: () => boolean, contextAccess?: ContextPort, evidenceAccess?: LiveEvidencePort, preflightIntent?: ControllerPreflight, externalTools?: AttemptTools, idempotencyKey?: string, permissions?: Pick<AttemptPermissions, 'request'>, interactions?: Pick<AttemptInteractions, 'request' | 'supports'>,
  *   controllerDelivery?: 'intent_text' | 'intent_mcp', controllerDecisionToolName?: string}} Invocation
@@ -37,6 +43,8 @@
  * This is optional technical provenance, not a capability or an admission field.
  * @typedef {{outcome: Outcome, output?: unknown, outputObservationRef?: string, outputObservationParsed?: true, findings?: unknown, dispatchCertainty: 'not_sent' | 'sent' | 'unknown',
  *   reasoningUnavailable?: 'session_option_unavailable' | 'session_option_rejected',
+ *   settingUnavailable?: {feature:'collaborationMode'|'approvalMode',option:string,cause:string},
+ *   contentUnavailable?: {cause:'native_modality_unavailable'|'resource_transport_unavailable'|'payload_unavailable'|'native_prompt_frame_limit'|'user_content_not_deliverable',ref?:string},
  *   decisionTextError?: 'invalid_json' | 'non_object' | 'depth',
  *   controllerDeclaration?: {kind:'intent',value:unknown,observationRef?:string} |
  *     {kind:'missing'|'conflict'} | {kind:'invalid',reason:import('./decode.js').FieldError}}} ProviderResult
@@ -44,6 +52,9 @@
  *   describe: () => Promise<ProviderDescription>,
  *   supportsIdempotency?: true,
  *   supportsReasoningSelection?: true,
+ *   supportsCollaborationMode?: true,
+ *   supportsApprovalMode?: true,
+ *   supportsOrderedContent?: true,
  *   negotiatesCapabilities?: readonly string[],
  *   open: (profile: Profile, signal: AbortSignal) => Promise<ProviderSession>,
  *   invoke: (session: ProviderSession, request: Invocation, observe: (item: ProviderObservation) => string | undefined, activity?: ActivityCallback) => Promise<ProviderResult>,
@@ -56,11 +67,13 @@
  * @typedef {'corrupt_snapshot' | 'unsupported_version' | 'io'} SnapshotUnavailableReason
  * @typedef {{kind: 'unavailable', ref: string, reason: SnapshotUnavailableReason, requestMatch?: true | 'unknown'}} UnavailableSnapshot
  * @typedef {Operation | UnavailableSnapshot} StateListEntry
+ * @typedef {{bytes:Uint8Array,reference:ArtifactReference}} UserPayload
  * @typedef {{kind: 'committed'} | {kind: 'conflict'} | {kind: 'unavailable'}} CommitResult
  * @typedef {{
  *   open: (retention?: ArtifactRetention) => Promise<void>,
  *   load: (operationId: string) => Promise<Operation | undefined>,
- *   commit: (operationId: string, expectedRevision: number | null, next: Operation) => Promise<CommitResult>,
+ *   supportsUserPayloadCommit?:true,
+ *   commit: (operationId: string, expectedRevision: number | null, next: Operation, payloads?:readonly UserPayload[]) => Promise<CommitResult>,
  *   list: (requestId?: string) => Promise<readonly StateListEntry[]>,
  *   close: () => Promise<void>,
  *   writeArtifact?: ArtifactStore['writeArtifact'],

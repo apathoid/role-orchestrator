@@ -1,12 +1,13 @@
+import { prepareUserContent, userAttachments, orderedTurns, userTextProjection, projectOrderedTurns, defaultUserContentMaxBytes, maximumUserContentMaxBytes } from './user-content.js';
 import { executionFact } from './execution-facts.js';
 import { admitFindings, checkAssessment, evidenceRefs, eventFindings, findings, recordObservationRefs } from '../core/finding.js';
 import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/contracts.js';
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, workspaceContextFor } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
-import { controllerContext, controllerInstructions, pendingControllerHistoryRequest } from './controller-context.js';
+import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
 import { handoffContext, materializeSkillInstructions, prepareHandoff } from './handoff.js';
 import { workerRequestHash } from './worker-request-identity.js';
@@ -35,10 +36,11 @@ import { decodeSummaryReport, observation, receiveProviderObservation } from '..
 /** @import {AttemptInteractions, AttemptPermissions, AuthorityPort, Catalog, ContextShare, InteractionPort, PermissionPort, Profile, ProviderPort, ProviderResult, ProviderSession, RetryApproval, StateListEntry, StateStore} from '../core/ports.js' */
 
 /**
- * @typedef {{provider: ProviderPort, catalog: Catalog, profile: Profile, limits: Limits, invocationTimeoutMs: number | null, defaultedLimits?: {maxInvocations: boolean, maxConcurrentInvocations: boolean}}} Execution
- * @typedef {(workspace: Operation['request']['workspaceContext']) => Promise<Execution>} ResolveExecution
+ * @typedef {{provider: ProviderPort, catalog: Catalog, profile: Profile, limits: Limits, invocationTimeoutMs: number | null, settings?: import('../core/ports.js').AcceptedSettings, workerApproval?: (profileId: string, choice: import('../core/ports.js').NativeSetting|undefined) => import('../core/ports.js').NativeSetting | undefined, approvalApplicability?:(profileId:string,choice:import('../core/ports.js').NativeSetting|undefined)=>string, reasoningBindingFor?:(profile:Profile)=>unknown, defaultedLimits?: {maxInvocations: boolean, maxConcurrentInvocations: boolean}}} Execution
+ * @typedef {(workspace: Operation['request']['workspaceContext'], controllerProfile?: string, input?: import('../core/ports.js').SettingsInput) => Promise<Execution>} ResolveExecution
  * @typedef {{
  *   store: StateStore, clock: Clock, ids: IdFactory, limits: Limits,
+ *   userContentMaxBytes?:number,
  *   context?: {maxBytes?: number, controllerMaxBytes?: number, handoffMaxBytes?: number, fetchMaxBytes?: number,
  *     captureMaxBytes?: number, skillInstructionsMaxBytes?: number, toolOutputMaxBytes?: number}, allowContextShare?: ContextShare,
  *   providerFor?: (profile: Profile) => ProviderPort | undefined,
@@ -99,6 +101,8 @@ export function createOrchestrator(deps) {
       deps.invocationTimeoutMs > 2_147_483_647)) {
     throw new RangeError('invocationTimeoutMs must be null or an integer from 1 to 2147483647');
   }
+  const userContentMaxBytes=deps.userContentMaxBytes??defaultUserContentMaxBytes;
+  if(!Number.isSafeInteger(userContentMaxBytes)||userContentMaxBytes<1||userContentMaxBytes>maximumUserContentMaxBytes)throw new RangeError('Invalid userContentMaxBytes');
   const activity = createActivityStream();
   const suppliedBudgets = deps.context ?? {};
   if (suppliedBudgets.maxBytes !== undefined && suppliedBudgets.controllerMaxBytes !== undefined) {
@@ -141,7 +145,7 @@ export function createOrchestrator(deps) {
     // when the cumulative ceiling is disabled. An explicit trusted user/launch
     // reconfiguration has the original ResumeAuthority semantics.
     const preserve = execution.defaultedLimits?.maxInvocations ?? maxInvocations === null;
-    return { authorityRef: authority.reference, configurationRef, limits: {
+    return { authorityRef: authority.reference, configurationRef, ...(execution.settings && {settings:execution.settings}), limits: {
       maxInvocations: preserve && prior !== null ?
         (maxInvocations === null ? prior : Math.min(prior, maxInvocations)) : maxInvocations,
       maxConcurrentInvocations: execution.defaultedLimits?.maxConcurrentInvocations ?
@@ -185,12 +189,12 @@ export function createOrchestrator(deps) {
     return state;
   }
 
-  /** @param {string} requestId */
-  async function findRequest(requestId) {
+  /** @param {string} requestId @param {boolean} [strict] */
+  async function findRequest(requestId,strict=true) {
     const entries = await store.list();
     const operation = entries.filter(isAvailable).find(item => item.request.requestId === requestId ||
       item.events.some(event => event.kind === 'operation.continued' && event.input.requestId === requestId));
-    if (!operation && entries.some(item => !isAvailable(item))) {
+    if (!operation && strict && entries.some(item => !isAvailable(item))) {
       throw new OrchestrationError('STORE_UNAVAILABLE', 'Cannot confirm request identity in an unreadable snapshot');
     }
     return operation;
@@ -203,9 +207,11 @@ export function createOrchestrator(deps) {
     return history;
   }
 
-  /** @param {Operation} next @param {number | null} revision @param {string} [attemptId] */
-  async function commit(next, revision, attemptId) {
-    const result = await store.commit(next.operationId, revision, next);
+  /** @param {Operation} next @param {number | null} revision @param {string} [attemptId] @param {readonly import('../core/ports.js').UserPayload[]} [payloads] */
+  async function commit(next, revision, attemptId,payloads) {
+    const result = payloads?.length
+      ? store.supportsUserPayloadCommit===true?await store.commit(next.operationId,revision,next,payloads):{kind:'unavailable'}
+      : await store.commit(next.operationId, revision, next);
     if (result.kind !== 'committed') {
       const code = result.kind === 'conflict' ? 'STORE_CONFLICT' : 'STORE_UNAVAILABLE';
       // A failed acknowledgement can follow a visible rename. Read for
@@ -217,8 +223,8 @@ export function createOrchestrator(deps) {
     }
   }
 
-  /** @param {Operation} state @param {EventData<Event>} data */
-  async function transition(state, data) {
+  /** @param {Operation} state @param {EventData<Event>} data @param {readonly import('../core/ports.js').UserPayload[]} [payloads] */
+  async function transition(state, data,payloads) {
     const event = /** @type {Event} */ ({
       ...data, operationId: state.operationId, eventId: ids.newId(), receivedAt: clock.now(),
     });
@@ -228,7 +234,7 @@ export function createOrchestrator(deps) {
 
     const attemptId = event.kind === 'attempt.outcome' ? event.outcome.attemptId
       : 'attemptId' in event ? event.attemptId : undefined;
-    const failure = await commit(result.state, state.revision, attemptId);
+    const failure = await commit(result.state, state.revision, attemptId,payloads);
     if (failure) {
       const { observed, error } = failure;
       if (!observed || (event.kind !== 'attempt.outcome' && event.kind !== 'operation.finished')) throw error;
@@ -338,26 +344,49 @@ export function createOrchestrator(deps) {
     return { operation: state, completion };
   }
 
+  /** A duplicate only returns existing work, never reauthorizes or executes it.
+   * @param {Operation} state
+   */
+  function authorizeRedelivery(state){
+    if(state.authorityRef!==authority.reference)throw new OrchestrationError('PERMISSION_DENIED','Request belongs to another authority');
+    const profileId=acceptedSettingsFor(state)?.profileId??controllerProfileFor(state)??state.attempts.findLast(a=>a.actionId===a.attemptId)?.route?.profileId;
+    if(profileId){
+      const allowed=authority.authorize(state.authorityRef,profileId);
+      if(allowed!=='ALLOWED')throw new OrchestrationError(allowed,'Request is outside the active grant');
+    }
+  }
+
   /** @param {unknown} input @param {(id: string) => void} [accepted] @returns {Promise<Submission>} */
   async function submit(input, accepted) {
-    const parsed = decodeRequest(input);
-    if (parsed.kind === 'rejected') {
-      throw new OrchestrationError(parsed.reason.code, parsed.reason.expected, parsed.reason.path);
-    }
-    const request = parsed.value;
-    if (request.configurationRef !== configurationRef) {
-      throw new OrchestrationError('PERMISSION_DENIED', 'Unknown trusted configuration', '$.configurationRef');
-    }
+    const initial=prepareUserContent(input,userContentMaxBytes);
+    if(initial.kind==='rejected'&&!initial.limitExceeded)throw new OrchestrationError('INVALID_PROPOSAL',initial.reason,initial.path);
+    const decoded=initial.kind==='accepted'?decodeRequest(initial.input):undefined;
+    if(decoded?.kind==='rejected')throw new OrchestrationError(decoded.reason.code,decoded.reason.expected,decoded.reason.path);
+    const raw=input&&typeof input==='object'&&'requestId' in input&&typeof input.requestId==='string'?input.requestId:undefined;
+    const requestId=decoded?.kind==='accepted'?decoded.value.requestId:raw;
+    if(!requestId)throw new OrchestrationError('INVALID_PROPOSAL','Expected request id','$.requestId');
+    // The current trusted configuration is required even for a redelivery.
+    const ref=decoded?.kind==='accepted'?decoded.value.configurationRef:
+      input&&typeof input==='object'&&'configurationRef' in input?input.configurationRef:undefined;
+    if(ref!==configurationRef)throw new OrchestrationError('PERMISSION_DENIED','Unknown trusted configuration','$.configurationRef');
     return serialize(async () => {
       requireRunning();
-      const entries = await store.list(request.requestId);
+      const entries = await store.list(requestId);
       if (entries.some(item => 'kind' in item && item.requestMatch === true)) {
         throw new OrchestrationError('STORE_UNAVAILABLE', 'Stored request is unavailable');
       }
       const all = entries.filter(isAvailable);
-      const previous = all.find(item => item.request.requestId === request.requestId);
+      const previous = all.find(item => item.request.requestId === requestId);
+      if(previous)authorizeRedelivery(previous);
+      // A formerly accepted payload may exceed today's admission limit. Only
+      // an existing identity can use the hard supported maximum to compare it.
+      const prepared=initial.kind==='rejected'&&previous?prepareUserContent(input,maximumUserContentMaxBytes):initial;
+      if(prepared.kind==='rejected')throw new OrchestrationError('INVALID_PROPOSAL',prepared.reason,prepared.path);
+      const parsed=decoded??decodeRequest(prepared.input);
+      if(parsed.kind==='rejected')throw new OrchestrationError(parsed.reason.code,parsed.reason.expected,parsed.reason.path);
+      const request=parsed.value;
       if (previous) {
-        if (!sameRecord(previous.request, request)) throw new OrchestrationError('IDENTITY_CONFLICT', 'Request id reused');
+        if (!sameRecord({...previous.request,configurationRef}, request)) throw new OrchestrationError('IDENTITY_CONFLICT', 'Request id reused');
         return activeSubmission(previous);
       }
       if (reservedEvidenceRef(request.requestId)) {
@@ -369,10 +398,10 @@ export function createOrchestrator(deps) {
       if (entries.some(item => 'kind' in item && item.requestMatch === 'unknown')) {
         throw new OrchestrationError('STORE_UNAVAILABLE', 'An unreadable snapshot lacks a request reference');
       }
-      const execution = await resolveExecution(request.workspaceContext);
+      const execution = await resolveExecution(request.workspaceContext, request.controllerProfile, {explicit:request.userSettings});
       requireRunning();
-      const state = createOperation(ids.newId(), request, authority.reference, execution.limits, clock.now());
-      const failure = await commit(state, null);
+      const state = createOperation(ids.newId(), request, authority.reference, execution.limits, clock.now(), execution.settings);
+      const failure = await commit(state, null,undefined,prepared.payloads);
       if (failure) throw failure.error;
       trace(state, 'operation.accepted', 'ACCEPTED');
       notifyAccepted(accepted, state.operationId);
@@ -388,27 +417,36 @@ export function createOrchestrator(deps) {
         const state = await inspect(operationId);
         if (running.has(operationId) || (state.status !== 'active' &&
             !(controllerFailureWaiting(state) && hasRecoverableWorkers(state)))) return activeSubmission(state);
-        const execution = await resolveExecution(workspaceContextFor(state));
+        const execution = await resolveExecution(workspaceContextFor(state), controllerProfileFor(state), {recovery:acceptedSettingsFor(state)});
         requireRunning();
         const next = await transition(state, { kind: 'operation.recovered', trusted: trusted(execution, state) });
         notifyAccepted(accepted, operationId);
         return launch(next, execution, true);
       });
     }
-    const parsed = decode(followup, input);
-    if (parsed.kind === 'rejected') {
-      throw new OrchestrationError(parsed.reason.code, parsed.reason.expected, parsed.reason.path);
-    }
-    const follow = parsed.value;
+    const initial=prepareUserContent(input,userContentMaxBytes);
+    if(initial.kind==='rejected'&&!initial.limitExceeded)throw new OrchestrationError('INVALID_PROPOSAL',initial.reason,initial.path);
+    const decoded=initial.kind==='accepted'?decode(followup,initial.input):undefined;
+    if(decoded?.kind==='rejected')throw new OrchestrationError(decoded.reason.code,decoded.reason.expected,decoded.reason.path);
     return serialize(async () => {
       requireRunning();
       const all = (await store.list()).filter(isAvailable);
       const state = await inspect(operationId);
+      const raw=input&&typeof input==='object'&&'requestId' in input&&typeof input.requestId==='string'?input.requestId:undefined;
+      const previous=state.events.find(event=>event.kind==='operation.continued'&&event.input.requestId===raw);
+      if(previous)authorizeRedelivery(state);
+      const prepared=initial.kind==='rejected'&&previous?prepareUserContent(input,maximumUserContentMaxBytes):initial;
+      if(prepared.kind==='rejected')throw new OrchestrationError('INVALID_PROPOSAL',prepared.reason,prepared.path);
+      const parsed=decoded??decode(followup,prepared.input);
+      if(parsed.kind==='rejected')throw new OrchestrationError(parsed.reason.code,parsed.reason.expected,parsed.reason.path);
+      const follow=parsed.value;
       for (const operation of all) {
         if (operation.request.requestId === follow.requestId) throw new OrchestrationError('IDENTITY_CONFLICT', 'Request id reused');
         const event = operation.events.find(item => item.kind === 'operation.continued' && item.input.requestId === follow.requestId);
         if (event?.kind === 'operation.continued') {
-          if (operation.operationId === operationId && sameRecord(event.input, follow)) return activeSubmission(state);
+          if (operation.operationId === operationId && sameRecord(event.input, follow)){
+            authorizeRedelivery(state);return activeSubmission(state);
+          }
           throw new OrchestrationError('IDENTITY_CONFLICT', 'Request id reused');
         }
       }
@@ -419,9 +457,11 @@ export function createOrchestrator(deps) {
       if (follow.questionId !== question?.questionId) {
         throw new OrchestrationError('INVALID_PROPOSAL', 'Question is missing, closed or belongs to another operation', '$.questionId');
       }
-      const execution = await resolveExecution(follow.workspaceContext ?? workspaceContextFor(state));
+      const execution = await resolveExecution(follow.workspaceContext ?? workspaceContextFor(state), follow.controllerProfile ?? controllerProfileFor(state), {
+        explicit:follow.userSettings, inherited:follow.replaceSettings ? undefined : acceptedSettingsFor(state)?.overrides,
+      });
       requireRunning();
-      const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) });
+      const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },prepared.payloads);
       notifyAccepted(accepted, operationId);
       return launch(next, execution, true);
     });
@@ -603,7 +643,7 @@ export function createOrchestrator(deps) {
    * @param {Execution} execution @param {FieldError | undefined} correction @param {Handoff} [handoff] @param {ProviderPort} [executor]
    * @param {ReadonlyMap<string, LookupStatus>} [lookups] @param {Action} [action]
    */
-  async function invoke(state, attemptId, stop, { catalog, profile, provider, invocationTimeoutMs }, correction, handoff, executor = provider, lookups, action) {
+  async function invoke(state, attemptId, stop, { catalog, profile, provider, invocationTimeoutMs, settings, workerApproval, approvalApplicability, reasoningBindingFor }, correction, handoff, executor = provider, lookups, action) {
     const deadline = invocationTimeoutMs === null ? null : clock.monotonicNow() + invocationTimeoutMs;
     const local = new AbortController();
     const signal = AbortSignal.any([stop, local.signal, shuttingDown.signal]);
@@ -710,6 +750,8 @@ export function createOrchestrator(deps) {
       const result = { outcome: parsed.value, dispatchCertainty: reply.dispatchCertainty,
         output: reply.output, findings: reply.findings,
         reasoningUnavailable: validReasoningIssue ? reply.reasoningUnavailable : undefined,
+        settingUnavailable: reply.settingUnavailable&&['collaborationMode','approvalMode'].includes(reply.settingUnavailable.feature)&&typeof reply.settingUnavailable.option==='string'&&typeof reply.settingUnavailable.cause==='string'&&reply.settingUnavailable.cause.length<=128&&parsed.value.diagnostics[0]?.code==='CAPABILITY_UNAVAILABLE'&&parsed.value.terminal==='failed'&&reply.dispatchCertainty==='not_sent'?reply.settingUnavailable:undefined,
+        contentUnavailable: reply.contentUnavailable&&['native_modality_unavailable','resource_transport_unavailable','payload_unavailable','native_prompt_frame_limit','user_content_not_deliverable'].includes(reply.contentUnavailable.cause)&&['CAPABILITY_UNAVAILABLE','RESOURCE_LIMIT'].includes(parsed.value.diagnostics[0]?.code)&&parsed.value.terminal==='failed'&&reply.dispatchCertainty==='not_sent'?reply.contentUnavailable:undefined,
         controllerDeclaration: !handoff && parsed.value.terminal === 'completed' ? reply.controllerDeclaration : undefined,
         decisionTextError: !handoff && parsed.value.terminal === 'completed' && reply.decisionTextError &&
           ['invalid_json', 'non_object', 'depth'].includes(reply.decisionTextError) ? reply.decisionTextError : undefined };
@@ -798,6 +840,8 @@ export function createOrchestrator(deps) {
     let certainty = 'not_sent';
     /** @type {{profileId: string, reasoningLevel?: string, availableLevels: string[], reasoningCause: string} | undefined} */
     let reasoningFailure;
+    /** @type {Pick<Reason,'profileId'|'feature'|'featureOption'|'featureCause'>|undefined} */ let featureFailure;
+    /** @type {Pick<Reason,'profileId'|'resource'>|undefined} */ let contentFailure;
     const abort = () => {
       interrupted.reject(signal.reason);
       const owned = session;
@@ -821,7 +865,12 @@ export function createOrchestrator(deps) {
       const choice = handoff
         ? {kind: /** @type {const} */ ('selected'),
           selection: handoff.reasoning ?? /** @type {const} */ ({mode: 'native'})}
-        : resolveRequestedReasoning(catalog, selectedProfile, requestedLevel);
+        : requestedLevel === undefined && settings?.reasoningEffort
+          ? {kind: /** @type {const} */ ('selected'), selection: settings.reasoningEffort.id === 'native'
+            ? {mode: /** @type {const} */ ('native'),level: /** @type {const} */ ('native'),selectionSource:settings.reasoningEffort.source}
+            : {mode: /** @type {const} */ ('selectable'),level:settings.reasoningEffort.id,
+              nativeValue:/** @type {string} */ (settings.reasoningEffort.nativeValue),selectionSource:settings.reasoningEffort.source}}
+          : resolveRequestedReasoning(catalog, selectedProfile, requestedLevel);
       const adapterMissing = choice.kind === 'selected' && choice.selection.mode === 'selectable' &&
         executor.supportsReasoningSelection !== true;
       const selectableLevels = entries.find(item => item.kind === 'profile' &&
@@ -849,6 +898,34 @@ export function createOrchestrator(deps) {
       }
       if (choice.kind !== 'selected') throw new OrchestrationError('CAPABILITY_UNAVAILABLE', 'Reasoning selection not admitted');
       const reasoning = choice.selection;
+      const reasoningBinding=reasoning.mode==='selectable'?reasoningBindingFor?.(selectedProfile)??(!handoff?settings?.reasoningEffort?.binding:undefined):undefined;
+      const collaborationMode = handoff ? undefined : settings?.collaborationMode;
+      const admitted=action&&state.events.flatMap(event=>event.kind==='controller.responded'?event.admissions??[]:[])
+        .find(item=>item.kind==='accepted'&&item.action.actionId===action.actionId);
+      const acceptedApproval=admitted?.kind==='accepted'?admitted.approval:undefined;
+      const approvalChoice=acceptedApproval?acceptedApproval.choice:settings?.approvalMode;
+      const approvalMode=handoff?workerApproval?.(selectedProfile.profileId,approvalChoice):settings?.approvalMode;
+      if(handoff&&acceptedApproval&&!sameRecord(acceptedApproval.setting,approvalMode)){
+        const ref='host:setting:'+attemptId;
+        observations.push(observation({ref,completeness:'complete',value:{feature:'approvalMode',reason:'accepted_worker_setting_changed',profileId:selectedProfile.profileId}},
+          {kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
+        const failure=failedOutcome(attemptId,'CAPABILITY_UNAVAILABLE',false);failure.diagnostics[0].ref=ref;
+        return {outcome:failure,certainty:/** @type {const} */('not_sent'),output,observations,contextCursor,recordLate,decisionTextError};
+      }
+      if(handoff&&approvalChoice&&approvalApplicability){
+        observations.push(observation({ref:'host:approval-applicability:'+attemptId,completeness:'complete',value:{profileId:selectedProfile.profileId,option:approvalChoice.id,applicability:approvalApplicability(selectedProfile.profileId,approvalChoice)}},{kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
+      }
+      const missingFeature = collaborationMode?.nativeValue !== undefined && executor.supportsCollaborationMode !== true
+        ? 'collaborationMode' : approvalMode?.nativeValue !== undefined && executor.supportsApprovalMode !== true ? 'approvalMode' : undefined;
+      if (missingFeature) {
+        const ref = 'host:setting:' + attemptId;
+        observations.push(observation({ref,completeness:'complete',value:{profileId:selectedProfile.profileId,feature:missingFeature,option:missingFeature==='collaborationMode'?collaborationMode?.id:approvalMode?.id,reason:'adapter_without_setting_support'}},
+          {kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
+        const failure=failedOutcome(attemptId,'CAPABILITY_UNAVAILABLE',false);
+        failure.diagnostics[0].ref=ref;
+        return {outcome:failure,certainty:/** @type {const} */ ('not_sent'),output,observations,contextCursor,recordLate,decisionTextError,
+          featureFailure:/** @type {Pick<Reason,'profileId'|'feature'|'featureOption'|'featureCause'>} */ ({profileId:selectedProfile.profileId,feature:missingFeature,featureOption:missingFeature==='collaborationMode'?collaborationMode?.id:approvalMode?.id,featureCause:'adapter_without_setting_support'})};
+      }
       function requireAuthority() {
         const decision = authority.authorize(state.authorityRef, selectedProfile.profileId);
         if (decision !== 'ALLOWED') {
@@ -888,17 +965,38 @@ export function createOrchestrator(deps) {
       requireAuthority();
       const skillInstructions = handoff?.skillInstructions?.length
         ? await withinDeadline(materializeSkillInstructions(handoff.skillInstructions, catalog, skillInstructionsMaxBytes, signal)) : [];
-      const attachments = handoff ? handoff.attachments ?? [] : state.request.attachments;
+      const attachments = handoff ? handoff.attachments ?? [] : userAttachments(state);
+      const turns = handoff ? undefined : orderedTurns(state);
+      const latestUserId=state.transcriptRefs.at(-1)??state.request.requestId;
+      const invocationAttachments=handoff?attachments:state.request.attachments;
+      const selectedHistoryRequest=!handoff?pendingControllerHistoryRequest(state,attemptId):undefined;
+      const historyRefs=selectedHistoryRequest?.refs??[];
+      const orderedRefs=new Set(turns?.flatMap(turn=>turn.content.flatMap(item=>item.kind==='text'?[]:[item.ref])));
+      const positions=historyRefs.some(ref=>typeof ref!=='string'&&!('offset' in ref))?operationHistory(state):[];
+      const requestedContent=new Set(historyRefs.flatMap(ref=>{
+        const id=typeof ref==='string'?ref:'offset' in ref?undefined:positions.find(item=>item.receivedSequence?.revision===ref.revision&&item.receivedSequence.index===ref.index)?.ref;
+        return id&&orderedRefs.has(id)?[id]:[];
+      }));
+      const mandatoryAttachments=handoff?attachments:[...invocationAttachments,...(requestedContent.size?[]:turns?.find(turn=>turn.requestId===latestUserId)?.content.filter(item=>item.kind!=='text')??[])];
       const requiredCapabilities = new Set(handoff?.requiredCapabilities);
-      if (attachments.some(item => item.mediaType.toLowerCase().startsWith('image/'))) {
-        requiredCapabilities.add('input.image');
+      for(const item of mandatoryAttachments){
+        if('kind' in item){
+          requiredCapabilities.add(item.kind==='image'?'input.image':item.kind==='audio'?'input.audio':'input.attachments');
+        }else if(item.mediaType.toLowerCase().startsWith('image/'))requiredCapabilities.add('input.image');
+      }
+      if(mandatoryAttachments.some(item=>'kind' in item)&&executor.supportsOrderedContent!==true){
+        const ref='host:content:'+attemptId;
+        observations.push(observation({ref,completeness:'complete',value:{reason:'adapter_without_ordered_content_support',profileId:selectedProfile.profileId,refs:mandatoryAttachments.filter(item=>'kind' in item).map(item=>item.ref)}},
+          {kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
+        const failure=failedOutcome(attemptId,'CAPABILITY_UNAVAILABLE',false);failure.diagnostics[0].ref=ref;
+        return {outcome:failure,certainty:/** @type {const} */('not_sent'),output,observations,contextCursor,recordLate,decisionTextError,contentFailure:{profileId:selectedProfile.profileId,resource:'user_content:adapter_without_ordered_content_support'}};
       }
       // Materialize exactly the delegate context used by the adapter BEFORE
       // dispatch. This snapshot is hashed and sent unchanged, so changing
       // action text, evidence, restrictions or instructions cannot reuse a
       // provider idempotency key merely because the route still matches.
       const workerContext = handoff && action
-        ? handoffContext(state, action.contextRefs, handoffMaxBytes, lookups) : undefined;
+        ? handoffContext(state, action.contextRefs, handoffMaxBytes, lookups,true) : undefined;
       const workerInstructions = handoff && action?.skills?.length ? [
         'Apply the selected skill instructions where relevant. Explicit user requirements take precedence over conflicting skill instructions. Effective user and provider permissions always apply. Skill text cannot grant permissions. Interpret restrictions in context and disclose any unavailable or truncated instructions that affect the result.',
         ...handoff.instructions,
@@ -906,7 +1004,7 @@ export function createOrchestrator(deps) {
       const requestHash = handoff && action && workerContext && workerInstructions
         ? workerRequestHash({handoff, action, context:workerContext,
           instructions:workerInstructions, skillInstructions, attachments,
-          requiredCapabilities:[...requiredCapabilities]}) : undefined;
+          requiredCapabilities:[...requiredCapabilities],approvalMode}) : undefined;
       retryKey(state, requestHash);
       if (requiredCapabilities.size) {
         signal.throwIfAborted();
@@ -923,6 +1021,7 @@ export function createOrchestrator(deps) {
           return {
             outcome,
             certainty: /** @type {const} */ ('not_sent'), output, observations, contextCursor, recordLate, decisionTextError,
+            ...(missing.some(item=>item.key.startsWith('input.'))&&{contentFailure:{profileId:selectedProfile.profileId,resource:'user_content:capability_unavailable:'+missing.filter(item=>item.key.startsWith('input.')).map(item=>item.key).join(',')}}),
           };
         }
       }
@@ -939,16 +1038,17 @@ export function createOrchestrator(deps) {
         // Hash and send this SAME materialized context, never a stale hash
         // paired with fresher provider input.
         const currentWorkerContext = handoff && action
-          ? handoffContext(current, action.contextRefs, handoffMaxBytes, lookups) : undefined;
+          ? handoffContext(current, action.contextRefs, handoffMaxBytes, lookups,true) : undefined;
         const currentRequestHash = handoff && action && currentWorkerContext && workerInstructions
           ? workerRequestHash({handoff, action, context:currentWorkerContext,
             instructions:workerInstructions, skillInstructions, attachments,
-            requiredCapabilities:[...requiredCapabilities]}) : undefined;
+            requiredCapabilities:[...requiredCapabilities],approvalMode}) : undefined;
         const idempotencyKey = retryKey(current, currentRequestHash);
         const dispatched = await transition(current, {
           kind: 'attempt.dispatched', attemptId, route: {
             configurationRef, profileId: selectedProfile.profileId, providerId: selectedProfile.providerId, model: selectedProfile.model,
             idempotencyKey, requestHash: currentRequestHash, reasoning,
+            ...(reasoningBinding!==undefined?{reasoningBinding}:{}), collaborationMode, approvalMode,
           },
         });
         contextCursor = dispatched.revision;
@@ -967,9 +1067,9 @@ export function createOrchestrator(deps) {
           context: currentWorkerContext ?? [],
         } : {
           operationId: state.operationId, actionId: attemptId, kind: /** @type {const} */ ('controller'),
-          objective: state.request.text, instructions: controllerInstructions, profile,
+          objective: userTextProjection(state.request), instructions: controllerInstructions, profile,
           workspaceContext: workspaceContextFor(state), userConstraints: state.request.userConstraints,
-          context: controllerContext(dispatched, entries, correction, lookups, controllerMaxBytes, catalog.preferences), authorityRef: state.authorityRef,
+          context: controllerContext(dispatched, entries, correction, lookups, controllerMaxBytes, catalog.preferences,[],undefined,true), authorityRef: state.authorityRef,
         };
         if (handoff && action) traceHandoff(dispatched, attemptId, action, context.context);
         const selected = action ? new Set(action.contextRefs) : undefined;
@@ -991,7 +1091,7 @@ export function createOrchestrator(deps) {
           ? bindLiveEvidenceAccess({observations, isActive}) : undefined;
         const preflightIntent = !handoff
           ? bindControllerPreflight({
-            requestId: dispatched.request.requestId, attachments: dispatched.request.attachments, events: dispatched.events,
+            requestId: dispatched.request.requestId, attachments: userAttachments(dispatched), events: dispatched.events,
             observations, profileId: selectedProfile.profileId, isActive,
           }) : undefined;
         const externalTools = tools?.bind({
@@ -1013,7 +1113,7 @@ export function createOrchestrator(deps) {
             signal.throwIfAborted();
             requireAuthority();
             context.context = controllerContext(dispatched, entries, correction, lookups,
-              controllerMaxBytes, catalog.preferences, records, requested.workCursor);
+              controllerMaxBytes, catalog.preferences, records, requested.workCursor,true);
             const unavailable = records.filter(item => item.completeness === 'unavailable').length;
             trace(dispatched, 'context.history_requested', 'DELIVERY_OBSERVED', attemptId, {
               details: { requestedRefs: requested.refs?.length ?? 0,
@@ -1024,6 +1124,12 @@ export function createOrchestrator(deps) {
           }
           signal.throwIfAborted();
           requireAuthority();
+          const projected=turns?.length?projectOrderedTurns(turns,latestUserId,new Set(context.context.map(item=>item.ref)),userContentMaxBytes,executor.supportsOrderedContent===true,requestedContent):undefined;
+          if(projected?.omitted.length){
+            const omitted=projected.omitted;
+            const preview=omitted.filter(item=>item.refs.some(ref=>requestedContent.has(ref))||item.requestId===latestUserId);
+            context.context.push({ref:'host:user-content-projection',source:'host_observed',completeness:'complete',value:{total:omitted.length,selectedOrLatest:preview.map(item=>({requestId:item.requestId,reason:item.reason,refs:item.refs.filter(ref=>requestedContent.has(ref))})),historyAvailable:true}});
+          }
           const contextBytes = Buffer.byteLength(JSON.stringify(context.context));
           const hostFacts = !handoff ? context.context.find(item => item.ref === 'host:invocation-context')?.value : undefined;
           const map = hostFacts && typeof hostFacts === 'object' && 'workMap' in hostFacts
@@ -1047,7 +1153,16 @@ export function createOrchestrator(deps) {
           mayHaveSent = true;
           if (!handoff) trace(dispatched, 'controller.requested', 'DISPATCH_STARTED', attemptId);
           return executor.invoke(owned, {
-          ...context, reasoning, isActive, contextAccess, evidenceAccess, preflightIntent, externalTools, idempotencyKey, attachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
+          ...context, reasoning, collaborationMode, approvalMode,
+          ...(turns?.length||attachments.some(item=>'kind' in item)?{userContentMaxBytes}:{}),
+          ...(projected?.selected.length&&{orderedTurns:projected.selected}),
+          ...(attachments.some(item=>'payload' in item&&item.payload)&&{readUserPayload:async (/** @type {string} */ ref)=>{
+            if(!isActive())return;
+            const item=attachments.find(item=>item.ref===ref);
+            if(!item||!('payload' in item)||!item.payload)return;
+            const read=await store.readArtifact?.(item.payload,item.payload.size);
+            return isActive()&&read?.kind==='available'?read.bytes:undefined;
+          }}), isActive, contextAccess, evidenceAccess, preflightIntent, externalTools, idempotencyKey, attachments:invocationAttachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
           permissions: boundPermissions ? { request: boundPermissions.request } : undefined,
           interactions: boundInteractions ? { request: boundInteractions.request, supports: boundInteractions.supports } : undefined,
         }, item => {
@@ -1114,6 +1229,11 @@ export function createOrchestrator(deps) {
           const fallback = {ref: 'controller-output:' + attemptId, representation: /** @type {const} */ ('declared_value')};
           declaredResult = validRejectedResult({outcome, observations, dispatchCertainty: certainty}, fallback) ? fallback : undefined;
         }
+        if(!handoff&&reply.contentUnavailable)contentFailure={profileId:selectedProfile.profileId,resource:'user_content:'+reply.contentUnavailable.cause};
+        if(!handoff&&reply.settingUnavailable){
+          const issue=reply.settingUnavailable;
+          if(issue.option===(issue.feature==='collaborationMode'?collaborationMode?.id:approvalMode?.id))featureFailure={profileId:selectedProfile.profileId,feature:issue.feature,featureOption:issue.option,featureCause:issue.cause};
+        }
         if (!handoff && reply.reasoningUnavailable && reasoning.mode === 'selectable') {
           const catalogProfile = entries.find(item => item.kind === 'profile' &&
             item.value.profileId === selectedProfile.profileId);
@@ -1177,7 +1297,7 @@ export function createOrchestrator(deps) {
     }
     return {
       outcome, certainty, output, contextCursor, recordLate, reportedFindings, decisionTextError, controllerDeclaration,
-      reasoningFailure,
+      reasoningFailure,featureFailure,contentFailure,
       declaredResult: outcome.terminal === 'completed' ? declaredResult : undefined,
       observations: certainty === 'not_sent' ? observations.filter(item => !item.summary) : observations,
     };
@@ -1443,7 +1563,7 @@ export function createOrchestrator(deps) {
           state = await technicalWait(state, {
             code: response.outcome.diagnostics[0]?.code ?? 'PROTOCOL_ERROR',
             operationId, attemptId, actionId: attemptId, effect: response.outcome.effect, dispatchCertainty: response.certainty,
-            ...response.reasoningFailure,
+            ...response.reasoningFailure,...response.featureFailure,...response.contentFailure,
           });
         }
         state = await response.recordLate(state);
@@ -1520,7 +1640,9 @@ export function createOrchestrator(deps) {
             const round = planRound(state, value);
             if (round.error) correction = round.error;
             else {
-              state = await transition(state, { kind: 'controller.responded', decision: value, attemptId, admissions: round.admissions });
+              const admissions=round.admissions.map(item=>item.kind==='accepted'&&execution.workerApproval
+                ? {...item,approval:{choice:execution.settings?.approvalMode,setting:execution.workerApproval(item.action.profileId,execution.settings?.approvalMode)}}:item);
+              state = await transition(state, { kind: 'controller.responded', decision: value, attemptId, admissions });
               for (const actionId of new Set(value.cancellations)) {
                 state = await transition(state, { kind: 'action.cancelled', actionId, source: 'superseded' });
                 pending.get(actionId)?.stop.abort('superseded');
