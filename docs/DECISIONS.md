@@ -173,6 +173,11 @@ Reuse the existing ACP call state for missing same-call title/kind only, with ex
 
 C23 уточняет D05/D07/D08: независимые Stores не требуют общей регистрации runtime; административный offline read переиспользует snapshot validation без writer reservation, даже при активном writer без доступного endpoint; наблюдаемая revision не обязательно последняя. Только offline cancel использует существующий ownership probe после проверки snapshot. Ни один offline management path не инициализирует plugins/providers и не выполняет maintenance. Live diagnostics принадлежат владельцу, offline known-value masking best effort с явной coverage metadata. Не вводятся новая authority, host workflow или координация внешних ресурсов.
 
+### D26 / C26 — Address accepted live evidence directly
+
+Keep the original invocation array, historical scope, canonical IDs and advisory/authoritative admission owners. Extend the optional directory with total, absolute index, explicit tail and exact native ID filter only under adapter-supplied scope. Fetch by canonical ref or temporary position, default to the exact saved value, and fall back only for implicit delivery that cannot fit the actual MCP envelope. No extra storage, semantic processing, index/cache, retrieval obligation, prompt advice or alias scope. See [C26](roadmap/C26_MODEL_FACING_EVIDENCE_ACCESSIBILITY.md).
+
+
 ## D27 — Provider-first: нативные возможности через минимальный мост (2026-11-28)
 
 **Решение:** закрепить provider-first как общий принцип Role Orchestrator наряду с model-first и provider-agnostic. D02 (provider-owned tools и permissions) распространяется на взаимодействие с пользователем: нативные возможности клиента и исполнителя предпочтительно связывать поддерживаемыми контрактами, а не воспроизводить в RO. Самостоятельная работа модели в реальном окружении не зависит от наличия аналогичной реализации в Host. [Нормативные границы](ARCHITECTURE.md#принципы-владения-и-provider-first).
@@ -197,7 +202,3 @@ Review corrections P2.1–P2.4 preserve native ownership: invalidate superseded 
 ### D27 / C25-R2 — Permission payload transparency
 
 Keep bounded automatic previews without full object enumeration. Explicit structured permission pages enumerate arbitrary own JSON fields and rescan the prefix to avoid a rendered cache; the cost is proportional to the inspected prefix and encountered object widths, not constant time. No semantic priority list for explicit payload access. Confirmed Node 24 native SDK regression at deep ordinary JSON required iterative broker-owned copying/freezing and the existing canonical digest traversal, not a global decoder or maxDepth. A second observed frozen-array serializer failure requires temporary ordinary-container copies only at actual ACP relay and attached CLI pending wire boundaries. Keep SDK serialization and immutable pending ownership separate; strings remain primitives, completed delivery retention remains compact. Real GUI merge after an omitted metadata update is UNVERIFIED; no synthetic clear or client state. If process-group absence occurs after the only close-boundary check and rejection, no automatic re-confirmation; no process runtime change. See C25-R2 STATUS evidence.
-
-### D26 / C26 — Address accepted live evidence directly
-
-Keep the original invocation array, historical scope, canonical IDs and advisory/authoritative admission owners. Extend the optional directory with total, absolute index, explicit tail and exact native ID filter only under adapter-supplied scope. Fetch by canonical ref or temporary position, default to the exact saved value, and fall back only for implicit delivery that cannot fit the actual MCP envelope. No extra storage, semantic processing, index/cache, retrieval obligation, prompt advice or alias scope. See [C26](roadmap/C26_MODEL_FACING_EVIDENCE_ACCESSIBILITY.md).
