@@ -742,3 +742,101 @@ test('C26 bounded tools/list keeps complete live access contract and collision a
   assert.match(bounded.tools[2].description,/total.*tail.*resumeCursor.*nativeToolCallId/);
   assert.match(bounded.tools[3].description,/canonical ref or \{index\}.*exact saved value.*first chunk.*Explicit value never falls back.*offset\/maxBytes/);
 });
+
+test('C26-R RI01–07/12: every live representation isolates accepted value and metadata',()=>{
+  const report=receiveProviderObservation({ref:'evidence:read-integrity',kind:'provider_tool',sourceId:'native',
+    exitCode:1,completeness:'complete',reportedContext:{location:'src/a',version:'v1'},
+    native:{nativeToolCallId:'call',title:'original',kind:'execute',inheritedFields:['title','kind']},
+    value:JSON.parse('{"status":"failed","nested":[{"result":1},[false,null]],"__proto__":{"owned":true},"constructor":{"literal":true}}')},123);
+  const artifact=observation({ref:'evidence:artifact',completeness:'complete',
+    artifact:{ref:'sha256:'+'a'.repeat(64),size:5,originalSize:5,truncated:false}},
+    {kind:'host_transport',sourceId:'artifact',receivedAt:123});
+  const summary=observation({ref:'summary:1',completeness:'complete',value:'summary',
+    summary:{author:'model',coveredObservationRefs:[report.ref]}},{kind:'model',sourceId:'model',receivedAt:123});
+  const receipt=observation({ref:'host:tool:1',completeness:'complete',value:{status:'completed',output:{rows:[1,2]}}},
+    {kind:'host_transport',sourceId:'external',receivedAt:123});
+  const records=[report,artifact,summary,receipt];
+  const saved=structuredClone(records);let active=true;
+  const port=bindLiveEvidenceAccess({observations:records,isActive:()=>active});
+  const attempt=fn=>{try{fn()}catch(error){if(!(error instanceof TypeError))throw error;}};
+  function alter(row){
+    if(row.provenance){attempt(()=>row.provenance.sourceId='changed');if(row.provenance.exit)attempt(()=>row.provenance.exit.code=0);}
+    if(row.reportedContext)attempt(()=>delete row.reportedContext.location);
+    if(row.native?.inheritedFields)attempt(()=>row.native.inheritedFields.push('status'));
+    if(row.native)attempt(()=>row.native.title='changed');
+    if(row.artifact)attempt(()=>row.artifact.size=0);
+    if(row.summary)attempt(()=>row.summary.coveredObservationRefs.length=0);
+  }
+  const first=port.fetch(report.ref), second=port.fetch({index:0});
+  assert.equal(first.kind,'value');assert.equal(second.kind,'value');
+  attempt(()=>first.value.status='completed');
+  attempt(()=>first.value.nested[0].result=42);
+  attempt(()=>first.value.nested[1].push('extra'));
+  attempt(()=>delete first.value.constructor);
+  attempt(()=>first.value.__proto__.owned=false);
+  attempt(()=>first.value.added=true);
+  alter(first.item);
+  assert.deepEqual(second.value,saved[0].value,'independent value consumer');
+  assert.deepEqual(port.fetch(report.ref).value,saved[0].value);
+  for(const page of [port.list(),port.list('tail'),port.list(0,{nativeToolCallId:'call',invocationScoped:true})]){
+    assert.equal(page.kind,'available');for(const row of page.items)alter(row);
+  }
+  const chunk=port.fetch({index:0},{offset:0});
+  assert.equal(chunk.kind,'chunk');alter(chunk.item);
+  assert.equal(Buffer.from(chunk.base64,'base64').toString('utf8'),JSON.stringify(saved[0].value));
+  const summaryValue=port.fetch(summary.ref);alter(summaryValue.item);
+  const receiptValue=port.fetch(receipt.ref);attempt(()=>receiptValue.value.output.rows.length=0);
+  active=false;
+  attempt(()=>second.value.nested.length=0);alter(second.item);
+  assert.equal(port.fetch(report.ref).reason,'closed');assert.equal(port.list().reason,'closed');
+  assert.deepEqual(records,saved,'all accepted records including host metadata remain unchanged');
+});
+
+test('C26-R MP01–07: directory-only index does not consume fetch projection budget',async()=>{
+  const ref='evidence:'+'r'.repeat(180);
+  const record=receiveProviderObservation({ref,kind:'provider_tool',sourceId:'s'.repeat(1024),completeness:'complete',
+    reportedContext:{location:'p'},native:{nativeToolCallId:'call',kind:'execute',title:'t',inheritedFields:['title','kind']},
+    value:'stored'},123);
+  record.providerRef='provider';
+  const base={ref:record.ref,source:record.source,completeness:record.completeness,providerRef:record.providerRef,
+    provenance:record.provenance,reportedContext:record.reportedContext};
+  const pad=1376-Buffer.byteLength(JSON.stringify(base));
+  assert.ok(pad>0);record.reportedContext.location+='p'.repeat(pad);
+  assert.equal(Buffer.byteLength(JSON.stringify(base)),1376);
+  const records=Array.from({length:18},(_,i)=>i===17?record:sample('evidence:prior-'+i,'prior'));
+  const port=bindLiveEvidenceAccess({observations:records,isActive:()=>true});
+  const directory=port.list(17).items[0];
+  assert.equal(directory.index,17);assert.ok(directory.omittedMetadataFields.includes('reportedContext'));
+  const canonical=port.fetch(ref);const positional=port.fetch({index:17});
+  assert.deepEqual(canonical,positional);assert.equal(canonical.kind,'value');
+  assert.deepEqual(canonical.item.provenance,record.provenance);
+  assert.deepEqual(canonical.item.reportedContext,record.reportedContext);
+  assert.equal(canonical.item.providerRef,record.providerRef);
+  assert.equal(canonical.item.index,undefined);
+  assert.equal(canonical.item.hasCapturedValue,true);
+  const chunk=port.fetch(ref,{offset:0});
+  assert.deepEqual(chunk.item,canonical.item);
+  assert.equal(Buffer.byteLength(JSON.stringify(canonical.item))<=1536,true);
+  assert.deepEqual(canonical.item.native?.inheritedFields,record.native.inheritedFields);
+  // A separate exact native metadata boundary: full metadata fits fetch only.
+  const n=receiveProviderObservation({ref:'evidence:native-boundary',kind:'provider_tool',sourceId:'source',
+    completeness:'complete',native:{nativeToolCallId:'same',title:'t',kind:'execute',inheritedFields:['title','kind']},
+    reportedContext:{location:'p'.repeat(300)},value:'stored'},123);
+  const primary={ref:n.ref,source:n.source,completeness:n.completeness,provenance:n.provenance,reportedContext:n.reportedContext};
+  const nativePad=1536-Buffer.byteLength(JSON.stringify({...primary,native:n.native}));
+  // Keep the accepted title within its ingress bound; use location for the rest.
+  n.native.title+='t'.repeat(Math.min(nativePad,1000));n.reportedContext.location+='p'.repeat(Math.max(0,nativePad-1000));
+  assert.equal(Buffer.byteLength(JSON.stringify({...primary,native:n.native})),1536);
+  records.push(n);
+  const nativeValue=port.fetch(n.ref);
+  assert.deepEqual(nativeValue.item.native,n.native);
+  assert.equal(nativeValue.item.hasCapturedValue,undefined);
+  assert.ok(port.list(18).items[0].omittedMetadataFields?.length);
+  // Implicit fallback must carry the same fetch metadata (no directory index).
+  record.value='x'.repeat(300*1024);
+  const stop=new AbortController();const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:port});
+  try{
+    const reply=value(await call(bridge.url,1,'evidence_fetch',{ref:{index:17}}));
+    assert.equal(reply.kind,'chunk');assert.deepEqual(reply.item,JSON.parse(JSON.stringify(canonical.item)));
+  }finally{stop.abort();bridge.close();}
+});

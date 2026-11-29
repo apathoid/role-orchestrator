@@ -212,3 +212,52 @@ test('C26 RF: correction invocation reuses provider alias but never reuses live 
     assert.deepEqual(recorded(state).filter(x=>x.providerRef==='request-1').map(x=>x.ref),[first,second]);
   }finally{await fixture.api.close();}
 });
+
+test('C26-R RI08–12: live consumer cannot rewrite deduplication or durable evidence',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'role-c26r-integrity-'));
+  const store=createLocalStateStore(directory);
+  t.after(async()=>{await store.close();await rm(directory,{recursive:true,force:true});});
+  await store.open();
+  const report={ref:'read-integrity',kind:'provider_tool',sourceId:'native',exitCode:1,completeness:'complete',
+    reportedContext:{location:'original'},native:{nativeToolCallId:'call',title:'original',kind:'execute',inheritedFields:['title']},
+    value:{status:'failed',nested:[{answer:'original'}]}};
+  let ref,held,port,live;
+  const attempt=fn=>{try{fn()}catch(error){if(!(error instanceof TypeError))throw error;}};
+  const fixture=setup({store,maxInvocations:2,async respond(invocation,count,observe){
+    if(count===1){
+      ref=observe(report);assert.ok(ref);
+      port=invocation.evidenceAccess;held=port.fetch({index:0});
+      attempt(()=>held.value.nested[0].answer='changed');attempt(()=>held.value.status='completed');
+      attempt(()=>held.item.provenance.exit.code=0);attempt(()=>held.item.reportedContext.location='changed');
+      const row=port.list().items[0];attempt(()=>row.native.inheritedFields.length=0);
+      live=port.fetch(ref);
+      assert.deepEqual(live.value,report.value);
+      assert.equal(live.item.provenance.exit.code,1);
+      assert.deepEqual(live.item.native.inheritedFields,['title']);
+      assert.equal(observe(report),ref,'equivalent report must still deduplicate');
+      assert.equal(observe({...report,value:{status:'genuinely different'}}),undefined);
+      return final(invocation,{finalAssessment:assessment({overall:'complete',observationRefs:[ref]})});
+    }
+    const historical=await invocation.contextAccess.fetch(ref);
+    assert.deepEqual(historical.item.value,report.value);
+    return final(invocation,{finalAssessment:assessment({overall:'complete',observationRefs:[ref]})});
+  }});
+  try{
+    const state=await(await fixture.api.submit(request())).completion;
+    assert.equal(state.status,'finished',fixture.respondErrors.map(String).join('\n'));
+    assert.equal(port.fetch(ref).reason,'closed');
+    attempt(()=>held.value.nested.length=0);attempt(()=>held.item.provenance.sourceId='after close');
+    await store.close();await store.open();
+    const reopened=await store.load(state.operationId);
+    const matches=recorded(reopened).filter(x=>x.ref===ref);
+    assert.equal(matches.length,1);const saved=matches[0];
+    assert.deepEqual(saved.value,report.value);
+    assert.deepEqual(JSON.parse(JSON.stringify(saved.provenance)),JSON.parse(JSON.stringify(live.item.provenance)));
+    assert.deepEqual(saved.reportedContext,report.reportedContext);
+    assert.deepEqual(saved.native,live.item.native);
+    assert.deepEqual(reopened.assessment.observationRefs,[ref]);
+    const continued=await(await fixture.api.resume(state.operationId,{requestId:'c26r-reopen',text:'Inspect historical evidence'})).completion;
+    assert.equal(continued.status,'finished',fixture.respondErrors.map(String).join('\n'));
+    assert.deepEqual(continued.assessment.observationRefs,[ref]);
+  }finally{await fixture.api.close();}
+});
