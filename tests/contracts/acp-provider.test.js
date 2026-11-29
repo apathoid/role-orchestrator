@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, writeFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -1278,10 +1278,14 @@ test('C25 TR05 cancellation while a fragmented large frame is arriving',{...linu
 for(const [phase,certainty] of [['before','not_sent'],['after','unknown']]){
   test('C25 TR04 durable typed outcome without automatic replay: '+phase,{...linux,timeout:30000},()=>
     withOwnedRun('C25-durable-'+phase,async cwd=>{
-      const {api}=setup({provider:provider(cwd,'c25-limit-'+phase),profile,maxInvocations:3,invocationTimeoutMs:null});
+      const directory=join(cwd,'state');
+      const store=createLocalStateStore(directory);
+      await store.open();
+      const {api,events}=setup({provider:provider(cwd,'c25-limit-'+phase),profile,store,maxInvocations:3,invocationTimeoutMs:null});
+      let state;
       try{
         const submission=await api.submit(request({workspaceContext:{cwd}}));
-        const state=await submission.completion;
+        state=await submission.completion;
         assert.equal(state.status,'waiting');
         assert.equal(state.attempts.length,1);
         assert.equal(state.attempts[0].dispatchCertainty,certainty);
@@ -1296,7 +1300,17 @@ for(const [phase,certainty] of [['before','not_sent'],['after','unknown']]){
         assert.equal(fact?.value?.limitBytes,DEFAULT_MAX_MESSAGE_BYTES);
         const persisted=await api.inspect(state.operationId);
         assert.deepEqual(persisted,state);
-      }finally{await api.close();}
+      }finally{try{await api.close();}finally{await store.close();}}
+      const reopened=createLocalStateStore(directory);
+      await reopened.open();
+      try{
+        const restored=await reopened.load(state.operationId);
+        assert.deepEqual(JSON.parse(JSON.stringify(restored)),JSON.parse(JSON.stringify(state)));
+        const files=(await readdir(directory)).filter(name=>/^[a-f0-9]{64}(?:-[a-f0-9]{64})?\.json$/u.test(name));
+        const snapshotBytes=(await Promise.all(files.map(async name=>(await readFile(join(directory,name))).byteLength))).reduce((a,b)=>a+b,0);
+        assert.equal(files.length,1);
+        console.log('C25_DURABLE '+JSON.stringify({phase,snapshotBytes,diagnosticEventBytes:Buffer.byteLength(JSON.stringify(events)),attempts:state.attempts.length}));
+      }finally{await reopened.close();}
     }));
 }
 
