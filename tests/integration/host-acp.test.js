@@ -1599,6 +1599,6 @@ test('C25-R actual external ACP host transfers combined escaping-heavy permissio
       completed=true;
     }finally{
       if(completed)await host.close();
-      else{const closed=once(host.child,'close');host.child.kill('SIGKILL');await closed;}
+      else if(host.child.exitCode===null&&host.child.signalCode===null){const closed=once(host.child,'close');host.child.kill('SIGKILL');await closed;}
     }
   }));

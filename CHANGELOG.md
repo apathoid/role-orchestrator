@@ -1,5 +1,12 @@
 # Changelog
 
+## C25-R — Review corrections (feature branch; real native UNVERIFIED)
+
+- Invalidate superseded permission metadata independently of optional capture; keep own native request fields authoritative without a new cache.
+- Carry opaque structured permission details through the existing relay and retain compact delivery identities rather than completed payloads; preserve legacy string and exact comparison fallback.
+- Expose observed group-signal failure independently of physical exit and keep existing cleanup ownership until detachment is confirmed.
+- Actual SDK RED/GREEN permission and cleanup fixtures, pending/cancel and upper-range resource measurements; see roadmap STATUS for exact-SHA evidence.
+
 ## C25 — Native Transport Reliability & Resource Boundaries (feature branch; real native UNVERIFIED)
 
 - Provider-facing ACP delegates receive framing to the pinned SDK; aggregate capture, current result, tool identity, and C24 external client input bounds remain independent.

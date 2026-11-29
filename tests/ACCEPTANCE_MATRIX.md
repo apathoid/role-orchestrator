@@ -720,6 +720,10 @@ T30/T31 real Controller continuation with requested byte range, excerpt, unavail
 T37/T38 actual ACP Worker with two selected same-MIME images in reversed contextRefs order, third unselected image, ordinary and one-byte handoff budgets: exact ref/index mapping and payload hashes, no extra native input. T39 actual provider prompt on explicit Controller retrieval of an attachment accepted at exactly the decoded limit, no metadata. T40 shared accounting for absent/empty/null/explicit metadata, exact and one-byte-smaller limits, mixed text ranges and URI. Existing A132–A142 only; no new acceptance IDs.
 
 
+### C25-R review correction coverage (existing A143–A147)
+
+Additional actual SDK tests: omitted/superseded permission metadata and own-field precedence (PR01–08); direct/native/relay structured wire comparison and actual external host (PR09–10); pending/settled identity, conflict, cancellation and legacy details (PR11–13); actual failed group signal, trusted result, pending slot, late detachment and surviving descendant (CL01–05); upper-range frame and permission retention/pending resource probes. Checkpoint [CI #46255719492](https://github.com/apathoid/role-orchestrator/actions/runs/46255719492) SUCCESS; expanded exact-SHA verification pending; see STATUS. No new acceptance IDs or actual native model/client claim.
+
 ### C25 engineering evidence / C26 planned acceptance
 
 A143–A147: [C25 detailed plan](../docs/roadmap/C25_NATIVE_TRANSPORT_RELIABILITY.md). Engineering evidence at `a0b5cac96c72648697d40c55e05da8ef856a0b99` / [CI #46248938190](https://github.com/apathoid/role-orchestrator/actions/runs/46248938190) SUCCESS (41/41 steps, root 819/819, actual Linux PTY 15/15). Actual SDK and CLI subprocess fixtures are not real model/native client acceptance; direct-native comparisons and independent review UNVERIFIED. See STATUS for RED/GREEN, resource measurements and limitations. A148–A154: [C26 detailed plan](../docs/roadmap/C26_MODEL_FACING_EVIDENCE_ACCESSIBILITY.md), next independent cluster after C25; all remain PLANNED/UNVERIFIED. No new requirement IDs or mandatory native model behavior. Existing A01–A142 retained.
