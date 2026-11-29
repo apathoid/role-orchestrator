@@ -1,8 +1,8 @@
 # Активный план реализации и приёмки
 
-## C25-R — Review corrections P2.1–P2.4 / P3.1 (checkpoint GREEN; final verification pending)
+## C25-R — Review corrections P2.1–P2.4 / P3.1 (ENGINEERING VERIFIED; native UNVERIFIED; repeat review pending)
 
-Same branch; review baseline `9f419d0e923d6efdb647eae9403b7af320545de9`. Scoped corrections only: native permission metadata, structured relay, compact broker retention, failed signal vs trusted result/cleanup ownership, expanded resource probes and existing A143–A147 evidence. Production checkpoint [CI #46255719492](https://github.com/apathoid/role-orchestrator/actions/runs/46255719492) SUCCESS. See [STATUS](STATUS.md) for measured RED/GREEN and remaining native/review gates. Final exact-SHA checks pending. No new limits, scheduler, context engine, C26 implementation or master merge.
+Same branch; review baseline `9f419d0e923d6efdb647eae9403b7af320545de9`. Scoped corrections only: native permission metadata, structured relay, compact broker retention, failed signal vs trusted result/cleanup ownership, expanded resource probes and existing A143–A147 evidence. Production checkpoint [CI #46255719492](https://github.com/apathoid/role-orchestrator/actions/runs/46255719492) SUCCESS. See [STATUS](STATUS.md) for measured RED/GREEN and remaining native/review gates. Final exact implementation-and-tests SHA `690e2d6ab0521b5c6a6328dea9e9b322d94371c9` / [CI #46256817626](https://github.com/apathoid/role-orchestrator/actions/runs/46256817626) SUCCESS (41/41, root 830/830, PTY 15/15); P2.1–P2.4 corrected, P3.1 measured. Evidence-only closure has separate CI. Native installed model/provider/client and independent repeat review remain UNVERIFIED. No new limits, scheduler, context engine, C26 implementation or master merge.
 
 ## C25 — Native Transport Reliability & Resource Boundaries (ENGINEERING VERIFIED at a0b5cac9; native UNVERIFIED; independent review pending)
 
