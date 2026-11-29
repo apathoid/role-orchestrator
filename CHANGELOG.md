@@ -77,6 +77,8 @@
 
 ## Unreleased — C12–C18 integration and delivery
 
+- C26: invocation-local evidence directory total, absolute indices, explicit tail and scoped exact native call filtering; positional fetch and exact saved value by default, with actual MCP-envelope-aware implicit chunk fallback. Explicit chunk/range, canonical citations and optional retrieval preserved.
+
 ### C19 — Answer guidance and native metadata (engineering PASS at 876a33c7; native UNVERIFIED)
 
 - Correct fixture-owned local-store reopen; preserve canonical refs and previously deliverable raw bytes when optional native metadata exceeds the projection budget. Try the complete native snapshot before partial omission labels. Exact saturated budgets retain primary evidence even when an omission marker cannot fit.

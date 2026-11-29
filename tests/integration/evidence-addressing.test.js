@@ -180,3 +180,31 @@ test('F1 keeps trusted Host attribution independent of exit kind and untrusted o
   assert.equal(bound.outputRefs.at(-1).kind, 'observation');
   assert.equal(bound.outputRefs.at(-1).ref, providerEvidenceRef(operationId, attemptId, 'absent'));
 });
+
+test('C26 RF: correction invocation reuses provider alias but never reuses live address identity',async()=>{
+  let first,second,oldPort;
+  const fixture=setup({maxInvocations:2,async respond(invocation,count,observe){
+    const alias='request-1'; // collides with existing historical user request
+    const ref=observe({ref:alias,kind:'provider_tool',sourceId:'same',completeness:'complete',value:'attempt '+count});
+    const port=invocation.evidenceAccess;
+    const positional=port.fetch({index:0});
+    assert.equal(positional.item.ref,ref);
+    assert.equal(port.fetch(alias).reason,'missing');
+    if(count===1){
+      first=ref;oldPort=port;
+      return final(invocation,{finalAssessment:assessment({overall:'complete',observationRefs:[alias]})});
+    }
+    second=ref;assert.notEqual(first,second);
+    assert.equal(oldPort.fetch({index:0}).reason,'closed');
+    assert.equal(port.fetch(first).reason,'missing');
+    assert.equal((await invocation.contextAccess.fetch(first)).item.ref,first);
+    return final(invocation,{finalAssessment:assessment({overall:'complete',observationRefs:[first,second]})});
+  }});
+  try{
+    const state=await(await fixture.api.submit(request())).completion;
+    assert.equal(state.status,'finished',fixture.respondErrors.map(String).join('\n'));
+    assert.equal(state.events.filter(e=>e.kind==='controller.invalid_proposal').length,1);
+    assert.deepEqual(state.assessment.observationRefs,[first,second]);
+    assert.deepEqual(recorded(state).filter(x=>x.providerRef==='request-1').map(x=>x.ref),[first,second]);
+  }finally{await fixture.api.close();}
+});

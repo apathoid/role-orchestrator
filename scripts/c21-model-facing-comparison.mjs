@@ -10,6 +10,7 @@ const builds=[
   ['B','24ed4f5c24ffd717c860759fbc82a6ae70f9b094'],
   ['C','71d6b2d64de96c43076021878e82387adc79a049'],
   ['C22A','f6d89a354724b9d11893c730d4f0871b1dfe067e'],
+  ['C25B','b3d7e2ec473692fe8338fccf0806bbcc435ed1b0'],
   ['D',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()],
 ];
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
@@ -195,7 +196,20 @@ await withOwnedRun('C21-comparison',async directory=>{
     }finally{await nativeFixture.api.close()}
   }
   for(const row of rows){
-    assert.deepEqual(row.schema,rows[0].schema);
+    if(row.label==='D'){
+      // C26 intentionally extends only the two live retrieval schemas. Keep
+      // exact historical assertions and the unaffected schemas unchanged.
+      const expected=structuredClone(rows[0].schema);
+      const list=expected.find(x=>x.name==='evidence_list').inputSchema.properties;
+      list.cursor={anyOf:[list.cursor,{type:'string',enum:['tail']}]};
+      list.nativeToolCallId={type:'string',minLength:1};
+      const fetch=expected.find(x=>x.name==='evidence_fetch').inputSchema.properties;
+      fetch.ref={anyOf:[fetch.ref,{type:'object',properties:{index:{type:'integer',minimum:0}},required:['index'],additionalProperties:false}]};
+      fetch.representation={type:'string',enum:['value','chunk']};
+      assert.deepEqual(row.schema,expected);
+      const baseline=rows.find(x=>x.label==='C25B');
+      assert.deepEqual(row.prompts,baseline.prompts,'C26 adds no prompt section or instructions');
+    }else assert.deepEqual(row.schema,rows[0].schema);
     assert.deepEqual(row.pageRefs,rows[0].pageRefs);
   }
   for(const row of rows){delete row.schema;delete row.pageRefs;}
