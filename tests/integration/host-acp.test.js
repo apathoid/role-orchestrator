@@ -1573,3 +1573,32 @@ test('C25 TR02/TR05 external ACP SDK receives permission and final answer after 
       assert.equal(updates.filter(u=>u.sessionUpdate==='agent_message_chunk'&&!u._meta?.roleOrchestratorSource).map(u=>u.content.text).join(''),'native work completed');
     }finally{await host.close();}
   }));
+
+
+test('C25-R actual external ACP host transfers combined escaping-heavy permission without a second wire expansion',
+  {timeout:30000},()=>withOwnedRun('C25R-host-large-permission',async cwd=>{
+    const config=await fixture(cwd,{providers:{test:{adapter:'acp',controllerIntent:'text',launch:{command:process.execPath,
+      args:[fileURLToPath(new URL('../fixtures/acp-contract-agent.js',import.meta.url)),'c25-r-wire-permission-combined']}}},plugins:[]});
+    const expected='\\'.repeat(5*1024*1024)+'界"';
+    let count=0,matched=false;
+    const host=launch(cwd,config,app=>app.onRequest(c.session.requestPermission,({params})=>{
+      count++;
+      const details=params.toolCall.rawInput.details;
+      matched=details.rawInput.text===expected&&details.content[0].content.text===expected;
+      return {outcome:{outcome:'selected',optionId:'deny'}};
+    }));
+    let completed=false;
+    try{
+      await initialize(host.agent);
+      const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      assert.equal((await host.agent.request(a.session.prompt,{sessionId,prompt:[{type:'text',text:'native permission'}]},
+        {cancellationSignal:AbortSignal.timeout(12000),stopWaitingOnCancel:true})).stopReason,'end_turn');
+      assert.equal(count,1);
+      assert.equal(matched,true);
+      assert.equal(host.messages.filter(x=>x.update.sessionUpdate==='agent_message_chunk'&&!x.update._meta?.roleOrchestratorSource).map(x=>x.update.content.text).join(''),'native work completed');
+      completed=true;
+    }finally{
+      if(completed)await host.close();
+      else{const closed=once(host.child,'close');host.child.kill('SIGKILL');await closed;}
+    }
+  }));

@@ -1420,8 +1420,8 @@ test('C25-R PR01–08 omitted updates never supply stale permission metadata',
       await using call=await invoke(provider(cwd,'c25-r-stale'),{permissions,timeoutMs:null});
       assert.equal((await call.completion).outcome.terminal,'completed');
       assert.ok(call.observations.some(o=>o.ref==='acp-output-limit'));
-      assert.equal(delivered.length,4);
-      const [changed,stable,large,own]=delivered;
+      assert.equal(delivered.length,7);
+      const [changed,stable,large,own,ownStable,afterOwn,cleared]=delivered;
       assert.notEqual(changed.title,'Old title');
       assert.notEqual(changed.kind,'read');
       assert.ok(!changed.locations?.some(l=>l.path==='/old'));
@@ -1430,7 +1430,7 @@ test('C25-R PR01–08 omitted updates never supply stale permission metadata',
       assert.equal(stable.title,'Stable title');
       assert.equal(stable.kind,'edit');
       assert.deepEqual(stable.locations.map(l=>l.path),['/stable']);
-      assert.deepEqual(permissionDetails(stable)?.rawInput,{stable:true});
+      assert.deepEqual(permissionDetails(stable),{rawInput:{stable:true},content:[]});
       assert.equal(large.nativeToolCallId,'large');
       assert.equal(large.title,undefined);
       assert.equal(permissionDetails(large),undefined);
@@ -1438,22 +1438,31 @@ test('C25-R PR01–08 omitted updates never supply stale permission metadata',
       assert.equal(own.kind,'delete');
       assert.deepEqual(own.locations,[]);
       assert.deepEqual(permissionDetails(own),{rawInput:{own:true},content:[]});
+      assert.equal(ownStable.title,'Own changed title');
+      assert.notEqual(afterOwn.title,'Stable title');
+      assert.notDeepEqual(permissionDetails(afterOwn)?.rawInput,{stable:true});
+      assert.ok(!afterOwn.locations?.some(l=>l.path==='/stable'));
+      assert.equal(cleared.title,undefined);
+      assert.equal(cleared.kind,undefined);
+      assert.deepEqual(cleared.locations,[]);
     }finally{permissions.close();}
   }));
 
-test('C25-R PR09–10 direct SDK and actual native→broker→relay SDK wire comparison',
+for(const variant of ['', '-content','-combined'])test('C25-R PR09–10 direct SDK and actual native→broker→relay SDK wire comparison '+(variant||'raw'),
   {...linux,timeout:60000},()=>withOwnedRun('C25R-wire',async cwd=>{
     const frames=[],received=[];
     const toClient=new TransformStream({transform(chunk,controller){
       frames.push(chunk.byteLength-1);controller.enqueue(chunk);
     }});
     const toAgent=new TransformStream();
-    const expected='\\'.repeat(10*1024*1024)+'界"';
+    const expected='\\'.repeat((variant==='-combined'?5:10)*1024*1024)+'界"';
+    const rawInput={text:variant==='-content'?'界\\"':expected};
+    const content=[{type:'content',content:{type:'text',text:variant?expected:'界\\"'}}];
     const external=client().onRequest(methods.client.session.requestPermission,({params})=>{
       const raw=params.toolCall.rawInput;
       const details=raw?.details;
-      const input=details===undefined?raw:typeof details==='string'?JSON.parse(details).rawInput:details.rawInput;
-      received.push({matches:input?.text===expected});
+      const input=details===undefined?{rawInput:raw,content:params.toolCall.content}:typeof details==='string'?JSON.parse(details):details;
+      received.push({matches:input?.rawInput?.text===rawInput.text&&input?.content?.[0]?.content?.text===content[0].content.text});
       return {outcome:{outcome:'selected',optionId:'deny'}};
     }).connect(ndJsonStream(toAgent.writable,toClient.readable));
     const host=agent().connect(ndJsonStream(toClient.writable,toAgent.readable));
@@ -1475,15 +1484,14 @@ test('C25-R PR09–10 direct SDK and actual native→broker→relay SDK wire com
     const permissions=broker.bind({operationId:'operation',attemptId:'attempt-test',authorityRef:'grant',profileId:'primary',signal:stop.signal});
     try{
       const direct=await host.client.request(methods.client.session.requestPermission,{sessionId:'external',
-        toolCall:{toolCallId:'wire',title:'Actual large permission',kind:'edit',rawInput:{text:expected},
-          content:[{type:'content',content:{type:'text',text:'界\\"'}}]},
+        toolCall:{toolCallId:'wire',title:'Actual large permission',kind:'edit',rawInput,content},
         options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]}, {cancellationSignal:stop.signal,stopWaitingOnCancel:true});
       assert.deepEqual(direct.outcome,{outcome:'selected',optionId:'deny'});
       assert.equal(received[0].matches,true);
-      await using call=await invoke(provider(cwd,'c25-r-wire-permission'),{permissions,timeoutMs:null,signal:stop.signal});
+      await using call=await invoke(provider(cwd,'c25-r-wire-permission'+variant),{permissions,timeoutMs:null,signal:stop.signal});
       const result=await call.completion;
       const nativeBytes=await c25FrameBytes(cwd);
-      console.log('C25R_PERMISSION_WIRE '+JSON.stringify({directBytes:frames[0],nativeBytes,internalBytes,relayBytes:frames[1],sdkLimit:DEFAULT_MAX_MESSAGE_BYTES,terminal:result.outcome.terminal}));
+      console.log('C25R_PERMISSION_WIRE '+JSON.stringify({variant:variant||'raw',directBytes:frames[0],nativeBytes,internalBytes,relayBytes:frames[1],sdkLimit:DEFAULT_MAX_MESSAGE_BYTES,terminal:result.outcome.terminal}));
       assert.ok(nativeBytes<DEFAULT_MAX_MESSAGE_BYTES);
       assert.equal(result.outcome.terminal,'completed');
       assert.equal(received.length,2);
@@ -1526,7 +1534,12 @@ test('C25-R CL01–05 actual blocked group signal does not withhold trusted dura
       kill(-leader,'SIGKILL');
       for(let i=0;i<200;i++){
         const current=await api.inspect(state.operationId);
-        if(current.events.flatMap(e=>e.observations??[]).some(o=>o.value?.status==='detached'))return;
+        if(current.events.flatMap(e=>e.observations??[]).some(o=>o.value?.status==='detached')){
+          const resumed=await(await api.resume(blocked.operationId,{requestId:'resume-after-detachment',text:'Continue'})).completion;
+          assert.equal(resumed.status,'finished');
+          assert.equal(resumed.assessment.answer,'trusted terminal answer');
+          return;
+        }
         await sleep(20);
       }
       assert.fail('late confirmed cleanup not recorded');
@@ -1535,5 +1548,37 @@ test('C25-R CL01–05 actual blocked group signal does not withhold trusted dura
       if(group)try{kill(-group,'SIGKILL');}catch(error){if(error.code!=='ESRCH')throw error;}
       await submission?.completion.catch(()=>{});
       try{await api.close();}finally{await store.close();}
+    }
+  }));
+
+
+test('C25-R CL05 leader exit does not confirm detachment of a surviving process group',
+  {...linux,timeout:30000},()=>withOwnedRun('C25R-live-descendant',async cwd=>{
+    const kill=process.kill;
+    let group;
+    const owner=startCliProcess({command:process.execPath,args:['-e',
+      "const {spawn}=require('node:child_process');const fs=require('node:fs');const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});fs.writeFileSync('descendant.pid',String(child.pid));setInterval(()=>{},1000);"],
+      options:{cwd,env:process.env,shell:false}},{timeoutMs:null,signal:new AbortController().signal,onOutput(){}});
+    try{
+      await ready(cwd,'descendant.pid');
+      const leader=owner.pipes.pid;
+      const descendant=Number(await readFile(join(cwd,'descendant.pid'),'utf8'));
+      process.kill=(pid,signal)=>{
+        if(pid===-leader&&signal==='SIGKILL'){group=-pid;throw Object.assign(new Error('blocked group signal'),{code:'EPERM'});}
+        return kill(pid,signal);
+      };
+      const closing=owner.close({confirmAfterSignalFailure:true});
+      const rejected=assert.rejects(closing,/cleanup failed/);
+      assert.equal(await owner.cleanupFailure,'EPERM');
+      assert.equal(group,leader);
+      kill(leader,'SIGKILL');
+      const exit=await owner.finished;
+      assert.equal(exit.signal,'SIGKILL');
+      assert.equal(kill(descendant,0),true);
+      await rejected;
+    }finally{
+      process.kill=kill;
+      if(owner.pipes?.pid)try{kill(-owner.pipes.pid,'SIGKILL');}catch(error){if(error.code!=='ESRCH')throw error;}
+      await owner.finished;
     }
   }));

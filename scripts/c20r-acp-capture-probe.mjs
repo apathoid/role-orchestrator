@@ -220,3 +220,45 @@ for(const scenario of ['c25-r-permission-small','c25-r-permission-large']){
   });
 }
 console.log('C25R_PERMISSION_RESOURCES '+JSON.stringify({node:process.version,scope:'actual ACP SDK subprocess and PermissionBroker; main-process sampled heap/RSS; forced GC after native receipt; consumer keeps only size/count',results:permissionRows}));
+
+
+await withOwnedRun('C25R-pending-permissions',async cwd=>{
+  global.gc();
+  const baseline=process.memoryUsage(),start=performance.now();
+  let peakHeap=baseline.heapUsed,peakRss=baseline.rss;
+  const sample=()=>{const m=process.memoryUsage();peakHeap=Math.max(peakHeap,m.heapUsed);peakRss=Math.max(peakRss,m.rss);};
+  const timer=setInterval(sample,5);
+  const stop=new AbortController(),entered=Promise.withResolvers();
+  let pending=0,next=0;
+  const authority=createAuthorityGrant({reference:'grant',origin:'user',profileIds:['primary']});
+  const broker=createPermissionBroker({authority,ids:{newId:()=> 'pending-'+ ++next},
+    async handleRequest(_request,signal){
+      sample();if(++pending===2)entered.resolve();
+      if(!signal.aborted)await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+      pending--;
+      return {kind:'cancelled'};
+    }});
+  const permissions=broker.bind({attemptId:'pending',authorityRef:'grant',profileId:'primary',signal:stop.signal});
+  const provider=createAcpProvider({providerId:'acp',configuration:{adapter:'acp',launch:{command:process.execPath,args:[fixture,'c25-r-permission-pending']}}});
+  const session=await provider.open(profile,stop.signal),observations=[];
+  try{
+    const completion=provider.invoke(session,{attemptId:'pending',operationId:'pending',actionId:'worker',kind:'delegate',
+      profile,objective:'fixture',instructions:[],context:[],userConstraints:[],authorityRef:'grant',
+      workspaceContext:{cwd},timeoutMs:null,signal:stop.signal,permissions},o=>{observations.push(o);return o.ref;});
+    const timeout=setTimeout(()=>entered.reject(new Error('pending permissions fixture did not enter')),10000);
+    try{await entered.promise;}finally{clearTimeout(timeout);}
+    global.gc();const active=process.memoryUsage();
+    stop.abort('user');
+    const result=await completion;
+    assert.equal(result.outcome.diagnostics[0]?.code,'CANCELLED');
+    await provider.close(session);
+    assert.equal(pending,0);
+    global.gc();const after=process.memoryUsage();
+    console.log('C25R_PENDING_RESOURCES '+JSON.stringify({node:process.version,pendingRequests:2,
+      encodedFrameBytes:(await readFile(join(cwd,'c25-frame-log'),'utf8')).trim().split('\n').map(Number),
+      activeHeapDelta:active.heapUsed-baseline.heapUsed,activeRssDelta:active.rss-baseline.rss,
+      sampledPeakHeapDelta:peakHeap-baseline.heapUsed,sampledPeakRssDelta:peakRss-baseline.rss,
+      afterCleanupHeapDelta:after.heapUsed-baseline.heapUsed,afterCleanupRssDelta:after.rss-baseline.rss,
+      wallMs:performance.now()-start,terminal:result.outcome.terminal}));
+  }finally{clearInterval(timer);stop.abort();permissions.close();await provider.close(session);}
+});

@@ -114,3 +114,21 @@ test('C25-R legacy string details preserve exact string equality and earlier dec
     assert.equal(prompts,1);
   }finally{bound.close();}
 });
+
+
+test('C25-R non-fingerprintable legacy request preserves exact redelivery, never guesses an approval',async()=>{
+  let prompted=0;
+  const {permissions}=broker({async handleRequest(){prompted++;return {kind:'selected',option:'reject'};}});
+  const bound=permissions.bind({attemptId:'attempt',authorityRef:'grant',profileId:'primary',signal:new AbortController().signal});
+  try{
+    // An unsupported legacy extra value cannot be compacted by the JSON
+    // fingerprint. The old sameRecord path retains exact comparison.
+    const original={...choices,action:{source:'provider_reported',details:'legacy',extra:1n}};
+    assert.deepEqual(await bound.request(original),{kind:'selected',option:'reject'});
+    assert.deepEqual(await bound.request({...original,action:{...original.action}}),{kind:'selected',option:'reject'});
+    assert.deepEqual(await bound.request({...original,action:{...original.action,extra:2n}}),{kind:'invalid'});
+    const cycle={};cycle.self=cycle;
+    assert.deepEqual(await bound.request({...original,providerRequestId:'invalid',action:{source:'provider_reported',details:cycle}}),{kind:'invalid'});
+    assert.equal(prompted,1);
+  }finally{bound.close();}
+});

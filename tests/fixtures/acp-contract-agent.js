@@ -607,6 +607,9 @@ agent()
           {toolCallId:'stable',status:'pending'},
           {toolCallId:'large',status:'pending'},
           {toolCallId:'changed',title:'Permission title',kind:'delete',locations:[],rawInput:{own:true},content:[]},
+          {toolCallId:'stable',title:'Own changed title',kind:'delete',locations:[],rawInput:{own:true},content:[]},
+          {toolCallId:'stable',status:'pending'},
+          {toolCallId:'changed',title:null,kind:null,status:'pending',locations:[],content:[]},
         ]){
           const reply=await client.request(c.session.requestPermission,{sessionId,toolCall,
             options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
@@ -615,14 +618,16 @@ agent()
         await message('c25-final','native work completed');
         return {stopReason:'end_turn'};
       }
-      if(scenario==='c25-r-wire-permission'){
-        const text='\\'.repeat(10*1024*1024)+'界"';
+      if(scenario.startsWith('c25-r-wire-permission')){
+        const contentOnly=scenario.endsWith('-content'), combined=scenario.endsWith('-combined');
+        const text='\\'.repeat((combined?5:10)*1024*1024)+'界"';
+        const rawInput=contentOnly?{text:'界\\"'}:{text};
+        const content=[{type:'content',content:{type:'text',text:contentOnly||combined?text:'界\\"'}}];
         const reply=await client.request(c.session.requestPermission,{sessionId,
-          toolCall:{toolCallId:'wire',title:'Actual large permission',kind:'edit',
-            rawInput:{text},content:[{type:'content',content:{type:'text',text:'界\\"'}}]},
+          toolCall:{toolCallId:'wire',title:'Actual large permission',kind:'edit',rawInput,content},
           options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
         assert.deepEqual(reply.outcome,{outcome:'selected',optionId:'deny'});
-        await message('c25-final','native work completed');
+        await message('c25-final',kind==='controller'?JSON.stringify({finalAssessment:{overall:'complete',answer:'native work completed'}}):'native work completed');
         return {stopReason:'end_turn'};
       }
       if(scenario==='c25-r-cleanup-live'){
@@ -633,6 +638,13 @@ agent()
         return {stopReason:'end_turn'};
       }
       // C25-R: use actual meaningful permission data, not _meta padding.
+      if(scenario==='c25-r-permission-pending'){
+        await Promise.all([0,1].map(i=>client.request(c.session.requestPermission,{sessionId,
+          toolCall:{toolCallId:'pending-'+i,title:'Pending '+i,kind:'edit',
+            rawInput:{text:String(i)+'界\\'.repeat(1_200_000)}},
+          options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]})));
+        return {stopReason:'cancelled'};
+      }
       if (scenario.startsWith('c25-r-permission-')) {
         const large = scenario === 'c25-r-permission-large';
         for (let i=0;i<6;i++) {
