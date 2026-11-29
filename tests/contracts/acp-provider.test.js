@@ -1274,3 +1274,85 @@ test('C25 TR05 cancellation while a fragmented large frame is arriving',{...linu
     assert.equal(result.outputObservationRef,undefined);
     assert.ok(call.observations.some(o=>o.ref==='acp-process'));
   }));
+
+for(const [phase,certainty] of [['before','not_sent'],['after','unknown']]){
+  test('C25 TR04 durable typed outcome without automatic replay: '+phase,{...linux,timeout:30000},()=>
+    withOwnedRun('C25-durable-'+phase,async cwd=>{
+      const {api}=setup({provider:provider(cwd,'c25-limit-'+phase),profile,maxInvocations:3,invocationTimeoutMs:null});
+      try{
+        const submission=await api.submit(request({workspaceContext:{cwd}}));
+        const state=await submission.completion;
+        assert.equal(state.status,'waiting');
+        assert.equal(state.attempts.length,1);
+        assert.equal(state.attempts[0].dispatchCertainty,certainty);
+        assert.equal(state.attempts[0].outcome.effect,phase==='before'?'none':'unknown');
+        assert.equal(state.waiting.reason.code,'RESOURCE_LIMIT');
+        assert.equal(state.events.filter(e=>e.kind==='controller.responded').length,0);
+        const receipt=state.events.find(e=>e.kind==='attempt.outcome');
+        const diagnostic=receipt.outcome.diagnostics[0];
+        const fact=receipt.observations.find(o=>o.ref===diagnostic.ref);
+        assert.equal(fact?.providerRef,'acp-receive-limit');
+        assert.equal(fact?.provenance?.kind,'host_transport');
+        assert.equal(fact?.value?.limitBytes,DEFAULT_MAX_MESSAGE_BYTES);
+        const persisted=await api.inspect(state.operationId);
+        assert.deepEqual(persisted,state);
+      }finally{await api.close();}
+    }));
+}
+
+test('C25 TR02 permission own metadata and retained same-call metadata after sparse updates and history overflow',
+  {...linux,timeout:30000},()=>withOwnedRun('C25-sparse-permissions',async cwd=>{
+    const delivered=[];
+    const authority=createAuthorityGrant({reference:'grant',origin:'user',profileIds:[profile.profileId]});
+    let next=0;
+    const broker=createPermissionBroker({authority,ids:{newId:()=> 'c25-permission-'+ ++next},
+      onRequest(request){
+        delivered.push(request);
+        broker.respond({requestId:request.requestId,attemptId:request.attemptId,
+          providerRequestId:request.providerRequestId,optionId:'deny'});
+      }});
+    const permissions=broker.bind({attemptId:'attempt-test',authorityRef:'grant',profileId:profile.profileId,signal:new AbortController().signal});
+    try{
+      await using call=await invoke(provider(cwd,'c25-large-host'),{permissions,timeoutMs:null});
+      assert.equal((await call.completion).outcome.terminal,'completed');
+      assert.ok(call.observations.some(o=>o.ref==='acp-output-limit'));
+      assert.equal(delivered.length,2);
+      assert.notEqual(delivered[0].providerRequestId,delivered[1].providerRequestId);
+      assert.deepEqual(delivered.map(r=>[r.action.source,r.action.nativeToolCallId,r.action.title,r.action.kind,r.action.locations[0].path]),[
+        ['provider_reported','c25-tool','Native permission','edit','/project/config.json'],
+        ['provider_reported','c25-known','Previously retained tool','edit','/project/known.txt'],
+      ]);
+      assert.deepEqual(JSON.parse(delivered[0].action.details),{rawInput:{text:'enabled'},content:[{type:'content',content:{type:'text',text:'permission content'}}]});
+      assert.deepEqual(JSON.parse(delivered[1].action.details),{rawInput:{text:'known'}});
+    }finally{permissions.close();}
+  }));
+
+test('C25 TR04 process cleanup error is not loss of an already trusted terminal result',
+  {...linux,timeout:30000},()=>withOwnedRun('C25-cleanup-fault',async cwd=>{
+    // Fault-inject the existing owner API after actually signalling the group.
+    // The test must not leave the subprocess running.
+    const kill=process.kill;
+    let injected=false;
+    const endpoint=provider(cwd,'c25-large-response');
+    let call;
+    process.kill=(pid,signal)=>{
+      const result=kill(pid,signal);
+      if(pid<0&&signal==='SIGKILL'&&!injected){
+        injected=true;
+        throw Object.assign(new Error('injected cleanup failure'),{code:'EPERM'});
+      }
+      return result;
+    };
+    try{
+      call=await invoke(endpoint,{timeoutMs:null});
+      const result=await call.completion;
+      assert.equal(result.outcome.terminal,'completed');
+      assert.equal(result.output,'native work completed');
+      assert.equal(call.observations.find(o=>o.ref==='acp-process')?.value.errors.cleanup,'EPERM');
+      assert.ok(injected);
+      await assert.rejects(call.close(),/cleanup failed/);
+    }finally{
+      process.kill=kill;
+      if(call)await call.close().catch(()=>{});
+    }
+  }));

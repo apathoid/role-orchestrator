@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFile, access } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { createActivityStream } from '../src/application/activity.js';
 import { fileURLToPath } from 'node:url';
 import { createAcpProvider } from '../src/main/index.js';
 import { withOwnedRun } from './owned-run.mjs';
@@ -78,3 +82,78 @@ await withOwnedRun('C20R-many-text-chunks',async cwd=>{
       scope:'actual ACP SDK fixture; no model latency'}));
   }finally{await provider.close(session);}
 });
+
+// C25: single/multiple SDK frames above the old receive override, with the
+// actual application activity stream, scoped consumers, concurrency and abort.
+// Encoded fixture frame sizes exclude LF; a cancelled frame may be only partly sent.
+// Sampling covers the main Node process, not the native subprocess, and is not
+// a true peak, an allocator/RSS release guarantee or a model-latency benchmark.
+const c25Results=[];
+for(const [scenario,subscribed,concurrency] of [
+  ['c25-large-notification',false,1],['c25-large-series',false,1],
+  ['c25-large-series',true,1],['c25-large-series',true,2],['c25-cancel-receive',true,1],
+]){
+  global.gc();
+  const baseline=process.memoryUsage();
+  let peakHeap=baseline.heapUsed,peakRss=baseline.rss;
+  const sample=()=>{const m=process.memoryUsage();peakHeap=Math.max(peakHeap,m.heapUsed);peakRss=Math.max(peakRss,m.rss);};
+  const timer=setInterval(sample,5);
+  const started=performance.now();
+  const stream=createActivityStream();
+  const provider=createAcpProvider({providerId:'acp',configuration:{adapter:'acp',launch:{command:process.execPath,args:[fixture,scenario]}}});
+  const rows=[];
+  try{
+    await Promise.all(Array.from({length:concurrency},(_,index)=>withOwnedRun('C25-probe-'+index,async cwd=>{
+      const attemptId='c25-'+index,operationId='probe-'+index;
+      const signal=new AbortController();
+      const session=await provider.open(profile,signal.signal);
+      const observations=[];
+      let delivered=0,dropped=0;
+      const subscription=subscribed?stream.subscribe({operationId},notice=>{
+        if(notice.kind==='gap')dropped+=notice.droppedCount;
+        else delivered++;
+        sample();
+      }):undefined;
+      const activity=stream.bind({operationId,attemptId,profileId:'primary',providerId:'acp'},()=>!signal.signal.aborted);
+      try{
+        const completion=provider.invoke(session,{attemptId,operationId,actionId:'worker',kind:'delegate',profile,
+          objective:'fixture',instructions:[],context:[],userConstraints:[],authorityRef:'grant',workspaceContext:{cwd},
+          timeoutMs:null,signal:signal.signal},o=>{observations.push(o);sample();return o.ref;},activity);
+        if(scenario==='c25-cancel-receive'){
+          for(let i=0;;i++){
+            try{await access(join(cwd,'c25-half.ready'));break;}
+            catch(error){if(error.code!=='ENOENT'||i>=400)throw error;await sleep(10);}
+          }
+          signal.abort('user');
+        }
+        const result=await completion;
+        if(scenario==='c25-cancel-receive')assert.equal(result.outcome.diagnostics[0]?.code,'CANCELLED');
+        else{
+          assert.equal(result.outcome.terminal,'completed');
+          assert.equal(result.output,'native work completed');
+          const stop=observations.find(o=>o.ref==='acp-stop').value;
+          assert.equal(stop.historyTruncated,true);
+          assert.equal(stop.resultTruncated,false);
+          assert.ok(stop.historyBytes<=1024*1024);
+          assert.ok(stop.toolIdentityBytes<=1024*1024);
+        }
+        const unconfirmed=await subscription?.finish()??0;
+        const encodedFrameBytes=(await readFile(join(cwd,'c25-frame-log'),'utf8')).trim().split('\n').map(Number);
+        assert.equal(encodedFrameBytes.length,scenario==='c25-large-series'?8:1);
+        assert.ok(encodedFrameBytes.every(bytes=>bytes>1024*1024));
+        if(subscribed&&scenario!=='c25-cancel-receive')assert.ok(dropped>0);
+        rows.push({encodedFrameBytes,terminal:result.outcome.terminal,delivered,dropped,unconfirmed,
+          retainedObservationBytes:Buffer.byteLength(JSON.stringify(observations)),
+          outcomeBytes:Buffer.byteLength(JSON.stringify(result)),stop:observations.find(o=>o.ref==='acp-stop')?.value});
+      }finally{subscription?.();await provider.close(session);}
+    })));
+  }finally{clearInterval(timer);stream.close();}
+  sample();
+  const wallMs=performance.now()-started;
+  global.gc();
+  const released=process.memoryUsage();
+  c25Results.push({scenario,subscribed,concurrency,rows,wallMs,
+    sampledPeakHeapDelta:peakHeap-baseline.heapUsed,sampledPeakRssDelta:peakRss-baseline.rss,
+    postCleanupGcHeapDelta:released.heapUsed-baseline.heapUsed,postCleanupGcRssDelta:released.rss-baseline.rss});
+}
+console.log('C25_ACP_RESOURCES '+JSON.stringify({node:process.version,scope:'actual ACP SDK subprocess; encoded frame bytes excluding LF; main-process sampled heap/RSS, post-cleanup GC, not native LLM or true peak',results:c25Results}));

@@ -582,6 +582,10 @@ agent()
     }
     if (scenario.startsWith('c25-')) {
       if (scenario === 'c25-fake-limit') throw new RequestError(-32000, 'Incoming ACP data exceeds the configured 1048576 byte limit');
+      if (scenario === 'c25-large-host') await client.notify(c.session.update, { sessionId, update: {
+        sessionUpdate: 'tool_call', toolCallId: 'c25-known', title: 'Previously retained tool', kind: 'edit',
+        locations: [{path:'/project/known.txt'}], rawInput: {text:'known'}, status:'pending',
+      } });
       if (scenario === 'c25-limit-after' || ['c25-large-notification','c25-large-series','c25-large-mcp','c25-large-text','c25-large-incomplete','c25-large-host','c25-cancel-receive'].includes(scenario)) {
         const count = scenario === 'c25-large-series' ? 8 : 1;
         for (let i = 0; i < count; i++) {
@@ -601,10 +605,18 @@ agent()
         const reply = await client.request(c.session.requestPermission, { sessionId,
           _meta: { payload: c25Payload() },
           toolCall: { toolCallId: scenario === 'c25-large-host' ? 'c25-tool' : 'c25-permission', title: 'Native permission', kind: 'edit',
-            locations: [{ path: '/project/config.json' }], rawInput: { text: 'enabled' } },
+            locations: [{ path: '/project/config.json' }], rawInput: { text: 'enabled' },
+            ...(scenario === 'c25-large-host' && {content:[{type:'content',content:{type:'text',text:'permission content'}}]}) },
           options: [{ optionId: 'deny', name: 'Deny', kind: 'reject_once' }],
         });
         assert.deepEqual(reply.outcome, { outcome: 'selected', optionId: 'deny' });
+      }
+      if (scenario === 'c25-large-host') {
+        await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call_update',toolCallId:'c25-known',status:'in_progress'}});
+        const reply=await client.request(c.session.requestPermission,{sessionId,
+          toolCall:{toolCallId:'c25-known',status:'pending'},
+          options:[{optionId:'deny',name:'Deny known',kind:'reject_once'}]});
+        assert.deepEqual(reply.outcome,{outcome:'selected',optionId:'deny'});
       }
       if (scenario === 'c25-large-mcp') {
         const response = await fetch(mcpUrl,{method:'POST',headers:{'content-type':'application/json'},

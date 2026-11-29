@@ -1549,3 +1549,27 @@ for(const handoffMaxBytes of [64*1024,1]){
     }finally{await host.close();}
   }));
 }
+
+test('C25 TR02/TR05 external ACP SDK receives permission and final answer after oversized activity omission',
+  {timeout:30000},()=>withOwnedRun('C25-external-acp',async cwd=>{
+    const config=await fixture(cwd,{providers:{test:{adapter:'acp',controllerIntent:'text',launch:{command:process.execPath,
+      args:[fileURLToPath(new URL('../fixtures/acp-contract-agent.js',import.meta.url)),'c25-large-host']}}},plugins:[]});
+    const permissions=[];
+    const host=launch(cwd,config,app=>app.onRequest(c.session.requestPermission,({params})=>{
+      permissions.push(params);
+      return {outcome:{outcome:'selected',optionId:'deny'}};
+    }),['--presentation','detailed']);
+    try{
+      await initialize(host.agent);
+      const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      assert.equal((await prompt(host.agent,sessionId,'large native output')).stopReason,'end_turn');
+      assert.equal(permissions.length,2);
+      assert.deepEqual(permissions.map(r=>[r.sessionId,r.toolCall.title,r.toolCall.locations[0].path,r.options[0].optionId]),
+        [[sessionId,'Native permission','/project/config.json','deny'],[sessionId,'Previously retained tool','/project/known.txt','deny']]);
+      assert.deepEqual(JSON.parse(permissions[0].toolCall.rawInput.details).rawInput,{text:'enabled'});
+      const updates=host.messages.map(x=>x.update);
+      assert.ok(updates.some(u=>u.content?.text?.includes('Presentation gap')));
+      assert.ok(!updates.some(u=>u.sessionUpdate==='tool_call'&&u.title==='Large native tool'));
+      assert.equal(updates.filter(u=>u.sessionUpdate==='agent_message_chunk'&&!u._meta?.roleOrchestratorSource).map(u=>u.content.text).join(''),'native work completed');
+    }finally{await host.close();}
+  }));
