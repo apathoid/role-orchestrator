@@ -1566,7 +1566,7 @@ test('C25 TR02/TR05 external ACP SDK receives permission and final answer after 
       assert.equal(permissions.length,2);
       assert.deepEqual(permissions.map(r=>[r.sessionId,r.toolCall.title,r.toolCall.locations[0].path,r.options[0].optionId]),
         [[sessionId,'Native permission','/project/config.json','deny'],[sessionId,'Previously retained tool','/project/known.txt','deny']]);
-      assert.deepEqual(JSON.parse(permissions[0].toolCall.rawInput.details).rawInput,{text:'enabled'});
+      assert.deepEqual(permissions[0].toolCall.rawInput.details.rawInput,{text:'enabled'});
       const updates=host.messages.map(x=>x.update);
       assert.ok(updates.some(u=>u.content?.text?.includes('Presentation gap')));
       assert.ok(!updates.some(u=>u.sessionUpdate==='tool_call'&&u.title==='Large native tool'));

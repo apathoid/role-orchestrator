@@ -64,3 +64,53 @@ test('cancellation expires a pending permission before a late approval can be us
   assert.equal(permissions.respond({ requestId, attemptId, providerRequestId, optionId: 'allow' }).kind, 'rejected');
   assert.equal((await submission.completion).status, 'cancelled');
 });
+
+
+test('C25-R PR11–13 compact permission identity preserves pending and settled sameRecord semantics',async()=>{
+  let prompted=0;
+  let entry;
+  const {permissions}=broker({onRequest(request){prompted++;entry=request;}});
+  const stop=new AbortController();
+  const bound=permissions.bind({attemptId:'attempt',authorityRef:'grant',profileId:'primary',signal:stop.signal});
+  const details={nested:{z:'界\\\ud800',a:[false,0,'']},absent:undefined};
+  const action={source:'provider_reported',details,locations:[{path:'/test',line:undefined}]};
+  const original=bound.request({...choices,action});
+  const equivalent={action:{locations:[{path:'/test'}],details:{nested:{a:[false,0,''],z:'界\\\ud800'}},source:'provider_reported'},...choices};
+  const duplicate=bound.request(equivalent);
+  assert.equal(prompted,1);
+  assert.ok(Object.isFrozen(entry.action.details.nested.a));
+  details.nested.a[0]=true;
+  assert.equal(entry.action.details.nested.a[0],false);
+  assert.equal((await bound.request({...equivalent,action:{...equivalent.action,details:{nested:{a:[true,0,''],z:'界\\\ud800'}}}})).kind,'invalid');
+  const reply={requestId:entry.requestId,attemptId:entry.attemptId,providerRequestId:entry.providerRequestId,optionId:'reject'};
+  assert.equal(permissions.respond(reply).kind,'accepted');
+  assert.deepEqual(await original,{kind:'selected',option:'reject'});
+  assert.deepEqual(await duplicate,{kind:'selected',option:'reject'});
+  assert.deepEqual(await bound.request(equivalent),{kind:'selected',option:'reject'});
+  assert.equal(prompted,1);
+  // Lone surrogate must not alias a replacement character. Arrays, optional
+  // undefined, primitives and option order are part of existing equality.
+  for(const changed of [
+    {...equivalent,action:{...equivalent.action,details:{nested:{a:[false,0,''],z:'界\\\ufffd'}}}},
+    {...equivalent,action:{...equivalent.action,details:{nested:{a:{0:false,1:0,2:''},z:'界\\\ud800'}}}},
+    {...equivalent,options:[...choices.options].reverse()},
+  ])assert.deepEqual(await bound.request(changed),{kind:'invalid'});
+  const next=bound.request({...equivalent,providerRequestId:'next'});
+  stop.abort();
+  assert.deepEqual(await next,{kind:'cancelled'});
+  assert.deepEqual(await bound.request(equivalent),{kind:'cancelled'});
+  assert.equal(permissions.respond(reply).kind,'rejected');
+});
+
+test('C25-R legacy string details preserve exact string equality and earlier decision',async()=>{
+  let prompts=0;
+  const {permissions}=broker({async handleRequest(){prompts++;return {kind:'selected',option:'reject'};}});
+  const bound=permissions.bind({attemptId:'attempt',authorityRef:'grant',profileId:'primary',signal:new AbortController().signal});
+  try{
+    const original={...choices,action:{source:'provider_reported',details:'{"a":1,"b":2}'}};
+    assert.deepEqual(await bound.request(original),{kind:'selected',option:'reject'});
+    assert.deepEqual(await bound.request({...original,action:{details:original.action.details,source:'provider_reported'}}),{kind:'selected',option:'reject'});
+    assert.deepEqual(await bound.request({...original,action:{...original.action,details:'{"b":2,"a":1}'}}),{kind:'invalid'});
+    assert.equal(prompts,1);
+  }finally{bound.close();}
+});

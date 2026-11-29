@@ -370,7 +370,7 @@ test('ACP delivers the proposed action to the trusted permission consumer', linu
         assert.equal(entry.action.kind, 'edit');
         assert.deepEqual(entry.action.locations.map(location => location.path), ['/project/config.json']);
         assert.ok(Object.isFrozen(entry.action.locations[0]));
-        assert.deepEqual(JSON.parse(entry.action.details), {
+        assert.deepEqual(permissionDetails(entry.action), {
           rawInput: { text: 'enabled' },
           content: [{ type: 'diff', path: '/project/config.json', oldText: 'disabled', newText: 'enabled' }],
         });
@@ -1172,7 +1172,7 @@ test('C25 TR01 large native permission request preserves trusted selection', {..
       assert.equal(entry.action.title, 'Native permission');
       assert.equal(entry.action.kind, 'edit');
       assert.deepEqual(entry.action.locations.map(location => location.path), ['/project/config.json']);
-      assert.deepEqual(JSON.parse(entry.action.details), { rawInput: { text: 'enabled' } });
+      assert.deepEqual(permissionDetails(entry.action), { rawInput: { text: 'enabled' } });
     } finally { permissions.close(); }
   }));
 
@@ -1338,8 +1338,8 @@ test('C25 TR02 permission own metadata and retained same-call metadata after spa
         ['provider_reported','c25-tool','Native permission','edit','/project/config.json'],
         ['provider_reported','c25-known','Previously retained tool','edit','/project/known.txt'],
       ]);
-      assert.deepEqual(JSON.parse(delivered[0].action.details),{rawInput:{text:'enabled'},content:[{type:'content',content:{type:'text',text:'permission content'}}]});
-      assert.deepEqual(JSON.parse(delivered[1].action.details),{rawInput:{text:'known'}});
+      assert.deepEqual(permissionDetails(delivered[0].action),{rawInput:{text:'enabled'},content:[{type:'content',content:{type:'text',text:'permission content'}}]});
+      assert.deepEqual(permissionDetails(delivered[1].action),{rawInput:{text:'known'}});
     }finally{permissions.close();}
   }));
 
@@ -1364,9 +1364,11 @@ test('C25 TR04 process cleanup error is not loss of an already trusted terminal 
       const result=await call.completion;
       assert.equal(result.outcome.terminal,'completed');
       assert.equal(result.output,'native work completed');
-      assert.equal(call.observations.find(o=>o.ref==='acp-process')?.value.errors.cleanup,'EPERM');
+      assert.equal(call.observations.find(o=>o.ref==='acp-cleanup-signal')?.value.code,'EPERM');
       assert.ok(injected);
-      await assert.rejects(call.close(),/cleanup failed/);
+      // The actual SIGKILL was sent before the injected error. At process
+      // close the owner can independently confirm absence of its group.
+      await call.close();
     }finally{
       process.kill=kill;
       if(call)await call.close().catch(()=>{});
@@ -1515,7 +1517,11 @@ test('C25-R CL01–05 actual blocked group signal does not withhold trusted dura
       const observations=state.events.flatMap(e=>e.observations??[]);
       assert.ok(observations.some(o=>o.value?.status==='not_confirmed'&&o.value.slotRetained===true));
       assert.ok(!observations.some(o=>o.provenance?.kind==='agent_exit'));
+      assert.ok(observations.some(o=>o.providerRef==='acp-cleanup-signal'&&o.value.code==='EPERM'));
       assert.equal((await store.load(state.operationId)).assessment.answer,'trusted terminal answer');
+      const blocked=await(await api.submit(request({requestId:'blocked-by-owned-group',workspaceContext:{cwd}}))).completion;
+      assert.equal(blocked.waiting.reason.resource,'provider_cleanup_pending');
+      assert.equal(blocked.attempts.length,0);
       process.kill=kill;
       kill(-leader,'SIGKILL');
       for(let i=0;i<200;i++){

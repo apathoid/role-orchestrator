@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { sameRecord } from '../../core/operation.js';
+import { decode, jsonValue } from '../../core/decode.js';
 
 /** @import {IdFactory} from '../../core/diagnostics.js' */
 /** @import {AuthorityPort, PermissionPort, PermissionRequest, PermissionResult} from '../../core/ports.js' */
@@ -46,7 +48,7 @@ export function createPermissionBroker({ authority, ids, onRequest, handleReques
   function bind({ operationId, attemptId, authorityRef, profileId, signal, report }) {
     const delivery = new AbortController();
     let closed = signal.aborted;
-    /** @type {Map<string, {input: PermissionRequest, result: Promise<PermissionResult>}>} */
+    /** @type {Map<string, {fingerprint: string, result: Promise<PermissionResult>} | {input: PermissionRequest, result: Promise<PermissionResult>}>} */
     const deliveries = new Map();
     /** @type {Set<string>} */
     const owned = new Set();
@@ -80,16 +82,36 @@ export function createPermissionBroker({ authority, ids, onRequest, handleReques
           return { kind: 'invalid' };
         }
         const earlier = deliveries.get(input.providerRequestId);
-        if (earlier) return sameRecord(earlier.input, input) ? earlier.result : { kind: 'invalid' };
+        if (earlier) {
+          const equivalent = 'fingerprint' in earlier
+            ? permissionFingerprint(input) === earlier.fingerprint
+            : sameRecord(earlier.input, input);
+          return equivalent ? earlier.result : { kind: 'invalid' };
+        }
+        let details = input.action?.details;
+        // Only the new structured JSON alternative needs a deep owned snapshot.
+        // Old string details keep their exact previous representation.
+        if (details !== undefined && typeof details !== 'string') {
+          const decoded = decode(jsonValue, details);
+          if (decoded.kind !== 'accepted' || !decoded.value || typeof decoded.value !== 'object' || Array.isArray(decoded.value)) {
+            return { kind: 'invalid' };
+          }
+          details = /** @type {Readonly<Record<string, unknown>>} */ (freezeJson(decoded.value));
+        }
         const requestData = {
           ...input, options: input.options.map(item => Object.freeze({ ...item })),
           ...(input.action && { action: Object.freeze({
-            ...input.action, locations: input.action.locations &&
+            ...input.action, details, locations: input.action.locations &&
               Object.freeze(input.action.locations.map(location => Object.freeze({ ...location }))),
           }) }),
         };
         const { promise, resolve } = /** @type {{promise: Promise<PermissionResult>, resolve: (result: PermissionResult) => void}} */ (Promise.withResolvers());
-        deliveries.set(input.providerRequestId, { input: requestData, result: promise });
+        // Keep only the technical identity and response when an exact typed
+        // fingerprint is available. The pending map still owns the live request.
+        // Non-fingerprintable legacy input keeps the old equality path.
+        const fingerprint = permissionFingerprint(requestData);
+        deliveries.set(input.providerRequestId, fingerprint === undefined
+          ? { input: requestData, result: promise } : { fingerprint, result: promise });
 
         const rule = standingDecisions.find(item => item.profileId === profileId && item.resource === input.resource);
         const choice = rule && requestData.options.find(option => option.id === rule.optionId && option.kind === rule.kind);
@@ -141,4 +163,57 @@ export function createPermissionBroker({ authority, ids, onRequest, handleReques
   }
 
   return Object.freeze({ bind, respond });
+}
+
+
+/** @param {unknown} value @returns {unknown} */
+function freezeJson(value) {
+  if (value !== null && typeof value === 'object') {
+    for (const child of Object.values(value)) freezeJson(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/**
+ * The typed permission record uses sameRecord equality: object keys unordered,
+ * undefined properties absent, arrays distinguished from objects, primitives
+ * exact. Hash length-framed UTF-16 code units (not replacement-prone UTF-8)
+ * and explicitly tagged values without constructing another full JSON string.
+ * Unsupported legacy JS values keep the previous exact comparison path.
+ * @param {unknown} input @returns {string | undefined}
+ */
+function permissionFingerprint(input) {
+  const hash = createHash('sha256');
+  const ancestors = new Set();
+  /** @param {string} value */
+  function string(value) {
+    hash.update(String(value.length) + ':');
+    hash.update(value, 'utf16le');
+  }
+  /** @param {unknown} value */
+  function visit(value) {
+    if (value === null) { hash.update('z'); return; }
+    if (typeof value === 'string') { hash.update('s'); string(value); return; }
+    if (typeof value === 'boolean') { hash.update(value ? 't' : 'f'); return; }
+    if (typeof value === 'number' && Number.isFinite(value)) { hash.update('n'); string(String(value)); return; }
+    if (!value || typeof value !== 'object' || ancestors.has(value)) throw new Error('Unsupported fingerprint value');
+    const array = Array.isArray(value);
+    const prototype = Object.getPrototypeOf(value);
+    if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) {
+      throw new Error('Unsupported fingerprint record');
+    }
+    ancestors.add(value);
+    try {
+      const entries = Object.entries(Object.getOwnPropertyDescriptors(value))
+        .filter(([, field]) => field.enumerable);
+      if (entries.some(([, field]) => !('value' in field))) throw new Error('Unsupported fingerprint field');
+      const fields = entries.filter(([, field]) => field.value !== undefined)
+        .sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0);
+      hash.update((array ? 'a' : 'o') + fields.length + ':');
+      for (const [key, field] of fields) { string(key); visit(field.value); }
+    } finally { ancestors.delete(value); }
+  }
+  try { visit(input); return hash.digest('hex'); }
+  catch { return undefined; }
 }

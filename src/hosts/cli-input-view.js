@@ -109,7 +109,8 @@ export function permissionIntroView(request,label,source,sourceTone){
   add(parts,'\n  Resource: '+short(request.resource,1000));
   const action=request.action;
   if(action){
-    for(const field of [action.title,action.kind,action.details]){
+    const details=typeof action.details==='string'?action.details:action.details===undefined?undefined:JSON.stringify(action.details);
+    for(const field of [action.title,action.kind,details]){
       if(typeof field==='string'&&field)add(parts,'\n  '+short(field,1000));
     }
     const locations=action.locations??[];
