@@ -1591,9 +1591,16 @@ test('C25-R2 OJ01–04 actual SDK direct / previous RO / current RO opaque JSON 
   {...linux,timeout:120000},()=>withOwnedRun('C25R2-opaque',async cwd=>{
     const historical='9f419d0e923d6efdb647eae9403b7af320545de9';
     const oldRoot=join(cwd,'previous');await mkdir(oldRoot);
-    execFileSync('tar',['-xf','-','-C',oldRoot],{input:execFileSync('git',['archive',historical,'src','package.json'],{maxBuffer:16*1024*1024})});
-    await symlink(fileURLToPath(new URL('../../node_modules',import.meta.url)),join(oldRoot,'node_modules'),'dir');
-    const old=await import(join(oldRoot,'src/main/index.js'));
+    let old;
+    try{
+      execFileSync('git',['cat-file','-e',historical+':src/main/index.js'],{stdio:'ignore'});
+      execFileSync('tar',['-xf','-','-C',oldRoot],{input:execFileSync('git',['archive',historical,'src','package.json'],{maxBuffer:16*1024*1024})});
+      await symlink(fileURLToPath(new URL('../../node_modules',import.meta.url)),join(oldRoot,'node_modules'),'dir');
+      old=await import(join(oldRoot,'src/main/index.js'));
+    }catch(error){
+      if(process.env.CI)throw error;
+      console.log('C25R2 historical comparison UNVERIFIED: history unavailable; direct/current checks still run');
+    }
     const rows=[];
     for(const [shape,depth] of [['object',500],['object',3000],['object',6000],['array',3000],['mixed',3000],['wide',10000],['large',200000]]){
       const rawInput=opaqueDetails(shape,depth);
@@ -1624,7 +1631,7 @@ test('C25-R2 OJ01–04 actual SDK direct / previous RO / current RO opaque JSON 
         catch(error){row.decoder=error.name;}
         if(row.direct!=='selected'){rows.push(row);continue;}
         const relay=createAcpRelay(()=>({sessionId:'external',signal:stop.signal,capabilities:{},client:host.client}));
-        for(const [name,implementation] of [['previous',old],['current',{createAcpProvider,createPermissionBroker,createAuthorityGrant}]]){
+        for(const [name,implementation] of [...(old?[['previous',old]]:[]),['current',{createAcpProvider,createPermissionBroker,createAuthorityGrant}]]){
           stage=name;received=false;brokerEntered=false;externalEntered=false;ownedSerialization=undefined;ownedClone=undefined;
           const authority=implementation.createAuthorityGrant({reference:'grant',origin:'user',profileIds:['primary']});
           let next=0;
@@ -1648,8 +1655,8 @@ test('C25-R2 OJ01–04 actual SDK direct / previous RO / current RO opaque JSON 
       }finally{clearTimeout(guard);stop.abort();host.close();external.close();}
     }
     console.log('C25R2_OPAQUE '+JSON.stringify({node:process.version,historical,rows}));
-    assert.ok(rows.some(r=>r.direct==='selected'&&r.previous?.received));
-    for(const row of rows.filter(r=>r.direct==='selected'&&r.previous?.received)){
+    if(old)assert.ok(rows.some(r=>r.direct==='selected'&&r.previous?.received));
+    for(const row of rows.filter(r=>r.direct==='selected'&&(!old||r.previous?.received))){
       assert.equal(row.current?.output,'selected',JSON.stringify(row));
       assert.equal(row.current?.received,true,JSON.stringify(row));
     }

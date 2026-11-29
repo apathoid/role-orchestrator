@@ -85,7 +85,7 @@ export function createPermissionBroker({ authority, ids, onRequest, handleReques
         // A non-JSON accessor, cycle or unsupported value cannot reuse a grant.
         // Legacy strings keep their exact previous representation.
         if (details !== undefined && typeof details !== 'string') {
-          details = ownPermissionDetails(details);
+          details = copyPermissionDetails(details, true);
           if (details === undefined) return { kind: 'invalid' };
         }
         const requestData = {
@@ -172,10 +172,9 @@ export function createPermissionBroker({ authority, ids, onRequest, handleReques
  * traversal. This is permission ownership, not a model schema or a global
  * decoder. No call-stack depth ceiling, getter/toJSON calls or prototype
  * assignment. Object undefined properties retain the old optional semantics.
- * @param {unknown} input @returns {Readonly<Record<string,unknown>>|undefined}
+ * @param {unknown} input @param {boolean} immutable @returns {Readonly<Record<string,unknown>>|undefined}
  */
-function ownPermissionDetails(input) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+function copyPermissionDetails(input, immutable) {
   /** @type {{source:object,target:Record<string,unknown>|unknown[],keys:string[]|undefined,index:number}[]} */
   const stack=[];
   const ancestors=new Set();
@@ -196,21 +195,40 @@ function ownPermissionDetails(input) {
     return target;
   }
   try {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
     const root=copy(input);
     while(stack.length){
       const frame=stack[stack.length-1],array=Array.isArray(frame.source);
       const length=array?/** @type {unknown[]} */(frame.source).length:frame.keys?.length??0;
       if(frame.index===length){
-        Object.freeze(frame.target);ancestors.delete(frame.source);stack.pop();continue;
+        if(immutable)Object.freeze(frame.target);
+        ancestors.delete(frame.source);stack.pop();continue;
       }
       const key=array?String(frame.index++):/** @type {string[]} */(frame.keys)[frame.index++];
       const descriptor=Object.getOwnPropertyDescriptor(frame.source,key);
       if(!descriptor||!('value' in descriptor))throw Error('Non-JSON permission field');
       if(!array&&descriptor.value===undefined)continue;
-      Object.defineProperty(frame.target,key,{value:copy(descriptor.value),enumerable:true,writable:true,configurable:true});
+      const child=copy(descriptor.value);
+      if(Array.isArray(frame.target))frame.target.push(child);
+      else Object.defineProperty(frame.target,key,{value:child,enumerable:true,writable:true,configurable:true});
     }
     return /** @type {Readonly<Record<string,unknown>>} */(root);
   } catch { return undefined; }
+}
+
+/** Ordinary JSON containers for an actual outgoing permission wire message.
+ * Node 24 JSON.stringify has a smaller usable depth for frozen arrays than
+ * for normal JSON arrays; the SDK itself owns the wire serialization.
+ * The broker's immutable snapshot remains unchanged. Copy only containers
+ * for delivery (primitive strings/numbers are shared), never encode another
+ * JSON string or retain a second payload beyond the existing send.
+ * @param {import('../../core/ports.js').PermissionAction['details']} details
+ */
+export function permissionDetailsForWire(details){
+  if(details===undefined||typeof details==='string')return details;
+  const copy=copyPermissionDetails(details,false);
+  if(copy===undefined)throw Error('Invalid structured permission details');
+  return copy;
 }
 
 /**

@@ -6,6 +6,8 @@ import { createActivityStream } from '../src/application/activity.js';
 import { fileURLToPath } from 'node:url';
 import { createAcpProvider, createAuthorityGrant, createPermissionBroker } from '../src/main/index.js';
 import { withOwnedRun } from './owned-run.mjs';
+import { opaqueDetails } from '../tests/fixtures/opaque-permission.js';
+import { permissionDetailsForWire } from '../src/application/configuration/permissions.js';
 
 assert.equal(typeof global.gc,'function','run with --expose-gc');
 const profile={providerId:'acp',profileId:'primary',model:'fixture'};
@@ -262,3 +264,39 @@ await withOwnedRun('C25R-pending-permissions',async cwd=>{
       wallMs:performance.now()-start,terminal:result.outcome.terminal}));
   }finally{clearInterval(timer);stop.abort();permissions.close();await provider.close(session);}
 });
+
+
+// Direct broker resource sample supplements actual native large/pending probes.
+// The consumer retains only counts; measure wire projection separately.
+for(const [shape,depth] of [['mixed',3000],['wide',100000]]){
+  global.gc();
+  const baseline=process.memoryUsage(),start=performance.now(),settledHeap=[],settledRss=[],wireMs=[];
+  let next=0,bytes=0,peakHeap=baseline.heapUsed,peakRss=baseline.rss;
+  const authority=createAuthorityGrant({reference:'grant',origin:'user',profileIds:['primary']});
+  const broker=createPermissionBroker({authority,ids:{newId:()=> 'opaque-'+ ++next},
+    async handleRequest(request){
+      const started=performance.now();
+      const details=permissionDetailsForWire(request.action.details);
+      bytes+=Buffer.byteLength(JSON.stringify(details));
+      wireMs.push(performance.now()-started);
+      const m=process.memoryUsage();peakHeap=Math.max(peakHeap,m.heapUsed);peakRss=Math.max(peakRss,m.rss);
+      return {kind:'selected',option:'deny'};
+    }});
+  const bound=broker.bind({attemptId:'opaque',authorityRef:'grant',profileId:'primary',signal:new AbortController().signal});
+  try{
+    for(let i=0;i<6;i++){
+      const request={providerRequestId:'opaque-'+i,resource:'tool',options:[{id:'deny',kind:'deny'}],
+        action:{source:'provider_reported',details:{rawInput:opaqueDetails(shape,depth)}}};
+      assert.deepEqual(await bound.request(request),{kind:'selected',option:'deny'});
+      assert.deepEqual(await bound.request(request),{kind:'selected',option:'deny'});
+      // Drop the input before sampling the settled broker state.
+      request.action.details=undefined;
+      global.gc();const m=process.memoryUsage();settledHeap.push(m.heapUsed-baseline.heapUsed);settledRss.push(m.rss-baseline.rss);
+    }
+    assert.equal(next,6);
+    bound.close();global.gc();const after=process.memoryUsage();
+    console.log('C25R2_OPAQUE_RESOURCES '+JSON.stringify({node:process.version,shape,depth,bytes,wireMs,settledHeap,settledRss,
+      sampledPeakHeapDelta:peakHeap-baseline.heapUsed,sampledPeakRssDelta:peakRss-baseline.rss,
+      afterCloseHeapDelta:after.heapUsed-baseline.heapUsed,afterCloseRssDelta:after.rss-baseline.rss,wallMs:performance.now()-start}));
+  }finally{bound.close();}
+}
