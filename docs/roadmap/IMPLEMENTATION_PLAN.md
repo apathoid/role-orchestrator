@@ -1,5 +1,13 @@
 # Активный план реализации и приёмки
 
+## C26-R2 — Evidence Boundary Consistency (ENGINEERING VERIFIED; native UNVERIFIED; concluding review pending)
+
+Branch `feature/evidence-accessibility`. C26-R2.0–.5 engineering complete at exact implementation SHA. All three confirmed pre-existing boundary defects corrected, no new model-facing instructions, schemas, budgets, replay or lifecycle changes. Native A/B/C/D quality/provider/GUI experiments and concluding independent review UNVERIFIED. No master merge or persistent-session/context redesign.
+
+`44fca1ba8746310133739ce86f313f8862d30da1` / [CI #46288206941](https://github.com/apathoid/role-orchestrator/actions/runs/46288206941) SUCCESS (41/41 steps; Node 24.21.0; root 857/857 = foundation 4, core 31, contracts 125, integration 693, acceptance 4; actual Linux PTY 15/15; zero failures in applicable suites; specifications/checkJs/import, all resource probes and historical comparators, locked Nix flake/build/install/package/NixOS/release and lock immutability).
+
+Review baseline `ced6dc027ae36c0ed5dd72a7d80211c188d915e2`; observed RED `01f2c6eeddf9b4f06cace9f0fa40839f4bc52ee3`, exact-SHA GREEN above. See [STATUS](STATUS.md) and [C26 specification](C26_MODEL_FACING_EVIDENCE_ACCESSIBILITY.md) for LB/HM/ER results, ownership, measurements and limitations. Existing A148–A154 extended; no merge.
+
 ## C26-R — Evidence Read Integrity (ENGINEERING VERIFIED; native UNVERIFIED; repeat review pending)
 
 Branch `feature/evidence-accessibility`. C26-R.0–.7 engineering complete at exact implementation SHA; P2.1/P3.1 corrected, P3.2 configured catalog regression not reproduced (no production MCP change), P3.3 test-only synchronization corrected (original race not proven). Native real model/provider/GUI experiment A/B/C/D and repeat independent review UNVERIFIED. No master merge or unrelated C25/context/persistent-session work.

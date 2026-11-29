@@ -1,5 +1,11 @@
 # Changelog
 
+## C26-R2 — Evidence Boundary Consistency (feature branch; real native UNVERIFIED)
+
+- Preserve lone UTF-16 surrogates in live explicit and implicit byte ranges via existing JSON representation, matching historical inline retrieval.
+- Detach bounded historical chunk metadata from source snapshots without changing scopes, bytes or artifact behavior.
+- Separate registered external tool result output from accepted receipt ownership using the existing accepted-JSON copy; no new execution, permission or late effect behavior.
+
 ## C26-R — Evidence Read Integrity (feature branch; real native UNVERIFIED)
 
 - Detach bounded live evidence metadata and exact value containers at the read boundary; explicit byte ranges avoid a full payload copy. Preserve supported JSON depth and exact bytes without a new ingress contract.
