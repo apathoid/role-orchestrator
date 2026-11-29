@@ -5,7 +5,7 @@ import { setImmediate as tick } from 'node:timers/promises';
 import { createCliInput } from '../../src/hosts/cli-input.js';
 import { cliPresentation } from '../../src/hosts/cli-presentation.js';
 import { formFieldView, permissionChoicesView, permissionIntroView } from '../../src/hosts/cli-input-view.js';
-import { boundedNativePreview } from '../../src/hosts/cli-details.js';
+import { boundedNativePreview, structuredPermissionDetailsPage } from '../../src/hosts/cli-details.js';
 
 const permission=options=>({kind:'permission',request:{requestId:'r1',operationId:'op',attemptId:'a',profileId:'p',
   providerRequestId:'native',resource:'tool',options}});
@@ -274,4 +274,45 @@ test('C25-R2 PT01–10 CLI explicit details preserve arbitrary names and later p
     input.write('id:option-1\n');
     assert.deepEqual(await pending,{kind:'answered',payload:{optionId:'option-1'}});
   }finally{cli.close();}
+});
+
+
+test('C25-R2 structured explicit pages cover wide, long and deep JSON without semantic key filters',()=>{
+  const wide=Object.fromEntries(Array.from({length:300000},(_,i)=>['opaque-'+i,i]));
+  const raw={rawInput:wide};
+  let enumerations=0;
+  const probe={rawInput:new Proxy(wide,{ownKeys(){enumerations++;return Reflect.ownKeys(wide);}})};
+  const request={...permission(choices).request,action:{details:probe}};
+  const initialStart=performance.now();
+  const intro=textOf(permissionIntroView(request,'#1','profile p','accent'));
+  const initialMs=performance.now()-initialStart;
+  assert.equal(enumerations,0);
+  assert.match(intro,/:details/);
+  const explicitStart=performance.now();
+  const first=structuredPermissionDetailsPage(raw,1,'Details');
+  const firstMs=performance.now()-explicitStart;
+  assert.match(first,/opaque-0/);
+  assert.match(first,/more data available/);
+  const payload={unknown:'😀界\u009b\u202e'.repeat(25000),after:'LAST',nested:[]};
+  let deepest=payload.nested;
+  for(let i=0;i<3500;i++){const next=[];deepest.push(next);deepest=next;}
+  deepest.push('DEEP');
+  let rendered='',pages=0;
+  for(let p=1;p<1000;p++){
+    const response=structuredPermissionDetailsPage(payload,p,'Details');
+    assert.doesNotMatch(response,/could not|No further/);
+    const body=response.slice(response.indexOf('\n')+1).split('\nUse :details ')[0];
+    assert.ok(body.length<=2001);
+    assert.doesNotMatch(body,/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u);
+    rendered+=body;pages++;
+    if(response.includes('end of details'))break;
+  }
+  const parsed=JSON.parse(rendered);
+  assert.equal(parsed.unknown,payload.unknown);
+  assert.equal(parsed.after,'LAST');
+  let leaf=parsed.nested;for(let i=0;i<3500;i++)leaf=leaf[0];
+  assert.equal(leaf[0],'DEEP');
+  assert.match(structuredPermissionDetailsPage(payload,pages+1,'Details'),/No further/);
+  assert.match(structuredPermissionDetailsPage(payload,1,'Details'),/page 1/);
+  console.log('C25R2_CLI '+JSON.stringify({node:process.version,wideKeys:300000,initialMs,firstMs,pages,renderedChars:rendered.length}));
 });

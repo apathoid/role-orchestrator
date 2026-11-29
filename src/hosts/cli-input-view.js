@@ -118,7 +118,7 @@ export function permissionIntroView(request,label,source,sourceTone){
       // entire structured native request just for a short initial preview.
       const preview=boundedNativePreview(action.details);
       add(parts,'\n  '+short(preview.text,1000));
-      if(preview.omitted||preview.partial)add(parts,'\n  Some native metadata may not be displayed; use :details for bounded preview.','muted');
+      if(preview.omitted||preview.partial)add(parts,'\n  Some native metadata may not be displayed in this preview; use :details [N] to inspect all structured fields in pages.','muted');
     }
     const locations=action.locations??[];
     for(const loc of locations.slice(0,20))add(parts,'\n  '+short(loc.path,1000)+

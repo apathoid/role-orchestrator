@@ -1,6 +1,6 @@
 import { projectForm, createFormDraft, formValue, validateFormContent, validateFormPatterns } from './cli-form.js';
 import { formIntroView, formFieldView, permissionIntroView, permissionChoicesView } from './cli-input-view.js';
-import { nativeDetailsPage } from './cli-details.js';
+import { nativeDetailsPage, structuredPermissionDetailsPage } from './cli-details.js';
 import { createInterface, clearLine, cursorTo } from 'node:readline';
 import { terminalText, createTerminalSanitizer, boundedText } from './presentation.js';
 import { terminalColor, styleText } from './cli-styling.js';
@@ -275,6 +275,8 @@ export function createCliInput(input, output, interactive, interrupt) {
         : {payload:state.entry.request.payload};
     const label=state.entry.kind==='permission'?'Native permission details':
       field?'Current native field details':'Native request details';
+    if(state.entry.kind==='permission'&&state.entry.request.action?.details!==undefined&&
+      typeof state.entry.request.action.details!=='string')return structuredPermissionDetailsPage(value,page,label);
     return nativeDetailsPage(value,page,label);
   }
   /** @param {string} label @param {PendingLine} state */
