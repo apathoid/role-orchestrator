@@ -600,6 +600,19 @@ agent()
         await message('c25-final',reply.outcome.outcome==='selected'?'selected':'cancelled');
         return {stopReason:'end_turn'};
       }
+      if(scenario==='c25-r2-client-gap'){
+        const toolCallId='gap-tool';
+        await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call',toolCallId,
+          title:'Initial location',kind:'edit',locations:[{path:'/old'}],status:'pending'}});
+        const permit=async()=>client.request(c.session.requestPermission,{sessionId,toolCall:{toolCallId,status:'pending'},
+          options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
+        assert.equal((await permit()).outcome.outcome,'selected');
+        await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call_update',toolCallId,
+          title:'Changed location',locations:[{path:'/new'}],rawInput:{opaque:c25Payload()}}});
+        assert.equal((await permit()).outcome.outcome,'selected');
+        await message('c25-final',JSON.stringify({finalAssessment:{overall:'complete',answer:'native work completed'}}));
+        return {stopReason:'end_turn'};
+      }
       if(scenario==='c25-r-stale'){
         const update=async u=>client.notify(c.session.update,{sessionId,update:u});
         await update({sessionUpdate:'tool_call',toolCallId:'changed',title:'Old title',kind:'read',

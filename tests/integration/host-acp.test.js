@@ -1602,3 +1602,31 @@ test('C25-R actual external ACP host transfers combined escaping-heavy permissio
       else if(host.child.exitCode===null&&host.child.signalCode===null){const closed=once(host.child,'close');host.child.kill('SIGKILL');await closed;}
     }
   }));
+
+
+test('C25-R2 CP01–02 actual external ACP permission omits unknown metadata after delivery gap',
+  {timeout:30000},()=>withOwnedRun('C25R2-client-gap',async cwd=>{
+    const config=await fixture(cwd,{providers:{test:{adapter:'acp',controllerIntent:'text',launch:{command:process.execPath,
+      args:[fileURLToPath(new URL('../fixtures/acp-contract-agent.js',import.meta.url)),'c25-r2-client-gap']}}},plugins:[]});
+    const requests=[];
+    const host=launch(cwd,config,app=>app.onRequest(c.session.requestPermission,({params})=>{
+      requests.push(params);
+      return {outcome:{outcome:'selected',optionId:'deny'}};
+    }),['--presentation','detailed']);
+    try{
+      await initialize(host.agent);
+      const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      assert.equal((await prompt(host.agent,sessionId,'inspect native metadata')).stopReason,'end_turn');
+      assert.equal(requests.length,2);
+      const [first,second]=requests.map(r=>r.toolCall);
+      assert.equal(first.toolCallId,second.toolCallId);
+      assert.equal(first.locations[0].path,'/old');
+      assert.equal(second.locations,undefined);
+      assert.equal(second.rawInput.details,undefined);
+      assert.notEqual(second.title,'Initial location');
+      const updates=host.messages.map(m=>m.update);
+      assert.ok(updates.some(u=>u.sessionUpdate==='tool_call'&&u.toolCallId===first.toolCallId&&u.locations?.[0]?.path==='/old'));
+      assert.ok(updates.some(u=>u.content?.text?.includes('Presentation gap')));
+      assert.ok(!updates.some(u=>u.sessionUpdate==='tool_call_update'&&u.locations?.some(l=>l.path==='/new')));
+    }finally{await host.close();}
+  }));

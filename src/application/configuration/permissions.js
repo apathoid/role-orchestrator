@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { sameRecord } from '../../core/operation.js';
-import { decode, jsonValue } from '../../core/decode.js';
 
 /** @import {IdFactory} from '../../core/diagnostics.js' */
 /** @import {AuthorityPort, PermissionPort, PermissionRequest, PermissionResult} from '../../core/ports.js' */
@@ -81,22 +80,13 @@ export function createPermissionBroker({ authority, ids, onRequest, handleReques
             input.options.some(option => !option.id || !['allow', 'deny'].includes(option.kind))) {
           return { kind: 'invalid' };
         }
-        const earlier = deliveries.get(input.providerRequestId);
-        if (earlier) {
-          const equivalent = 'fingerprint' in earlier
-            ? permissionFingerprint(input) === earlier.fingerprint
-            : sameRecord(earlier.input, input);
-          return equivalent ? earlier.result : { kind: 'invalid' };
-        }
         let details = input.action?.details;
-        // Only the new structured JSON alternative needs a deep owned snapshot.
-        // Old string details keep their exact previous representation.
+        // Validate and own structured details before any redelivery comparison.
+        // A non-JSON accessor, cycle or unsupported value cannot reuse a grant.
+        // Legacy strings keep their exact previous representation.
         if (details !== undefined && typeof details !== 'string') {
-          const decoded = decode(jsonValue, details);
-          if (decoded.kind !== 'accepted' || !decoded.value || typeof decoded.value !== 'object' || Array.isArray(decoded.value)) {
-            return { kind: 'invalid' };
-          }
-          details = /** @type {Readonly<Record<string, unknown>>} */ (freezeJson(decoded.value));
+          details = ownPermissionDetails(details);
+          if (details === undefined) return { kind: 'invalid' };
         }
         const requestData = {
           ...input, options: input.options.map(item => Object.freeze({ ...item })),
@@ -105,11 +95,23 @@ export function createPermissionBroker({ authority, ids, onRequest, handleReques
               Object.freeze(input.action.locations.map(location => Object.freeze({ ...location }))),
           }) }),
         };
+        // Compare the same owned representation for first and repeated
+        // delivery. This also keeps unsupported structured values from
+        // reaching the legacy exact-comparison fallback.
+        const fingerprint = permissionFingerprint(requestData);
+        const earlier = deliveries.get(input.providerRequestId);
+        if (earlier) {
+          try {
+            const equivalent = 'fingerprint' in earlier
+              ? fingerprint !== undefined && fingerprint === earlier.fingerprint
+              : sameRecord(earlier.input, requestData);
+            return equivalent ? earlier.result : { kind: 'invalid' };
+          } catch { return { kind: 'invalid' }; }
+        }
         const { promise, resolve } = /** @type {{promise: Promise<PermissionResult>, resolve: (result: PermissionResult) => void}} */ (Promise.withResolvers());
         // Keep only the technical identity and response when an exact typed
         // fingerprint is available. The pending map still owns the live request.
         // Non-fingerprintable legacy input keeps the old equality path.
-        const fingerprint = permissionFingerprint(requestData);
         deliveries.set(input.providerRequestId, fingerprint === undefined
           ? { input: requestData, result: promise } : { fingerprint, result: promise });
 
@@ -166,13 +168,49 @@ export function createPermissionBroker({ authority, ids, onRequest, handleReques
 }
 
 
-/** @param {unknown} value @returns {unknown} */
-function freezeJson(value) {
-  if (value !== null && typeof value === 'object') {
-    for (const child of Object.values(value)) freezeJson(child);
-    Object.freeze(value);
+/** Copy and freeze the broker-owned opaque JSON snapshot in one iterative
+ * traversal. This is permission ownership, not a model schema or a global
+ * decoder. No call-stack depth ceiling, getter/toJSON calls or prototype
+ * assignment. Object undefined properties retain the old optional semantics.
+ * @param {unknown} input @returns {Readonly<Record<string,unknown>>|undefined}
+ */
+function ownPermissionDetails(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  /** @type {{source:object,target:Record<string,unknown>|unknown[],keys:string[]|undefined,index:number}[]} */
+  const stack=[];
+  const ancestors=new Set();
+  /** @param {unknown} value @returns {unknown} */
+  function copy(value) {
+    if (value===null||typeof value==='boolean'||typeof value==='string'||(typeof value==='number'&&Number.isFinite(value))) return value;
+    if (!value||typeof value!=='object'||ancestors.has(value)) throw Error('Non-JSON permission details');
+    const array=Array.isArray(value),proto=Object.getPrototypeOf(value);
+    if (array?proto!==Array.prototype:proto!==Object.prototype&&proto!==null) throw Error('Non-JSON permission details');
+    /** @type {Record<string,unknown>|unknown[]} */
+    const target=array?[]:{};
+    const keys=Object.keys(value);
+    if (array&&keys.some(key=>!(/^(0|[1-9]\d*)$/.test(key)&&Number(key)<value.length))) {
+      throw Error('Non-JSON array property');
+    }
+    ancestors.add(value);
+    stack.push({source:value,target,keys:array?undefined:keys,index:0});
+    return target;
   }
-  return value;
+  try {
+    const root=copy(input);
+    while(stack.length){
+      const frame=stack[stack.length-1],array=Array.isArray(frame.source);
+      const length=array?/** @type {unknown[]} */(frame.source).length:frame.keys?.length??0;
+      if(frame.index===length){
+        Object.freeze(frame.target);ancestors.delete(frame.source);stack.pop();continue;
+      }
+      const key=array?String(frame.index++):/** @type {string[]} */(frame.keys)[frame.index++];
+      const descriptor=Object.getOwnPropertyDescriptor(frame.source,key);
+      if(!descriptor||!('value' in descriptor))throw Error('Non-JSON permission field');
+      if(!array&&descriptor.value===undefined)continue;
+      Object.defineProperty(frame.target,key,{value:copy(descriptor.value),enumerable:true,writable:true,configurable:true});
+    }
+    return /** @type {Readonly<Record<string,unknown>>} */(root);
+  } catch { return undefined; }
 }
 
 /**
@@ -186,6 +224,8 @@ function freezeJson(value) {
 function permissionFingerprint(input) {
   const hash = createHash('sha256');
   const ancestors = new Set();
+  /** @type {{value:object,fields:[string,PropertyDescriptor][],index:number}[]} */
+  const stack=[];
   /** @param {string} value */
   function string(value) {
     hash.update(String(value.length) + ':');
@@ -203,17 +243,22 @@ function permissionFingerprint(input) {
     if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) {
       throw new Error('Unsupported fingerprint record');
     }
+    const entries = Object.entries(Object.getOwnPropertyDescriptors(value))
+      .filter(([, field]) => field.enumerable);
+    if (entries.some(([, field]) => !('value' in field))) throw new Error('Unsupported fingerprint field');
+    const fields = entries.filter(([, field]) => field.value !== undefined)
+      .sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0);
+    hash.update((array ? 'a' : 'o') + fields.length + ':');
     ancestors.add(value);
-    try {
-      const entries = Object.entries(Object.getOwnPropertyDescriptors(value))
-        .filter(([, field]) => field.enumerable);
-      if (entries.some(([, field]) => !('value' in field))) throw new Error('Unsupported fingerprint field');
-      const fields = entries.filter(([, field]) => field.value !== undefined)
-        .sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0);
-      hash.update((array ? 'a' : 'o') + fields.length + ':');
-      for (const [key, field] of fields) { string(key); visit(field.value); }
-    } finally { ancestors.delete(value); }
+    stack.push({value,fields,index:0});
   }
-  try { visit(input); return hash.digest('hex'); }
-  catch { return undefined; }
+  try {
+    visit(input);
+    while(stack.length){
+      const frame=stack[stack.length-1];
+      if(frame.index===frame.fields.length){ancestors.delete(frame.value);stack.pop();continue;}
+      const [key,field]=frame.fields[frame.index++];string(key);visit(field.value);
+    }
+    return hash.digest('hex');
+  } catch { return undefined; }
 }

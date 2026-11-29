@@ -1643,5 +1643,9 @@ test('C25-R2 OJ01–04 actual SDK direct / previous RO / current RO opaque JSON 
     }
     console.log('C25R2_OPAQUE '+JSON.stringify({node:process.version,historical,rows}));
     assert.ok(rows.some(r=>r.direct==='selected'&&r.previous?.received));
-    // Research checkpoint: report the actual failing boundary before changing production.
+    for(const row of rows.filter(r=>r.direct==='selected'&&r.previous?.received)){
+      assert.equal(row.current?.output,'selected',JSON.stringify(row));
+      assert.equal(row.current?.received,true,JSON.stringify(row));
+    }
+    assert.ok(rows.some(r=>r.decoder==='RangeError'&&r.current?.received),'exercise the former failing decoder boundary');
   }));

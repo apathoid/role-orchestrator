@@ -132,3 +132,62 @@ test('C25-R non-fingerprintable legacy request preserves exact redelivery, never
     assert.equal(prompted,1);
   }finally{bound.close();}
 });
+
+
+test('C25-R2 OJ05–09 deeply owned JSON preserves exact identity, safe data fields and redelivery',async()=>{
+  let prompted=0,entry;
+  const {authority,permissions}=broker({onRequest(request){prompted++;entry=request;}});
+  const stop=new AbortController();
+  const bound=permissions.bind({attemptId:'attempt',authorityRef:'grant',profileId:'primary',signal:stop.signal});
+  function make(reverse=false){
+    const leaf=JSON.parse(reverse?'{"constructor":"\\ud800","__proto__":{"opaque":false},"n":null,"zero":0,"empty":""}':
+      '{"empty":"","zero":0,"n":null,"__proto__":{"opaque":false},"constructor":"\\ud800"}');
+    let node=leaf;
+    for(let i=0;i<3500;i++)node=i%2?[node]:{未知:node};
+    return {details:{rawInput:node,optional:undefined},leaf};
+  }
+  function leafOf(details){
+    let node=details.rawInput;
+    for(let i=3499;i>=0;i--){
+      assert.equal(Object.isFrozen(node),true);
+      node=i%2?node[0]:node.未知;
+    }
+    assert.equal(Object.isFrozen(node),true);
+    return node;
+  }
+  const first=make(),equivalent=make(true),changed=make();
+  changed.leaf.zero=false;
+  const input=d=>({...choices,action:{source:'provider_reported',details:d}});
+  try{
+    const pending=bound.request(input(first.details));
+    const repeated=bound.request(input(equivalent.details));
+    assert.equal(prompted,1);
+    first.leaf.zero=99;
+    const leaf=leafOf(entry.action.details);
+    assert.equal(leaf.zero,0);
+    assert.equal(leaf.constructor,'\ud800');
+    assert.equal(Object.hasOwn(leaf,'__proto__'),true);
+    assert.equal(leaf.__proto__.opaque,false);
+    assert.equal(Object.getPrototypeOf(leaf),Object.prototype);
+    assert.equal(Object.hasOwn(entry.action.details,'optional'),false);
+    assert.equal((await bound.request(input(changed.details))).kind,'invalid');
+    const reply={requestId:entry.requestId,attemptId:entry.attemptId,providerRequestId:entry.providerRequestId,optionId:'reject'};
+    assert.equal(permissions.respond(reply).kind,'accepted');
+    assert.deepEqual(await pending,{kind:'selected',option:'reject'});
+    assert.deepEqual(await repeated,{kind:'selected',option:'reject'});
+    assert.deepEqual(await bound.request(input(equivalent.details)),{kind:'selected',option:'reject'});
+    assert.equal((await bound.request(input(changed.details))).kind,'invalid');
+    let hooks=0;
+    const accessor={get opaque(){hooks++;return 1;}},toJSON={toJSON(){hooks++;return 1;}};
+    const cycle={};cycle.self=cycle;
+    const array=[];Object.defineProperty(array,'0',{get(){hooks++;return 1;},enumerable:true});
+    for(const invalid of [accessor,toJSON,cycle,array,new Date(),{value:NaN},{value:1n},{value:[undefined]}]){
+      assert.deepEqual(await bound.request(input({rawInput:invalid})),{kind:'invalid'});
+      assert.deepEqual(await bound.request({...input({rawInput:invalid}),providerRequestId:'invalid'}),{kind:'invalid'});
+    }
+    assert.equal(hooks,0);assert.equal(prompted,1);
+    stop.abort();
+    assert.deepEqual(await bound.request(input(equivalent.details)),{kind:'cancelled'});
+    assert.equal(permissions.respond(reply).kind,'rejected');
+  }finally{bound.close();}
+});
