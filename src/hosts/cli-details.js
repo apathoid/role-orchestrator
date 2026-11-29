@@ -11,7 +11,7 @@ const maxChars=32000,maxNodes=512,maxDepth=24,maxString=12000,pageSize=2000;
  * may be omitted and are disclosed instead of being enumerated. */
 const previewKeys=[
   'key','required','shape','resource','action','options','payload',
-  'title','description','type','kind','details','locations','path','line','scope','id','label',
+  'title','description','type','kind','details','rawInput','content','locations','path','line','scope','id','label',
   'mode','message','requestedSchema','properties','value','const','oneOf','enum','anyOf','items',
   'minLength','maxLength','minimum','maximum','minItems','maxItems','pattern','format',
   'default','additionalProperties','annotations','metadata','name','text',

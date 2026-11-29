@@ -1,4 +1,5 @@
 import { boundedText } from './presentation.js';
+import { boundedNativePreview } from './cli-details.js';
 /** @import {PresentationTone} from './presentation.js' */
 /** @import {PendingPermission} from '../application/configuration/permissions.js' */
 /** @import {PendingInteraction} from '../core/ports.js' */
@@ -109,9 +110,15 @@ export function permissionIntroView(request,label,source,sourceTone){
   add(parts,'\n  Resource: '+short(request.resource,1000));
   const action=request.action;
   if(action){
-    const details=typeof action.details==='string'?action.details:action.details===undefined?undefined:JSON.stringify(action.details);
-    for(const field of [action.title,action.kind,details]){
+    for(const field of [action.title,action.kind,action.details]){
       if(typeof field==='string'&&field)add(parts,'\n  '+short(field,1000));
+    }
+    if(action.details!==undefined&&typeof action.details!=='string'){
+      // Same bounded display projection as :details; never stringify the
+      // entire structured native request just for a short initial preview.
+      const preview=boundedNativePreview(action.details);
+      add(parts,'\n  '+short(preview.text,1000));
+      if(preview.omitted||preview.partial)add(parts,'\n  Some native metadata may not be displayed; use :details for bounded preview.','muted');
     }
     const locations=action.locations??[];
     for(const loc of locations.slice(0,20))add(parts,'\n  '+short(loc.path,1000)+

@@ -4,7 +4,7 @@ import { PassThrough } from 'node:stream';
 import { setImmediate as tick } from 'node:timers/promises';
 import { createCliInput } from '../../src/hosts/cli-input.js';
 import { cliPresentation } from '../../src/hosts/cli-presentation.js';
-import { formFieldView, permissionChoicesView } from '../../src/hosts/cli-input-view.js';
+import { formFieldView, permissionChoicesView, permissionIntroView } from '../../src/hosts/cli-input-view.js';
 import { boundedNativePreview } from '../../src/hosts/cli-details.js';
 
 const permission=options=>({kind:'permission',request:{requestId:'r1',operationId:'op',attemptId:'a',profileId:'p',
@@ -225,4 +225,22 @@ test('R2-F1 already viewed form choice pages retain their positions without chan
   input.write('1\n');
   assert.deepEqual(await answer,{kind:'answered',payload:{action:'accept',content:{picked:'native-1'}}});
   terminal.close();
+});
+
+test('C25-R structured permission preview does not serialize the entire native payload',()=>{
+  const raw={text:'actual native input '+ 'x'.repeat(2*1024*1024)};
+  let enumerations=0;
+  const details={rawInput:new Proxy(raw,{ownKeys(){enumerations++;throw Error('must not enumerate');}}),content:[{type:'content',text:'native content'}]};
+  const request={...permission(choices).request,action:{title:'Native action',details}};
+  const intro=textOf(permissionIntroView(request,'#1','profile p','accent'));
+  assert.match(intro,/actual native input/);
+  assert.match(intro,/Some native metadata may not be displayed/);
+  assert.ok(intro.length<2000);
+  const preview=boundedNativePreview({action:request.action});
+  assert.match(preview.text,/rawInput/);
+  assert.match(preview.text,/native content/);
+  assert.equal(enumerations,0);
+  assert.equal(raw.text.length,2*1024*1024+'actual native input '.length);
+  const legacy=textOf(permissionIntroView({...request,action:{details:'legacy text'}},'#1','profile p','accent'));
+  assert.match(legacy,/legacy text/);
 });
