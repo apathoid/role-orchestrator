@@ -5,9 +5,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { Readable, Writable } from 'node:stream';
-import { client, methods, ndJsonStream, PROTOCOL_VERSION, DEFAULT_MAX_MESSAGE_BYTES } from '@agentclientprotocol/sdk';
+import { agent, client, methods, ndJsonStream, PROTOCOL_VERSION, DEFAULT_MAX_MESSAGE_BYTES } from '@agentclientprotocol/sdk';
 import { startCliProcess } from '../../src/adapters/cli/owned-process.js';
 import { createAcpProvider, createAuthorityGrant, createPermissionBroker } from '../../src/main/index.js';
+import { createAcpRelay } from '../../src/hosts/acp-relay.js';
 import { createActivityStream } from '../../src/application/activity.js';
 import { setup, final } from '../fixtures/application.js';
 import { createCatalog } from '../../src/application/configuration/catalog.js';
@@ -1399,4 +1400,129 @@ test('C25 TR04 simultaneous user cancellation and SDK receive failure retain dis
     assert.equal(result.outputObservationRef,undefined);
     assert.ok(call.observations.some(o=>o.ref==='acp-receive-limit'&&o.value.limitBytes===DEFAULT_MAX_MESSAGE_BYTES));
     assert.equal(call.observations.find(o=>o.ref==='acp-process')?.value.cancelRequested,true);
+  }));
+
+
+// C25-R review REDs. These fixtures exercise real SDK transport and the
+// existing broker/relay/Coordinator, not invented model responses.
+const permissionDetails=action=>typeof action?.details==='string'?JSON.parse(action.details):action?.details;
+test('C25-R PR01–08 omitted updates never supply stale permission metadata',
+  {...linux,timeout:30000},()=>withOwnedRun('C25R-stale',async cwd=>{
+    const delivered=[];
+    const authority=createAuthorityGrant({reference:'grant',origin:'user',profileIds:['primary']});
+    let next=0;
+    const broker=createPermissionBroker({authority,ids:{newId:()=> 'permission-'+ ++next},
+      async handleRequest(request){delivered.push(request.action);return {kind:'selected',option:'deny'};}});
+    const permissions=broker.bind({attemptId:'attempt-test',authorityRef:'grant',profileId:'primary',signal:new AbortController().signal});
+    try{
+      await using call=await invoke(provider(cwd,'c25-r-stale'),{permissions,timeoutMs:null});
+      assert.equal((await call.completion).outcome.terminal,'completed');
+      assert.ok(call.observations.some(o=>o.ref==='acp-output-limit'));
+      assert.equal(delivered.length,4);
+      const [changed,stable,large,own]=delivered;
+      assert.notEqual(changed.title,'Old title');
+      assert.notEqual(changed.kind,'read');
+      assert.ok(!changed.locations?.some(l=>l.path==='/old'));
+      assert.notDeepEqual(permissionDetails(changed)?.rawInput,{old:true});
+      assert.notDeepEqual(permissionDetails(changed)?.content,[{type:'content',content:{type:'text',text:'old content'}}]);
+      assert.equal(stable.title,'Stable title');
+      assert.equal(stable.kind,'edit');
+      assert.deepEqual(stable.locations.map(l=>l.path),['/stable']);
+      assert.deepEqual(permissionDetails(stable)?.rawInput,{stable:true});
+      assert.equal(large.nativeToolCallId,'large');
+      assert.equal(large.title,undefined);
+      assert.equal(permissionDetails(large),undefined);
+      assert.equal(own.title,'Permission title');
+      assert.equal(own.kind,'delete');
+      assert.deepEqual(own.locations,[]);
+      assert.deepEqual(permissionDetails(own),{rawInput:{own:true},content:[]});
+    }finally{permissions.close();}
+  }));
+
+test('C25-R PR09–10 direct SDK and actual native→broker→relay SDK wire comparison',
+  {...linux,timeout:60000},()=>withOwnedRun('C25R-wire',async cwd=>{
+    const frames=[],received=[];
+    const toClient=new TransformStream({transform(chunk,controller){
+      frames.push(chunk.byteLength-1);controller.enqueue(chunk);
+    }});
+    const toAgent=new TransformStream();
+    const expected='\\'.repeat(10*1024*1024)+'界"';
+    const external=client().onRequest(methods.client.session.requestPermission,({params})=>{
+      const raw=params.toolCall.rawInput;
+      const details=raw?.details;
+      const input=details===undefined?raw:typeof details==='string'?JSON.parse(details).rawInput:details.rawInput;
+      received.push({matches:input?.text===expected});
+      return {outcome:{outcome:'selected',optionId:'deny'}};
+    }).connect(ndJsonStream(toAgent.writable,toClient.readable));
+    const host=agent().connect(ndJsonStream(toClient.writable,toAgent.readable));
+    const stop=new AbortController();
+    const relay=createAcpRelay(()=>({sessionId:'external',signal:stop.signal,capabilities:{},client:host.client}));
+    const authority=createAuthorityGrant({reference:'grant',origin:'user',profileIds:['primary']});
+    let next=0,internalBytes=0;
+    const broker=createPermissionBroker({authority,ids:{newId:()=> 'permission-'+ ++next},
+      async handleRequest(request,signal){
+        const d=request.action.details;
+        internalBytes=Buffer.byteLength(typeof d==='string'?d:JSON.stringify(d));
+        return relay.handleRequest(request,signal);
+      }});
+    const permissions=broker.bind({operationId:'operation',attemptId:'attempt-test',authorityRef:'grant',profileId:'primary',signal:stop.signal});
+    try{
+      const direct=await host.client.request(methods.client.session.requestPermission,{sessionId:'external',
+        toolCall:{toolCallId:'wire',title:'Actual large permission',kind:'edit',rawInput:{text:expected},
+          content:[{type:'content',content:{type:'text',text:'界\\"'}}]},
+        options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
+      assert.deepEqual(direct.outcome,{outcome:'selected',optionId:'deny'});
+      assert.equal(received[0].matches,true);
+      await using call=await invoke(provider(cwd,'c25-r-wire-permission'),{permissions,timeoutMs:null});
+      const result=await call.completion;
+      const nativeBytes=await c25FrameBytes(cwd);
+      console.log('C25R_PERMISSION_WIRE '+JSON.stringify({directBytes:frames[0],nativeBytes,internalBytes,relayBytes:frames[1],sdkLimit:DEFAULT_MAX_MESSAGE_BYTES,terminal:result.outcome.terminal}));
+      assert.ok(nativeBytes<DEFAULT_MAX_MESSAGE_BYTES);
+      assert.equal(result.outcome.terminal,'completed');
+      assert.equal(received.length,2);
+      assert.equal(received[1].matches,true);
+      assert.ok(frames[1]<DEFAULT_MAX_MESSAGE_BYTES);
+    }finally{permissions.close();stop.abort();host.close();external.close();}
+  }));
+
+test('C25-R CL01–05 actual blocked group signal does not withhold trusted durable result',
+  {...linux,timeout:30000},()=>withOwnedRun('C25R-cleanup-live',async cwd=>{
+    const directory=join(cwd,'state');await mkdir(directory);
+    const store=createLocalStateStore(directory);await store.open();
+    const endpoint=provider(cwd,'c25-r-cleanup-live',{controllerIntent:'text'});
+    const {api}=setup({provider:endpoint,profile,store,maxInvocations:3,maxConcurrentInvocations:1,invocationTimeoutMs:null});
+    const kill=process.kill;
+    let group,submission;
+    process.kill=(pid,signal)=>{
+      if(pid<0&&signal==='SIGKILL'){group=-pid;throw Object.assign(new Error('blocked group signal'),{code:'EPERM'});}
+      return kill(pid,signal);
+    };
+    try{
+      submission=await api.submit(request({workspaceContext:{cwd}}));
+      await ready(cwd,'c25r-leader.pid');
+      const leader=Number(await readFile(join(cwd,'c25r-leader.pid'),'utf8'));
+      const state=await Promise.race([submission.completion,sleep(4500).then(()=>null)]);
+      assert.ok(state,'trusted result must not await physical process exit');
+      assert.equal(group,leader);
+      assert.equal(kill(leader,0),true);
+      assert.equal(state.status,'finished');
+      assert.equal(state.assessment.answer,'trusted terminal answer');
+      const observations=state.events.flatMap(e=>e.observations??[]);
+      assert.ok(observations.some(o=>o.value?.status==='not_confirmed'&&o.value.slotRetained===true));
+      assert.ok(!observations.some(o=>o.provenance?.kind==='agent_exit'));
+      assert.equal((await store.load(state.operationId)).assessment.answer,'trusted terminal answer');
+      process.kill=kill;
+      kill(-leader,'SIGKILL');
+      for(let i=0;i<200;i++){
+        const current=await api.inspect(state.operationId);
+        if(current.events.flatMap(e=>e.observations??[]).some(o=>o.value?.status==='detached'))return;
+        await sleep(20);
+      }
+      assert.fail('late confirmed cleanup not recorded');
+    }finally{
+      process.kill=kill;
+      if(group)try{kill(-group,'SIGKILL');}catch(error){if(error.code!=='ESRCH')throw error;}
+      await submission?.completion.catch(()=>{});
+      try{await api.close();}finally{await store.close();}
+    }
   }));

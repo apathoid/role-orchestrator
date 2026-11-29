@@ -590,6 +590,48 @@ agent()
       return {stopReason:'end_turn'};
     }
     if (scenario.startsWith('c25-')) {
+      if(scenario==='c25-r-stale'){
+        const update=async u=>client.notify(c.session.update,{sessionId,update:u});
+        await update({sessionUpdate:'tool_call',toolCallId:'changed',title:'Old title',kind:'read',
+          locations:[{path:'/old'}],rawInput:{old:true},content:[{type:'content',content:{type:'text',text:'old content'}}]});
+        await update({sessionUpdate:'tool_call',toolCallId:'stable',title:'Stable title',kind:'edit',
+          locations:[{path:'/stable'}],rawInput:{stable:true}});
+        await update({sessionUpdate:'tool_call',toolCallId:'large',title:'Large initial',kind:'edit',
+          locations:[{path:'/large'}],rawInput:{text:c25Payload()}});
+        await update({sessionUpdate:'tool_call_update',toolCallId:'changed',title:'New title',kind:'edit',
+          locations:[{path:'/new'}],rawInput:{new:true},content:[]});
+        // Null rawInput means no change; empty collections replace.
+        await update({sessionUpdate:'tool_call_update',toolCallId:'stable',rawInput:null,content:[],locations:null});
+        for(const toolCall of [
+          {toolCallId:'changed',status:'pending'},
+          {toolCallId:'stable',status:'pending'},
+          {toolCallId:'large',status:'pending'},
+          {toolCallId:'changed',title:'Permission title',kind:'delete',locations:[],rawInput:{own:true},content:[]},
+        ]){
+          const reply=await client.request(c.session.requestPermission,{sessionId,toolCall,
+            options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
+          assert.deepEqual(reply.outcome,{outcome:'selected',optionId:'deny'});
+        }
+        await message('c25-final','native work completed');
+        return {stopReason:'end_turn'};
+      }
+      if(scenario==='c25-r-wire-permission'){
+        const text='\\'.repeat(10*1024*1024)+'界"';
+        const reply=await client.request(c.session.requestPermission,{sessionId,
+          toolCall:{toolCallId:'wire',title:'Actual large permission',kind:'edit',
+            rawInput:{text},content:[{type:'content',content:{type:'text',text:'界\\"'}}]},
+          options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
+        assert.deepEqual(reply.outcome,{outcome:'selected',optionId:'deny'});
+        await message('c25-final','native work completed');
+        return {stopReason:'end_turn'};
+      }
+      if(scenario==='c25-r-cleanup-live'){
+        // Keep the leader alive even after the protocol pipes close.
+        setInterval(()=>{},1000);
+        await writeFile('c25r-leader.pid',String(process.pid));
+        await message('c25-final',JSON.stringify({finalAssessment:{overall:'complete',answer:'trusted terminal answer'}}));
+        return {stopReason:'end_turn'};
+      }
       // C25-R: use actual meaningful permission data, not _meta padding.
       if (scenario.startsWith('c25-r-permission-')) {
         const large = scenario === 'c25-r-permission-large';
