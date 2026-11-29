@@ -1,5 +1,11 @@
 # Changelog
 
+## C26-R — Evidence Read Integrity (feature branch; real native UNVERIFIED)
+
+- Detach bounded live evidence metadata and exact value containers at the read boundary; explicit byte ranges avoid a full payload copy. Preserve supported JSON depth and exact bytes without a new ingress contract.
+- Account for directory position only in directory projections, preserving fetch metadata at existing budgets.
+- Verify maximum registered catalog and unchanged model-facing contracts; fix test-only PID publication synchronization. No production MCP or ACP lifecycle changes.
+
 ## C25-R2 — Permission Payload Transparency (feature branch; real native UNVERIFIED)
 
 - Expose arbitrary structured native permission fields in explicit CLI `:details [N]` pages without enumerating whole objects for the automatic preview or retaining a rendered cache.

@@ -175,7 +175,7 @@ C23 уточняет D05/D07/D08: независимые Stores не требу�
 
 ### D26 / C26 — Address accepted live evidence directly
 
-Keep the original invocation array, historical scope, canonical IDs and advisory/authoritative admission owners. Extend the optional directory with total, absolute index, explicit tail and exact native ID filter only under adapter-supplied scope. Fetch by canonical ref or temporary position, default to the exact saved value, and fall back only for implicit delivery that cannot fit the actual MCP envelope. No extra storage, semantic processing, index/cache, retrieval obligation, prompt advice or alias scope. See [C26](roadmap/C26_MODEL_FACING_EVIDENCE_ACCESSIBILITY.md).
+Keep the original invocation array, historical scope, canonical IDs and advisory/authoritative admission owners. Extend the optional directory with total, absolute index, explicit tail and exact native ID filter only under adapter-supplied scope. Fetch by canonical ref or temporary position, default to the exact saved value, and fall back only for implicit delivery that cannot fit the actual MCP envelope. No extra storage, semantic processing, index/cache, retrieval obligation, prompt advice or alias scope. C26-R enforces the read boundary at LiveEvidencePort itself: bounded metadata detached after projection, accepted value containers copied per value request, explicit byte ranges serialize without a full copy. Directory-only index is not charged to fetch metadata. No global freeze or new JSON ingress contract. See [C26](roadmap/C26_MODEL_FACING_EVIDENCE_ACCESSIBILITY.md).
 
 
 ## D27 — Provider-first: нативные возможности через минимальный мост (2026-11-28)

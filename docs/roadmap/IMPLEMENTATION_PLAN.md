@@ -1,5 +1,13 @@
 # Активный план реализации и приёмки
 
+## C26-R — Evidence Read Integrity (ENGINEERING VERIFIED; native UNVERIFIED; repeat review pending)
+
+Branch `feature/evidence-accessibility`. C26-R.0–.7 engineering complete at exact implementation SHA; P2.1/P3.1 corrected, P3.2 configured catalog regression not reproduced (no production MCP change), P3.3 test-only synchronization corrected (original race not proven). Native real model/provider/GUI experiment A/B/C/D and repeat independent review UNVERIFIED. No master merge or unrelated C25/context/persistent-session work.
+
+`ad014c87a5f51f6638b67fd41f29826d48a902bf` / [CI #46285447258](https://github.com/apathoid/role-orchestrator/actions/runs/46285447258) SUCCESS (41/41 steps; Node 24.21.0; root 851/851 = foundation 4, core 31, contracts 125, integration 687, acceptance 4; actual Linux PTY 15/15; zero failures/skips in applicable suites; specifications/checkJs/import, all resource probes and historical comparators, locked Nix build/install/package/NixOS/release and lock immutability).
+
+Review baseline `6768eac212d77bf9d83a26aa4d86d7278bb18256`; observed RED `2c3d63ddd5ade7f4a8d8c4ac6f1dad4ca27bd2f2`, exact-SHA GREEN above. See [STATUS](STATUS.md) and [C26 specification](C26_MODEL_FACING_EVIDENCE_ACCESSIBILITY.md) for all measurements, catalog proof, copy-depth compatibility and residual limitations. Existing A148–A154 extended; no merge.
+
 ## C26 — Model-facing Evidence Accessibility (ENGINEERING VERIFIED; native UNVERIFIED; independent review pending)
 
 Branch `feature/evidence-accessibility`; implementation baseline `b3d7e2ec473692fe8338fccf0806bbcc435ed1b0` / [CI #46274885637](https://github.com/apathoid/role-orchestrator/actions/runs/46274885637) SUCCESS; planning HEAD `bee35245f91bc589113565d0cb4c10bec527f5df`. Approved C25 merged, identical tree to approved C25 HEAD. Exact implementation `25214f4d9dc930904555d68ddcc626c058943588` / [CI #46278634434 attempt 2](https://github.com/apathoid/role-orchestrator/actions/runs/46278634434/attempts/2) SUCCESS (41/41; Node 24.21.0; root 846/846 = foundation 4, core 31, contracts 125, integration 682, acceptance 4; actual Linux PTY 15/15; zero failures/skips in applicable suites; all spec/checkJs/import, probes, historical comparators, locked Nix flake/build/install/package/NixOS/release and lock immutability).
