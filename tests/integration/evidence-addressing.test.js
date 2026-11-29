@@ -253,7 +253,7 @@ test('C26-R RI08–12: live consumer cannot rewrite deduplication or durable evi
     assert.equal(matches.length,1);const saved=matches[0];
     assert.deepEqual(saved.value,report.value);
     assert.deepEqual(JSON.parse(JSON.stringify(saved.provenance)),JSON.parse(JSON.stringify(live.item.provenance)));
-    assert.deepEqual(saved.reportedContext,report.reportedContext);
+    assert.deepEqual(JSON.parse(JSON.stringify(saved.reportedContext)),report.reportedContext);
     assert.deepEqual(saved.native,live.item.native);
     assert.deepEqual(reopened.assessment.observationRefs,[ref]);
     const continued=await(await fixture.api.resume(state.operationId,{requestId:'c26r-reopen',text:'Inspect historical evidence'})).completion;

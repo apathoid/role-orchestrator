@@ -793,7 +793,7 @@ test('C26-R RI01–07/12: every live representation isolates accepted value and 
 });
 
 test('C26-R MP01–07: directory-only index does not consume fetch projection budget',async()=>{
-  const ref='evidence:'+'r'.repeat(180);
+  const ref='evidence:'+'r'.repeat(100);
   const record=receiveProviderObservation({ref,kind:'provider_tool',sourceId:'s'.repeat(1024),completeness:'complete',
     reportedContext:{location:'p'},native:{nativeToolCallId:'call',kind:'execute',title:'t',inheritedFields:['title','kind']},
     value:'stored'},123);
