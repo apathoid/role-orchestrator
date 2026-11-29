@@ -127,7 +127,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
   async function run(invocation, signal, observe, activity) {
     if (signal.aborted) return resultFor(invocation, 'CANCELLED', 'cancelled');
     const required = invocation.requiredCapabilities ?? [];
-    const { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError, CreateElicitationRequest, CreateElicitationResponse } = await import('@agentclientprotocol/sdk');
+    const { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError, MessageTooLargeError, CreateElicitationRequest, CreateElicitationResponse } = await import('@agentclientprotocol/sdk');
     if (signal.aborted) return resultFor(invocation, 'CANCELLED', 'cancelled');
     const supported = new Set(['input.text', 'output.decision', 'cancel']);
     if (resolveAttachment||orderedContent) supported.add('input.image');
@@ -538,8 +538,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           } catch { /* Notifications have no response. No retry or false ACK. */ }
         });
       }
-      connection = app.connect(ndJsonStream(Writable.toWeb(owner.pipes.stdin), Readable.toWeb(owner.pipes.stdout),
-        { maxMessageBytes: maxOutputBytes }));
+      // Native receive framing belongs to the pinned SDK. Independent RO
+      // history, result and tool identity capture bounds do not limit it.
+      connection = app.connect(ndJsonStream(Writable.toWeb(owner.pipes.stdin), Readable.toWeb(owner.pipes.stdout)));
       const agent = connection.agent;
       /** @type {InitializeResponse} */
       const initialized = await agent.request(a.initialize, {
@@ -761,10 +762,22 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
 
     let result;
     let errorRef;
+    let receiveLimitReported = false;
+    /** @param {InstanceType<typeof MessageTooLargeError>} error @param {'exchange'|'cleanup'} phase */
+    function reportReceiveLimit(error, phase) {
+      receiveLimitReported = true;
+      return publish({ ref: 'acp-receive-limit', sourceId: invocation.attemptId,
+        kind: 'host_transport', completeness: 'complete',
+        value: { reason: 'incoming_message_limit', limitBytes: error.maxMessageBytes, phase } });
+    }
     try {
       result = await exchange();
     } catch (error) {
-      if (error instanceof Error) {
+      // The SDK rejects pending RPCs with the actual connection close reason.
+      // A provider RequestError containing similar text is not this failure.
+      const resourceFailure = error instanceof MessageTooLargeError;
+      if (resourceFailure) errorRef = reportReceiveLimit(error, 'exchange');
+      else if (error instanceof Error) {
         const text = Buffer.from(error.message);
         errorRef = publish({ ref: 'acp-error', sourceId: invocation.attemptId,
           kind: error instanceof RequestError && !connection?.signal.aborted ? 'provider_report' : 'host_transport',
@@ -772,10 +785,17 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           value: { message: text.subarray(0, maxErrorBytes).toString('utf8'), code: error instanceof RequestError ? error.code : null } });
       }
       const code = signal.aborted || (sent && error instanceof RequestError && error.code === -32800) ? 'CANCELLED' :
+        resourceFailure ? 'RESOURCE_LIMIT' :
         error instanceof RequestError && !connection?.signal.aborted && sent ? 'PROTOCOL_ERROR' :
           sent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED';
       result = resultFor(invocation, code, sent ? 'unknown' : signal.aborted ? 'cancelled' : 'failed', sent ? 'unknown' : 'not_sent');
+      if (code === 'RESOURCE_LIMIT') result.outcome.diagnostics[0].ref = errorRef;
     } finally {
+      // A receive failure during native session.close must not revoke a
+      // result already established by the trusted prompt response.
+      if (!receiveLimitReported && connection?.signal.reason instanceof MessageTooLargeError) {
+        reportReceiveLimit(connection.signal.reason, 'cleanup');
+      }
       active = false;
       permissionStop.abort();
       cancellation[Symbol.dispose]();
