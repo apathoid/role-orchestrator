@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFile, access } from 'node:fs/promises';
+import { readFile, access, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createActivityStream } from '../src/application/activity.js';
 import { fileURLToPath } from 'node:url';
-import { createAcpProvider } from '../src/main/index.js';
+import { createAcpProvider, createAuthorityGrant, createPermissionBroker } from '../src/main/index.js';
 import { withOwnedRun } from './owned-run.mjs';
 
 assert.equal(typeof global.gc,'function','run with --expose-gc');
@@ -92,6 +92,7 @@ const c25Results=[];
 for(const [scenario,subscribed,concurrency] of [
   ['c25-large-notification',false,1],['c25-large-series',false,1],
   ['c25-large-series',true,1],['c25-large-series',true,2],['c25-cancel-receive',true,1],
+  ['c25-r-frame-16',false,1],['c25-r-frame-30',false,1],['c25-r-frame-30',true,1],['c25-r-frame-16',true,5],
 ]){
   global.gc();
   const baseline=process.memoryUsage();
@@ -157,3 +158,65 @@ for(const [scenario,subscribed,concurrency] of [
     postCleanupGcHeapDelta:released.heapUsed-baseline.heapUsed,postCleanupGcRssDelta:released.rss-baseline.rss});
 }
 console.log('C25_ACP_RESOURCES '+JSON.stringify({node:process.version,scope:'actual ACP SDK subprocess; encoded frame bytes excluding LF; main-process sampled heap/RSS, post-cleanup GC, not native LLM or true peak',results:c25Results}));
+
+
+// Compare settled permission retention at a boundary confirmed by the native
+// fixture (after it has received the user's answer, before the next request).
+// Consumer retains only size/count; GC samples do not imply an RSS release SLA.
+const permissionRows=[];
+for(const scenario of ['c25-r-permission-small','c25-r-permission-large']){
+  await withOwnedRun(scenario,async cwd=>{
+    global.gc();
+    const baseline=process.memoryUsage(),start=performance.now();
+    let peakHeap=baseline.heapUsed,peakRss=baseline.rss;
+    const sample=()=>{const m=process.memoryUsage();peakHeap=Math.max(peakHeap,m.heapUsed);peakRss=Math.max(peakRss,m.rss);};
+    const timer=setInterval(sample,5);
+    const signal=new AbortController();
+    const authority=createAuthorityGrant({reference:'grant',origin:'user',profileIds:['primary']});
+    const internalBytes=[],settledHeap=[],settledRss=[];
+    let next=0;
+    const broker=createPermissionBroker({authority,ids:{newId:()=> 'permission-'+ ++next},
+      async handleRequest(request){
+        const details=request.action?.details;
+        internalBytes.push(Buffer.byteLength(typeof details==='string'?details:JSON.stringify(details)));
+        sample();
+        return {kind:'selected',option:'deny'};
+      }});
+    const permissions=broker.bind({attemptId:'permissions',authorityRef:'grant',profileId:'primary',signal:signal.signal});
+    const provider=createAcpProvider({providerId:'acp',configuration:{adapter:'acp',launch:{command:process.execPath,args:[fixture,scenario]}}});
+    const session=await provider.open(profile,signal.signal),observations=[];
+    let result;
+    try{
+      const completion=provider.invoke(session,{attemptId:'permissions',operationId:'permissions',actionId:'worker',kind:'delegate',
+        profile,objective:'fixture',instructions:[],context:[],userConstraints:[],authorityRef:'grant',workspaceContext:{cwd},
+        timeoutMs:null,signal:signal.signal,permissions},o=>{observations.push(o);return o.ref;});
+      for(let i=0;i<6;i++){
+        for(let poll=0;;poll++){
+          try{await access(join(cwd,'c25r-permission-'+i+'.ready'));break;}
+          catch(error){if(error.code!=='ENOENT'||poll>=1000)throw error;await sleep(10);}
+        }
+        global.gc();
+        const m=process.memoryUsage();
+        settledHeap.push(m.heapUsed-baseline.heapUsed);settledRss.push(m.rss-baseline.rss);
+        await writeFile(join(cwd,'c25r-permission-'+i+'.release'),'');
+      }
+      result=await completion;
+      assert.equal(result.outcome.terminal,'completed');
+      assert.equal(result.output,'native work completed');
+      assert.equal(internalBytes.length,6);
+      const encodedFrameBytes=scenario.endsWith('large')?(await readFile(join(cwd,'c25-frame-log'),'utf8')).trim().split('\n').map(Number):[];
+      global.gc();
+      const beforeClose=process.memoryUsage();
+      permissions.close();
+      await provider.close(session);
+      global.gc();
+      const afterClose=process.memoryUsage();
+      permissionRows.push({scenario,internalBytes,encodedFrameBytes,settledHeap,settledRss,
+        sampledPeakHeapDelta:peakHeap-baseline.heapUsed,sampledPeakRssDelta:peakRss-baseline.rss,
+        beforeCloseHeapDelta:beforeClose.heapUsed-baseline.heapUsed,afterCloseHeapDelta:afterClose.heapUsed-baseline.heapUsed,
+        afterCloseRssDelta:afterClose.rss-baseline.rss,retainedObservationBytes:Buffer.byteLength(JSON.stringify(observations)),
+        wallMs:performance.now()-start});
+    }finally{clearInterval(timer);permissions.close();signal.abort();await provider.close(session);}
+  });
+}
+console.log('C25R_PERMISSION_RESOURCES '+JSON.stringify({node:process.version,scope:'actual ACP SDK subprocess and PermissionBroker; main-process sampled heap/RSS; forced GC after native receipt; consumer keeps only size/count',results:permissionRows}));

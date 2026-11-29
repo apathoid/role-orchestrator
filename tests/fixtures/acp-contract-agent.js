@@ -590,6 +590,34 @@ agent()
       return {stopReason:'end_turn'};
     }
     if (scenario.startsWith('c25-')) {
+      // C25-R: use actual meaningful permission data, not _meta padding.
+      if (scenario.startsWith('c25-r-permission-')) {
+        const large = scenario === 'c25-r-permission-large';
+        for (let i=0;i<6;i++) {
+          const text = String(i) + '界\\'.repeat(large ? 600_000 : 60);
+          const reply = await client.request(c.session.requestPermission,{sessionId,
+            toolCall:{toolCallId:'c25r-permission-'+i,title:'Permission '+i,kind:'edit',
+              rawInput:{text},content:[{type:'content',content:{type:'text',text}}]},
+            options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
+          assert.deepEqual(reply.outcome,{outcome:'selected',optionId:'deny'});
+          await writeFile('c25r-permission-'+i+'.ready','');
+          for(;;){
+            try{await access('c25r-permission-'+i+'.release');break;}
+            catch(error){if(error.code!=='ENOENT')throw error;await sleep(5);}
+          }
+        }
+        await message('c25-final','native work completed');
+        return {stopReason:'end_turn'};
+      }
+      if (scenario.startsWith('c25-r-frame-')) {
+        const mib=Number(scenario.slice('c25-r-frame-'.length));
+        await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call',toolCallId:'c25r-frame',
+          title:'Large native tool',kind:'read',status:'in_progress',
+          content:[{type:'content',content:{type:'text',text:'x'.repeat(mib*1024*1024-1024)}}]}});
+        await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call_update',toolCallId:'c25r-frame',status:'completed'}});
+        await message('c25-final','native work completed');
+        return {stopReason:'end_turn'};
+      }
       if (scenario === 'c25-fake-limit') throw new RequestError(-32000, 'Incoming ACP data exceeds the configured 1048576 byte limit');
       if (scenario === 'c25-large-host') await client.notify(c.session.update, { sessionId, update: {
         sessionUpdate: 'tool_call', toolCallId: 'c25-known', title: 'Previously retained tool', kind: 'edit',
