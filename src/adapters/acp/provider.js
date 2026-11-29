@@ -20,7 +20,7 @@ import { attachmentBlocks, configureReasoning, configureSession, modelOption, su
 /** @typedef {{capabilities: (operationId: string) => {requests: string[], notifications: string[]},
  * request: (method: string, params: Record<string, unknown>, scope: ToolScope) => Promise<unknown>,
  * notify: (method: string, params: Record<string, unknown>, scope: ToolScope) => Promise<void>}} ExtensionRelay */
-/** @typedef {{attemptId: string, stop: AbortController, result: Promise<ProviderResult>}} Call */
+/** @typedef {{attemptId: string, stop: AbortController, result: Promise<ProviderResult>, cleanupError?: Error}} Call */
 /** @typedef {{profile: Profile, call?: Call, closing?: Promise<void>}} Session */
 
 const maxOutputBytes = 1024 * 1024;
@@ -100,7 +100,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       const stop = new AbortController();
       const signal = AbortSignal.any([stop.signal, invocation.signal]);
       /** @type {Call} */
-      const call = { attemptId: invocation.attemptId, stop, result: Promise.resolve().then(() => run(invocation, signal, observe, activity)) };
+      const call = { attemptId: invocation.attemptId, stop, result: Promise.resolve().then(() => run(invocation, signal, observe, activity, error => { call.cleanupError = error; })) };
       state.call = call;
       return call.result;
     },
@@ -116,6 +116,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         if (call) {
           call.stop.abort();
           await call.result;
+          // Invocation finality and confirmation of process detachment are separate.
+          if (call.cleanupError) throw call.cleanupError;
         }
         sessions.delete(handle);
       })();
@@ -123,8 +125,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     },
   };
 
-  /** @param {Invocation} invocation @param {AbortSignal} signal @param {Parameters<ProviderPort['invoke']>[2]} observe @param {Parameters<ProviderPort['invoke']>[3]} [activity] */
-  async function run(invocation, signal, observe, activity) {
+  /** @param {Invocation} invocation @param {AbortSignal} signal @param {Parameters<ProviderPort['invoke']>[2]} observe @param {Parameters<ProviderPort['invoke']>[3]} activity @param {(error: Error) => void} reportCleanupFailure */
+  async function run(invocation, signal, observe, activity, reportCleanupFailure) {
     if (signal.aborted) return resultFor(invocation, 'CANCELLED', 'cancelled');
     const required = invocation.requiredCapabilities ?? [];
     const { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError, MessageTooLargeError, CreateElicitationRequest, CreateElicitationResponse } = await import('@agentclientprotocol/sdk');
@@ -802,7 +804,11 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       clearTimeout(cancelDeadline);
       mcp?.close();
       closeConnection('after_exchange');
-      await owner.close();
+      // The process owner can report failed group cleanup after its final
+      // process facts are available. Keep the known invocation outcome;
+      // ProviderPort.close still rejects, retaining the existing cleanup slot.
+      try { await owner.close(); }
+      catch (error) { reportCleanupFailure(error instanceof Error ? error : new Error('ACP process cleanup failed')); }
     }
     const processResult = await owner.finished;
     if (signal.reason === 'deadline' && result.outcome.terminal !== 'completed') {
