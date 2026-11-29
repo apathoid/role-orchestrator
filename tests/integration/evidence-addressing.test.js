@@ -192,13 +192,17 @@ test('C26 RF: correction invocation reuses provider alias but never reuses live 
     assert.equal(port.fetch(alias).reason,'missing');
     if(count===1){
       first=ref;oldPort=port;
-      return final(invocation,{finalAssessment:assessment({overall:'complete',observationRefs:[alias]})});
+      const proposal=final(invocation,{finalAssessment:assessment({overall:'complete',observationRefs:[alias]})});
+      assert.ok(invocation.preflightIntent(proposal.output).issues.some(issue=>issue.availability==='ambiguous'));
+      return proposal;
     }
     second=ref;assert.notEqual(first,second);
     assert.equal(oldPort.fetch({index:0}).reason,'closed');
     assert.equal(port.fetch(first).reason,'missing');
     assert.equal((await invocation.contextAccess.fetch(first)).item.ref,first);
-    return final(invocation,{finalAssessment:assessment({overall:'complete',observationRefs:[first,second]})});
+    const proposal=final(invocation,{finalAssessment:assessment({overall:'complete',observationRefs:[first,second]})});
+    assert.deepEqual(invocation.preflightIntent(proposal.output).issues,[]);
+    return proposal;
   }});
   try{
     const state=await(await fixture.api.submit(request())).completion;

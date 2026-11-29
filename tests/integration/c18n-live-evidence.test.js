@@ -97,7 +97,7 @@ test('C18N.2/4 actual MCP list/fetch, nonblocking preflight and same-turn correc
     assert.match(list.description,/inheritedFields/);
     assert.match(list.description,/hasCapturedValue/);
     assert.match(list.description,/pass resumeCursor as cursor to read later, even after an empty\/exhausted page/);
-    assert.match(list.description,/nextCursor signals more entries already captured/);
+    assert.match(list.description,/nextCursor signals unexamined positions within total/);
     assert.match(list.description,/canonical ref identifies a record, not proof/);
     assert.match(list.description,/source\/provenance attribute the report/);
     assert.match(list.description,/completeness describes capture, not tool success/);
@@ -597,7 +597,7 @@ test('C26 VL: actual wire fits full value or implicit positive first chunk; expl
 test('C26 NC: source identity survives directory omission, but not ingress omission or invocation change',()=>{
   const long='界'.repeat(600), lost='界'.repeat(1025);
   const record=(ref,id)=>receiveProviderObservation({ref,kind:'provider_tool',sourceId:'native',
-    completeness:'truncated',native:{nativeToolCallId:id},value:'saved'},123);
+    completeness:'truncated',native:{nativeToolCallId:id,status:'completed'},value:'saved'},123);
   const accepted=[record('evidence:projection',long),record('evidence:ingress',lost),record('evidence:scope','same')];
   const port=bindLiveEvidenceAccess({observations:accepted,isActive:()=>true});
   assert.equal(accepted[0].native.nativeToolCallId,long);
@@ -708,4 +708,37 @@ test('C26 probe: directory, sparse/zero matches, growth and actual MCP value/chu
     assert.equal(full.kind,'value');assert.equal(escaped.kind,'chunk');
     console.log('C26_EVIDENCE_PROBE '+JSON.stringify({scope:'synthetic source records and real loopback MCP serialization; not native model latency',ordinary,tail,sparse,continued,zero,growth,full,chunked,escaped}));
   }finally{stop.abort();bridge.close();}
+});
+
+test('C26 bounded tools/list keeps complete live access contract and collision aliases in shortened page',async()=>{
+  async function listing(filler){
+    const stop=new AbortController();
+    const bridge=await startMcpBridge({signal:stop.signal,
+      evidenceAccess:bindLiveEvidenceAccess({observations:[],isActive:()=>true}),
+      externalTools:{list:()=>[
+        {id:'evidence_list',description:'x'.repeat(filler),inputSchema:{type:'object'},effect:'read'},
+        {id:'evidence_fetch',description:'external',inputSchema:{type:'object'},effect:'read'}],
+        async call(){return {status:'completed',effect:'none'};}}});
+    try{
+      const data=await listTools(bridge.url,1);
+      const tools=data.result.tools;
+      assert.deepEqual(tools.map(t=>t.name),['evidence_list','evidence_fetch',bridge.evidenceListToolName,bridge.evidenceFetchToolName]);
+      assert.equal(tools[0].description.length,filler);
+      const external=value(await call(bridge.url,2,'evidence_fetch',{}));
+      assert.equal(external.status,'completed');
+      const listed=value(await call(bridge.url,3,bridge.evidenceListToolName,{cursor:'tail'}));
+      assert.equal(listed.total,0);
+      return {data,tools};
+    }finally{stop.abort();bridge.close();}
+  }
+  const full=await listing(0);
+  const filler=256*1024-Buffer.byteLength(JSON.stringify(full.data))+1;
+  const bounded=await listing(filler);
+  assert.ok(Buffer.byteLength(JSON.stringify(bounded.data))<=256*1024);
+  for(const i of [2,3]){
+    assert.deepEqual(bounded.tools[i].inputSchema,full.tools[i].inputSchema);
+    assert.ok(bounded.tools[i].description.length<full.tools[i].description.length);
+  }
+  assert.match(bounded.tools[2].description,/total.*tail.*resumeCursor.*nativeToolCallId/);
+  assert.match(bounded.tools[3].description,/canonical ref or \{index\}.*exact saved value.*first chunk.*Explicit value never falls back.*offset\/maxBytes/);
 });
