@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { startMcpBridge } from '../src/adapters/mcp-bridge.js';
 import { bindLiveEvidenceAccess } from '../src/application/live-evidence.js';
-import { receiveProviderObservation } from '../src/core/observation.js';
+import { observation, receiveProviderObservation } from '../src/core/observation.js';
 import { execFileSync } from 'node:child_process';
 import { mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -209,8 +209,10 @@ await withOwnedRun('C26R2-boundary-resources',async directory=>{
 
 
 // Final C26 correction: measure only the changed ordinary historical value
-// ownership boundary, using the existing accepted decoder and history view.
-// Actual durable acceptance/reopen is exercised independently in HV01–09.
+// ownership boundary, using the existing history view and synthetic saved
+// JSON records. The same deep shapes pass actual ingress/commit/reopen in
+// HV01–09; avoid repeating ingress in a warmed benchmark process (its existing
+// recursive decoder's stack headroom varies). This is not an ingress test.
 await withOwnedRun('C26-final-history-resources',async directory=>{
   const historical='4a7be2d4dd9e01eaabf55eae49dd0214126f0031';
   const base=join(directory,'baseline');await mkdir(base);
@@ -219,7 +221,7 @@ await withOwnedRun('C26-final-history-resources',async directory=>{
   const current=await import('../src/application/context-access.js');
   const cases=[];
   for(const [shape,depth] of [['object',1000],['object',2000],['array',2000],['mixed',2000]]){
-    let value={leaf:'\ud800',zero:-0};
+    let value=JSON.parse('{"leaf":"\\ud800","__proto__":{"own":true},"constructor":{"v":1}}');
     for(let i=0;i<depth;i++)value=shape==='object'||(shape==='mixed'&&i%2===0)?{v:value}:[value];
     cases.push({name:shape+'-'+depth,value});
   }
@@ -237,8 +239,8 @@ await withOwnedRun('C26-final-history-resources',async directory=>{
   console.log('C26_FINAL_RESOURCE '+JSON.stringify({node:process.version,historical,scope:'same-process sequential samples, includes serialization assertions; not portable or native latency',rows}));
 
   async function measure(label,bind){
-    const records=cases.map(({name,value})=>receiveProviderObservation({ref:name,kind:'provider_tool',sourceId:'probe',
-      exitCode:1,completeness:'complete',value},1));
+    const records=cases.map(({name,value})=>observation({ref:name,completeness:'complete',value},
+      {kind:'provider_tool',sourceId:'probe',receivedAt:1,exit:{kind:'tool_exit',code:1}}));
     const state=createOperation('probe',request(),'grant',{maxInvocations:3,maxConcurrentInvocations:1});
     state.events.push({kind:'attempt.outcome',eventId:'event',operationId:state.operationId,receivedAt:1,
       outcome:outcome('attempt'),dispatchCertainty:'sent',observations:records});
@@ -253,7 +255,7 @@ await withOwnedRun('C26-final-history-resources',async directory=>{
       for(let n=0;n<repeat;n++){
         let result;
         try{result=await port.fetch(record.ref);}catch(e){
-          if(label!=='baseline'||record.ref!=='object-2000'||!(e instanceof RangeError))throw e;
+          if(label!=='baseline'||!(e instanceof RangeError))throw e;
           failures++;continue;
         }
         assert.equal(result.kind,'available');assert.equal(result.item.completeness,'complete');
