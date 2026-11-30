@@ -38,20 +38,22 @@ export function renderInvocationPrompt(request, transportDetail, measure) {
   const sections = [
     prefix,
     'Controller Invocation (sectioned JSON):',
-    '## Invocation identity\n' + JSON.stringify({kind, operationId, attemptId, actionId, profileId}),
     '## Original objective and user constraints\n' + JSON.stringify({objective, userConstraints, expectedResult, continuationReference}),
     '## Role instructions before Decision reference\n' + jsonRecords(before),
     (intentMode ? '## ControllerIntent reference\n' + (request.controllerDelivery === 'intent_mcp'
       ? controllerIntentMcpContract(decisionToolName) : controllerIntentContract) : '## Decision v1 reference\n' + decisionContract),
     '## Remaining role instructions and materialized skills\n' + JSON.stringify({instructions: after, skillInstructions}),
+    // Identity is technical data, not an instruction. Keep the relative user,
+    // role, reference and skill order intact, then bind the identity before history.
+    '## Invocation identity\n' + JSON.stringify({kind, operationId, attemptId, actionId, profileId}),
     '## Orchestration context and history (RO-managed Catalog is not native capability inventory)\n' + jsonRecords(history),
     ...(correction ? ['## Active technical correction\n' + JSON.stringify(correction)] : []),
   ];
   if (measure) {
     try {
       const sizes=sections.map(section=>Buffer.byteLength(section,'utf8'));
-      measure({transportPrefixBytes:sizes[0],sectionMarkerBytes:sizes[1],identityBytes:sizes[2],
-        objectiveBytes:sizes[3],instructionBytes:sizes[4]+sizes[5]+sizes[6],historyBytes:sizes[7],
+      measure({transportPrefixBytes:sizes[0],sectionMarkerBytes:sizes[1],identityBytes:sizes[6],
+        objectiveBytes:sizes[2],instructionBytes:sizes[3]+sizes[4]+sizes[5],historyBytes:sizes[7],
         correctionBytes:sizes[8]??0,separatorBytes:(sections.length-1)*2});
     } catch { /* Observation cannot change the emitted prompt. */ }
   }
