@@ -4,7 +4,7 @@
 
 - Present the same ControllerIntent structure with a transport-specific example: bare final-text object or MCP arguments including the actual negotiated tool name. Remove the repeated requirement-reason sentence only in the Intent reference; retain the normal shared MCP description and bounded fallback.
 - Move Controller technical identity after the existing objective/role/reference/skill sequence; Worker prompt and native ordered blocks are unchanged. No cache-hit guarantee.
-- Correct the orphan duplicate-inline marker only when the original exact record fits its existing serialized slot and its preferred target lacks a direct saved value. No repacking or new retrieval, budget, identity or lifecycle policy. Larger orphan copies remain a known limitation.
+- Remove unsupported orphan-marker restoration. Omit an explicit-request self marker only when its direct target is actually delivered with identical remaining metadata; preserve the original bounded packing, distinct range selections and existing partial representations.
 - Keep permissive Intent schema, self-contained Catalog, WorkMap relationships and lifecycle previews. Engineering-only comparator and actual SDK alias fixture; see roadmap STATUS for observed results and open checks. Native comparison UNVERIFIED.
 
 ## C26 — Final Boundary Correction (feature branch; real native UNVERIFIED)
