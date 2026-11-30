@@ -814,7 +814,13 @@ test('C27 ACP SDK delivers the negotiated collision-safe Intent example', linux,
     await using call=await invoke(endpoint,{kind:'controller',externalTools,workspaceContext:{cwd}});
     const result=await call.completion;
     assert.equal(result.outcome.terminal,'completed',JSON.stringify(result));
-    assert.deepEqual(result.controllerDeclaration?.value,{finalAssessment:{overall:'complete',answer:'Example answer'}});
+    assert.equal(result.controllerDeclaration?.kind,'intent');
+    assert.deepEqual(result.controllerDeclaration.value,{
+      additions:[],cancellations:[],acceptedActionIds:undefined,waitPolicy:undefined,
+      clarification:undefined,nextController:undefined,
+      finalAssessment:{overall:'complete',requirements:[],observationRefs:[],findingRefs:[],
+        unresolvedQuestions:[],answer:'Example answer'},findings:undefined,
+    });
   }));
 
 test('C18.3 ACP native text fallback works without HTTP MCP negotiation', linux, () =>
