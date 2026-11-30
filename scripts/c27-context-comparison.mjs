@@ -29,7 +29,8 @@ async function load(dir){
   const {compactContext}=await at(dir,'src/application/context-bundle.js');
   const {renderInvocationPrompt}=await at(dir,'src/adapters/invocation-prompt.js');
   const {readInvocationPrompt}=await at(dir,'tests/fixtures/read-invocation-prompt.js');
-  return {controllerContext,operationHistory,controllerInstructions,compactContext,renderInvocationPrompt,readInvocationPrompt};
+  const fixtures=await at(dir,'tests/fixtures/application.js');
+  return {controllerContext,operationHistory,controllerInstructions,compactContext,renderInvocationPrompt,readInvocationPrompt,...fixtures};
 }
 
 const capabilityMap=Object.fromEntries(Array.from({length:18},(_,i)=>['capability.'+i,{
@@ -103,6 +104,120 @@ async function actualFixture(parallel,count){
   }finally{await fx.api.close();}
 }
 
+// Actual model-owned continuations without Workers. No fabricated journal.
+async function sequentialFixture(){
+  const snapshots=[];
+  const turns=7, count=170;
+  const fx=setup({maxInvocations:turns,context:{controllerMaxBytes:1048576,captureMaxBytes:262144},
+    async respond(invocation,index,observe){
+      assert.equal(invocation.kind,'controller');
+      const state=await fx.api.inspect(invocation.operationId);
+      snapshots.push({state,invocation});
+      for(let i=0;i<count;i++)observe({ref:'step-'+i,kind:'provider_tool',sourceId:'native-fixture',
+        completeness:'complete',value:'Controller '+index+' result '+i+' '+ '界'.repeat(12)});
+      return {...final(invocation),output:undefined,
+        outcome:outcome(invocation.attemptId,{outputRefs:Array.from({length:count},(_,i)=>
+          ({ref:'step-'+i,source:'provider_reported',kind:'output'}))}),
+        controllerDeclaration:{kind:'intent',value:index<turns?{nextController:{continue:true}}:
+          {finalAssessment:{overall:'complete',answer:'Finished without Workers'}}}};
+    }});
+  try{
+    const state=await(await fx.api.submit(request({text:'Sequential Controller only'}))).completion;
+    assert.equal(state.status,'finished',fx.respondErrors.map(String).join('\n'));
+    assert.equal(fx.invocations.filter(x=>x.kind==='delegate').length,0);
+    assert.equal(snapshots.length,turns);
+    assert.equal(state.events.filter(x=>x.kind==='controller.responded'&&x.decision.nextController?.continue).length,turns-1);
+    assert.ok(state.events.flatMap(x=>x.observations??[]).filter(x=>x.providerRef?.startsWith('step-')).length>=turns*count);
+    return snapshots;
+  }finally{await fx.api.close();}
+}
+
+// Both revisions traverse the actual ProviderPort, accepted Intent, ContextPort,
+// materialization and final invocation. Raw report identity is established by
+// ingress, never manufactured by the test. The synthetic projection below
+// remains a research control, not justification for a runtime restoration.
+async function requestFixture(build,{name,mode,budget,fetchBudget,length}){
+  let selected,position,other,raw,delivered,requestState;
+  let ingress;
+  const value='Exact body 🧪 / '.repeat(length);
+  const fx=build.setup({maxInvocations:3,context:{controllerMaxBytes:budget,fetchMaxBytes:fetchBudget,
+      captureMaxBytes:262144},
+    async respond(invocation,index,observe){
+      assert.equal(invocation.kind,'controller');
+      const intent=value=>({...build.final(invocation),output:undefined,controllerDeclaration:{kind:'intent',value}});
+      if(index===1){
+        const report={ref:'overlap-source',kind:'provider_report',sourceId:'fixture',
+          completeness:'complete',value,native:{title:'界'.repeat(200),kind:'read'}};
+        selected=observe(report);
+        assert.ok(selected?.startsWith('evidence:'));
+        const equivalent=observe({...report});
+        const conflicting=observe({...report,value:'different conflicting value'});
+        assert.equal(equivalent,selected);
+        assert.equal(conflicting,undefined);
+        other=observe({...report,ref:'independent-equal-source'});
+        assert.notEqual(other,selected);
+        ingress={selected,equivalent,conflicting:conflicting??null,other};
+        return intent({nextController:{continue:true}});
+      }
+      if(index===2){
+        requestState=await fx.api.inspect(invocation.operationId);
+        raw=build.operationHistory(requestState).find(x=>x.ref===selected);
+        assert.equal(raw.value,value);
+        assert.equal(build.operationHistory(requestState).filter(x=>x.providerRef==='overlap-source').length,1);
+        assert.equal(build.operationHistory(requestState).find(x=>x.ref===other).value,value);
+        position=raw.receivedSequence;
+        const canonical=await invocation.contextAccess.fetch(selected);
+        const positional=await invocation.contextAccess.fetch(position);
+        assert.equal(canonical.kind,positional.kind);
+        if(canonical.kind==='available'&&positional.kind==='available'){
+          assert.deepEqual(canonical.item.receivedSequence,position);
+          assert.deepEqual(positional.item.receivedSequence,position);
+        }
+        const refs=mode==='canonical'?[selected]:mode==='position'?[position]:
+          mode==='reverse'?[position,selected]:mode==='ranges'?[selected,{ref:position,offset:0},{ref:selected,offset:7}]:
+          [selected,position];
+        return intent({nextController:{continue:true,contextRequest:{refs,workCursor:0}}});
+      }
+      delivered=invocation;
+      return intent({finalAssessment:{overall:'complete',answer:'History request complete'}});
+    }});
+  try{
+    const state=await(await fx.api.submit(request({text:'History overlap '+name}))).completion;
+    assert.equal(state.status,'finished',fx.respondErrors.map(e=>e.stack??String(e)).join('\n'));
+    assert.equal(fx.invocations.length,3);
+    const accepted=state.events.find(x=>x.kind==='controller.responded'&&x.decision.nextController?.contextRequest);
+    assert.ok(accepted);
+    const host=hostOf(delivered.context);
+    const records=delivered.context.filter(x=>x.ref===selected||isDeepStrictEqual(x.receivedSequence,position));
+    for(const record of records){
+      if(record.ref.startsWith('host:history-chunk:')){
+        const chunk=record.value;
+        if(chunk?.base64!==undefined){
+          assert.equal(chunk.requestedRef,selected);
+          assert.deepEqual(Buffer.from(chunk.base64,'base64'),Buffer.from(value).subarray(chunk.offset,chunk.offset+Buffer.from(chunk.base64,'base64').length));
+        }
+      }else if(record.value!==undefined&&record.completeness!=='unavailable'){
+        assert.equal(record.value,value);
+        assert.deepEqual(record.provenance,raw.provenance);
+        assert.equal(record.completeness,raw.completeness);
+      }else if(record.excerpt!==undefined){
+        assert.ok(value.startsWith(record.excerpt));
+        assert.deepEqual(record.provenance,raw.provenance);
+      }
+    }
+    const optional=delivered.context.filter(x=>x.provenance?.kind!=='user'||x.attemptId);
+    if(!host.technicalBudget.mandatoryOverflow)assert.ok(bytes(optional)<=budget,'bounded technical context');
+    const summary={ingress,requested:accepted.decision.nextController.contextRequest.refs.length,
+      records:records.map(x=>({ref:x.ref,position:x.receivedSequence,full:x.value===value,
+        excerpt:x.excerpt!==undefined,duplicateOf:x.duplicateOf,completeness:x.completeness,
+        unavailableReason:x.unavailableReason,offset:x.value?.offset})),
+      requestCoverage:host.historyRequestCoverage,historyBudget:host.historyBudget,
+      workCoverage:{total:host.workMap.total,represented:host.workMap.represented,omitted:host.workMap.omitted},
+      bundleBytes:bytes(delivered.context)};
+    return {summary,context:json(delivered.context),state:json(state),selected,position,raw};
+  }finally{await fx.api.close();}
+}
+
 // A synthetic journal projection fixture, not a native-ingress claim. Two
 // different canonical identities share a provider identity and saved value.
 function duplicateSnapshot(value,oversizedTarget){
@@ -123,19 +238,29 @@ function duplicateSnapshot(value,oversizedTarget){
 }
 
 function coverage(context,raw){
-  const delivered=new Map(context.map(x=>[x.ref,x]));
+  const delivered=new Map();
+  for(const row of context){
+    const list=delivered.get(row.ref)??[];
+    list.push(row);
+    delivered.set(row.ref,list);
+  }
   const counts={fullSavedValue:0,excerpt:0,metadataOnly:0,duplicateWithFullTarget:0,
     duplicateWithoutFullTarget:0,omitted:0};
+  const full=(row,item)=>row.value!==undefined&&row.excerpt===undefined&&!row.duplicateOf&&
+    row.completeness!=='unavailable'&&isDeepStrictEqual(row.value,item.value);
+  const sameIdentity=(row,item)=>row.attemptId===item.attemptId&&
+    isDeepStrictEqual(row.receivedSequence,item.receivedSequence)&&row.source===item.source&&
+    isDeepStrictEqual(row.provenance,item.provenance);
   for(const item of raw){
-    const row=delivered.get(item.ref);
-    if(!row){counts.omitted++;continue;}
-    if(row.duplicateOf){
-      const target=delivered.get(row.duplicateOf);
-      if(target&&target.value!==undefined&&target.excerpt===undefined&&!target.duplicateOf&&
-        target.completeness!=='unavailable'&&isDeepStrictEqual(target.value,item.value))counts.duplicateWithFullTarget++;
-      else counts.duplicateWithoutFullTarget++;
-    }else if(row.excerpt!==undefined)counts.excerpt++;
-    else if(row.value!==undefined&&isDeepStrictEqual(row.value,item.value))counts.fullSavedValue++;
+    const rows=(delivered.get(item.ref)??[]).filter(row=>sameIdentity(row,item));
+    if(!rows.length){counts.omitted++;continue;}
+    if(rows.some(row=>full(row,item)&&row.completeness===item.completeness))counts.fullSavedValue++;
+    else if(rows.some(row=>row.excerpt!==undefined))counts.excerpt++;
+    else if(rows.some(row=>row.duplicateOf&&(delivered.get(row.duplicateOf)??[]).some(target=>
+      full(target,item)&&target.attemptId===item.attemptId&&target.providerRef===item.providerRef&&
+      target.source===item.source&&target.provenance?.kind===item.provenance?.kind&&
+      target.provenance?.sourceId===item.provenance?.sourceId)))counts.duplicateWithFullTarget++;
+    else if(rows.some(row=>row.duplicateOf))counts.duplicateWithoutFullTarget++;
     else counts.metadataOnly++;
   }
   const host=hostOf(context);
@@ -206,6 +331,7 @@ await withOwnedRun('C27-context-comparison',async directory=>{
   await symlink(resolve(root,'node_modules'),join(dir,'node_modules'),'dir');
   const builds=[await load(dir),await load(root)];
   const seq=await actualFixture(false,30);
+  const sequential=await sequentialFixture();
   const parallel=await actualFixture(true,600);
   const catalogVariants=[[],normalCatalog,specialCatalog,[normalCatalog[0]]];
   const catalogStudy=catalogVariants.map(catalog=>catalogResearch(hostOf(builds[0].controllerContext(seq[0].state,catalog,undefined,undefined,1)).catalog));
@@ -216,7 +342,9 @@ await withOwnedRun('C27-context-comparison',async directory=>{
   }
   const cases=[
     {name:'empty',snapshot:seq[0],budget:262144,catalog:normalCatalog},
-    {name:'sequential',snapshot:seq[1],budget:262144,catalog:normalCatalog},
+    {name:'after-worker',snapshot:seq[1],budget:262144,catalog:normalCatalog},
+    {name:'sequential-no-worker',snapshot:sequential.at(-1),budget:1048576,catalog:normalCatalog},
+    {name:'sequential-no-worker-saturated',snapshot:sequential.at(-1),budget:32768,catalog:normalCatalog},
     {name:'correction',snapshot:seq[2],budget:65536,catalog:normalCatalog},
     {name:'follow-up',snapshot:seq[3],budget:262144,catalog:specialCatalog},
     {name:'parallel-large',snapshot:parallel[1],budget:1048576,catalog:normalCatalog},
@@ -285,16 +413,7 @@ await withOwnedRun('C27-context-comparison',async directory=>{
     const raw=builds[0].operationHistory(state);
     const old=builds[0].controllerContext(state,[],undefined,undefined,budget);
     const current=builds[1].controllerContext(state,[],undefined,undefined,budget);
-    const expected=structuredClone(old);
-    if(name==='omitted-target'){
-      const original=raw.find(x=>x.ref==='old-body');
-      const marker=old.find(x=>x.ref==='old-body');
-      assert.ok(bytes(original)<=bytes(marker),'the exact original fits the already selected marker slot');
-      expected[expected.findIndex(x=>x.ref==='old-body')]=original;
-      assert.deepEqual(current.find(x=>x.ref==='old-body'),original);
-      assert.ok(bytes(current)<=bytes(old));
-    }
-    assert.deepEqual(current,expected,name+' exact bounded change');
+    assert.deepEqual(current,old,name+' baseline synthetic projection retained');
     const target=old.find(x=>x.ref==='new-body');
     const duplicate=old.find(x=>x.ref==='old-body');
     const control=builds[0].compactContext(raw.slice(1).reverse(),
@@ -302,16 +421,7 @@ await withOwnedRun('C27-context-comparison',async directory=>{
     const requested=[raw.find(x=>x.ref==='new-body'),raw.find(x=>x.ref==='old-body')];
     const requestedOld=builds[0].controllerContext(state,[],undefined,undefined,budget,undefined,requested);
     const requestedCurrent=builds[1].controllerContext(state,[],undefined,undefined,budget,undefined,requested);
-    const requestedExpected=structuredClone(requestedOld);
-    if(name==='omitted-target'){
-      const markerIndex=requestedExpected.findIndex(x=>x.ref==='old-body'&&x.duplicateOf==='new-body');
-      const original=raw.find(x=>x.ref==='old-body');
-      if(markerIndex>=0&&bytes(original)<=bytes(requestedExpected[markerIndex])&&
-        !requestedOld.some(x=>x.ref==='new-body'&&x.value!==undefined&&x.excerpt===undefined)){
-        requestedExpected[markerIndex]=original;
-      }
-    }
-    assert.deepEqual(requestedCurrent,requestedExpected);
+    assert.deepEqual(requestedCurrent,requestedOld);
     duplicates.push({name,target:!target?'omitted':target.excerpt!==undefined?'excerpt':'full',
       duplicateOf:duplicate?.duplicateOf,controlOldBody:control.context.find(x=>x.ref==='old-body')?.value===value,
       coverage:coverage(old,raw).counts,currentCoverage:coverage(current,raw).counts,
@@ -322,11 +432,56 @@ await withOwnedRun('C27-context-comparison',async directory=>{
       assert.equal(control.context.find(x=>x.ref==='old-body')?.value,value);
     }
   }
+  const historyRequests=[];
+  for(const variant of [
+    {name:'canonical',mode:'canonical',budget:65536,fetchBudget:65536,length:8},
+    {name:'positional',mode:'position',budget:65536,fetchBudget:65536,length:8},
+    {name:'both-full',mode:'both',budget:65536,fetchBudget:65536,length:8},
+    {name:'reverse-full',mode:'reverse',budget:65536,fetchBudget:65536,length:8},
+    {name:'fetch-excerpt',mode:'both',budget:65536,fetchBudget:1024,length:1000},
+    {name:'packing-excerpt',mode:'both',budget:8192,fetchBudget:65536,length:1000},
+    {name:'tiny-budget',mode:'both',budget:1,fetchBudget:65536,length:8},
+    {name:'ranges',mode:'ranges',budget:65536,fetchBudget:65536,length:1000},
+  ]){
+    const old=await requestFixture(builds[0],variant);
+    const current=await requestFixture(builds[1],variant);
+    assert.deepEqual(current.state,old.state,variant.name+' unchanged accepted journal');
+    if(variant.name==='both-full'||variant.name==='reverse-full'){
+      assert.ok(old.summary.records.some(x=>x.duplicateOf===old.selected),variant.name+' baseline RED');
+      assert.equal(old.summary.records.filter(x=>x.full).length,1);
+      assert.equal(current.summary.records.length,1,variant.name+' exact alias coalescence');
+      assert.equal(current.summary.records[0].full,true);
+      assert.equal(current.summary.requestCoverage.requestedRefs,2);
+      assert.equal(current.summary.requestCoverage.presentedRecords,2);
+    }else if(['canonical','positional','ranges','fetch-excerpt','tiny-budget'].includes(variant.name)){
+      assert.deepEqual(current.context,old.context,variant.name+' unchanged representation');
+    }
+    // All previously delivered ordinary records and exact non-marker
+    // requested representations must remain accessible. The host record
+    // has separately checked coverage counters and may pack more rows.
+    for(const row of old.context.filter(x=>x.ref!=='host:invocation-context'&&x.duplicateOf!==x.ref)){
+      assert.ok(current.context.some(x=>isDeepStrictEqual(x,row)),variant.name+' preserved '+row.ref);
+    }
+    historyRequests.push({name:variant.name,baseline:old.summary,current:current.summary});
+  }
+  const sequentialPrefixes=[];
+  for(const [name,snapshots] of [['no-workers',sequential],['worker-correction-followup',seq],['parallel-correction-followup',parallel]]){
+    const measurements=builds.map(build=>{
+      const result={};
+      for(const controllerDelivery of [undefined,'intent_text','intent_mcp']){
+        const texts=snapshots.map(({invocation})=>build.renderInvocationPrompt({...invocation,
+          instructions:build.controllerInstructions,controllerDelivery},'synthetic transport'));
+        result[controllerDelivery??'legacy']=texts.slice(1).map((text,index)=>prefix(texts[index],text));
+      }
+      return result;
+    });
+    sequentialPrefixes.push({name,baseline:measurements[0],current:measurements[1]});
+  }
   // Actual WorkMap output membership is not recoverable solely from the
   // existence of the same ref in ordinary history. The byte counts above
   // deliberately retain all output/observation membership and metadata.
   assert.ok(rows.some(x=>x.baseline.coverage.outputMemberships>0));
   console.log('C27_CONTEXT '+JSON.stringify({baseline,current:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
     node:process.version,scope:'same accepted Operation snapshots and explicit inputs; synthetic duplicate journal; no native quality, allocation count, or token claim',
-    schemaStudy:schemaResearch(),catalogStudy,duplicates,rows}));
+    schemaStudy:schemaResearch(),catalogStudy,duplicates,historyRequests,sequentialPrefixes,rows}));
 });
