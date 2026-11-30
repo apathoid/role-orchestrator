@@ -333,7 +333,20 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // even when optional retrieval returned an excerpt or a budget marker.
   // Byte-range results have their own refs and remain separately optional.
   const literalRefs = new Set([request,...history].filter(isLiteralUserMessage).map(item=>item.ref));
-  const requestedCandidates = requested.filter(item=>!literalRefs.has(item.ref));
+  // Two whole-record selections (canonical ref and journal position) can
+  // materialize the very same record. Keep one exact representation before
+  // packing, not an unavailable marker that points to itself. Distinct
+  // ranges, positions and bounded representations remain independent.
+  /** @type {Map<string, ContextItem>} */
+  const requestedByRef = new Map();
+  const requestedCandidates = requested.filter(item => {
+    if (literalRefs.has(item.ref)) return false;
+    const previous = requestedByRef.get(item.ref);
+    if (previous && item.receivedSequence && item.value !== undefined &&
+        JSON.stringify(previous) === JSON.stringify(item)) return false;
+    requestedByRef.set(item.ref, item);
+    return true;
+  });
   // References point to the original user ContextItems. Chronology is a
   // transport fact, not a Host decision about the current task or priority.
   const latestUser = history.findLast(item => item.provenance?.kind === 'user' && item.receivedSequence?.index === 0) ?? request;
@@ -513,16 +526,14 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // rows. Reserve only the bytes its actual bounded materialization would
   // consume, not a fixed percentage or a per-role allocation.
   const baseBytes = byteLength(correctionItem ? [host, correctionItem] : [host]);
-  const requestedRefs = new Set(requestedCandidates.map(item => item.ref));
   const requestedPositions = new Set(requestedCandidates.flatMap(item => item.receivedSequence
     ? [JSON.stringify(item.receivedSequence)] : []));
   const ordinary = history.filter(item => isLiteralUserMessage(item) ||
-    (!requestedRefs.has(item.ref) &&
+    (!requestedByRef.has(item.ref) &&
       (!item.receivedSequence || !requestedPositions.has(JSON.stringify(item.receivedSequence)))));
   const prefer = source && ordinary.includes(source);
-  const originalCandidates = [...requestedCandidates, ...(prefer ? [source] : []),
-    ...ordinary.slice().reverse().filter(item => !prefer || item !== source)];
-  const candidates = deduplicateInlineResults(originalCandidates);
+  const candidates = deduplicateInlineResults([...requestedCandidates, ...(prefer ? [source] : []),
+    ...ordinary.slice().reverse().filter(item => !prefer || item !== source)]);
   // Reserve the actual bounded representation using the same packer/order
   // as final delivery. Explicit work pages precede recovery; default map
   // rows and legacy previews do not. No separate budget or percentage.
@@ -671,25 +682,6 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // original inline bodies from the ordinary newest-first history.
   const bounded = compactContext(candidates,
     Math.max(0, maxBytes - used + 1), false);
-  // A duplicate marker can survive even when its preferred copy did not.
-  // Restore an exact original only in the marker's existing slot, when it
-  // costs no more bytes. Never rerun packing, refill, or displace other data.
-  if (candidates.some((item, index) => item !== originalCandidates[index])) {
-    /** @type {Map<ContextItem, ContextItem>} */
-    const originals = new Map();
-    for (const [index, item] of candidates.entries()) {
-      if (item !== originalCandidates[index]) originals.set(item, originalCandidates[index]);
-    }
-    const delivered = new Map(bounded.context.map(item => [item.ref, item]));
-    for (const [index, item] of bounded.context.entries()) {
-      const original = originals.get(item);
-      if (!original || !item.duplicateOf) continue;
-      const target = delivered.get(item.duplicateOf);
-      if (target && target.value !== undefined && target.excerpt === undefined &&
-          !target.duplicateOf && target.completeness !== 'unavailable') continue;
-      if (byteLength(original) <= byteLength(item)) bounded.context[index] = original;
-    }
-  }
   host.value.historyBudget.omitted = bounded.omitted;
   host.value.historyBudget.excerpted = bounded.excerpted;
   host.value.historyBudget.unrepresented = bounded.unrepresented;
