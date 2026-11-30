@@ -6,7 +6,7 @@ import { decisionContract } from '../../src/application/decision-instructions.js
 import { controllerInstructions } from '../../src/application/controller-context.js';
 import { agent, RequestError, methods, ndJsonStream, DEFAULT_MAX_MESSAGE_BYTES } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
-import { access, writeFile, appendFile } from 'node:fs/promises';
+import { access, writeFile, appendFile, rename } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const { agent: a, client: c } = methods;
@@ -402,7 +402,7 @@ agent()
       assert.equal(directory.value.kind,'available');
       const records=directory.value.items.filter(item=>item.provenance?.sourceId==='call-123');
       assert.equal(records.length,2);
-      const fetched=await rpc(2,'evidence_fetch',{ref:records[1].ref});
+      const fetched=await rpc(2,'evidence_fetch',{ref:records[1].ref,offset:0});
       assert.equal(fetched.value.kind,'chunk');
       assert.deepEqual(fetched.value.item.native,records[1].native);
       assert.equal(fetched.value.item.ref,records[1].ref);
@@ -463,6 +463,19 @@ agent()
       assert.equal(directory.kind,'available');
       const records=directory.items.filter(item=>item.provenance?.sourceId===nativeName);
       assert.equal(records.length,7);
+      const matched=await call(22,'evidence_list',{nativeToolCallId:nativeName});
+      assert.equal(matched.total,directory.total);
+      assert.deepEqual(matched.items,records);
+      assert.equal(matched.resumeCursor,directory.total);
+      const positional=await call(23,'evidence_fetch',{ref:{index:records[2].index}});
+      const canonical=await call(24,'evidence_fetch',{ref:records[2].ref,representation:'value'});
+      assert.deepEqual(positional,canonical);
+      assert.equal(positional.kind,'value');
+      assert.equal(positional.item.ref,records[2].ref);
+      assert.equal(typeof positional.value.json,'string');
+      assert.deepEqual(JSON.parse(positional.value.json),statusless);
+      assert.deepEqual((await call(25,'evidence_list',{nativeToolCallId:'unknown-native'})).items,
+        directory.items.filter(item=>item.native?.nativeToolCallId==='unknown-native'));
       assert.deepEqual(records[0].native,{eventKind:'tool_call',nativeToolCallId:nativeName,
         title:'Native inspection',kind:'read',status:'in_progress'});
       assert.deepEqual(records[1].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,
@@ -477,7 +490,7 @@ agent()
         {eventKind:'tool_call_update',nativeToolCallId:'unknown-native',status:'completed'});
       assert.deepEqual(records[5].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName});
       assert.deepEqual(records[6].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,status:'failed'});
-      const sparse=await call(21,'evidence_fetch',{ref:records[2].ref});
+      const sparse=await call(21,'evidence_fetch',{ref:records[2].ref,offset:0});
       assert.deepEqual(sparse.item.native,records[2].native);
       const originalSparse=JSON.parse(JSON.parse(Buffer.from(sparse.base64,'base64').toString('utf8')).json);
       assert.deepEqual(originalSparse,statusless);
@@ -486,7 +499,7 @@ agent()
       assert.match(native.ref,/^evidence:[a-f0-9]{64}$/);
       assert.equal(native.source,'provider_reported');
       assert.equal(native.provenance.kind,'provider_tool');
-      const bytes=await call(2,'evidence_fetch',{ref:native.ref});
+      const bytes=await call(2,'evidence_fetch',{ref:native.ref,offset:0});
       assert.equal(bytes.kind,'chunk');
       assert.equal(bytes.item.ref,native.ref);
       assert.deepEqual(bytes.item.native,native.native);
@@ -656,7 +669,9 @@ agent()
       if(scenario==='c25-r-cleanup-live'){
         // Keep the leader alive even after the protocol pipes close.
         setInterval(()=>{},1000);
-        await writeFile('c25r-leader.pid',String(process.pid));
+        // ready() observes existence: publish only a completely written PID.
+        await writeFile('c25r-leader.pid.tmp',String(process.pid));
+        await rename('c25r-leader.pid.tmp','c25r-leader.pid');
         await message('c25-final',JSON.stringify({finalAssessment:{overall:'complete',answer:'trusted terminal answer'}}));
         return {stopReason:'end_turn'};
       }

@@ -1,4 +1,5 @@
 import { decode, jsonValue } from '../../core/decode.js';
+import { copyAcceptedJson } from '../accepted-json.js';
 
 /** @import {ToolDefinition, ToolMetadata, ToolPort, ToolResult} from '../../core/ports.js' */
 /** @import {ValidateFunction} from 'ajv' */
@@ -77,7 +78,12 @@ export function createExternalToolPort(tools) {
           const scope = { attemptId, operationId, callId, signal };
           /** @param {ToolResult} result @param {true} [late] */
           const record = (result, late) => ({
-            ...result, callId, ref: receive(id, { ...result, callId, toolId: id, attemptId, ...(late && { late }) }),
+            ...result,
+            // The decoder already owns the accepted output. Keep that value
+            // in the receipt, and detach only the live caller's result.
+            // Late completion has no caller: its return is discarded.
+            ...(!late && result.output !== undefined && {output:copyAcceptedJson(result.output)}),
+            callId, ref: receive(id, { ...result, callId, toolId: id, attemptId, ...(late && { late }) }),
           });
           let decoded;
           try { decoded = decode(jsonValue, input); } catch { return record({ status: 'invalid_input', effect: 'none' }); }

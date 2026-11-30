@@ -4,6 +4,7 @@ import { observation } from '../core/observation.js';
 import { decode } from '../core/decode.js';
 import { historyCursor } from '../core/contracts.js';
 import { projectNativeMetadata } from './native-metadata.js';
+import { copyAcceptedJson } from './accepted-json.js';
 
 /** @import {Operation} from '../core/operation.js' */
 /** @import {ContextDirectoryItem, ContextFetch, ContextPort, ContextShare, StateStore, ContextList, HistoryCursor} from '../core/ports.js' */
@@ -204,7 +205,9 @@ export function bindContextAccess(scope) {
         const result = { ...envelope, base64: Buffer.from(chunk).toString('base64'),
           nextOffset: end < totalBytes ? end : undefined };
         if (Buffer.byteLength(JSON.stringify(result)) > responseLimit) return unavailable('budget');
-        return result;
+        // Detach only the bounded returned metadata (including native arrays).
+        // The source snapshot and artifact bytes need no copy at this boundary.
+        return {...result, item:structuredClone(result.item)};
       }
       if (item.artifact) {
         try {
@@ -237,7 +240,13 @@ export function bindContextAccess(scope) {
       const view = typeof ref !== 'string' && Buffer.byteLength(JSON.stringify(primary)) > maxBytes
         ? { ...item, ref: 'host:history-position:' + ref.revision + ':' + ref.index } : item;
       const bounded = boundContextItem(view, maxBytes, maxBytes);
-      return bounded ? { kind: 'available', item: structuredClone(bounded) } : unavailable('budget');
+      if (!bounded) return unavailable('budget');
+      // Keep metadata and optional fields detached as before, but do not
+      // impose structuredClone's recursion limit on accepted JSON containers.
+      const detached = bounded.value !== null && typeof bounded.value === 'object'
+        ? {...structuredClone({...bounded,value:undefined}),value:copyAcceptedJson(bounded.value)}
+        : structuredClone(bounded);
+      return { kind: 'available', item: detached };
     },
 
     async captureArtifact(bytes) {

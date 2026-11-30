@@ -180,3 +180,137 @@ test('F1 keeps trusted Host attribution independent of exit kind and untrusted o
   assert.equal(bound.outputRefs.at(-1).kind, 'observation');
   assert.equal(bound.outputRefs.at(-1).ref, providerEvidenceRef(operationId, attemptId, 'absent'));
 });
+
+test('C26 RF: correction invocation reuses provider alias but never reuses live address identity',async()=>{
+  let first,second,oldPort;
+  const fixture=setup({maxInvocations:2,async respond(invocation,count,observe){
+    const alias='request-1'; // collides with existing historical user request
+    const ref=observe({ref:alias,kind:'provider_tool',sourceId:'same',completeness:'complete',value:'attempt '+count});
+    const port=invocation.evidenceAccess;
+    const positional=port.fetch({index:0});
+    assert.equal(positional.item.ref,ref);
+    assert.equal(port.fetch(alias).reason,'missing');
+    if(count===1){
+      first=ref;oldPort=port;
+      const proposal=final(invocation,{finalAssessment:assessment({overall:'complete',observationRefs:[alias]})});
+      assert.ok(invocation.preflightIntent(proposal.output).issues.some(issue=>issue.availability==='ambiguous'));
+      return proposal;
+    }
+    second=ref;assert.notEqual(first,second);
+    assert.equal(oldPort.fetch({index:0}).reason,'closed');
+    assert.equal(port.fetch(first).reason,'missing');
+    assert.equal((await invocation.contextAccess.fetch(first)).item.ref,first);
+    const proposal=final(invocation,{finalAssessment:assessment({overall:'complete',observationRefs:[first,second]})});
+    assert.deepEqual(invocation.preflightIntent(proposal.output).issues,[]);
+    return proposal;
+  }});
+  try{
+    const state=await(await fixture.api.submit(request())).completion;
+    assert.equal(state.status,'finished',fixture.respondErrors.map(String).join('\n'));
+    assert.equal(state.events.filter(e=>e.kind==='controller.invalid_proposal').length,1);
+    assert.deepEqual(state.assessment.observationRefs,[first,second]);
+    assert.deepEqual(recorded(state).filter(x=>x.providerRef==='request-1').map(x=>x.ref),[first,second]);
+  }finally{await fixture.api.close();}
+});
+
+test('C26-R RI08–12: live consumer cannot rewrite deduplication or durable evidence',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'role-c26r-integrity-'));
+  const store=createLocalStateStore(directory);
+  t.after(async()=>{await store.close();await rm(directory,{recursive:true,force:true});});
+  await store.open();
+  const report={ref:'read-integrity',kind:'provider_tool',sourceId:'native',exitCode:1,completeness:'complete',
+    reportedContext:{location:'original'},native:{nativeToolCallId:'call',title:'original',kind:'execute',inheritedFields:['title']},
+    value:{status:'failed',nested:[{answer:'original'}]}};
+  let ref,held,port,live;
+  const attempt=fn=>{try{fn()}catch(error){if(!(error instanceof TypeError))throw error;}};
+  const fixture=setup({store,maxInvocations:2,async respond(invocation,count,observe){
+    if(count===1){
+      ref=observe(report);assert.ok(ref);
+      port=invocation.evidenceAccess;held=port.fetch({index:0});
+      attempt(()=>held.value.nested[0].answer='changed');attempt(()=>held.value.status='completed');
+      attempt(()=>held.item.provenance.exit.code=0);attempt(()=>held.item.reportedContext.location='changed');
+      const row=port.list().items[0];attempt(()=>row.native.inheritedFields.length=0);
+      live=port.fetch(ref);
+      assert.deepEqual(live.value,report.value);
+      assert.equal(live.item.provenance.exit.code,1);
+      assert.deepEqual(live.item.native.inheritedFields,['title']);
+      assert.equal(observe(report),ref,'equivalent report must still deduplicate');
+      assert.equal(observe({...report,value:{status:'genuinely different'}}),undefined);
+      return final(invocation,{finalAssessment:assessment({overall:'complete',observationRefs:[ref]})});
+    }
+    const historical=await invocation.contextAccess.fetch(ref);
+    assert.deepEqual(historical.item.value,report.value);
+    return final(invocation,{finalAssessment:assessment({overall:'complete',observationRefs:[ref]})});
+  }});
+  try{
+    const state=await(await fixture.api.submit(request())).completion;
+    assert.equal(state.status,'finished',fixture.respondErrors.map(String).join('\n'));
+    assert.equal(port.fetch(ref).reason,'closed');
+    attempt(()=>held.value.nested.length=0);attempt(()=>held.item.provenance.sourceId='after close');
+    await store.close();await store.open();
+    const reopened=await store.load(state.operationId);
+    const matches=recorded(reopened).filter(x=>x.ref===ref);
+    assert.equal(matches.length,1);const saved=matches[0];
+    assert.deepEqual(saved.value,report.value);
+    assert.deepEqual(JSON.parse(JSON.stringify(saved.provenance)),JSON.parse(JSON.stringify(live.item.provenance)));
+    assert.deepEqual(JSON.parse(JSON.stringify(saved.reportedContext)),report.reportedContext);
+    assert.deepEqual(saved.native,live.item.native);
+    assert.deepEqual(reopened.assessment.observationRefs,[ref]);
+    const continued=await(await fixture.api.resume(state.operationId,{requestId:'c26r-reopen',text:'Inspect historical evidence'})).completion;
+    assert.equal(continued.status,'finished',fixture.respondErrors.map(String).join('\n'));
+    assert.deepEqual(continued.assessment.observationRefs,[ref]);
+  }finally{await fixture.api.close();}
+});
+
+
+for(const sample of [
+  {name:'OC01 ordinary equal',original:'ordinary',output:'ordinary',same:true},
+  {name:'OC02 lone surrogate equal',original:'A\uD800B',output:'A\uD800B',same:true},
+  {name:'OC03 surrogate vs replacement',original:'A\uD800B',output:'A\uFFFDB',same:false,collision:true},
+  {name:'OC04 distinct lone surrogates',original:'A\uD800B',output:'A\uDFFFB',same:false,collision:true},
+  {name:'OC05 valid surrogate pair',original:'A😀B',output:'A😀B',same:true},
+  {name:'OC06 distinct ordinary strings',original:'first',output:'second',same:false},
+  {name:'OC07 independent equal claim',original:'same',output:'same',same:false,independent:true},
+  {name:'OC08 parsed structured correlation',original:'{"invalid":true}',output:{invalid:true},same:true,parsed:true},
+  {name:'OC09 conflicting report',original:'same',output:'same',same:false,conflict:true},
+]){
+  test('C26 final '+sample.name+' / OC10 correction reads exact registered result',async()=>{
+    let ref,synthetic,correction,selected;
+    const fixture=setup({maxInvocations:2,async respond(invocation,count,observe){
+      if(count===1){
+        const report={ref:'native-final',kind:'model',sourceId:'native',completeness:'complete',value:sample.original};
+        ref=observe(report);assert.ok(ref);
+        assert.equal(observe(report),ref);
+        if(sample.conflict)assert.equal(observe({...report,value:'conflicting'}),undefined);
+        synthetic='controller-output:'+invocation.attemptId;
+        if(sample.collision){
+          assert.notEqual(sample.original,sample.output);
+          assert.deepEqual(Buffer.from(sample.original),Buffer.from(sample.output));
+        }
+        return {dispatchCertainty:'sent',outcome:outcome(invocation.attemptId,{outputRefs:[{ref,source:'model_claim',kind:'output'}]}),
+          output:sample.output,...(!sample.independent&&{outputObservationRef:ref}),
+          ...(sample.parsed?{outputObservationParsed:true}:{decisionTextError:'invalid_json'})};
+      }
+      correction=invocation.context.find(x=>x.ref==='host:decision-error').value.result;
+      selected=await invocation.contextAccess.fetch(correction.ref);
+      return final(invocation);
+    }});
+    try{
+      const state=await(await fixture.api.submit(request())).completion;
+      assert.equal(state.status,'finished',fixture.respondErrors.map(String).join('\n'));
+      const invalid=state.events.filter(e=>e.kind==='controller.invalid_proposal');
+      assert.equal(invalid.length,1);
+      const event=state.events.find(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===invalid[0].attemptId);
+      assert.equal(event.observations.find(x=>x.ref===ref).value,sample.original);
+      const expected={ref:sample.same?ref:synthetic,representation:sample.same?'reported_text':'declared_value'};
+      assert.deepEqual(invalid[0].result,expected);
+      assert.equal(correction.ref,expected.ref);
+      assert.equal(correction.representation,expected.representation);
+      assert.equal(selected.kind,'available');
+      assert.deepEqual(selected.item.value,sample.same?sample.original:sample.output);
+      const separate=event.observations.filter(x=>x.ref===synthetic);
+      assert.equal(separate.length,sample.same&&!sample.parsed?0:1);
+      if(separate.length)assert.deepEqual(separate[0].value,sample.output);
+    }finally{await fixture.api.close();}
+  });
+}

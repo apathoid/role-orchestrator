@@ -4,6 +4,8 @@ import { writeFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { bindContextAccess, materializeControllerHistory } from '../../src/application/context-access.js';
+import { bindLiveEvidenceAccess } from '../../src/application/live-evidence.js';
+import { receiveProviderObservation } from '../../src/core/observation.js';
 import { createOperation } from '../../src/core/operation.js';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
 import { startMcpBridge } from '../../src/adapters/mcp-bridge.js';
@@ -699,3 +701,233 @@ for(const [name,fetchMaxBytes,selection,expected] of [
     }finally{await api.close();}
   });
 }
+
+
+test('C26-R2 LB01–08/11: live byte ranges preserve exactly the same stored values as historical ranges',async()=>{
+  const values=['A\uD800B','A\uDFFFB','A\uFFFDB','A😀B','\uD800','\uDC00','',
+    '\uD800\uD800😀\uDC00', {nested:['\uD800',null,false,0,'']}, [1,'\uDC00'],null,false,0,
+    '😀\uD800'.repeat(5000)];
+  for(const payload of values){
+    const record=receiveProviderObservation({ref:'range',kind:'provider_tool',sourceId:'native',completeness:'complete',value:payload},1);
+    const state=historyState(record.ref,record.value);
+    state.events[0].observations[0]=record;
+    const historical=portFor(state,4096);
+    const live=bindLiveEvidenceAccess({observations:[record],isActive:()=>true});
+    const format=typeof payload==='string'&&payload.isWellFormed()?'utf8':'json';
+    const expected=Buffer.from(format==='utf8'?payload:JSON.stringify(payload),'utf8');
+    assert.deepEqual(live.fetch(record.ref).value,payload);
+    assert.deepEqual(live.fetch({index:0}).value,payload);
+    for(const port of [live,historical]){
+      const pieces=[];let offset=0;
+      do{
+        const chunk=port===live?port.fetch({index:0},{offset,maxBytes:4093}):await port.fetch(record.ref,undefined,{offset});
+        assert.equal(chunk.kind,'chunk');
+        assert.equal(chunk.format,format);
+        assert.equal(chunk.totalBytes,expected.length);
+        assert.equal(chunk.offset,offset);
+        const bytes=Buffer.from(chunk.base64,'base64');
+        assert.deepEqual(bytes,expected.subarray(offset,offset+bytes.length));
+        pieces.push(bytes);
+        if(chunk.nextOffset===undefined){assert.equal(offset+bytes.length,expected.length);break;}
+        assert.ok(bytes.length>0);assert.equal(chunk.nextOffset,offset+bytes.length);offset=chunk.nextOffset;
+      }while(true);
+      const joined=Buffer.concat(pieces);
+      assert.deepEqual(joined,expected);
+      assert.deepEqual(format==='utf8'?joined.toString('utf8'):JSON.parse(joined.toString('utf8')),payload);
+    }
+  }
+});
+
+test('C26-R2 LB09/10: real MCP fallback reassembles escaped lone surrogates with exact offsets',async()=>{
+  const payload='A\uD800😀\uDC00B'.repeat(24000);
+  const record=receiveProviderObservation({ref:'large-lone-surrogate',kind:'provider_tool',sourceId:'native',completeness:'complete',value:payload},1);
+  const port=bindLiveEvidenceAccess({observations:[record],isActive:()=>true});
+  const stop=new AbortController();const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:port});
+  let id=0;
+  async function call(args){
+    const res=await fetch(bridge.url,{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({jsonrpc:'2.0',id:++id,method:'tools/call',params:{name:bridge.evidenceFetchToolName,arguments:args}})});
+    assert.equal(res.status,200);const raw=await res.text();assert.ok(Buffer.byteLength(raw)<=256*1024);
+    return JSON.parse(JSON.parse(raw).result.content[0].text);
+  }
+  try{
+    const expected=Buffer.from(JSON.stringify(payload));const parts=[];let offset=0;
+    let chunk=await call({ref:record.ref});
+    do{
+      assert.equal(chunk.kind,'chunk');assert.equal(chunk.format,'json');assert.equal(chunk.totalBytes,expected.length);
+      assert.equal(chunk.offset,offset);assert.equal(chunk.item.ref,record.ref);
+      const bytes=Buffer.from(chunk.base64,'base64');assert.ok(bytes.length>0);parts.push(bytes);offset+=bytes.length;
+      if(chunk.nextOffset===undefined)break;
+      assert.equal(chunk.nextOffset,offset);
+      chunk=await call({ref:{index:0},representation:'chunk',offset});
+    }while(true);
+    assert.equal(offset,expected.length);assert.deepEqual(Buffer.concat(parts),expected);
+    assert.equal(JSON.parse(Buffer.concat(parts).toString('utf8')),payload);
+    assert.deepEqual(await call({ref:record.ref,representation:'value'}),{kind:'unavailable',reason:'budget'});
+  }finally{stop.abort();bridge.close();}
+});
+
+test('C26-R2 HM01–09: historical inline and artifact metadata are detached in local and shared ranges',()=>withOwnedRun('C26R2-history',async cwd=>{
+  const store=createLocalStateStore(cwd);await store.open();
+  try{
+    const bytes=Buffer.from('artifact-data'.repeat(100));const artifact=await store.writeArtifact(bytes,bytes.length);
+    const state=historyState('inline',{rows:[1,2]});
+    const records=state.events[0].observations;
+    records[0].provenance={kind:'provider_tool',sourceId:'original',receivedAt:1,exit:{kind:'tool_exit',code:1}};
+    records[0].native={title:'native',inheritedFields:['title'],omittedFields:['status']};
+    records.push({ref:'artifact',source:'provider_reported',completeness:'complete',artifact,
+      provenance:{kind:'provider_report',sourceId:'artifact-original',receivedAt:2}});
+    const original=structuredClone(state);let active=true,allowed=true;
+    const target=historyState('target','target');target.operationId='target-operation';
+    const local=portFor(state,4096,store,()=>active);
+    const shared=bindContextAccess({state:target,store:{load:async()=>state,
+      readArtifactSlice:(...args)=>store.readArtifactSlice(...args),readArtifact:(...args)=>store.readArtifact(...args)},
+      maxBytes:4096,profileId:'primary',attemptId:'shared',isActive:()=>active,allowShare:()=>allowed,
+      newId:()=> 'unused',now:()=>1,receive(){}});
+    const mutate=fn=>{try{fn()}catch(e){if(!(e instanceof TypeError))throw e;}};
+    const row=local.list().items.find(x=>x.ref==='inline');
+    mutate(()=>row.native.inheritedFields.length=0);
+    const inline=await local.fetch('inline');mutate(()=>inline.item.value.rows.length=0);mutate(()=>inline.item.provenance.exit.code=0);
+    const fullArtifact=await local.fetch('artifact');mutate(()=>fullArtifact.item.artifact.size=0);
+    const retained=[];
+    for(const [port,source,ref] of [[local,undefined,'inline'],[local,undefined,{revision:1,index:0}],
+      [shared,state.operationId,'inline'],[local,undefined,'artifact'],[shared,state.operationId,'artifact']]){
+      const result=await port.fetch(ref,source,{offset:0,maxBytes:1024});
+      assert.equal(result.kind,'chunk');assert.ok(Buffer.byteLength(JSON.stringify(result))<=1024);
+      const saved=structuredClone(result);
+      mutate(()=>result.item.provenance.sourceId='changed');
+      mutate(()=>result.item.provenance.receivedAt=0);
+      if(result.item.provenance.exit)mutate(()=>result.item.provenance.exit.code=0);
+      mutate(()=>delete result.item.provenance.kind);
+      if(result.item.native?.omittedFields)mutate(()=>result.item.native.omittedFields.length=0);
+      if(result.item.artifact){
+        assert.equal(result.format,'binary');assert.equal(result.totalBytes,bytes.length);
+        assert.deepEqual(Buffer.from(result.base64,'base64'),bytes.subarray(0,Buffer.from(result.base64,'base64').length));
+        mutate(()=>result.item.artifact.ref='changed');mutate(()=>result.item.artifact.size=0);
+        mutate(()=>result.item.artifact.originalSize=0);mutate(()=>result.item.artifact.truncated=true);
+      }
+      assert.deepEqual(await port.fetch(ref,source,{offset:0,maxBytes:1024}),saved);
+      retained.push(result);
+    }
+    assert.deepEqual(await shared.fetch({revision:1,index:0},state.operationId,{offset:0}),{kind:'unavailable',reason:'denied'});
+    allowed=false;assert.equal((await shared.fetch('inline',state.operationId,{offset:0})).reason,'denied');
+    active=false;assert.equal((await local.fetch('inline',undefined,{offset:0})).reason,'closed');
+    for(const item of retained)mutate(()=>item.item.provenance.sourceId='after close');
+    assert.deepEqual(state,original);
+  }finally{await store.close();}
+}));
+
+test('C26-R2 HM10: historical chunk consumer cannot rewrite operation provenance across Store reopen',()=>withOwnedRun('C26R2-history-durable',async cwd=>{
+  const store=createLocalStateStore(cwd);await store.open();let ref,held;
+  const fixture=setup({store,maxInvocations:3,async respond(invocation,count,observe){
+    if(count===1){
+      ref=observe({ref:'historic-exit',kind:'provider_tool',sourceId:'native',exitCode:1,completeness:'complete',value:'original'});
+      return final(invocation,{finalAssessment:undefined,nextController:{continue:true}});
+    }
+    const chunk=await invocation.contextAccess.fetch(ref,undefined,{offset:0});assert.equal(chunk.kind,'chunk');
+    assert.equal(chunk.item.provenance.exit.code,1);
+    if(count===2){
+      held=chunk;
+      try{chunk.item.provenance.exit.code=0;chunk.item.provenance.sourceId='changed'}catch(e){if(!(e instanceof TypeError))throw e;}
+      const again=await invocation.contextAccess.fetch(ref,undefined,{offset:0});
+      assert.equal(again.item.provenance.exit.code,1);assert.equal(again.item.provenance.sourceId,'native');
+    }
+    return final(invocation);
+  }});
+  try{
+    const state=await(await fixture.api.submit(request())).completion;
+    assert.equal(state.status,'finished',fixture.respondErrors.map(String).join('\n'));
+    try{held.item.provenance.exit.code=99}catch(e){if(!(e instanceof TypeError))throw e;}
+    await store.close();await store.open();
+    const saved=(await store.load(state.operationId)).events.flatMap(e=>e.observations??[]).find(x=>x.ref===ref);
+    assert.equal(saved.provenance.exit.code,1);assert.equal(saved.provenance.sourceId,'native');
+    const resumed=await(await fixture.api.resume(state.operationId,{requestId:'c26r2-history-reopen',text:'Inspect historical evidence'})).completion;
+    assert.equal(resumed.status,'finished',fixture.respondErrors.map(String).join('\n'));
+    assert.equal(fixture.invocations.length,3);
+  }finally{await fixture.api.close();await store.close();}
+}));
+
+
+test('C26 final HV01–09: actual durable observation depth and ordinary historical retrieval',()=>withOwnedRun('C26-final-history-depth',async cwd=>{
+  const {applyEvent}=await import('../../src/core/operation.js');
+  const results=[];const failures=[];
+  const shapes=['object','array','mixed'];
+  for(const shape of shapes){
+    for(const depth of [100,1000,1500,2000]){
+      const store=createLocalStateStore(cwd);await store.open();
+      try{
+        let payload=JSON.parse('{"leaf":"\\ud800","__proto__":{"own":true},"constructor":{"v":1}}');
+        for(let i=0;i<depth;i++)payload=shape==='object'||(shape==='mixed'&&i%2===0)?{v:payload}:[payload];
+        const expected=JSON.stringify(payload);
+        let stage='ingress';
+        let record;
+        try{
+          record=receiveProviderObservation({ref:'deep',kind:'provider_tool',sourceId:'native',exitCode:1,
+            completeness:'complete',value:payload},1);
+          assert.ok(record);
+        }catch(e){if(depth<1500||!(e instanceof RangeError))throw e;results.push({shape,depth,stage,error:e.name});continue;}
+        let state=createOperation('hv-'+shape+'-'+depth,request({requestId:'hv-'+shape+'-'+depth}),'grant',
+          {maxInvocations:3,maxConcurrentInvocations:1});
+        assert.deepEqual(await store.commit(state.operationId,null,state),{kind:'committed'});
+        let n=0;
+        const append=async event=>{
+          const next=applyEvent(state,{eventId:'hv-'+(++n),operationId:state.operationId,receivedAt:n,...event});
+          assert.equal(next.kind,'applied');
+          const committed=await store.commit(state.operationId,state.revision,next.state);
+          if(committed.kind!=='committed')return false;
+          state=next.state;return true;
+        };
+        assert.ok(await append({kind:'attempt.reserved',attemptId:'controller',actionId:'controller'}));
+        assert.ok(await append({kind:'attempt.dispatched',attemptId:'controller'}));
+        stage='commit';
+        if(!await append({kind:'attempt.outcome',outcome:outcome('controller'),dispatchCertainty:'sent',observations:[record]})){
+          assert.ok(depth>=1500);results.push({shape,depth,stage,result:'unavailable'});continue;
+        }
+        await store.close();await store.open();
+        stage='load';
+        let saved;
+        try{saved=await store.load(state.operationId);}catch(e){
+          if(depth<1500||e.reason!=='corrupt_snapshot')throw e;
+          results.push({shape,depth,stage,error:e.reason});continue;
+        }
+        const original=saved.events.find(e=>e.kind==='attempt.outcome').observations[0];
+        assert.equal(JSON.stringify(original.value),expected);
+        const port=portFor(saved,65536,store);
+        const chunk=await port.fetch(record.ref,undefined,{offset:0});
+        assert.equal(chunk.kind,'chunk');assert.equal(chunk.format,'json');
+        assert.equal(Buffer.from(chunk.base64,'base64').toString('utf8'),expected);
+        const position=port.list().items.find(x=>x.ref===record.ref).receivedSequence;
+        const bounded=await portFor(saved,512,store).fetch(record.ref);
+        assert.equal(bounded.kind,'available');assert.equal(bounded.item.completeness,'truncated');
+        assert.ok(bounded.item.excerpt);
+        stage='ordinary-fetch';
+        try{
+          const reply=await port.fetch(record.ref);
+          assert.equal(reply.kind,'available');assert.equal(reply.item.completeness,'complete');
+          assert.equal(JSON.stringify(reply.item.value),expected);
+          assert.equal(reply.item.provenance.exit.code,1);
+          let leaf=reply.item.value;
+          for(let i=0;i<depth;i++)leaf=Array.isArray(leaf)?leaf[0]:leaf.v;
+          assert.equal(leaf.leaf,'\ud800');assert.equal(leaf.__proto__.own,true);assert.equal(leaf.constructor.v,1);
+          leaf.leaf='changed';leaf.__proto__.own=false;reply.item.provenance.exit.code=0;
+          for(const ref of [record.ref,position]){
+            const again=await port.fetch(ref);
+            assert.equal(again.kind,'available');assert.equal(JSON.stringify(again.item.value),expected);
+            assert.equal(again.item.provenance.exit.code,1);
+          }
+          assert.equal(JSON.stringify(original.value),expected);assert.equal(original.provenance.exit.code,1);
+          assert.equal(JSON.stringify((await store.load(state.operationId)).events.find(e=>e.kind==='attempt.outcome').observations[0].value),expected);
+          results.push({shape,depth,stage,bytes:Buffer.byteLength(expected),result:'available'});
+        }catch(e){
+          if(!(e instanceof RangeError))throw e;
+          failures.push({shape,depth,stage,error:e.name,stack:e.stack?.split('\n').slice(0,4)});
+          results.push({shape,depth,stage,bytes:Buffer.byteLength(expected),error:e.name});
+        }
+      }finally{await store.close();}
+    }
+  }
+  console.log('C26_FINAL_HV '+JSON.stringify({node:process.version,results,failures}));
+  assert.ok(results.some(x=>x.shape==='object'&&x.depth===2000&&x.stage==='ordinary-fetch'),
+    'the confirmed persisted deep object must reach the retrieval boundary');
+  assert.deepEqual(failures,[],'successfully persisted and reloaded JSON must support ordinary historical fetch: '+JSON.stringify(results));
+}));

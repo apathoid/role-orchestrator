@@ -67,7 +67,7 @@ test('C18N.2 closed, empty, capture gap and independent historical cursor',()=>{
   let active=true;
   const items=[];
   const port=bindLiveEvidenceAccess({observations:items,isActive:()=>active});
-  assert.deepEqual(port.list(),{kind:'available',cursor:0,items:[],resumeCursor:0});
+  assert.deepEqual(port.list(),{kind:'available',cursor:0,total:0,items:[],resumeCursor:0});
   items.push(sample('evidence:unavailable',undefined));
   assert.equal(port.list().items[0].completeness,'truncated');
   assert.equal(port.list().items[0].hasCapturedValue,false);
@@ -92,12 +92,12 @@ test('C18N.2/4 actual MCP list/fetch, nonblocking preflight and same-turn correc
     const tools=(await listTools(bridge.url,1)).result.tools;
     const list=tools.find(t=>t.name==='evidence_list');
     const fetch=tools.find(t=>t.name==='evidence_fetch');
-    assert.deepEqual(list.inputSchema,{type:'object',properties:{cursor:{type:'integer',minimum:0}},additionalProperties:false});
-    assert.deepEqual(Object.keys(fetch.inputSchema.properties),['ref','offset','maxBytes']);
+    assert.deepEqual(list.inputSchema,{type:'object',properties:{cursor:{anyOf:[{type:'integer',minimum:0},{type:'string',enum:['tail']}]},nativeToolCallId:{type:'string',minLength:1}},additionalProperties:false});
+    assert.deepEqual(Object.keys(fetch.inputSchema.properties),['ref','representation','offset','maxBytes']);
     assert.match(list.description,/inheritedFields/);
     assert.match(list.description,/hasCapturedValue/);
     assert.match(list.description,/pass resumeCursor as cursor to read later, even after an empty\/exhausted page/);
-    assert.match(list.description,/nextCursor signals more entries already captured/);
+    assert.match(list.description,/nextCursor signals unexamined positions within total/);
     assert.match(list.description,/canonical ref identifies a record, not proof/);
     assert.match(list.description,/source\/provenance attribute the report/);
     assert.match(list.description,/completeness describes capture, not tool success/);
@@ -110,7 +110,7 @@ test('C18N.2/4 actual MCP list/fetch, nonblocking preflight and same-turn correc
     assert.match(fetch.description,/nextOffset \(byte offset for the next chunk\)/);
     assert.match(tools.find(t=>t.name==='submit_decision').description,/need not be repeated/);
     const listed=await call(bridge.url,2,'evidence_list',{});
-    assert.deepEqual(value(listed),{kind:'available',cursor:0,items:[],resumeCursor:0});
+    assert.deepEqual(value(listed),{kind:'available',cursor:0,total:0,items:[],resumeCursor:0});
     const unknown='evidence:future';
     const intent=(ref,answer)=>({finalAssessment:{overall:'complete',answer,
       requirements:[{requirementId:'r',status:'fulfilled',observationRefs:[ref]}]}});
@@ -130,7 +130,7 @@ test('C18N.2/4 actual MCP list/fetch, nonblocking preflight and same-turn correc
     assert.equal(resumed.items[0].completeness,'truncated');
     assert.deepEqual(value(await call(bridge.url,52,'evidence_fetch',{ref:'evidence:payload-less'})),
       {kind:'unavailable',reason:'payload'});
-    const fetched=value(await call(bridge.url,6,'evidence_fetch',{ref:unknown}));
+    const fetched=value(await call(bridge.url,6,'evidence_fetch',{ref:unknown,offset:0}));
     assert.equal(Buffer.from(fetched.base64,'base64').toString('utf8'),'tool complete');
     const corrected=await call(bridge.url,7,'submit_decision',{
       intent:intent(unknown,'after'),replaces:value(first).proposalRef});
@@ -267,7 +267,7 @@ test('C19 bounded metadata keeps prior refs/provenance and raw retrieval; omissi
   assert.ok(Buffer.byteLength(JSON.stringify(first))<=24*1024);
   const next=port.list(first.resumeCursor);
   assert.equal(next.items[0].ref,records.at(-1).ref);
-  const fetched=port.fetch(records[0].ref);
+  const fetched=port.fetch(records[0].ref,{offset:0});
   assert.equal(fetched.item.ref,records[0].ref);
   assert.equal(Buffer.from(fetched.base64,'base64').toString('utf8'),records[0].value);
 });
@@ -327,7 +327,7 @@ test('C19 synthetic directory/fetch representation cost compared with identical 
       omissions+=page.items.reduce((sum,row)=>sum+(row.omittedMetadataFields?.length??0),0);
       cursor=page.nextCursor;
     }while(cursor!==undefined);
-    const fetch=port.fetch(records[0].ref);
+    const fetch=port.fetch(records[0].ref,{offset:0});
     return {pages,bytes,omissions,fetchBytes:Buffer.byteLength(JSON.stringify(fetch)),elapsedMs:performance.now()-start};
   }
   const baseline=measure(withoutNative),current=measure(withNative);
@@ -446,7 +446,7 @@ test('C22 F2/F4 actual MCP argument errors and annotation-only Intent shape; no 
     const samples=[
       ['context_list',{cursor:false},'$.cursor','an object',undefined,/use 0.*\{revision, index\}.*legacy Decisions.*not valid retrieval cursors/],
       ['context_fetch',{},'$.ref','an object',undefined,/non-empty reference string or an object \{revision, index\}/],
-      ['evidence_list',{bogus:1},'$.bogus','a supported field',['cursor']],
+      ['evidence_list',{bogus:1},'$.bogus','a supported field',['cursor','nativeToolCallId']],
       ['evidence_fetch',{ref:'x',offset:-1},'$.offset','a non-negative safe integer'],
       ['context_fetch',{ref:'x',bogus:1},'$.bogus','a supported field',['ref','sourceOperationId','offset','maxBytes']],
     ];
@@ -464,8 +464,446 @@ test('C22 F2/F4 actual MCP argument errors and annotation-only Intent shape; no 
     const large=value(await call(bridge.url,++n,'evidence_list',{[key]:1}));
     assert.equal(large.reason,'invalid_input');
     assert.equal(large.diagnostic.path.length,512);
-    assert.deepEqual(large.diagnostic.allowedFields,['cursor']);
+    assert.deepEqual(large.diagnostic.allowedFields,['cursor','nativeToolCallId']);
     assert.equal(calls,0);
     assert.equal((await bridge.finalizeDecision()).kind,'missing');
   }finally{stop.abort();bridge.close();}
+});
+
+test('C26 EV01–EV05: total, absolute indices, tail, positional gap and growth',()=>{
+  const records=Array.from({length:19},(_,i)=>sample('evidence:c26-'+i,'body '+i));
+  records[12]=sample('evidence:'+ 'x'.repeat(2000),'gap');
+  const port=bindLiveEvidenceAccess({observations:records,isActive:()=>true});
+  const first=port.list();
+  assert.equal(first.total,19);
+  assert.deepEqual(first.items.map(item=>item.index),Array.from({length:12},(_,i)=>i));
+  const tail=port.list('tail');
+  assert.equal(tail.cursor,7);
+  assert.equal(tail.total,19);
+  assert.deepEqual(tail.items.map(item=>item.index),Array.from({length:12},(_,i)=>i+7));
+  assert.deepEqual(tail.items[5],{kind:'unavailable',index:12,reason:'budget'});
+  assert.equal(tail.resumeCursor,19);
+  assert.equal(tail.nextCursor,undefined);
+  records.push(sample('evidence:c26-later','new'));
+  const next=port.list(tail.resumeCursor);
+  assert.equal(next.total,20);
+  assert.equal(next.items[0].index,19);
+  assert.equal(next.resumeCursor,20);
+  assert.equal(port.list(20).total,20);
+  assert.equal(port.list(21).reason,'invalid_cursor');
+  const empty=bindLiveEvidenceAccess({observations:[],isActive:()=>true}).list('tail');
+  assert.deepEqual(empty,{kind:'available',cursor:0,total:0,items:[],resumeCursor:0});
+});
+
+test('C26 NC01–NC05: exact scoped native filter and absolute continuation at actual MCP boundary',async()=>{
+  const records=Array.from({length:40},(_,i)=>receiveProviderObservation({
+    ref:'evidence:c26-native-'+i,kind:'provider_tool',sourceId:'native',completeness:'complete',
+    value:{status:i===39?'completed':'in_progress',json:'{"delta":"opaque"}'},
+    native:i===1?undefined:{eventKind:'tool_call_update',nativeToolCallId:i%3===0?'same':'other',
+      ...(i===0?{title:'界'.repeat(950)}:{})}},123));
+  let active=true;
+  const access=bindLiveEvidenceAccess({observations:records,isActive:()=>active});
+  const stop=new AbortController();
+  const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:access,nativeToolCallIdsScoped:true});
+  const unsupported=await startMcpBridge({signal:stop.signal,evidenceAccess:access});
+  try {
+    const first=value(await call(bridge.url,1,'evidence_list',{nativeToolCallId:'same'}));
+    assert.equal(first.kind,'available');
+    assert.equal(first.total,40);
+    assert.deepEqual(first.items.map(item=>item.index),Array.from({length:12},(_,i)=>i*3));
+    assert.ok(first.nextCursor>=34&&first.nextCursor<=36);
+    records.push(receiveProviderObservation({ref:'evidence:c26-native-late',kind:'provider_tool',sourceId:'native',
+      completeness:'complete',native:{nativeToolCallId:'same'},value:'late'},123));
+    const next=value(await call(bridge.url,2,'evidence_list',{cursor:first.resumeCursor,nativeToolCallId:'same'}));
+    assert.equal(next.total,41);
+    assert.deepEqual(next.items.map(item=>item.index),[36,39,40]);
+    assert.equal(next.resumeCursor,41);
+    assert.equal(next.nextCursor,undefined);
+    const zero=value(await call(bridge.url,3,'evidence_list',{nativeToolCallId:'SAME'}));
+    assert.deepEqual(zero,{kind:'available',cursor:0,total:41,items:[],resumeCursor:41});
+    assert.equal(value(await call(bridge.url,4,'evidence_list',{cursor:'tail',nativeToolCallId:'same'})).reason,'invalid_input');
+    assert.equal(value(await call(unsupported.url,5,'evidence_list',{nativeToolCallId:'same'})).reason,'native_identity_scope');
+    assert.equal(value(await call(unsupported.url,6,'evidence_list',{})).kind,'available');
+    active=false;
+    assert.equal(value(await call(bridge.url,7,'evidence_list',{nativeToolCallId:'same'})).reason,'closed');
+  } finally {stop.abort();bridge.close();unsupported.close();}
+});
+
+test('C26 RF/VL: live positions resolve canonical identity and exact saved values, not durable citations',async()=>{
+  const payloads=['',false,0,null,'Данные🌍',{status:'completed',type:'tool_call_update',json:'{"output":"46 tests passed"}'},[0,false,null]];
+  const records=payloads.map((payload,i)=>observation({ref:'evidence:c26-value-'+i,
+    completeness:i===5?'truncated':'complete',value:payload},{kind:'provider_tool',sourceId:'fixture',receivedAt:123}));
+  records.push(sample('evidence:missing-value',undefined));
+  let active=true;
+  const access=bindLiveEvidenceAccess({observations:records,isActive:()=>active});
+  const stop=new AbortController();
+  const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:access,attemptId:'c26',controllerDelivery:'intent_mcp'});
+  try {
+    for(const [i,payload] of payloads.entries()){
+      const positional=value(await call(bridge.url,1,'evidence_fetch',{ref:{index:i}}));
+      const canonical=value(await call(bridge.url,2,'evidence_fetch',{ref:records[i].ref,representation:'value'}));
+      assert.equal(positional.kind,'value');
+      assert.deepEqual(positional,canonical);
+      assert.deepEqual(positional.value,payload);
+      assert.equal(positional.item.ref,records[i].ref);
+      assert.equal(positional.item.completeness,records[i].completeness);
+      assert.deepEqual(positional.item.provenance,records[i].provenance);
+      assert.equal(Object.hasOwn(positional,'base64'),false);
+    }
+    assert.equal(value(await call(bridge.url,3,'evidence_fetch',{ref:{index:7}})).reason,'payload');
+    assert.equal(value(await call(bridge.url,4,'evidence_fetch',{ref:{index:100}})).reason,'missing');
+    for(const ref of [{index:-1},{index:0,revision:0},{index:0.1}])
+      assert.equal(value(await call(bridge.url,5,'evidence_fetch',{ref})).reason,'invalid_input');
+    for(const range of [{offset:0},{maxBytes:0}])
+      assert.equal(value(await call(bridge.url,6,'evidence_fetch',{ref:{index:4},representation:'value',...range})).reason,'invalid_input');
+    const first=value(await call(bridge.url,7,'evidence_fetch',{ref:{index:4},maxBytes:3}));
+    const second=value(await call(bridge.url,8,'evidence_fetch',{ref:{index:4},representation:'chunk',offset:first.nextOffset}));
+    assert.equal(first.kind,'chunk');
+    assert.equal(second.kind,'chunk');
+    assert.equal(Buffer.concat([Buffer.from(first.base64,'base64'),Buffer.from(second.base64,'base64')]).toString('utf8'),payloads[4]);
+    const decision=value(await call(bridge.url,9,'submit_decision',{intent:{finalAssessment:{overall:'complete',answer:'done',observationRefs:[{index:0}]}}}));
+    assert.equal(decision.kind,'rejected');
+    active=false;
+    assert.equal(value(await call(bridge.url,10,'evidence_fetch',{ref:{index:0}})).reason,'closed');
+  }finally{stop.abort();bridge.close();}
+});
+
+test('C26 VL: actual wire fits full value or implicit positive first chunk; explicit value is not silently changed',async()=>{
+  const values=['x'.repeat(32*1024),'\\\"'.repeat(100*1024),'界🌍'.repeat(90*1024)];
+  const records=values.map((v,i)=>sample('evidence:c26-wire-'+i,v));
+  const stop=new AbortController();
+  const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:bindLiveEvidenceAccess({observations:records,isActive:()=>true})});
+  try{
+    const full=value(await call(bridge.url,1,'evidence_fetch',{ref:records[0].ref}));
+    assert.equal(full.kind,'value');assert.equal(full.value,values[0]);
+    const explicit=value(await call(bridge.url,2,'evidence_fetch',{ref:records[1].ref,representation:'value'}));
+    assert.equal(explicit.kind,'unavailable');assert.equal(explicit.reason,'budget');
+    for(const i of [1,2]){
+      const id='\\\"'.repeat(7000);
+      const response=await call(bridge.url,id,'evidence_fetch',{ref:records[i].ref});
+      assert.equal(response.status,200);
+      assert.equal(response.body.id,id);
+      assert.ok(Buffer.byteLength(JSON.stringify(response.body))<=256*1024);
+      const fallback=value(response);
+      assert.equal(fallback.kind,'chunk');
+      assert.equal(fallback.offset,0);assert.ok(fallback.nextOffset>0);
+      assert.equal(fallback.totalBytes,Buffer.byteLength(values[i]));
+      assert.deepEqual(Buffer.from(fallback.base64,'base64'),Buffer.from(values[i]).subarray(0,fallback.nextOffset));
+      assert.equal(Object.hasOwn(fallback,'value'),false);
+    }
+  }finally{stop.abort();bridge.close();}
+});
+
+test('C26 NC: source identity survives directory omission, but not ingress omission or invocation change',()=>{
+  const long='界'.repeat(600), lost='界'.repeat(1025);
+  const record=(ref,id)=>receiveProviderObservation({ref,kind:'provider_tool',sourceId:'native',
+    completeness:'truncated',native:{nativeToolCallId:id,status:'completed'},value:'saved'},123);
+  const accepted=[record('evidence:projection',long),record('evidence:ingress',lost),record('evidence:scope','same')];
+  const port=bindLiveEvidenceAccess({observations:accepted,isActive:()=>true});
+  assert.equal(accepted[0].native.nativeToolCallId,long);
+  assert.equal(accepted[1].native.nativeToolCallId,undefined);
+  assert.ok(accepted[1].native.omittedFields.includes('nativeToolCallId'));
+  const query=nativeToolCallId=>({nativeToolCallId,invocationScoped:true});
+  const match=port.list(0,query(long));
+  assert.equal(match.items.length,1);
+  assert.equal(match.items[0].ref,accepted[0].ref);
+  assert.equal(match.items[0].native?.nativeToolCallId,undefined);
+  assert.ok(match.items[0].omittedMetadataFields.includes('native.nativeToolCallId'));
+  assert.equal(match.items[0].completeness,'truncated');
+  assert.deepEqual(port.list(0,query(lost)).items,[]);
+  const other=bindLiveEvidenceAccess({observations:[record('evidence:other','same')],isActive:()=>true});
+  assert.equal(other.list(0,query('same')).items[0].ref,'evidence:other');
+  assert.equal(port.list(0,query('same')).items[0].ref,'evidence:scope');
+  assert.equal(other.fetch({index:0}).item.ref,'evidence:other');
+  assert.equal(other.fetch(accepted[0].ref).reason,'missing');
+});
+
+test('C26 EV: a traversal captures one length, including tail and growth on subsequent calls',()=>{
+  const records=[sample('evidence:first','one')];
+  let append=true;
+  const observations=new Proxy(records,{get(target,key,receiver){
+    if(key==='0'&&append){append=false;target.push(sample('evidence:later','two'));}
+    return Reflect.get(target,key,receiver);
+  }});
+  const port=bindLiveEvidenceAccess({observations,isActive:()=>true});
+  const tail=port.list('tail');
+  assert.equal(tail.total,1);
+  assert.equal(tail.resumeCursor,1);
+  assert.equal(tail.nextCursor,undefined);
+  assert.deepEqual(tail.items.map(x=>x.index),[0]);
+  const resumed=port.list(tail.resumeCursor);
+  assert.equal(resumed.total,2);
+  assert.deepEqual(resumed.items.map(x=>x.index),[1]);
+});
+
+test('C26 VL: exact 256 KiB serialized envelope boundary with actual escaped request ID',async()=>{
+  const records=[sample('evidence:boundary','')];
+  const stop=new AbortController();
+  const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:bindLiveEvidenceAccess({observations:records,isActive:()=>true})});
+  try{
+    const id=String.fromCharCode(34,92).repeat(7000);
+    const empty=await call(bridge.url,id,'evidence_fetch',{ref:{index:0}});
+    assert.equal(value(empty).kind,'value');
+    const length=256*1024-Buffer.byteLength(JSON.stringify(empty.body));
+    records[0]=sample('evidence:boundary','x'.repeat(length));
+    const at=await call(bridge.url,id,'evidence_fetch',{ref:{index:0},representation:'value'});
+    assert.equal(value(at).kind,'value');
+    assert.equal(Buffer.byteLength(JSON.stringify(at.body)),256*1024);
+    records[0]=sample('evidence:boundary','x'.repeat(length+1));
+    const over=await call(bridge.url,id,'evidence_fetch',{ref:{index:0}});
+    assert.equal(value(over).kind,'chunk');
+    assert.ok(value(over).nextOffset>0);
+    assert.ok(Buffer.byteLength(JSON.stringify(over.body))<=256*1024);
+    const explicit=await call(bridge.url,id,'evidence_fetch',{ref:{index:0},representation:'value'});
+    assert.equal(value(explicit).reason,'budget');
+    assert.equal(value(await call(bridge.url,1,'evidence_fetch',{ref:{index:0},maxBytes:0})).reason,'budget');
+    const exhausted=value(await call(bridge.url,2,'evidence_fetch',{ref:{index:0},offset:length+1,maxBytes:0}));
+    assert.equal(exhausted.kind,'chunk');assert.equal(exhausted.base64,'');assert.equal(exhausted.nextOffset,undefined);
+  }finally{stop.abort();bridge.close();}
+});
+
+test('C26 probe: directory, sparse/zero matches, growth and actual MCP value/chunk serialization',async()=>{
+  const records=Array.from({length:12000},(_,i)=>receiveProviderObservation({
+    ref:'evidence:probe-'+i,kind:'provider_tool',sourceId:'probe',completeness:'complete',
+    value:'stored',native:{nativeToolCallId:i%100===0?'sparse':'other'}},123));
+  let scanned=0;
+  const observations=new Proxy(records,{get(target,key,receiver){
+    if(typeof key==='string'&&/^[0-9]+$/.test(key))scanned++;
+    return Reflect.get(target,key,receiver);
+  }});
+  const port=bindLiveEvidenceAccess({observations,isActive:()=>true});
+  function measure(cursor,filter,repeat=1){
+    const t=performance.now();scanned=0;let page;
+    for(let i=0;i<repeat;i++)page=port.list(cursor,filter);
+    return {ms:performance.now()-t,repeat,scanned,returned:page.items.length,resume:page.resumeCursor};
+  }
+  const ordinary=measure(5000,undefined,100),tail=measure('tail',undefined,100);
+  const filter={nativeToolCallId:'sparse',invocationScoped:true};
+  const sparse=measure(0,filter),continued=measure(sparse.resume,filter);
+  const zero=measure(0,{nativeToolCallId:'not-present',invocationScoped:true});
+  records.push(receiveProviderObservation({ref:'evidence:grown',kind:'provider_tool',sourceId:'probe',
+    completeness:'complete',native:{nativeToolCallId:'sparse'},value:'new'},123));
+  const growth=measure(zero.resume,filter);
+  assert.equal(ordinary.scanned,1200);assert.equal(tail.scanned,1200);
+  assert.equal(sparse.returned,12);assert.equal(continued.returned,12);
+  assert.equal(zero.scanned,12000);assert.equal(growth.scanned,1);assert.equal(growth.returned,1);
+  records.push(sample('evidence:probe-value','界'.repeat(16000)));
+  records.push(sample('evidence:probe-escape',String.fromCharCode(34,92).repeat(512*1024)));
+  const stop=new AbortController();const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:port});
+  try{
+    const rpc=async(args,repeat=1)=>{const start=performance.now();let wireBytes=0,last;
+      for(let i=0;i<repeat;i++){const response=await call(bridge.url,i+1,'evidence_fetch',args);
+        assert.equal(response.status,200);wireBytes+=Buffer.byteLength(JSON.stringify(response.body));last=value(response);}
+      return {ms:performance.now()-start,repeat,wireBytes,kind:last.kind};};
+    const full=await rpc({ref:'evidence:probe-value'},8);
+    const t=performance.now();let offset=0,chunks=0,chunkWireBytes=0;const parts=[];
+    do{const response=await call(bridge.url,++chunks,'evidence_fetch',{ref:'evidence:probe-value',offset});
+      const chunk=value(response);assert.equal(chunk.kind,'chunk');
+      parts.push(Buffer.from(chunk.base64,'base64'));offset=chunk.nextOffset;
+      chunkWireBytes+=Buffer.byteLength(JSON.stringify(response.body));
+    }while(offset!==undefined);
+    assert.equal(Buffer.concat(parts).toString('utf8'),records.at(-2).value);
+    const chunked={ms:performance.now()-t,chunks,wireBytes:chunkWireBytes};
+    const escaped=await rpc({ref:'evidence:probe-escape'},8);
+    assert.equal(full.kind,'value');assert.equal(escaped.kind,'chunk');
+    console.log('C26_EVIDENCE_PROBE '+JSON.stringify({scope:'synthetic source records and real loopback MCP serialization; not native model latency',ordinary,tail,sparse,continued,zero,growth,full,chunked,escaped}));
+  }finally{stop.abort();bridge.close();}
+});
+
+test('C26 bounded tools/list keeps complete live access contract and collision aliases in shortened page',async()=>{
+  async function listing(filler){
+    const stop=new AbortController();
+    const bridge=await startMcpBridge({signal:stop.signal,
+      evidenceAccess:bindLiveEvidenceAccess({observations:[],isActive:()=>true}),
+      externalTools:{list:()=>[
+        {id:'evidence_list',description:'x'.repeat(filler),inputSchema:{type:'object'},effect:'read'},
+        {id:'evidence_fetch',description:'external',inputSchema:{type:'object'},effect:'read'}],
+        async call(){return {status:'completed',effect:'none'};}}});
+    try{
+      const data=await listTools(bridge.url,1);
+      const tools=data.result.tools;
+      assert.deepEqual(tools.map(t=>t.name),['evidence_list','evidence_fetch',bridge.evidenceListToolName,bridge.evidenceFetchToolName]);
+      assert.equal(tools[0].description.length,filler);
+      const external=value(await call(bridge.url,2,'evidence_fetch',{}));
+      assert.equal(external.status,'completed');
+      const listed=value(await call(bridge.url,3,bridge.evidenceListToolName,{cursor:'tail'}));
+      assert.equal(listed.total,0);
+      return {data,tools};
+    }finally{stop.abort();bridge.close();}
+  }
+  const full=await listing(0);
+  const filler=256*1024-Buffer.byteLength(JSON.stringify(full.data))+1;
+  const bounded=await listing(filler);
+  assert.ok(Buffer.byteLength(JSON.stringify(bounded.data))<=256*1024);
+  for(const i of [2,3]){
+    assert.deepEqual(bounded.tools[i].inputSchema,full.tools[i].inputSchema);
+    assert.ok(bounded.tools[i].description.length<full.tools[i].description.length);
+  }
+  assert.match(bounded.tools[2].description,/total.*tail.*resumeCursor.*nativeToolCallId/);
+  assert.match(bounded.tools[3].description,/canonical ref or \{index\}.*exact saved value.*first chunk.*Explicit value never falls back.*offset\/maxBytes/);
+});
+
+test('C26-R RI01–07/12: every live representation isolates accepted value and metadata',()=>{
+  const report=receiveProviderObservation({ref:'evidence:read-integrity',kind:'provider_tool',sourceId:'native',
+    exitCode:1,completeness:'complete',reportedContext:{location:'src/a',version:'v1'},
+    native:{nativeToolCallId:'call',title:'original',kind:'execute',inheritedFields:['title','kind']},
+    value:JSON.parse('{"status":"failed","nested":[{"result":1},[false,null]],"__proto__":{"owned":true},"constructor":{"literal":true}}')},123);
+  const artifact=observation({ref:'evidence:artifact',completeness:'complete',
+    artifact:{ref:'sha256:'+'a'.repeat(64),size:5,originalSize:5,truncated:false}},
+    {kind:'host_transport',sourceId:'artifact',receivedAt:123});
+  const summary=observation({ref:'summary:1',completeness:'complete',value:'summary',
+    summary:{author:'model',coveredObservationRefs:[report.ref]}},{kind:'model',sourceId:'model',receivedAt:123});
+  const receipt=observation({ref:'host:tool:1',completeness:'complete',value:{status:'completed',output:{rows:[1,2]}}},
+    {kind:'host_transport',sourceId:'external',receivedAt:123});
+  const records=[report,artifact,summary,receipt];
+  const saved=structuredClone(records);let active=true;
+  const port=bindLiveEvidenceAccess({observations:records,isActive:()=>active});
+  const attempt=fn=>{try{fn()}catch(error){if(!(error instanceof TypeError))throw error;}};
+  function alter(row){
+    if(row.provenance){attempt(()=>row.provenance.sourceId='changed');if(row.provenance.exit)attempt(()=>row.provenance.exit.code=0);}
+    if(row.reportedContext)attempt(()=>delete row.reportedContext.location);
+    if(row.native?.inheritedFields)attempt(()=>row.native.inheritedFields.push('status'));
+    if(row.native)attempt(()=>row.native.title='changed');
+    if(row.artifact)attempt(()=>row.artifact.size=0);
+    if(row.summary)attempt(()=>row.summary.coveredObservationRefs.length=0);
+  }
+  const first=port.fetch(report.ref), second=port.fetch({index:0});
+  assert.equal(first.kind,'value');assert.equal(second.kind,'value');
+  attempt(()=>first.value.status='completed');
+  attempt(()=>first.value.nested[0].result=42);
+  attempt(()=>first.value.nested[1].push('extra'));
+  attempt(()=>delete first.value.constructor);
+  attempt(()=>first.value.__proto__.owned=false);
+  attempt(()=>first.value.added=true);
+  alter(first.item);
+  assert.deepEqual(second.value,saved[0].value,'independent value consumer');
+  assert.deepEqual(port.fetch(report.ref).value,saved[0].value);
+  for(const page of [port.list(),port.list('tail'),port.list(0,{nativeToolCallId:'call',invocationScoped:true})]){
+    assert.equal(page.kind,'available');for(const row of page.items)alter(row);
+  }
+  const chunk=port.fetch({index:0},{offset:0});
+  assert.equal(chunk.kind,'chunk');alter(chunk.item);
+  assert.equal(Buffer.from(chunk.base64,'base64').toString('utf8'),JSON.stringify(saved[0].value));
+  const summaryValue=port.fetch(summary.ref);alter(summaryValue.item);
+  const receiptValue=port.fetch(receipt.ref);attempt(()=>receiptValue.value.output.rows.length=0);
+  active=false;
+  attempt(()=>second.value.nested.length=0);alter(second.item);
+  assert.equal(port.fetch(report.ref).reason,'closed');assert.equal(port.list().reason,'closed');
+  assert.deepEqual(records,saved,'all accepted records including host metadata remain unchanged');
+});
+
+test('C26-R MP01–07: directory-only index does not consume fetch projection budget',async()=>{
+  const ref='evidence:'+'r'.repeat(100);
+  const record=receiveProviderObservation({ref,kind:'provider_tool',sourceId:'s'.repeat(1024),completeness:'complete',
+    reportedContext:{location:'p'},native:{nativeToolCallId:'call',kind:'execute',title:'t',inheritedFields:['title','kind']},
+    value:'stored'},123);
+  record.providerRef='provider';
+  const base={ref:record.ref,source:record.source,completeness:record.completeness,providerRef:record.providerRef,
+    provenance:record.provenance,reportedContext:record.reportedContext};
+  const pad=1376-Buffer.byteLength(JSON.stringify(base));
+  assert.ok(pad>0);record.reportedContext.location+='p'.repeat(pad);
+  assert.equal(Buffer.byteLength(JSON.stringify(base)),1376);
+  const records=Array.from({length:18},(_,i)=>i===17?record:sample('evidence:prior-'+i,'prior'));
+  const port=bindLiveEvidenceAccess({observations:records,isActive:()=>true});
+  const directory=port.list(17).items[0];
+  assert.equal(directory.index,17);assert.ok(directory.omittedMetadataFields.includes('reportedContext'));
+  const canonical=port.fetch(ref);const positional=port.fetch({index:17});
+  assert.deepEqual(canonical,positional);assert.equal(canonical.kind,'value');
+  assert.deepEqual(canonical.item.provenance,record.provenance);
+  assert.deepEqual(canonical.item.reportedContext,record.reportedContext);
+  assert.equal(canonical.item.providerRef,record.providerRef);
+  assert.equal(canonical.item.index,undefined);
+  assert.equal(canonical.item.hasCapturedValue,true);
+  const chunk=port.fetch(ref,{offset:0});
+  assert.deepEqual(chunk.item,canonical.item);
+  assert.equal(Buffer.byteLength(JSON.stringify(canonical.item))<=1536,true);
+  assert.deepEqual(canonical.item.native?.inheritedFields,record.native.inheritedFields);
+  // A separate exact native metadata boundary: full metadata fits fetch only.
+  const n=receiveProviderObservation({ref:'evidence:native-boundary',kind:'provider_tool',sourceId:'source',
+    completeness:'complete',native:{nativeToolCallId:'same',title:'t',kind:'execute',inheritedFields:['title','kind']},
+    reportedContext:{location:'p'.repeat(300)},value:'stored'},123);
+  const primary={ref:n.ref,source:n.source,completeness:n.completeness,provenance:n.provenance,reportedContext:n.reportedContext};
+  const nativePad=1536-Buffer.byteLength(JSON.stringify({...primary,native:n.native}));
+  // Keep the accepted title within its ingress bound; use location for the rest.
+  n.native.title+='t'.repeat(Math.min(nativePad,1000));n.reportedContext.location+='p'.repeat(Math.max(0,nativePad-1000));
+  assert.equal(Buffer.byteLength(JSON.stringify({...primary,native:n.native})),1536);
+  records.push(n);
+  const nativeValue=port.fetch(n.ref);
+  assert.deepEqual(nativeValue.item.native,n.native);
+  assert.equal(nativeValue.item.hasCapturedValue,undefined);
+  assert.ok(port.list(18).items[0].omittedMetadataFields?.length);
+  // Implicit fallback must carry the same fetch metadata (no directory index).
+  record.value='x'.repeat(300*1024);
+  const stop=new AbortController();const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:port});
+  try{
+    const reply=value(await call(bridge.url,1,'evidence_fetch',{ref:{index:17}}));
+    assert.equal(reply.kind,'chunk');assert.deepEqual(reply.item,JSON.parse(JSON.stringify(canonical.item)));
+  }finally{stop.abort();bridge.close();}
+});
+
+test('C26-R RI13–14: accepted deep and wide JSON remains exact without a new clone depth boundary',()=>{
+  const results=[];
+  for(const shape of ['object','array','mixed']){
+    let accepted=0;
+    for(const depth of [100,500,1000,1500,2000,2500,3000]){
+      let payload={leaf:'opaque {"x":1}',zero:-0};
+      for(let i=0;i<depth;i++)payload=shape==='object'||(shape==='mixed'&&i%2===0)?{v:payload}:[payload];
+      let record,original;
+      try{
+        record=receiveProviderObservation({ref:'evidence:depth',kind:'provider_tool',sourceId:'native',completeness:'complete',value:payload},123);
+        assert.ok(record);
+        original=JSON.stringify(record.value);
+      }catch(error){
+        if(!(error instanceof RangeError))throw error;
+        results.push({shape,depth,ingressOrOldSerialization:'RangeError'});continue;
+      }
+      accepted++;
+      let standardClone='ok';
+      try{structuredClone(record.value)}catch(error){if(!(error instanceof RangeError))throw error;standardClone=error.name;}
+      const port=bindLiveEvidenceAccess({observations:[record],isActive:()=>true});
+      const result=port.fetch(record.ref);
+      assert.equal(result.kind,'value');
+      assert.equal(JSON.stringify(result.value),original);
+      let leaf=result.value;
+      for(let i=0;i<depth;i++)leaf=Array.isArray(leaf)?leaf[0]:leaf.v;
+      assert.equal(Object.is(leaf.zero,-0),true);
+      leaf.leaf='changed';
+      assert.equal(JSON.stringify(port.fetch({index:0}).value),original);
+      let offset=0;const chunks=[];
+      do{
+        const chunk=port.fetch({index:0},{offset});
+        assert.equal(chunk.kind,'chunk');chunks.push(Buffer.from(chunk.base64,'base64'));offset=chunk.nextOffset;
+      }while(offset!==undefined);
+      assert.equal(Buffer.concat(chunks).toString('utf8'),original);
+      results.push({shape,depth,accepted:true,standardClone,bytes:Buffer.byteLength(original)});
+    }
+    assert.ok(accepted>=3);
+  }
+  const payload=Object.fromEntries(Array.from({length:20000},(_,i)=>['k'+i,{v:i,a:[null,false,{},[]]}]));
+  const record=receiveProviderObservation({ref:'evidence:wide',kind:'provider_tool',sourceId:'native',completeness:'complete',value:payload},123);
+  const original=JSON.stringify(record.value);
+  const port=bindLiveEvidenceAccess({observations:[record],isActive:()=>true});
+  const result=port.fetch({index:0});
+  assert.equal(JSON.stringify(result.value),original);
+  result.value.k19999.a.push('changed');
+  assert.equal(JSON.stringify(port.fetch(record.ref).value),original);
+  console.log('C26R_JSON_RANGE '+JSON.stringify({node:process.version,results,wideBytes:Buffer.byteLength(original)}));
+});
+
+test('C26-R MP03: exact primary provenance threshold uses no directory index on either fetch path',()=>{
+  const record=receiveProviderObservation({ref:'evidence:'+'r'.repeat(220),kind:'provider_tool',sourceId:'s'.repeat(900),
+    completeness:'complete',value:'x'},123);
+  record.providerRef='alias';
+  const base={ref:record.ref,source:record.source,completeness:record.completeness,providerRef:record.providerRef,provenance:record.provenance};
+  const pad=1376-Buffer.byteLength(JSON.stringify(base));
+  assert.ok(pad>0&&900+pad<=1024);
+  record.provenance.sourceId+='s'.repeat(pad);
+  assert.equal(Buffer.byteLength(JSON.stringify(base)),1376);
+  const port=bindLiveEvidenceAccess({observations:[record],isActive:()=>true});
+  const row=port.list().items[0];
+  assert.equal(row.index,0);assert.equal(row.provenance,undefined);assert.ok(row.omittedMetadataFields.includes('provenance'));
+  const canonical=port.fetch(record.ref),positional=port.fetch({index:0});
+  assert.deepEqual(canonical,positional);
+  assert.deepEqual(canonical.item.provenance,record.provenance);
+  assert.deepEqual(port.fetch(record.ref,{offset:0}).item,canonical.item);
 });

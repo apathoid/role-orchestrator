@@ -1,5 +1,23 @@
 # Changelog
 
+## C26 — Final Boundary Correction (feature branch; real native UNVERIFIED)
+
+- Compare accepted original/output strings exactly without lossy UTF-8 encoding; retain distinct output records and correct rejected-result references while preserving parsed-output correlation.
+- Detach bounded ordinary historical JSON payloads via the existing iterative copy after real Store persistence/reopen confirmed the deep clone failure. Keep existing metadata, byte budgets, scope and excerpt semantics.
+- No change to broader Invocation ownership, native execution, tool schemas, model instructions or retrieval obligations.
+
+## C26-R2 — Evidence Boundary Consistency (feature branch; real native UNVERIFIED)
+
+- Preserve lone UTF-16 surrogates in live explicit and implicit byte ranges via existing JSON representation, matching historical inline retrieval.
+- Detach bounded historical chunk metadata from source snapshots without changing scopes, bytes or artifact behavior.
+- Separate registered external tool result output from accepted receipt ownership using the existing accepted-JSON copy; no new execution, permission or late effect behavior.
+
+## C26-R — Evidence Read Integrity (feature branch; real native UNVERIFIED)
+
+- Detach bounded live evidence metadata and exact value containers at the read boundary; explicit byte ranges avoid a full payload copy. Preserve supported JSON depth and exact bytes without a new ingress contract.
+- Account for directory position only in directory projections, preserving fetch metadata at existing budgets.
+- Verify maximum registered catalog and unchanged model-facing contracts; fix test-only PID publication synchronization. No production MCP or ACP lifecycle changes.
+
 ## C25-R2 — Permission Payload Transparency (feature branch; real native UNVERIFIED)
 
 - Expose arbitrary structured native permission fields in explicit CLI `:details [N]` pages without enumerating whole objects for the automatic preview or retaining a rendered cache.
@@ -76,6 +94,8 @@
 Публичные изменения и основные продуктовые вехи (не журнал всех коммитов). Текущий operational status и доказательства исполнения — [roadmap STATUS](docs/roadmap/STATUS.md).
 
 ## Unreleased — C12–C18 integration and delivery
+
+- C26: invocation-local evidence directory total, absolute indices, explicit tail and scoped exact native call filtering; positional fetch and exact saved value by default, with actual MCP-envelope-aware implicit chunk fallback. Explicit chunk/range, canonical citations and optional retrieval preserved.
 
 ### C19 — Answer guidance and native metadata (engineering PASS at 876a33c7; native UNVERIFIED)
 

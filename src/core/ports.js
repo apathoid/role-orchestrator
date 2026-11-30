@@ -119,15 +119,19 @@
  * @typedef {{bind: (scope: {attemptId: string, operationId: string, signal: AbortSignal, isActive: () => boolean,
  *   permissions?: Pick<AttemptPermissions, 'request'>, newId: () => string, maxBytes: number,
  *   receive: (toolId: string, receipt: ToolReceipt) => string}) => AttemptTools}} ToolPort
- * @typedef {'closed' | 'invalid_cursor' | 'invalid_ref' | 'invalid_offset' | 'missing' | 'payload' | 'budget'} LiveEvidenceUnavailableReason
+ * @typedef {'closed' | 'invalid_cursor' | 'invalid_ref' | 'invalid_offset' | 'missing' | 'payload' | 'budget' | 'native_identity_scope'} LiveEvidenceUnavailableReason
  * @typedef {Pick<import('./observation.js').Observation, 'ref' | 'source' | 'completeness' | 'providerRef' | 'provenance' | 'reportedContext' | 'artifact' | 'summary' | 'native'> & {omittedMetadataFields?: string[], hasCapturedValue?: boolean}} LiveEvidenceItem
- * @typedef {LiveEvidenceItem | {kind:'unavailable',reason:'budget',index:number}} LiveEvidenceListItem
- * @typedef {{kind:'available',cursor:number,items:LiveEvidenceListItem[],resumeCursor:number,nextCursor?:number} |
+ * @typedef {(LiveEvidenceItem & {index:number}) | {kind:'unavailable',reason:'budget',index:number}} LiveEvidenceListItem
+ * @typedef {{kind:'available',cursor:number,total:number,items:LiveEvidenceListItem[],resumeCursor:number,nextCursor?:number} |
  *   {kind:'unavailable',reason:LiveEvidenceUnavailableReason}} LiveEvidenceList
+ * @typedef {{kind:'value',item:LiveEvidenceItem,value:unknown}} LiveEvidenceValue
  * @typedef {{kind:'chunk',item:LiveEvidenceItem,format:'utf8'|'json',offset:number,totalBytes:number,
- *   base64:string,nextOffset?:number} | {kind:'unavailable',reason:LiveEvidenceUnavailableReason}} LiveEvidenceFetch
- * @typedef {{list:(cursor?:number)=>LiveEvidenceList,
- *   fetch:(ref:string,range?:{offset:number,maxBytes?:number})=>LiveEvidenceFetch}} LiveEvidencePort
+ *   base64:string,nextOffset?:number} | {kind:'unavailable',reason:LiveEvidenceUnavailableReason}} LiveEvidenceChunk
+ * @typedef {LiveEvidenceValue | LiveEvidenceChunk} LiveEvidenceFetch
+ * Native correlation is opt-in by a trusted adapter that owns one native identity scope
+ * for the whole invocation. A live position is never a historical or citation ref.
+ * @typedef {{list:(cursor?:number|'tail',filter?:{nativeToolCallId:string,invocationScoped?:true})=>LiveEvidenceList,
+ *   fetch:(ref:string|{index:number},range?:{offset:number,maxBytes?:number})=>LiveEvidenceFetch}} LiveEvidencePort
  * @typedef {{kind:'checked',issues:{path:string,expected:string,availability?:'not_in_snapshot'|'ambiguous'}[],
  *   omittedCount:number,advisory:true} | {kind:'unchecked',reason:'budget'|'closed'|'unavailable',advisory:true}} PreflightResult
  * @typedef {(intent:unknown)=>PreflightResult} ControllerPreflight
