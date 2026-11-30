@@ -1,7 +1,7 @@
 /** @import {Invocation} from '../core/ports.js' */
 
 import { decisionContract } from '../application/decision-instructions.js';
-import { controllerIntentContract, controllerIntentMcpDelivery } from '../application/controller-intent-instructions.js';
+import { controllerIntentContract, controllerIntentMcpContract, controllerIntentMcpDelivery } from '../application/controller-intent-instructions.js';
 
 /** @param {Invocation} request @param {string} transportDetail
  * @param {(sizes:Record<string,number>)=>void} [measure] */
@@ -41,7 +41,8 @@ export function renderInvocationPrompt(request, transportDetail, measure) {
     '## Invocation identity\n' + JSON.stringify({kind, operationId, attemptId, actionId, profileId}),
     '## Original objective and user constraints\n' + JSON.stringify({objective, userConstraints, expectedResult, continuationReference}),
     '## Role instructions before Decision reference\n' + jsonRecords(before),
-    (intentMode ? '## ControllerIntent reference\n' + controllerIntentContract : '## Decision v1 reference\n' + decisionContract),
+    (intentMode ? '## ControllerIntent reference\n' + (request.controllerDelivery === 'intent_mcp'
+      ? controllerIntentMcpContract(decisionToolName) : controllerIntentContract) : '## Decision v1 reference\n' + decisionContract),
     '## Remaining role instructions and materialized skills\n' + JSON.stringify({instructions: after, skillInstructions}),
     '## Orchestration context and history (RO-managed Catalog is not native capability inventory)\n' + jsonRecords(history),
     ...(correction ? ['## Active technical correction\n' + JSON.stringify(correction)] : []),
