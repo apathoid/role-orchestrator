@@ -75,7 +75,9 @@ async function actualFixture(parallel,count){
             'Evidence '+invocation.actionId+' '+i+' '+ '界'.repeat(i%5===0?130:16);
           observe({ref:'native-'+i,kind:'provider_tool',sourceId:'fixture',completeness:'complete',value});
         }
-        return {dispatchCertainty:'sent',outcome:outcome(invocation.attemptId,{effect:'possible'}),output:'Worker report '+invocation.actionId};
+        return {dispatchCertainty:'sent',outcome:outcome(invocation.attemptId,{effect:'possible',
+          outputRefs:Array.from({length:count},(_,i)=>({ref:'native-'+i,source:'provider_reported',kind:'output'}))}),
+          output:'Worker report '+invocation.actionId};
       }
       const state=await fx.api.inspect(invocation.operationId);
       snapshots.push({state,invocation,correction:invocation.context.some(x=>x.ref==='host:decision-error')?
@@ -283,17 +285,37 @@ await withOwnedRun('C27-context-comparison',async directory=>{
     const raw=builds[0].operationHistory(state);
     const old=builds[0].controllerContext(state,[],undefined,undefined,budget);
     const current=builds[1].controllerContext(state,[],undefined,undefined,budget);
-    assert.deepEqual(current,old);
+    const expected=structuredClone(old);
+    if(name==='omitted-target'){
+      const original=raw.find(x=>x.ref==='old-body');
+      const marker=old.find(x=>x.ref==='old-body');
+      assert.ok(bytes(original)<=bytes(marker),'the exact original fits the already selected marker slot');
+      expected[expected.findIndex(x=>x.ref==='old-body')]=original;
+      assert.deepEqual(current.find(x=>x.ref==='old-body'),original);
+      assert.ok(bytes(current)<=bytes(old));
+    }
+    assert.deepEqual(current,expected,name+' exact bounded change');
     const target=old.find(x=>x.ref==='new-body');
     const duplicate=old.find(x=>x.ref==='old-body');
     const control=builds[0].compactContext(raw.slice(1).reverse(),
       Math.max(0,budget-hostOf(old).technicalBudget.mandatoryBytes+1),false);
     const requested=[raw.find(x=>x.ref==='new-body'),raw.find(x=>x.ref==='old-body')];
-    assert.deepEqual(builds[1].controllerContext(state,[],undefined,undefined,budget,undefined,requested),
-      builds[0].controllerContext(state,[],undefined,undefined,budget,undefined,requested));
+    const requestedOld=builds[0].controllerContext(state,[],undefined,undefined,budget,undefined,requested);
+    const requestedCurrent=builds[1].controllerContext(state,[],undefined,undefined,budget,undefined,requested);
+    const requestedExpected=structuredClone(requestedOld);
+    if(name==='omitted-target'){
+      const markerIndex=requestedExpected.findIndex(x=>x.ref==='old-body'&&x.duplicateOf==='new-body');
+      const original=raw.find(x=>x.ref==='old-body');
+      if(markerIndex>=0&&bytes(original)<=bytes(requestedExpected[markerIndex])&&
+        !requestedOld.some(x=>x.ref==='new-body'&&x.value!==undefined&&x.excerpt===undefined)){
+        requestedExpected[markerIndex]=original;
+      }
+    }
+    assert.deepEqual(requestedCurrent,requestedExpected);
     duplicates.push({name,target:!target?'omitted':target.excerpt!==undefined?'excerpt':'full',
       duplicateOf:duplicate?.duplicateOf,controlOldBody:control.context.find(x=>x.ref==='old-body')?.value===value,
-      coverage:coverage(old,raw).counts});
+      coverage:coverage(old,raw).counts,currentCoverage:coverage(current,raw).counts,
+      baselineBytes:bytes(old),currentBytes:bytes(current),currentOldBody:current.find(x=>x.ref==='old-body')?.value===value});
     if(name==='omitted-target'){
       assert.equal(target,undefined);
       assert.equal(duplicate?.duplicateOf,'new-body');
