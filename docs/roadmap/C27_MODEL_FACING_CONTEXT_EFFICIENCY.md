@@ -153,3 +153,33 @@ Run current applicable full root/core/contracts/integration/acceptance, actual L
 Update STATUS with implementation baseline, planning HEAD, implementation and final HEAD, CI, measured results, findings/NO CHANGE reasons, limitations and native gaps. Update roadmap, matrix observations, and only affected normative CONTRACTS/CONTEXT_AND_RECOVERY/DECISIONS/CHANGELOG as actual implementation warrants; no speculative new D-number or contract now. Preserve earlier evidence; no private traces. Report each stage with source/owner, decision, changed files, concrete tests and measurements, limitations. Separate exact-SHA engineering readiness from independent review and native comparison. No merge to master without separate authorization.
 
 Future separate research: Native Session & Context Ownership, repeated history cost, native provider lifecycle/compaction and fair direct-native comparisons. No infrastructure for it in C27.
+
+## 15. C27-R1 — Review correction engineering record
+
+Review baseline `c79ead6f937d266e0e803745490565b4e3d87260`; P2.1–P2.5 / P3.1–P3.4 are corrective work within the original scope. Exact-SHA results in STATUS.
+
+### Instruction redundancy audit (P3.2)
+
+| Information | Actual owners / locations | Decision and reason |
+|---|---|---|
+| Requirement.reason | Shared Intent input description and Decision coordination contract | Remove repeated sentence only in Intent reference; legacy Decision retains standalone guidance. |
+| Intent structure | Intent reference and normal submit_decision description | Retain intentional dual access; bounded fallback may omit own detailed tool description, not full prompt. |
+| Direct answer / delegation | controllerInstructions ownership and decisionCoordinationRules legal combinations | Retain: strategy ownership vs technical field combinations and no mandatory Worker. |
+| Accepted terminal Actions | controllerInstructions explicit model acceptance vs decisionCoordinationRules terminal-ID constraint | Retain: semantic acceptance differs from admission and valid field targets. |
+| Fresh IDs / retry | controllerInstructions replanning and effect guidance, coordination rules, Action structure | Retain: field pairing/fresh identity vs actual already-dispatched Action ownership and unknown effects. |
+| Assessment | Input structure and author binding, controllerInstructions evidence/requirements, assessmentAnswerGuidance | Retain: structure, attribution, evidence sufficiency and exact user-facing answer are distinct. |
+| Native tools | controllerInstructions Catalog independence, MCP delivery and short description | Retain: native capabilities vs RO Catalog and continuing native work after proposal registration; own short description must stand alone at wire fallback. |
+| Retrieval | controllerInstructions scope/completeness, retrievalDetail actual negotiated names/fallback, list/fetch descriptions and coordination cursor rules | Retain: available path, address/offset/permissions and meaning of results differ; no mandatory retrieval. |
+| Proposal lifecycle | MCP delivery, decisionShortDescription and normal tool description, active correction | Retain: registration/replacement/finality vs current rejection-specific facts; fallback remains useful without full tool description. |
+
+No arbitrary instruction/user/skill/native/external text deduplication. No further static removal merely for byte savings.
+
+### Historical reachability and bounded presentation (P2.2–P2.4)
+
+- Ordinary provider ingress: `providerEvidenceRef(operationId,attemptId,providerRef)` plus invocation-local `providerReports` accepts the first observation, returns the same ref for an equivalent report and does not append a conflicting report. `recordLate` excludes already known canonical refs. Outcome binding resolves pointers, not independent observations. Independent Attempts have different identities. `operationHistory` marks conflicting canonical refs ambiguous. Thus no ordinary path was identified producing the original synthetic distinct-ref pair. Local snapshot validation requires unique observation refs and coherent reservation/dispatch/outcome ledger; it does not prove a provider hash for all legacy values. No supported legacy producer or injected Store state generating the original pair has been established. The prior fixture bypasses dispatch and is an invalid snapshot; retained only as projection research, not a basis for a runtime mechanism.
+- Canonical and positional addresses can be accepted together by the existing decoder. `materializeControllerHistory` may return the same canonical record twice; positional fallback can instead yield a separate representation under a small fetch budget. Requested ref/position filtering removes overlap with ordinary history, and recovery priority applies only if its source is still in ordinary history. Range selections have separate chunk refs. No validation restriction is introduced.
+- Remove C27 post-packing orphan restoration entirely; P2.3 object-identity flaw is not applicable to that removed mechanism. Do not remove historical `deduplicateInlineResults` or change the store, ContextPort, source identity, or budgets. The local self-marker correction uses the existing final selection map, after original packing, only if a directly delivered value and exactly equal remaining metadata are present; never substitutes a value, removes independent metadata or repacks. Partial/omitted target and distinct projections retain baseline behavior. New end-to-end comparator executes the real request path on archived baseline and current revisions; results and any limitations in STATUS.
+
+### Comparison design (P2.5/P3.1/P3.3)
+
+The existing C27 comparator now adds seven actual accepted Controller-only invocations with 170 reports per invocation, canonical/positional requests in both orders, small fetch/packing budgets, whole value plus two independent ranges, repeat/conflicting ingress and equal independent observations. WorkMap Outcome memberships are emitted by the fixture, not inferred from equal refs. Coverage indexes multiple delivered representations per ref; separate actual request summaries track positions, direct values, excerpts, duplicate markers and request/work counters. Sequential prefix pairs use actual consecutive Invocations, including after Worker, correction and follow-up. Catalog research reconstructs the original exact maps; schema research remains local Ajv only. Actual measured results in STATUS; no native cache or quality guarantee.
