@@ -286,3 +286,6 @@ await withOwnedRun('C21-comparison',async directory=>{
   for(const row of rows){delete row.schema;delete row.pageRefs;}
   console.log('C21_COMPARISON '+JSON.stringify({scope:'deterministic provider-boundary fixture and actual historical ACP SDK subprocess/Orchestrator/live MCP sparse-event fixture; no real model/tokenizer or native-quality measurement',rows}));
 });
+
+// C27 extends the same baseline comparison with bounded snapshot coverage.
+await import('./c27-context-comparison.mjs');
