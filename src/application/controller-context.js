@@ -520,8 +520,9 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     (!requestedRefs.has(item.ref) &&
       (!item.receivedSequence || !requestedPositions.has(JSON.stringify(item.receivedSequence)))));
   const prefer = source && ordinary.includes(source);
-  const candidates = deduplicateInlineResults([...requestedCandidates, ...(prefer ? [source] : []),
-    ...ordinary.slice().reverse().filter(item => !prefer || item !== source)]);
+  const originalCandidates = [...requestedCandidates, ...(prefer ? [source] : []),
+    ...ordinary.slice().reverse().filter(item => !prefer || item !== source)];
+  const candidates = deduplicateInlineResults(originalCandidates);
   // Reserve the actual bounded representation using the same packer/order
   // as final delivery. Explicit work pages precede recovery; default map
   // rows and legacy previews do not. No separate budget or percentage.
@@ -670,6 +671,22 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // original inline bodies from the ordinary newest-first history.
   const bounded = compactContext(candidates,
     Math.max(0, maxBytes - used + 1), false);
+  // A duplicate marker can survive even when its preferred copy did not.
+  // Restore an exact original only in the marker's existing slot, when it
+  // costs no more bytes. Never rerun packing, refill, or displace other data.
+  if (candidates.some((item, index) => item !== originalCandidates[index])) {
+    const originals = new Map(candidates.flatMap((item, index) =>
+      item !== originalCandidates[index] ? [[item, originalCandidates[index]]] : []));
+    const delivered = new Map(bounded.context.map(item => [item.ref, item]));
+    for (const [index, item] of bounded.context.entries()) {
+      const original = originals.get(item);
+      if (!original || !item.duplicateOf) continue;
+      const target = delivered.get(item.duplicateOf);
+      if (target && target.value !== undefined && target.excerpt === undefined &&
+          !target.duplicateOf && target.completeness !== 'unavailable') continue;
+      if (byteLength(original) <= byteLength(item)) bounded.context[index] = original;
+    }
+  }
   host.value.historyBudget.omitted = bounded.omitted;
   host.value.historyBudget.excerpted = bounded.excerpted;
   host.value.historyBudget.unrepresented = bounded.unrepresented;
