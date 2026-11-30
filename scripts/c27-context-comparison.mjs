@@ -10,6 +10,7 @@ import {withOwnedRun,root} from './owned-run.mjs';
 import {setup,final} from '../tests/fixtures/application.js';
 import {request,outcome} from '../tests/fixtures/core.js';
 import {createOperation} from '../src/core/operation.js';
+import {decodeSnapshot} from '../src/core/snapshot.js';
 import {createCatalog} from '../src/application/configuration/catalog.js';
 
 const baseline='0d93e06c59e120b9fbd9c27f165094e178e3ad92';
@@ -157,7 +158,9 @@ async function requestFixture(build,{name,mode,budget,fetchBudget,length}){
         other=observe({...report,ref:'independent-equal-source'});
         assert.notEqual(other,selected);
         ingress={selected,equivalent,conflicting:conflicting??null,other};
-        return intent({nextController:{continue:true}});
+        return {...intent({nextController:{continue:true}}),outcome:outcome(invocation.attemptId,{
+          outputRefs:[{ref:'overlap-source',source:'provider_reported',kind:'output'},
+            {ref:'independent-equal-source',source:'provider_reported',kind:'output'}]})};
       }
       if(index===2){
         requestState=await fx.api.inspect(invocation.operationId);
@@ -207,6 +210,13 @@ async function requestFixture(build,{name,mode,budget,fetchBudget,length}){
     }
     const optional=delivered.context.filter(x=>x.provenance?.kind!=='user'||x.attemptId);
     if(!host.technicalBudget.mandatoryOverflow)assert.ok(bytes(optional)<=budget,'bounded technical context');
+    if(budget===65536&&fetchBudget===65536){
+      assert.ok(delivered.context.some(x=>x.ref===other&&x.value===value&&x.completeness==='complete'));
+      if(mode==='ranges'){
+        assert.deepEqual(records.filter(x=>x.ref.startsWith('host:history-chunk:')).map(x=>x.value.offset).sort((a,b)=>a-b),[0,7]);
+        assert.ok(records.some(x=>x.ref===selected&&x.value===value));
+      }
+    }
     const summary={ingress,requested:accepted.decision.nextController.contextRequest.refs.length,
       records:records.map(x=>({ref:x.ref,position:x.receivedSequence,full:x.value===value,
         excerpt:x.excerpt!==undefined,duplicateOf:x.duplicateOf,completeness:x.completeness,
@@ -267,6 +277,7 @@ function coverage(context,raw){
   const outputs=host.workMap.entries.flatMap(row=>row.outputRefs??[]);
   return {counts,workRows:host.workMap.entries.length,outputMemberships:outputs.length,
     refsAlsoDelivered:outputs.filter(o=>delivered.has(o.ref)).length,
+    uniqueOutputRefs:new Set(outputs.map(o=>o.ref)).size,
     observationMemberships:host.workMap.entries.reduce((n,row)=>n+(row.observationRefs?.length??0),0),
     workMapBytes:bytes(host.workMap),catalogBytes:bytes(host.catalog),
     lifecycleBytes:bytes(Object.fromEntries(['outcomes','pendingAttempts','actions','cancellations',
@@ -410,6 +421,8 @@ await withOwnedRun('C27-context-comparison',async directory=>{
     ['omitted-target','same body',true,8192],
   ]){
     const state=duplicateSnapshot(value,oversized);
+    // Projection-only control: it bypasses dispatch and cannot be loaded as a valid snapshot.
+    assert.equal(decodeSnapshot(JSON.stringify(state)).kind,'corrupt');
     const raw=builds[0].operationHistory(state);
     const old=builds[0].controllerContext(state,[],undefined,undefined,budget);
     const current=builds[1].controllerContext(state,[],undefined,undefined,budget);
@@ -441,7 +454,7 @@ await withOwnedRun('C27-context-comparison',async directory=>{
     {name:'fetch-excerpt',mode:'both',budget:65536,fetchBudget:1024,length:1000},
     {name:'packing-excerpt',mode:'both',budget:8192,fetchBudget:65536,length:1000},
     {name:'tiny-budget',mode:'both',budget:1,fetchBudget:65536,length:8},
-    {name:'ranges',mode:'ranges',budget:65536,fetchBudget:65536,length:1000},
+    {name:'ranges',mode:'ranges',budget:65536,fetchBudget:65536,length:8},
   ]){
     const old=await requestFixture(builds[0],variant);
     const current=await requestFixture(builds[1],variant);
@@ -453,7 +466,9 @@ await withOwnedRun('C27-context-comparison',async directory=>{
       assert.equal(current.summary.records[0].full,true);
       assert.equal(current.summary.requestCoverage.requestedRefs,2);
       assert.equal(current.summary.requestCoverage.presentedRecords,2);
-    }else if(['canonical','positional','ranges','fetch-excerpt','tiny-budget'].includes(variant.name)){
+      assert.deepEqual(current.context,old.context.filter(x=>x.duplicateOf!==x.ref),
+        variant.name+' exactly the redundant self marker removed; all packing and counters unchanged');
+    }else{
       assert.deepEqual(current.context,old.context,variant.name+' unchanged representation');
     }
     // All previously delivered ordinary records and exact non-marker
@@ -482,6 +497,6 @@ await withOwnedRun('C27-context-comparison',async directory=>{
   // deliberately retain all output/observation membership and metadata.
   assert.ok(rows.some(x=>x.baseline.coverage.outputMemberships>0));
   console.log('C27_CONTEXT '+JSON.stringify({baseline,current:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
-    node:process.version,scope:'same accepted Operation snapshots and explicit inputs; synthetic duplicate journal; no native quality, allocation count, or token claim',
+    node:process.version,scope:'same accepted Operation snapshots, real history request continuations in each revision, and invalid synthetic projection control; no native quality, allocation count, or token claim',
     schemaStudy:schemaResearch(),catalogStudy,duplicates,historyRequests,sequentialPrefixes,rows}));
 });
