@@ -1,8 +1,8 @@
 # Активный план реализации и приёмки
 
-## C27 — Model-facing Interface & Context Efficiency (IMPLEMENTATION CHECKPOINT; verification incomplete)
+## C27 — Model-facing Interface & Context Efficiency (C27-R1 review corrections; verification incomplete)
 
-[Reviewed detailed plan](C27_MODEL_FACING_CONTEXT_EFFICIENCY.md), A155–A164 in the [single matrix](../../tests/ACCEPTANCE_MATRIX.md). Branch `feature/model-facing-context-efficiency` from master `0d93e06c59e120b9fbd9c27f165094e178e3ad92` (C26 merged, PR #9). Planning HEAD `1b2454dd632cf938f92a52e6d94959d5836a1726`. Implementation and test changes are on the feature branch; observed CI results, conditional decisions, comparator failure/correction and open verification in [STATUS](STATUS.md). Do not mark engineering complete before exact final-SHA verification.
+[Reviewed detailed plan](C27_MODEL_FACING_CONTEXT_EFFICIENCY.md), A155–A164 in the [single matrix](../../tests/ACCEPTANCE_MATRIX.md). Branch `feature/model-facing-context-efficiency` from master `0d93e06c59e120b9fbd9c27f165094e178e3ad92` (C26 merged, PR #9). Planning HEAD `1b2454dd632cf938f92a52e6d94959d5836a1726`. Review baseline `c79ead6f937d266e0e803745490565b4e3d87260`. C27-R1 corrects the ACP normalization expectation, removes unsupported restoration, investigates explicit aliases and extends the existing comparator. Observed evidence and open checks in [STATUS](STATUS.md). Do not mark engineering complete before exact final-SHA verification.
 
 | Stage | Required engineering result |
 |---|---|
