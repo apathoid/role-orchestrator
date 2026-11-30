@@ -183,3 +183,28 @@ No arbitrary instruction/user/skill/native/external text deduplication. No furth
 ### Comparison design (P2.5/P3.1/P3.3)
 
 The existing C27 comparator now adds seven actual accepted Controller-only invocations with 170 reports per invocation, canonical/positional requests in both orders, small fetch/packing budgets, whole value plus two independent ranges, repeat/conflicting ingress and equal independent observations. WorkMap Outcome memberships are emitted by the fixture, not inferred from equal refs. Coverage indexes multiple delivered representations per ref; separate actual request summaries track positions, direct values, excerpts, duplicate markers and request/work counters. Sequential prefix pairs use actual consecutive Invocations, including after Worker, correction and follow-up. Catalog research reconstructs the original exact maps; schema research remains local Ajv only. Actual measured results in STATUS; no native cache or quality guarantee.
+
+### Final engineering closure — repeat independent review of C27-R1
+
+Review HEAD `cad9dab18ffdb6943deb643087de3f60c26d4ef5`: architecture APPROVED, prior P2 findings CLOSED, engineering CI [#46491584124](https://github.com/apathoid/role-orchestrator/actions/runs/46491584124) SUCCESS. Final P3 clarifications are documentation-only, not a new cluster or production change. See STATUS for the exact checked PR merge SHA and quantitative fixtures.
+
+**P3.1 — partial duplicate target (DOCUMENTED; baseline behavior preserved).** Two whole-record selections may both materialize a full saved value before packing. The existing inline deduplication creates a self-referencing `duplicateOf` marker; bounded packing may subsequently excerpt the preferred target while retaining the marker. In this case C27 deliberately preserves baseline representation: an unavailable `duplicate_inline` marker and a truncated excerpt can share the same ref. The marker alone does not establish access to a complete saved value; an excerpt is not a full value. An omitted target or a differing metadata projection does not authorize removal either. Exact stored records remain independently addressable via the existing scoped retrieval mechanisms, subject to their existing access, capture, retention and byte limits. No general historical deduplication repair, restoration, resolver, additional packing or required retrieval is part of C27.
+
+Independent review reported the following isolated production-function results for a 3000-character saved string at Review HEAD (optional packing budget, not whole Invocation budget):
+
+| Optional packing budget (B) | Preferred target | Self marker |
+|---:|---|---|
+| 8000 | Full value | Removed |
+| 4000 | Full value | Removed |
+| 1600 | Excerpt, 512 characters | Retained |
+| 1300 | Excerpt, 512 characters | Retained |
+| 1000 | Excerpt, 512 characters | Omitted |
+| 700 | Excerpt, 402 characters | Omitted |
+
+These are reviewer measurements, not new executor tests or native evidence; an end-to-end run with these exact parameters was not performed. The already verified actual request fixtures cover full-value alias RED/GREEN in both orders, fetch/packing excerpts, omitted selections, distinct independent observations and byte ranges; isolated reviewer evidence addresses this additional partial-target boundary. No extra fixture is necessary for the agreed documentation-only closure.
+
+**P3.2 — request coverage (DOCUMENTATION CLARIFIED; NO CONTRACT CHANGE).** See [Context and recovery](../CONTEXT_AND_RECOVERY.md) for normative `historyRequestCoverage` semantics. A directly delivered whole-record representation can cover two materialized selections (requested/materialized/presented = 2/2/2 while there is one corresponding physical record). This is selection coverage, not unique object count or a guarantee of full payload delivery. The counter calculation, excerpt/unavailable attribution and budget semantics are unchanged.
+
+**P3.3 — comparator scope (LIMITATION DOCUMENTED).** Engineering-only `coverage()` indexes multiple representations per canonical ref and compares their received position, Attempt, source, provenance, completeness and exact saved value where applicable. It is not a general historical alias resolver: a fallback ref such as `host:history-position:3:0` may not be counted as the original canonical record by its aggregate classification. The aggregate numbers therefore measure canonical representations in these fixtures, not all possible positional representations or universal accessibility. Actual canonical/positional request fixtures separately check position, exact values/excerpts, attribution and ranges; unchanged scenarios compare the whole representation exactly. Neither the comparator nor its assertions are changed, and no new alias registry or runtime accessibility scoring is introduced.
+
+**P3.4 — evidence closure.** The repeat-review checkpoint passed all 41 CI steps, including 12 same-snapshot comparisons, high/low-overlap WorkMap and single-materialization-omission scenarios. See STATUS for the measured results. All A155–A164 engineering criteria close; C27.2/C27.3 justified NO CHANGE, WorkMap/lifecycle unchanged, scoped historical correction and prefix relocation retained. Native C27.9 remains UNVERIFIED. Final documentation commit is checked using the same workflow; its exact SHA/result is reported outside the self-referential STATUS checkpoint. No merge or next cluster authorized.
