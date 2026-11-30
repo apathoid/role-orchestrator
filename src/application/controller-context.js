@@ -675,8 +675,11 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // Restore an exact original only in the marker's existing slot, when it
   // costs no more bytes. Never rerun packing, refill, or displace other data.
   if (candidates.some((item, index) => item !== originalCandidates[index])) {
-    const originals = new Map(candidates.flatMap((item, index) =>
-      item !== originalCandidates[index] ? [[item, originalCandidates[index]]] : []));
+    /** @type {Map<ContextItem, ContextItem>} */
+    const originals = new Map();
+    for (const [index, item] of candidates.entries()) {
+      if (item !== originalCandidates[index]) originals.set(item, originalCandidates[index]);
+    }
     const delivered = new Map(bounded.context.map(item => [item.ref, item]));
     for (const [index, item] of bounded.context.entries()) {
       const original = originals.get(item);
