@@ -359,6 +359,7 @@ await withOwnedRun('C27-context-comparison',async directory=>{
     {name:'correction',snapshot:seq[2],budget:65536,catalog:normalCatalog},
     {name:'follow-up',snapshot:seq[3],budget:262144,catalog:specialCatalog},
     {name:'parallel-large',snapshot:parallel[1],budget:1048576,catalog:normalCatalog},
+    {name:'parallel-low-overlap',snapshot:parallel[1],budget:290000,catalog:normalCatalog},
     {name:'parallel-saturated',snapshot:parallel[1],budget:32768,catalog:normalCatalog},
     {name:'parallel-tiny',snapshot:parallel[1],budget:1,catalog:specialCatalog},
     {name:'explicit-history-and-work-page',snapshot:parallel[1],budget:65536,catalog:normalCatalog,
@@ -445,7 +446,17 @@ await withOwnedRun('C27-context-comparison',async directory=>{
       assert.equal(control.context.find(x=>x.ref==='old-body')?.value,value);
     }
   }
+  const high=rows.find(x=>x.name==='parallel-large').baseline.coverage;
+  const low=rows.find(x=>x.name==='parallel-low-overlap').baseline.coverage;
+  assert.equal(high.outputMemberships,1200);
+  assert.equal(high.refsAlsoDelivered,high.outputMemberships);
+  assert.equal(low.outputMemberships,high.outputMemberships);
+  assert.ok(low.refsAlsoDelivered>0&&low.refsAlsoDelivered<low.outputMemberships/2,
+    'full Outcome memberships with low actual history overlap');
   const historyRequests=[];
+  const oneOmittedControl=await requestFixture(builds[0],{
+    name:'one-omitted-calibration',mode:'canonical',budget:65536,fetchBudget:65536,length:8});
+  const oneOmittedBudget=bytes(oneOmittedControl.raw)+1;
   for(const variant of [
     {name:'canonical',mode:'canonical',budget:65536,fetchBudget:65536,length:8},
     {name:'positional',mode:'position',budget:65536,fetchBudget:65536,length:8},
@@ -453,6 +464,7 @@ await withOwnedRun('C27-context-comparison',async directory=>{
     {name:'reverse-full',mode:'reverse',budget:65536,fetchBudget:65536,length:8},
     {name:'fetch-excerpt',mode:'both',budget:65536,fetchBudget:1024,length:1000},
     {name:'packing-excerpt',mode:'both',budget:8192,fetchBudget:65536,length:1000},
+    {name:'one-materialization-omitted',mode:'both',budget:oneOmittedBudget,fetchBudget:65536,length:8},
     {name:'tiny-budget',mode:'both',budget:1,fetchBudget:65536,length:8},
     {name:'ranges',mode:'ranges',budget:65536,fetchBudget:65536,length:8},
   ]){
@@ -470,6 +482,11 @@ await withOwnedRun('C27-context-comparison',async directory=>{
         variant.name+' exactly the redundant self marker removed; all packing and counters unchanged');
     }else{
       assert.deepEqual(current.context,old.context,variant.name+' unchanged representation');
+    }
+    if(variant.name==='one-materialization-omitted'){
+      assert.equal(current.summary.requestCoverage.requestedRefs,2);
+      assert.equal(current.summary.requestCoverage.materializedRefs,1);
+      assert.equal(current.summary.requestCoverage.omittedDuringMaterialization,1);
     }
     // All previously delivered ordinary records and exact non-marker
     // requested representations must remain accessible. The host record
