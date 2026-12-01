@@ -1,5 +1,22 @@
 # Активный план реализации и приёмки
 
+## C28 — Model-owned Knowledge Exchange (PLANNED; UNVERIFIED)
+
+[Agreed detailed executor plan](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md), A165–A179 in the [single matrix](../../tests/ACCEPTANCE_MATRIX.md). Branch `feature/model-owned-knowledge-exchange` from master `4c04f6799cf41bd752a82a603d890d2dbbef2c1e` (C27 merged, PR #10). User approved plan preparation after architectural review. Planning HEAD in handoff; no implementation or C28 tests yet.
+
+| Stage | Required engineering result |
+|---|---|
+| C28.0 | Baseline, actual accepted information flows/result identity, voluntary handoff, WorkMap relationships, Decisions and packing audit |
+| C28.1 | Existing model-owned findings; Worker research, optional minimal change or justified NO CHANGE |
+| C28.2 | Evidence accessibility/authority through existing C26 contracts; conditional local correction |
+| C28.3 | Default delivery of model results/findings/Decisions and current technical facts, exclude detailed native history, preserve explicit selection and budget/correction |
+| C28.4 | WorkMap Delivery Optimization: retain implementation/workCursor and explicit pages, exclude full automatic delivery; no replacement map |
+| C28.5 | Verify historical discovery and inter-model handoff including applicable non-MCP paths; conditional minimal extension |
+| C28.6 | Actual admitted regressions, preservation and architectural audit |
+| C28.7 | Same-snapshot prompt/Host cost comparison and separate native comparative quality (A179) |
+
+Core delivery changes are mandatory; research outcomes may be NO CHANGE on concrete evidence. No mandatory reporting/retrieval or fallback when findings absent, no model consumption tracking, new knowledge store, semantic filtering, context engine, budgets or provider session change. Preserve scope, evidence, raw capture, original refs, lifecycle and provider-native work. C27 A159 historical delivery evidence preserved; only default WorkMap presentation intentionally changes. Native UNVERIFIED is not native PASS; engineering can finish separately. C27 and older sections are historical checkpoint records, not current authorization. No merge without separate approval.
+
 ## C27 — Model-facing Interface & Context Efficiency (IMPLEMENTATION COMPLETE; engineering VERIFIED; architecture APPROVED; native UNVERIFIED; merge pending)
 
 [Reviewed detailed plan](C27_MODEL_FACING_CONTEXT_EFFICIENCY.md), A155–A164 in the [single matrix](../../tests/ACCEPTANCE_MATRIX.md). Branch `feature/model-facing-context-efficiency` from master `0d93e06c59e120b9fbd9c27f165094e178e3ad92` (C26 merged, PR #9). Planning HEAD `1b2454dd632cf938f92a52e6d94959d5836a1726`. Review baseline `c79ead6f937d266e0e803745490565b4e3d87260`. C27-R1 corrects the ACP normalization expectation, removes unsupported restoration, investigates explicit aliases and extends the existing comparator. Full engineering verification at `cad9dab18ffdb6943deb643087de3f60c26d4ef5` / [CI #46491584124](https://github.com/apathoid/role-orchestrator/actions/runs/46491584124) SUCCESS; repeat independent architectural review APPROVED. All P2 findings closed; final P3 clarifications are documentation-only. See [STATUS](STATUS.md) and C27 engineering record for scope, quantitative evidence and known limitations. Final documentation SHA is checked separately and recorded in the delivery report, without a self-referential STATUS commit. Native C27.9 UNVERIFIED; PR #10 not merged; no new implementation cluster authorized.
