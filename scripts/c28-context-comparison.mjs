@@ -104,7 +104,12 @@ await withOwnedRun('c28-context-comparison',async directory=>{
               if(exact&&budget===1048576)assert.deepEqual(a.context.find(i=>i.ref===e.resultRef)?.value,exact.value);
             }
           }else if(budget===1048576){
-            assert.deepEqual(hostOf(a.context).workMap.entries,hostOf(b.context).workMap.entries);
+            const rows=hostOf(a.context).workMap.entries;
+            assert.deepEqual(rows.map(({resultRefs,...row})=>row),hostOf(b.context).workMap.entries);
+            for(const row of rows){
+              const refs=[...new Set(snapshot.events.flatMap(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===row.attemptId&&e.resultRef?[e.resultRef]:[]))];
+              assert.deepEqual(row.resultRefs??[],refs);
+            }
             for(const item of selected)assert.deepEqual(a.context.find(i=>i.ref===item.ref)?.value,item.value);
           }
           console.log(JSON.stringify({workers,count,budget,explicit,baseline:b.metrics,current:a.metrics}));

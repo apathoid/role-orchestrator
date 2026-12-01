@@ -850,8 +850,13 @@ test('C18.4 ACP MCP tool finality, correction and continuing native tools in one
       assert.ok(!state.events.some(x=>x.kind==='action.admitted'));
       assert.equal(state.events.filter(x=>x.kind==='controller.invalid_proposal').length,0);
       const observations=state.events.flatMap(x=>x.observations??[]);
-      assert.ok(observations.some(x=>x.value==='Ordinary native final text is not a JSON Decision'));
-      assert.ok(observations.some(x=>x.value?.finalAssessment?.answer==='new candidate'));
+      const ordinary=observations.find(x=>x.value==='Ordinary native final text is not a JSON Decision');
+      const declaration=observations.find(x=>x.value?.finalAssessment?.answer==='new candidate');
+      assert.ok(ordinary);assert.ok(declaration);
+      const receipt=state.events.find(x=>x.kind==='attempt.outcome');
+      assert.equal(receipt.resultRef,ordinary.ref);
+      assert.notEqual(receipt.resultRef,declaration.ref);
+      assert.equal(decodeSnapshot(encodeSnapshot(state)).kind,'accepted');
     }finally{await api.close();}
   }));
 

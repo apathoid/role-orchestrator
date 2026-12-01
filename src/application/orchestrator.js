@@ -772,7 +772,7 @@ export function createOrchestrator(deps) {
             lateObservations.find(item=>item.ref===reply.outputObservationRef) ??
             [...providerReports.values()].find(item=>item.ref===reply.outputObservationRef));
           const original = reported && reported.source==='model_claim' && reported.provenance?.kind==='model' &&
-            reported.completeness==='complete' &&
+            reported.completeness!=='unavailable' &&
             parsed.value.outputRefs.some(pointer=>pointer.ref===reported.ref || pointer.ref===reported.providerRef)
             ? reported : undefined;
           const alreadyRecorded = output.kind === 'accepted' && original &&
@@ -789,11 +789,11 @@ export function createOrchestrator(deps) {
             !original.summary && originalPointers.length === 1 &&
             originalPointers[0].source === 'model_claim' && originalPointers[0].kind === 'output' &&
             (typeof original.value === 'string'
-              ? (alreadyRecorded || (!handoff && reply.outputObservationParsed === true &&
+              ? (alreadyRecorded || (!handoff && original.completeness==='complete' && reply.outputObservationParsed === true &&
                 (result.decisionTextError === 'non_object' ||
                  (!result.decisionTextError && typeof result.output !== 'string'))))
               : sameRecord(original.value, output.value));
-          const originalProven = addressable && resultOriginalProven;
+          const originalProven = addressable && resultOriginalProven && original?.completeness==='complete';
           const canonicalRef = (handoff ? 'attempt-output:' : 'controller-output:') + attemptId;
           if (!alreadyRecorded || !resultOriginalProven || (addressable && !originalProven)) receive(observation({
             ref: canonicalRef,

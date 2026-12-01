@@ -349,6 +349,7 @@ export function validModelResult(events, receipt, throughRevision = events.lengt
   // canonical outcome membership; equal text alone is never a proof.
   if (!item.providerRef) return item.provenance.sourceId===receipt.outcome.attemptId &&
     (item.ref==='attempt-output:'+receipt.outcome.attemptId || item.ref==='controller-output:'+receipt.outcome.attemptId);
+  if(item.completeness==='unavailable'||item.value===undefined)return false;
   const pointers=receipt.outcome.outputRefs.filter(pointer=>pointer.ref===item.ref);
   return pointers.length===1 && pointers[0].source==='model_claim' && pointers[0].kind==='output';
 }
