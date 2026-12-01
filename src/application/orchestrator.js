@@ -776,8 +776,7 @@ export function createOrchestrator(deps) {
             parsed.value.outputRefs.some(pointer=>pointer.ref===reported.ref || pointer.ref===reported.providerRef)
             ? reported : undefined;
           const alreadyRecorded = output.kind === 'accepted' && original &&
-            typeof original.value === 'string' && typeof output.value === 'string' &&
-            original.value === output.value;
+            sameRecord(original.value, output.value);
           const addressable = !handoff && !signal.aborted &&
             parsed.value.terminal === 'completed' && result.dispatchCertainty !== 'not_sent' &&
             output.kind === 'accepted';
@@ -795,7 +794,8 @@ export function createOrchestrator(deps) {
               : sameRecord(original.value, output.value));
           const originalProven = addressable && resultOriginalProven && original?.completeness==='complete';
           const canonicalRef = (handoff ? 'attempt-output:' : 'controller-output:') + attemptId;
-          if (!alreadyRecorded || !resultOriginalProven || (addressable && !originalProven)) receive(observation({
+          const exactIncomplete=resultOriginalProven&&original?.completeness==='truncated';
+          if (!exactIncomplete && (!alreadyRecorded || !resultOriginalProven || (addressable && !originalProven))) receive(observation({
             ref: canonicalRef,
             completeness: output.kind === 'accepted' ? 'complete' : 'unavailable',
             value: output.kind === 'accepted' ? output.value : undefined,
@@ -803,7 +803,7 @@ export function createOrchestrator(deps) {
           if (result.dispatchCertainty!=='not_sent') {
             resultRef = resultOriginalProven && original ? original.ref : canonicalRef;
           }
-          if (addressable) {
+          if (addressable && !exactIncomplete) {
             declaredResult = originalProven && original ? {
               ref: original.ref, representation: typeof original.value === 'string' ? 'reported_text' : 'declared_value',
             } : {ref: canonicalRef, representation: 'declared_value'};
@@ -1080,7 +1080,7 @@ export function createOrchestrator(deps) {
           operationId: state.operationId, actionId: attemptId, kind: /** @type {const} */ ('controller'),
           objective: userTextProjection(state.request), instructions: controllerInstructions, profile,
           workspaceContext: workspaceContextFor(state), userConstraints: state.request.userConstraints,
-          context: controllerContext(dispatched, entries, correction, lookups, controllerMaxBytes, catalog.preferences,[],undefined,true), authorityRef: state.authorityRef,
+          context: controllerContext(dispatched, entries, correction, lookups, controllerMaxBytes, catalog.preferences,[],undefined,true,undetached), authorityRef: state.authorityRef,
         };
         if (handoff && action) traceHandoff(dispatched, attemptId, action, context.context);
         const selected = action ? new Set(action.contextRefs) : undefined;
@@ -1124,7 +1124,7 @@ export function createOrchestrator(deps) {
             signal.throwIfAborted();
             requireAuthority();
             context.context = controllerContext(dispatched, entries, correction, lookups,
-              controllerMaxBytes, catalog.preferences, records, requested.workCursor,true);
+              controllerMaxBytes, catalog.preferences, records, requested.workCursor,true,undetached);
             const unavailable = records.filter(item => item.completeness === 'unavailable').length;
             trace(dispatched, 'context.history_requested', 'DELIVERY_OBSERVED', attemptId, {
               details: { requestedRefs: requested.refs?.length ?? 0,

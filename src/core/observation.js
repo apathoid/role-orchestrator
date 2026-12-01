@@ -126,7 +126,8 @@ const itemFields = record({
  *   reportedContext?: ReturnType<typeof reportedContext>, native?: NativeMetadata}} Observation
  * @typedef {Observation & {receivedSequence?: {revision: number, index: number}, attemptId?: string,
  *   kind?: 'finding', excerpt?: string, unavailableReason?: 'missing' | 'budget' | 'payload' | 'ambiguous' | 'duplicate_inline' | 'retention' | 'integrity_error' | 'denied' | 'closed' | 'invalid_offset', duplicateOf?: string,
- *   outputKind?: Outcome['outputRefs'][number]['kind'], omittedMetadataFields?: string[]}} ContextItem
+ *   outputKind?: Outcome['outputRefs'][number]['kind'], omittedMetadataFields?: string[],
+ *   resultAttribution?: {actionId: string, profileId?: string, reports: readonly {eventId: string, terminal: Outcome['terminal'], effect: Outcome['effect'], dispatchCertainty: import('./operation.js').DispatchCertainty, late?: true}[]}}} ContextItem
  * @typedef {{ref: string, sourceId: string, completeness: Observation['completeness'], value?: unknown, reportedContext?: Observation['reportedContext'], native?: Omit<NativeMetadata, 'omittedFields'>} & (
  *   {kind: 'agent_exit', exitCode: number} |
  *   {kind: 'provider_tool', exitCode?: number} |

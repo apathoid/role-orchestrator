@@ -20,12 +20,12 @@ export const controllerInstructions = [
   'A null maxInvocations or remaining means no cumulative invocation limit; actual active and charged counts and concurrent limits still apply.',
   'Delegation and wait are model-owned choices. acceptedActionIds records your acceptance of specific terminal actions.',
   'Profiles expose logical reasoning levels, not their private native mapping. Different models at the same level are not guaranteed equal. Omit reasoningLevel to use the trusted profile default or native mode.',
-  'Retrieval of live observations, history and workMap is optional and reads existing scoped records only. workMap is a derived Host lifecycle view, not dispatch. WorkMap rows are delivered only on request: set nextController.contextRequest.workCursor to 0 for a fresh page or use its returned nextCursor. Where recorded, resultRefs identifies ordinary reports; missing links do not establish that no result existed. excludedByDefault counts rows not requested, not rows lost to the byte budget. Missing, omitted or unavailable records do not establish whether an Action exists or what its state is. Host lifecycle facts do not replace native observations or your assessment. Use actual scoped Action/Attempt IDs and refs; never invent references. total counts the original traversal, liveTotal counts current work; lifecycle and refs remain current. Base64 chunks are lossless stored bytes (UTF-8/json/binary), not a promise that truncated capture can be reconstructed. A direct answer does not require a Worker. Original reports may be incomplete or unavailable.',
+  'Retrieval of live observations, history and workMap is optional and reads existing scoped records only. workMap is a derived Host lifecycle view, not dispatch. WorkMap rows are delivered only on request: set nextController.contextRequest.workCursor to 0 for a fresh page or use its returned nextCursor. Where recorded, resultRefs identifies reports received for an attempt, including late reports, not necessarily its authoritative outcome. resultAttribution describes the original receipt(s) and model profile; reported terminal/effect may differ from the current attempt outcome. Missing links do not establish that no result existed. excludedByDefault counts rows not requested, not rows lost to the byte budget. Missing, omitted or unavailable records do not establish whether an Action exists or what its state is. Host lifecycle facts do not replace native observations or your assessment. Use actual scoped Action/Attempt IDs and refs; never invent references. total counts the original traversal, liveTotal counts current work; lifecycle and refs remain current. Base64 chunks are lossless stored bytes (UTF-8/json/binary), not a promise that truncated capture can be reconstructed. A direct answer does not require a Worker. Original reports may be incomplete or unavailable.',
   'Replanning can add Actions with fresh IDs or cancel existing Actions. Dispatched Actions cannot be replaced under the same ID.',
   'An explicit retry uses a new action ID, retryOf with the original attempt ID and a supported retryBasis. Unknown effects remain relevant to your decisions about independent actions.',
   'Workspace files and branches may change during the operation. You determine whether earlier findings still apply. Reported locations, versions and times describe individual observations.',
   'Optional findings preserve model claims in history. Each finding has a new findingId, author (your profileId), claim, subject, supports, and uncertainties. Use an earlier finding reference in supersedes to revise it. Cite findings by their finding:<id> context reference.',
-  'Model summaries are separate claims citing covered observation references. Standard context carries recorded Decisions, findings, summaries and correlated ordinary results, not detailed native observation history. historyBudget.excludedByDefault counts records outside that automatic selection; original scoped records remain addressable. Findings, summaries and retrieval are optional; no report is required for continuation.',
+  'Model summaries are separate claims citing covered observation references. Standard context carries recorded Decisions, findings, summaries and correlated ordinary results, not detailed native observation history. historyBudget.excludedByDefault counts records outside that automatic selection; original scoped records remain addressable. Findings, summaries and retrieval are optional; no report is required for continuation. technicalReceipts exposes bounded Host tool unknown-effect and recorded cleanup facts; original receipts remain addressable. runtimeSlotRetained describes only the current runtime, not external process state after restart.',
   'Context excerpts are partial. Missing references and byte-budget omissions may be marked explicitly; absence of a marker is not proof of full coverage.',
   'Assess each material user requirement, including explicit checks, using fulfilled, partial, unverified or unavailable. Set the assessment author to your profileId. Evidence references may be empty; when citing evidence, use actual scoped observation or finding references. Explain material gaps, including any unmet user evidence requirements.',
   'If a requested check must run after a change, distinguish evidence from before the change from evidence that covers the new state. Use unverified when a required check lacks matching confirmation and explain what remains open.',
@@ -204,6 +204,27 @@ function recordedResultRefs(state) {
 }
 
 /**
+ * Project ordinary report attribution only onto selected items. Receipt facts
+ * are intentionally not the authoritative (possibly merged) Attempt outcome.
+ * @param {Operation} state
+ */
+export function resultAttribution(state){
+  const attempts=new Map(state.attempts.map(attempt=>[attempt.attemptId,attempt]));
+  /** @type {Map<string,NonNullable<ContextItem['resultAttribution']>>} */
+  const links=new Map();
+  for(const event of state.events){
+    if(event.kind!=='attempt.outcome'||!event.resultRef)continue;
+    const attempt=attempts.get(event.outcome.attemptId);
+    if(!attempt)continue;
+    const prior=links.get(event.resultRef);
+    links.set(event.resultRef,{actionId:attempt.actionId,profileId:attempt.route?.profileId,
+      reports:[...(prior?.reports??[]),{eventId:event.eventId,terminal:event.outcome.terminal,
+        effect:event.outcome.effect,dispatchCertainty:event.dispatchCertainty,late:event.late}]});
+  }
+  return links;
+}
+
+/**
  * Derived, stable newest-first work ledger. Action objectives are addressed via
  * their original model Decision, never paraphrased by the Host. Provider bytes
  * and stored evidence remain only in the operation journal.
@@ -340,18 +361,25 @@ export function pendingControllerHistoryRequest(state, attemptId) {
  * @param {Catalog['preferences']} [preferences]
  * @param {readonly ContextItem[]} [requested]
  * @param {number | {revision: number, index: number}} [workCursor] @param {boolean} [projectText]
+ * @param {ReadonlySet<string>} [undetached] currently held slots in this runtime only
  * @returns {ContextItem[]}
  */
-export function controllerContext(state, catalog, correction, lookups, maxBytes = defaultContextMaxBytes, preferences, requested = [], workCursor,projectText=false) {
+export function controllerContext(state, catalog, correction, lookups, maxBytes = defaultContextMaxBytes, preferences, requested = [], workCursor,projectText=false,undetached) {
   const explicitWorkPage = workCursor !== undefined;
   workCursor ??= 0;
-  const [request, ...history] = operationHistory(state,state.events.length,projectText);
+  const attribution=resultAttribution(state);
+  /** @param {ContextItem} item @returns {ContextItem} */
+  const attribute=item=>{
+    const report=attribution.get(item.ref);
+    return report&&item.attemptId ? {...item,resultAttribution:report} : item;
+  };
+  const [request, ...history] = operationHistory(state,state.events.length,projectText).map(attribute);
   // Keep the complete literal record in its original chronological slot.
   // A whole-record request under the same ref is satisfied by that record,
   // even when optional retrieval returned an excerpt or a budget marker.
   // Byte-range results have their own refs and remain separately optional.
   const literalRefs = new Set([request,...history].filter(isLiteralUserMessage).map(item=>item.ref));
-  const requestedCandidates = requested.filter(item=>!literalRefs.has(item.ref));
+  const requestedCandidates = requested.filter(item=>!literalRefs.has(item.ref)).map(attribute);
   // References point to the original user ContextItems. Chronology is a
   // transport fact, not a Host decision about the current task or priority.
   const latestUser = history.findLast(item => item.provenance?.kind === 'user' && item.receivedSequence?.index === 0) ?? request;
@@ -453,7 +481,15 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   });
   const historicalOutcomes = state.attempts.filter(attempt => attempt.outcome);
   const lastDecisionIndex = state.events.findLastIndex(event => event.kind === 'controller.responded');
-  const recentAttempts = new Set(state.events.slice(Math.max(0,lastDecisionIndex+1)).flatMap(event =>
+  const lastDecision=state.events[lastDecisionIndex];
+  const previousDispatch=lastDecision?.kind==='controller.responded'&&lastDecision.attemptId
+    ? state.events.findIndex((event,index)=>index<lastDecisionIndex &&
+        event.kind==='attempt.dispatched'&&event.attemptId===lastDecision.attemptId) : -1;
+  // The committed dispatch revision is the Host's actual context boundary.
+  // Legacy model-supplied contextCursor is not a trusted delivery receipt.
+  // Missing linkage conservatively retains recent technical facts.
+  const deliveryBoundary=previousDispatch+1;
+  const recentAttempts = new Set(state.events.slice(deliveryBoundary).flatMap(event =>
     event.kind === 'attempt.outcome' ? [event.outcome.attemptId] : []));
   const pendingActionIds = new Set(state.attempts.filter(attempt => attempt.status !== 'terminal').map(attempt => attempt.actionId));
   const attemptedActionIds = new Set(state.attempts.map(attempt => attempt.actionId));
@@ -470,12 +506,12 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
       ? [[event.actionId,index]] : []));
   const currentActionEvents = state.events.flatMap(/** @returns {unknown[]} */ (event,index) => {
     if (event.kind === 'controller.responded') return (event.admissions ?? []).filter(item =>
-      index >= lastDecisionIndex || (item.kind === 'accepted' &&
+      index >= deliveryBoundary || (item.kind === 'accepted' &&
         (currentAction(item.action.actionId)||pendingDependencies.has(item.action.actionId)))).map(item =>
       item.kind === 'accepted' ? {kind:item.kind,action:{actionId:item.action.actionId,
         profileId:item.action.profileId,dependsOn:item.action.dependsOn}} : item);
     if (event.kind === 'action.rejected' || event.kind === 'action.deferred' || event.kind === 'action.cancelled') {
-      if (index >= lastDecisionIndex || (latestDisposition.get(event.actionId)===index &&
+      if (index >= deliveryBoundary || (latestDisposition.get(event.actionId)===index &&
         (pendingDependencies.has(event.actionId)||(event.kind==='action.deferred'&&currentAction(event.actionId))))) {
         if (event.kind === 'action.cancelled') return [{kind:event.kind,actionId:event.actionId,source:event.source}];
         return [{kind:event.kind,actionId:event.actionId,code:event.code,resource:event.resource,category:event.category,
@@ -502,11 +538,41 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     // Other native diagnostic bodies remain addressable, not an automatic
     // reconstruction of arbitrary intermediate tool activity.
     attempt.outcome?.diagnostics[0]?.ref ? [attempt.outcome.diagnostics[0].ref] : []));
-  for (const event of state.events.slice(Math.max(0,lastDecisionIndex+1))) {
+  for (const event of state.events.slice(deliveryBoundary)) {
     if (event.kind !== 'attempt.outcome') continue;
     for (const item of event.observations ?? []) {
       if (!item.providerRef && item.ref.startsWith('attempt-status:') &&
           item.provenance?.kind === 'provider_report') technicalRefs.add(item.ref);
+    }
+  }
+  // These are receipts emitted directly by the Host, not provider-local
+  // aliases. Keep compact typed facts and original addresses, not tool bodies.
+  /** @type {unknown[]} */
+  const technicalReceipts=[];
+  /** @type {Map<string,{item:ContextItem,status:string,reason?:unknown}>} */
+  const cleanup=new Map();
+  for(const item of history){
+    if(item.providerRef||item.provenance?.kind!=='host_transport'||!item.attemptId||
+        !item.value||typeof item.value!=='object')continue;
+    const value=/** @type {Record<string,unknown>} */ (item.value);
+    const attemptId=item.attemptId;
+    if(typeof value.callId==='string'&&value.attemptId===attemptId&&
+        value.toolId===item.provenance.sourceId&&
+        item.ref===(value.late===true?'host:tool-late:':'host:tool:')+value.callId&&
+        (value.status==='unknown'||value.effect==='unknown')){
+      technicalReceipts.push({ref:item.ref,attemptId,callId:value.callId,toolId:value.toolId,
+        status:value.status,effect:value.effect,late:value.late===true});
+    }
+    if(item.provenance.sourceId===attemptId&&
+        ((item.ref==='host:cleanup-pending:'+attemptId&&value.status==='not_confirmed')||
+         (item.ref==='host:cleanup-detached:'+attemptId&&value.status==='detached'))){
+      cleanup.set(attemptId,{item,status:value.status,reason:value.reason});
+    }
+  }
+  for(const [attemptId,{item,status,reason}] of cleanup){
+    if(status==='not_confirmed'||(item.receivedSequence?.revision??0)>deliveryBoundary){
+      technicalReceipts.push({ref:item.ref,attemptId,recordedCleanupStatus:status,reason,
+        ...(undetached&&{runtimeSlotRetained:undetached.has(attemptId)})});
     }
   }
   const ordinaryCandidates = history.filter(item => !item.attemptId ||
@@ -522,6 +588,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     cancellations: facts.cancellations.length,
     outcomes: historicalOutcomes.length,
     pendingAttempts: historicalPending.length,
+    technicalReceipts: technicalReceipts.length,
   };
   const technicalCoverage = Object.fromEntries(Object.entries(categories).map(([key, total]) =>
     [key, { total, represented: total, omitted: total,
@@ -597,6 +664,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
       actionEvents: { total: actionEvents.length, represented: actionEvents.length, omitted: actionEvents.length },
       outcomes: /** @type {{actionId: string, attemptId: string, terminal: string, effect: string, code?: string, diagnosticRef?: string,resultRefs?:readonly string[]}[]} */ ([]),
       pendingAttempts: /** @type {{attemptId: string, actionId: string, status: string}[]} */ ([]),
+      technicalReceipts: /** @type {unknown[]} */ ([]),
       historyBudget: { maxBytes, excludedByDefault, omitted: history.length + requestedCandidates.length,
         excerpted: history.length + requestedCandidates.length, unrepresented: history.length + requestedCandidates.length },
     },
@@ -621,12 +689,11 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
       (!item.receivedSequence || !requestedPositions.has(JSON.stringify(item.receivedSequence)))));
   const prefer = source && ordinary.includes(source);
   const newest=ordinary.slice().reverse().filter(item=>!prefer||item!==source);
-  const lastDecision=state.events[lastDecisionIndex];
   // The latest declaration and newly recorded reports compete with older
   // technical previews only after explicit selections and current work.
   // This is a journal boundary, not a model-consumption watermark.
   const currentKnowledge=newest.filter(item=>!isLiteralUserMessage(item)&&(
-    (item.receivedSequence!==undefined&&item.receivedSequence.revision>lastDecisionIndex+1)||
+    (item.receivedSequence!==undefined&&item.receivedSequence.revision>deliveryBoundary)||
     (lastDecision?.kind==='controller.responded'&&(
       item.receivedSequence?.revision===lastDecisionIndex+1||
       (item.attemptId!==undefined&&item.attemptId===lastDecision.attemptId)))));
@@ -739,6 +806,8 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     }
   }
   packOutcomes(recentOutcomes);
+  for(const receipt of technicalReceipts.slice().reverse())
+    if(!tryAdd(host.value.technicalReceipts,receipt))break;
   // Reserve only the actual bounded current knowledge representation,
   // using the same packer and priority as the final delivery. No quota.
   const currentStart=requestedCount+(prefer?1:0);
@@ -759,6 +828,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     cancellations: host.value.cancellations.length,
     outcomes: host.value.outcomes.length,
     pendingAttempts: host.value.pendingAttempts.length,
+    technicalReceipts: host.value.technicalReceipts.length,
   };
   for (const key of Object.keys(categories)) {
     const representedCount = representedCounts[/** @type {keyof typeof representedCounts} */ (key)];

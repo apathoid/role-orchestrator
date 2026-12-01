@@ -1,7 +1,7 @@
 import { userAttachments } from './user-content.js';
 import { workspaceContextFor } from '../core/operation.js';
 import { compactContext, unavailableContext } from './context-bundle.js';
-import { coordinationFacts, operationHistory } from './controller-context.js';
+import { coordinationFacts, operationHistory, resultAttribution } from './controller-context.js';
 /** @import {LookupStatus} from './recovery.js' */
 /** @import {ContextItem} from '../core/observation.js' */
 /** @import {Action} from '../core/contracts.js' */
@@ -143,8 +143,13 @@ export function handoffContext(operation, refs, maxBytes, lookups,projectText=fa
     if (selected.has(item.ref) && !found.has(item.ref)) found.set(item.ref, item);
   }
   const attachments = new Set(userAttachments(operation).map(item => item.ref));
+  const attribution=resultAttribution(operation);
   const records = [...selected].filter(ref => found.has(ref) || !attachments.has(ref))
-    .map(ref => found.get(ref) ?? unavailableContext(ref, 'missing'));
+    .map(ref => {
+      const item=found.get(ref)??unavailableContext(ref,'missing');
+      const report=attribution.get(ref);
+      return report&&item.attemptId?{...item,resultAttribution:report}:item;
+    });
   let bounded = compactContext(records, maxBytes, true);
   if (bounded.unrepresented > 0) {
     // Reserve room for a single constant-size technical summary and compact
