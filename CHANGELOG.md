@@ -1,5 +1,13 @@
 # Changelog
 
+## C28-R2 — Final knowledge delivery and result identity correction (implemented; FULL CI PASS; native UNVERIFIED)
+
+- Classify current ordinary results by accepted result receipt revision as well as original body position, without changing original chronology.
+- Keep optional report attribution from displacing selected result bodies within existing packing priorities; truthful bounded report metadata.
+- Require independently proven correction identity for separate Controller declarations; text adapters reuse existing explicit native pointer and parsing attestation.
+- Compact default status lookup output-reference projection while preserving the original report, retrieval and recovery contract.
+- Verify actual late Worker/live Controller/Store reopen, multiple accepted receipts and selected handoff, declaration recovery and negotiated status lookup. Preserve C27/C28/C28-R comparisons; see §17 and STATUS.
+
 ## C28-R — Knowledge exchange correction (implemented; FULL CI PASS; native UNVERIFIED)
 
 - Classify recent technical facts by linked committed Controller dispatch, not Decision acceptance.

@@ -1,5 +1,20 @@
 # Активный план реализации и приёмки
 
+## C28-R2 — Final Knowledge Delivery & Result Identity Correction (FULL CI PASS; repeat review/native UNVERIFIED)
+
+Same feature branch, review baseline `2c0fe4fcdbf740149e4d37472a25d20858b1266a`, code checkpoint `edf54a24091f15bc81eb74aaae1344ef4ec818a5`. [Correction record](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md#17-c28-r2--final-correction-record); exact-SHA evidence in STATUS. Existing A165–A179 only; no C29/C30 scope.
+
+| Stage | Disposition |
+|---|---|
+| C28-R2.0 | All four review findings reproduced in existing comparator/accepted fixtures |
+| C28-R2.1 | Latest receipt revision informs current result priority; real late Worker/live Controller/Store reopen and later receipt under tight budget |
+| C28-R2.2 | Conditional change justified by 97 accepted receipts causing body loss; bounded optional metadata in existing packer; both selection orders and source completeness |
+| C28-R2.3 | Separate declaration identity, existing explicit native pointer and parsed-text attestation; missing proof means no correction ref, valid admission unchanged |
+| C28-R2.4 | Conditional change justified by actual large negotiated status lookup; compact default preview, exact original access and existing recovery |
+| C28-R2.5 | FULL CI PASS; existing C27/C28/C28-R comparisons retained; repeat independent review and A179 pending |
+
+No new persisted state, new packer, quota, workflow, provider capability, mandatory report/retrieval, or recovery mechanism. Historical C28 and C28-R evidence follows. No merge without user authorization.
+
 ## C28-R — Correction after independent C28 review (FULL CI PASS; repeat review/native UNVERIFIED)
 
 Same feature branch and reviewed HEAD `5296dc766bee57fd59bf17435d2eb8baf537f345`; [correction record](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md#16-c28-r--correction-record). Code checkpoint `63b2fe32476ff2d851a69d6c6cc0c5c18efae327`; exact engineering status in STATUS. Existing A165–A179, no additional requirements IDs.
