@@ -410,9 +410,6 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // Old receipts without a result relation remain accessible through history.
   const resultRefs = new Set(state.events.flatMap(event => event.kind === 'attempt.outcome' && event.resultRef
     ? [event.resultRef] : []));
-  const ordinaryCandidates = history.filter(item => !item.attemptId ||
-    item.kind === 'finding' || item.summary || resultRefs.has(item.ref) || item === stored);
-  const excludedByDefault = history.length - ordinaryCandidates.length;
   const rawFacts = coordinationFacts(state, lookups);
   const facts = {
     ...rawFacts,
@@ -462,9 +459,33 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     }
     return [];
   });
+  // Dependencies of currently admitted work retain their technical outcome,
+  // even when a later Controller decision has been recorded. This is a
+  // lifecycle relation, not evidence that the model consumed a result.
+  const pendingDependencies = new Set(state.events.flatMap(event => event.kind === 'controller.responded'
+    ? (event.admissions ?? []).flatMap(item => item.kind === 'accepted' &&
+      (pendingActionIds.has(item.action.actionId) ||
+        (!attemptedActionIds.has(item.action.actionId) && !blockedActionIds.has(item.action.actionId)))
+      ? item.action.dependsOn : []) : []));
   const currentOutcomes = historicalOutcomes.filter(attempt => recentAttempts.has(attempt.attemptId) ||
-    attempt.outcome?.terminal === 'unknown' || attempt.outcome?.effect === 'unknown' ||
-    attempt.outcome?.effect === 'possible');
+    pendingDependencies.has(attempt.actionId) || attempt.outcome?.terminal === 'unknown' ||
+    attempt.outcome?.effect === 'unknown' || attempt.outcome?.effect === 'possible');
+  // Explicit outcome diagnostic pointers and Host-created status lookup
+  // receipts are technical results, not intermediate provider activity.
+  // Never infer a provider's semantic result from its text or local name.
+  const technicalRefs = new Set(currentOutcomes.flatMap(attempt =>
+    (attempt.outcome?.diagnostics ?? []).flatMap(item=>item.ref ? [item.ref] : [])));
+  for (const event of state.events.slice(Math.max(0,lastDecisionIndex+1))) {
+    if (event.kind !== 'attempt.outcome') continue;
+    for (const item of event.observations ?? []) {
+      if (!item.providerRef && item.ref.startsWith('attempt-status:') &&
+          item.provenance?.kind === 'provider_report') technicalRefs.add(item.ref);
+    }
+  }
+  const ordinaryCandidates = history.filter(item => !item.attemptId ||
+    item.kind === 'finding' || item.summary || resultRefs.has(item.ref) || item === stored ||
+    technicalRefs.has(item.ref));
+  const excludedByDefault = history.length - ordinaryCandidates.length;
   const historicalPending = state.attempts.filter(attempt =>
     attempt.attemptId !== currentControllerId && attempt.status !== 'terminal');
   const categories = {

@@ -63,7 +63,12 @@ for (const [edited, needsRead] of [['other.js', false], ['target.js', true]]) {
             return { dispatchCertainty: 'sent', outcome: outcome(invocation.attemptId) };
           }
           if (++controllers === 1) return delegate(invocation, inspect('initial'));
-          const observation = invocation.context.find(item => item.ref === changeRef);
+          const page=invocation.contextAccess.list();
+          const change=page.items.find(item=>item.providerRef==='observed-change');
+          assert.ok(change);
+          assert.equal(change.ref,changeRef);
+          assert.ok(!invocation.context.some(item=>item.ref===changeRef));
+          const observation = (await invocation.contextAccess.fetch(change.ref)).item;
           assert.equal(observation.source, 'provider_reported');
           assert.equal(observation.provenance.receivedAt, 100);
           assert.equal(observation.reportedContext.reportedAt, 25);
@@ -71,7 +76,8 @@ for (const [edited, needsRead] of [['other.js', false], ['target.js', true]]) {
           if (controllers === 2 && observation.reportedContext.location === original.subject) {
             return delegate(invocation, inspect('targeted-read', ['finding:initial', changeRef]));
           }
-          const latest = invocation.context.find(item => item.providerRef === 'targeted-result');
+          const targetResult=page.items.find(item=>item.providerRef==='targeted-result');
+          const latest=targetResult?(await invocation.contextAccess.fetch(targetResult.ref)).item:undefined;
           return final(invocation, { finalAssessment: assessment({
             answer: latest?.value ?? original.claim,
             findingRefs: ['finding:initial'],

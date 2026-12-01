@@ -110,7 +110,7 @@ test('the model discovers omitted evidence under the default budget and delegate
     if (++calls === 1) return delegate(invocation, 'collect');
     if (calls === 2) {
       assert.equal(invocation.context[1].value.historyBudget.maxBytes, 65_536);
-      assert.ok(invocation.context[1].value.historyBudget.omitted > 0);
+      assert.ok(invocation.context[1].value.historyBudget.excludedByDefault > 0);
       assert.ok(!JSON.stringify(invocation.context).includes(location));
       access = invocation.contextAccess;
       let cursor;

@@ -12,7 +12,7 @@ const builds=[
   ['C22A','f6d89a354724b9d11893c730d4f0871b1dfe067e'],
   ['C25B','b3d7e2ec473692fe8338fccf0806bbcc435ed1b0'],
   ['C26B','0d93e06c59e120b9fbd9c27f165094e178e3ad92'],
-  ['D',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()],
+  ['D','4c04f6799cf41bd752a82a603d890d2dbbef2c1e'],
 ];
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const bytes=value=>Buffer.byteLength(JSON.stringify(value),'utf8');
@@ -23,8 +23,8 @@ await withOwnedRun('C21-comparison',async directory=>{
   const rows=[];
   let invariant, nativeInvariant, c22Invariant, c22CorrectionInvariant;
   for(const [label,sha] of builds){
-    const dir=label==='D'?root:join(directory,label);
-    if(label!=='D'){
+    const dir=join(directory,label);
+    {
       await mkdir(dir);
       execFileSync('tar',['-xf','-','-C',dir],{input:execFileSync('git',['archive',sha],{maxBuffer:32*1024*1024})});
       await symlink(resolve(root,'node_modules'),join(dir,'node_modules'),'dir');
@@ -287,5 +287,12 @@ await withOwnedRun('C21-comparison',async directory=>{
   console.log('C21_COMPARISON '+JSON.stringify({scope:'deterministic provider-boundary fixture and actual historical ACP SDK subprocess/Orchestrator/live MCP sparse-event fixture; no real model/tokenizer or native-quality measurement',rows}));
 });
 
-// C27 extends the same baseline comparison with bounded snapshot coverage.
-await import('./c27-context-comparison.mjs');
+// C27's exact presentation comparison is a historical regression, not
+// an equality claim about C28. Execute it in the archived C27 checkout.
+await withOwnedRun('C27-historical-comparison',async directory=>{
+  execFileSync('tar',['-xf','-','-C',directory],{input:execFileSync('git',['archive','4c04f6799cf41bd752a82a603d890d2dbbef2c1e'],{maxBuffer:32*1024*1024})});
+  await symlink(resolve(root,'node_modules'),join(directory,'node_modules'),'dir');
+  // git archive inside C27's comparator still needs the repository objects.
+  await symlink(resolve(root,'.git'),join(directory,'.git'),'dir');
+  execFileSync(process.execPath,[join(directory,'scripts/c27-context-comparison.mjs')],{cwd:directory,stdio:'inherit'});
+});

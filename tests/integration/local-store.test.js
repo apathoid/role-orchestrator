@@ -462,9 +462,16 @@ test('reopened history keeps the agent process exit, tool exit and model claims 
   const reopened = createLocalStateStore(directory);
   t.after(() => reopened.close());
   await reopened.open();
+  const fetched=new Map();
   const resumed = setup({
     store: reopened, idPrefix: 'resumed-', now: () => now,
-    respond(invocation, count, observe) {
+    async respond(invocation, count, observe) {
+      for(const row of invocation.contextAccess.list().items){
+        if(row.attemptId===invocations[0].attemptId){
+          const result=await invocation.contextAccess.fetch(row.ref);
+          if(result.kind==='available')fetched.set(result.item.ref,result.item);
+        }
+      }
       observe({
         ref: 'tool-exit', kind: 'provider_tool', sourceId: 'test-invocation', exitCode: 1,
         completeness: 'truncated', value: 'one failing test',
@@ -480,8 +487,10 @@ test('reopened history keeps the agent process exit, tool exit and model claims 
   const byRef = ref => context.find(item => item.ref === ref);
   assert.deepEqual(byRef('request-1').provenance, { kind: 'user', sourceId: 'request-1', receivedAt: 100 });
   assert.deepEqual(byRef('user-answer').provenance, { kind: 'user', sourceId: 'user-answer', receivedAt: 140 });
-  const agent = byRef(outcomeRefs[0].ref);
-  const claim = byRef(outcomeRefs[1].ref);
+  assert.equal(byRef(outcomeRefs[0].ref),undefined);
+  assert.equal(byRef(outcomeRefs[1].ref),undefined);
+  const agent = fetched.get(outcomeRefs[0].ref);
+  const claim = fetched.get(outcomeRefs[1].ref);
   assert.equal(agent.attemptId, invocations[0].attemptId);
   assert.equal(agent.source, 'host_observed');
   assert.deepEqual(agent.provenance, {
@@ -494,9 +503,9 @@ test('reopened history keeps the agent process exit, tool exit and model claims 
   assert.equal(claim.provenance.exit, undefined);
   assert.deepEqual(agent.receivedSequence, { revision: 3, index: 0 });
   assert.deepEqual(claim.receivedSequence, { revision: 3, index: 1 });
-  assert.equal(context.find(item => item.providerRef === 'legacy').source, 'provider_reported');
-  assert.equal(context.find(item => item.providerRef === 'legacy').provenance.exit, undefined);
-  assert.equal(context.find(item => item.providerRef === 'malformed'), undefined);
+  assert.equal([...fetched.values()].find(item => item.providerRef === 'legacy').source, 'provider_reported');
+  assert.equal([...fetched.values()].find(item => item.providerRef === 'legacy').provenance.exit, undefined);
+  assert.equal([...fetched.values()].find(item => item.providerRef === 'malformed'), undefined);
   const controllerOutput = byRef('controller-output:' + invocations[0].attemptId);
   assert.equal(controllerOutput.value.clarification.question, 'Run the requested test?');
   assert.equal(controllerOutput.provenance.kind, 'model');
@@ -560,8 +569,9 @@ test('opposing findings and a model revision survive reopening alongside raw evi
       assert.deepEqual(available.map(item => item.value.claim).sort(), ['The check failed', 'The check passed']);
       assert.deepEqual(available.map(item => item.value.subject), [subject, subject]);
       assert.ok(available.every(item => item.source === 'model_claim' && item.provenance.sourceId === item.value.author));
+      const left=available.find(item=>item.ref==='finding:left');
       return final(invocation, {
-        findings: [revise], finalAssessment: assessment({ findingRefs: ['finding:revision'], observationRefs: [invocation.context.find(item => item.providerRef === 'raw-left').ref] }),
+        findings: [revise], finalAssessment: assessment({ findingRefs: ['finding:revision'], observationRefs: [left.value.supports[0]] }),
       });
     },
   });
@@ -578,11 +588,19 @@ test('opposing findings and a model revision survive reopening alongside raw evi
   const reopened = createLocalStateStore(directory);
   t.after(() => reopened.close());
   await reopened.open();
+  const rawAfterReopen=new Map();
   const next = setup({
     store: reopened, authority, idPrefix: 'reopen-', maxInvocations: 5,
-    respond: invocation => final(invocation, { finalAssessment: assessment({
-      findingRefs: ['finding:left', 'finding:right', 'finding:revision'], answer: 'Both readings are relevant',
-    }) }),
+    async respond(invocation){
+      for(const claim of invocation.context.filter(item=>item.kind==='finding'&&['finding:left','finding:right'].includes(item.ref))){
+        const detail=await invocation.contextAccess.fetch(claim.value.supports[0]);
+        assert.equal(detail.kind,'available');
+        rawAfterReopen.set(detail.item.providerRef,detail.item.value);
+      }
+      return final(invocation, { finalAssessment: assessment({
+        findingRefs: ['finding:left', 'finding:right', 'finding:revision'], answer: 'Both readings are relevant',
+      }) });
+    },
   });
   const resumed = await (await next.api.resume(first.operationId, { requestId: 'followup-findings', text: 'Reassess' })).completion;
   assert.equal(resumed.assessment.answer, 'Both readings are relevant');
@@ -592,8 +610,9 @@ test('opposing findings and a model revision survive reopening alongside raw evi
   assert.equal(revision.attemptId, invocations.at(-1).attemptId);
   assert.equal(delivered.get('finding:left').value.claim, 'The check failed');
   assert.equal(delivered.get('finding:right').value.claim, 'The check passed');
-  assert.equal(next.invocations[0].context.find(item => item.providerRef === 'raw-left').value, 'failed');
-  assert.equal(next.invocations[0].context.find(item => item.providerRef === 'raw-right').value, 'passed');
+  assert.ok(!next.invocations[0].context.some(item=>['raw-left','raw-right'].includes(item.providerRef)));
+  assert.equal(rawAfterReopen.get('raw-left'),'failed');
+  assert.equal(rawAfterReopen.get('raw-right'),'passed');
   assert.deepEqual(resumed.events.filter(event => event.kind === 'operation.finished').map(event => event.assessment.answer),
     [first.assessment.answer, 'Both readings are relevant']);
 });
