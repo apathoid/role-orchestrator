@@ -14,6 +14,7 @@ import {createAuthorityGrant,createPermissionBroker} from '../src/main/index.js'
 import {randomUUID} from 'node:crypto';
 import {createLocalStateStore} from '../src/adapters/state/local-store.js';
 import {declarationFixture,lateWorkerFixture,attributionFixture,statusLookupFixture} from '../tests/fixtures/c28-r2.js';
+import {fragmentedCorrection,assertCorrectionIdentity} from '../tests/fixtures/c28-r3.js';
 
 const baseline='4c04f6799cf41bd752a82a603d890d2dbbef2c1e';
 const reviewBaseline='5296dc766bee57fd59bf17435d2eb8baf537f345';
@@ -292,6 +293,28 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   execFileSync('tar',['-x','-C',reviewedR],{input:execFileSync('git',['archive',r2Baseline],{cwd:root,maxBuffer:64*1024*1024})});
   await symlink(resolve(root,'node_modules'),join(reviewedR,'node_modules'),'dir');
   const before=await load(old),review=await load(previous),reviewR=await load(reviewedR),after=await load(root);
+  // R3 targeted actual ACP SDK RED/GREEN; no new quantitative scenarios.
+  const reviewedR2=join(directory,'review-r2');await mkdir(reviewedR2,{recursive:true});
+  execFileSync('tar',['-x','-C',reviewedR2],{input:execFileSync('git',['archive','f20d102a91e2b9a8667d5bca1c16fbbf09daa151'],{cwd:root,maxBuffer:64*1024*1024})});
+  await symlink(resolve(root,'node_modules'),join(reviewedR2,'node_modules'),'dir');
+  async function r3Version(dir){
+    return {...await at(dir,'tests/fixtures/application.js'),...await at(dir,'src/main/index.js'),
+      ...await at(dir,'src/adapters/state/local-store.js')};
+  }
+  for(const mode of ['schema','admission']){
+    const prior=await fragmentedCorrection(await r3Version(reviewedR),join(directory,'r3-r-'+mode),{mode});
+    const red=await fragmentedCorrection(await r3Version(reviewedR2),join(directory,'r3-r2-'+mode),{mode});
+    const green=await fragmentedCorrection(await r3Version(root),join(directory,'r3-current-'+mode),{mode});
+    assert.equal(prior.rejection.result?.ref,prior.synthetic.ref);
+    assert.equal(red.rejection.result,undefined);
+    assert.equal(red.correction.result.kind,'unknown');
+    const evidence=f=>({nativeFragments:f.native.length,outputObservationRef:f.first.outputObservationRef??null,
+      syntheticCompleteness:f.synthetic.completeness,correction:f.correction.result.kind,
+      inline:f.correction.result.inline??null,ref:f.rejection.result?.ref??null,
+      category:f.rejection.category,fetched:f.fetched.kind,final:f.state.status});
+    console.log('C28R3_RED_GREEN '+JSON.stringify({mode,c28r:evidence(prior),c28r2:evidence(red),current:evidence(green)}));
+    assertCorrectionIdentity(green,mode);
+  }
   for(const workers of [1,2]){
     for(const count of [0,100,1000]){
       const {snapshot,invocation}=await fixture(count,workers);
