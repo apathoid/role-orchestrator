@@ -179,6 +179,7 @@ async function boundaryFixture(){
 // A real Store commit failure leaves the ordinary report durable but no
 // accepted second Decision. Reopen and resume via a fresh Controller.
 async function recoveryFixture(directory){
+  await mkdir(directory,{recursive:true});
   const first=createLocalStateStore(directory);
   await first.open();
   let fault=false,id,oldReports=[];
