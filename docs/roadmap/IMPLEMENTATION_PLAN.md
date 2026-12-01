@@ -1,5 +1,18 @@
 # Активный план реализации и приёмки
 
+## C28-R3 — Final Controller Correction Identity Verification (FULL CI PASS; final review/native UNVERIFIED)
+
+Same feature branch; review baseline `f20d102a91e2b9a8667d5bca1c16fbbf09daa151`, code checkpoint `78ee502bab79052f193f4a39b1dc8b1fe4404e9e`. [Correction record](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md#18-c28-r3--final-controller-correction-identity-verification); exact engineering evidence in STATUS. Existing A165–A179 only, directly A170/A176/A178.
+
+| Stage | Disposition |
+|---|---|
+| C28-R3.0 | REPRODUCED actual SDK fragmented output, schema/admission rejection; pinned C28-R reference vs C28-R2 unknown |
+| C28-R3.1 | Minimal optional direct derivation attestation, reuse existing complete synthetic result; independent and invalid pointer cases remain unknown |
+| C28-R3.2 | Targeted actual SDK and generic regression suite, durable correction and previous contracts; exact CI status in STATUS |
+| R3-P3.1 | INFORMATIONAL / NO CHANGE to production; document existing attribution retrieval boundary |
+
+No new persisted state, required provider field, retrieval, workflow or native parser in Host. C28-R/R2 architecture retained. No C29/C30 work. No merge without user authorization.
+
 ## C28-R2 — Final Knowledge Delivery & Result Identity Correction (FULL CI PASS; repeat review/native UNVERIFIED)
 
 Same feature branch, review baseline `2c0fe4fcdbf740149e4d37472a25d20858b1266a`, code checkpoint `edf54a24091f15bc81eb74aaae1344ef4ec818a5`. [Correction record](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md#17-c28-r2--final-correction-record); exact-SHA evidence in STATUS. Existing A165–A179 only; no C29/C30 scope.

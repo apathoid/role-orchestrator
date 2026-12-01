@@ -2,7 +2,7 @@
 
 **Единая оперативная точка входа** — [STATUS](STATUS.md) и [активный план](IMPLEMENTATION_PLAN.md). C12.0 переносит все активные знания и удаляет старый `development/`; Git history хранит архивные материалы. Нет второго источника требований. Следующий шаг определяется исключительно здесь.
 
-- [C28 — Model-owned Knowledge Exchange](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md) — после повторного независимого ревью реализована C28-R2; актуальный exact-SHA engineering status, повторное ревью и native gaps в STATUS.
+- [C28 — Model-owned Knowledge Exchange](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md) — архитектура одобрена независимым ревью; реализована целевая C28-R3, актуальный exact-SHA engineering status, финальное ревью и native gaps в STATUS.
 - [C27 — Model-facing Interface & Context Efficiency](C27_MODEL_FACING_CONTEXT_EFFICIENCY.md) — merged PR #10, engineering/review evidence and native gaps in STATUS.
 - [C26 — Model-facing Evidence Accessibility](C26_MODEL_FACING_EVIDENCE_ACCESSIBILITY.md) — предыдущая итерация.
 - [C25 — Native Transport Reliability & Resource Boundaries](C25_NATIVE_TRANSPORT_RELIABILITY.md) — предыдущая итерация.

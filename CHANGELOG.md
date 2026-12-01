@@ -1,5 +1,11 @@
 # Changelog
 
+## C28-R3 — Final Controller correction identity verification (implemented; FULL CI PASS; native UNVERIFIED)
+
+- Preserve correction reference to existing complete synthetic Controller output when the text adapter attests direct derivation and no whole native observation exists. No unrelated-output fallback; original native and incomplete sources retained.
+- Reproduce fragmented ACP intent_text schema/admission rejection via actual SDK, verify correction/recovery and generic independent-declaration negatives.
+- Clarify that ordinary observation fetch does not promise full derived receipt attribution. No retrieval or packing change; see C28 §18 and STATUS.
+
 ## C28-R2 — Final knowledge delivery and result identity correction (implemented; FULL CI PASS; native UNVERIFIED)
 
 - Classify current ordinary results by accepted result receipt revision as well as original body position, without changing original chronology.
