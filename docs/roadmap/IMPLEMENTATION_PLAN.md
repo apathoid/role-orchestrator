@@ -1,19 +1,19 @@
 # Активный план реализации и приёмки
 
-## C28 — Model-owned Knowledge Exchange (IN PROGRESS; UNVERIFIED)
+## C28 — Model-owned Knowledge Exchange (IMPLEMENTED; ENGINEERING CI PASS at b93eeadc; independent review and native UNVERIFIED)
 
 [Agreed detailed executor plan](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md), A165–A179 in the [single matrix](../../tests/ACCEPTANCE_MATRIX.md). Branch `feature/model-owned-knowledge-exchange` from master `4c04f6799cf41bd752a82a603d890d2dbbef2c1e` (C27 merged, PR #10). User approved plan preparation after architectural review. Planning HEAD in handoff; implementation checkpoints and exact-SHA engineering results tracked in STATUS.
 
 | Stage | Required engineering result |
 |---|---|
-| C28.0 | Baseline, actual accepted information flows/result identity, voluntary handoff, WorkMap relationships, Decisions and packing audit |
-| C28.1 | Existing model-owned findings; Worker research, optional minimal change or justified NO CHANGE |
-| C28.2 | Evidence accessibility/authority through existing C26 contracts; conditional local correction |
-| C28.3 | Initial pre-packing selection and durable result identity implemented; range/whole distinction; full regression and packing verification open |
-| C28.4 | Initial implementation: explicit-only page construction, retain workCursor, discovery counts; regression and current technical state audit UNVERIFIED |
-| C28.5 | Verify historical discovery and inter-model handoff including applicable non-MCP paths; conditional minimal extension |
-| C28.6 | Actual admitted regressions, preservation and architectural audit |
-| C28.7 | Same-snapshot prompt/Host cost comparison and separate native comparative quality (A179) |
+| C28.0 | Research completed in inspected paths; durable identity gap fixed; benchmark and residual coverage documented |
+| C28.1 | NO CHANGE to findings contract; native ordinary results and optional custom findings; invalid findings regression |
+| C28.2 | NO CHANGE to C26 ports and scope; existing evidence, ranges and authority regressions PASS |
+| C28.3 | Implemented pre-packing selection, exact result links, whole/range distinction, current knowledge reservation; regressions PASS |
+| C28.4 | Implemented explicit-only construction, stable cursors, counts, current lifecycle and additive resultRefs; regressions PASS |
+| C28.5 | Existing scoped MCP/non-MCP access and selected handoff exercised; no new filter/tool; additive result links in existing map |
+| C28.6 | Full exact-code-SHA CI PASS; executor audit; independent review pending |
+| C28.7 | 24 same-snapshot comparison configurations PASS; broader comparison coverage partial; A179 native UNVERIFIED |
 
 Core delivery changes are mandatory; research outcomes may be NO CHANGE on concrete evidence. No mandatory reporting/retrieval or fallback when findings absent, no model consumption tracking, new knowledge store, semantic filtering, context engine, budgets or provider session change. Preserve scope, evidence, raw capture, original refs, lifecycle and provider-native work. C27 A159 historical delivery evidence preserved; only default WorkMap presentation intentionally changes. Native UNVERIFIED is not native PASS; engineering can finish separately. C27 and older sections are historical checkpoint records, not current authorization. No merge without separate approval.
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## C28 — Model-owned Knowledge Exchange (implemented; engineering CI PASS; native UNVERIFIED)
+
+- Select model-owned findings, summaries, ordinary results, Decisions and required current technical state before default context packing; intermediate captured native history remains explicitly accessible.
+- Build full WorkMap only for explicit workCursor requests; retain existing relations and stable paging, expose policy-exclusion counts separately from budget omission.
+- Persist an optional checked ordinary-result reference on existing attempt outcome receipts, distinct from correction; preserve exact identity, source completeness and older snapshot readability.
+- Preserve existing selection/range semantics, current report delivery, optional findings and voluntary continuation without changing provider lifecycle, authority, resource/context budgets or adding a knowledge subsystem.
+- Same-snapshot C27/C28 comparator and regression evidence in roadmap STATUS; native comparative quality UNVERIFIED.
+
 ## C27 — Model-facing Interface & Context Efficiency (feature branch; verification incomplete)
 
 - Present the same ControllerIntent structure with a transport-specific example: bare final-text object or MCP arguments including the actual negotiated tool name. Remove the repeated requirement-reason sentence only in the Intent reference; retain the normal shared MCP description and bounded fallback.

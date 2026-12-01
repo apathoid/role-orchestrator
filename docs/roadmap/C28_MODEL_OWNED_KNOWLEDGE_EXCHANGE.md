@@ -6,7 +6,7 @@
 - Branch: `feature/model-owned-knowledge-exchange`
 - Implementation baseline: `4c04f6799cf41bd752a82a603d890d2dbbef2c1e` (master после merge C27, PR #10).
 - Acceptance: A165–A179, [единственная матрица](../../tests/ACCEPTANCE_MATRIX.md).
-- Status: PLANNED; implementation, engineering verification и native acceptance ещё не выполнены. Planning HEAD фиксируется в handoff, не самоссылочным коммитом.
+- Status: implemented; code checkpoint engineering CI PASS; independent review and native acceptance UNVERIFIED. Planning HEAD фиксируется в handoff, не самоссылочным коммитом. Actual evidence and limitations: §15.
 - Scope approved by user after architecture review: remove excessive default delivery, preserve model ownership and WorkMap contract; review P1.1/P1.2 no longer blocking, P2.1 resolved by retention, P2.8 not applicable to retained contract; remaining findings covered below.
 
 ## 1. Цель и критерий результата
@@ -196,3 +196,54 @@ Report baseline, final HEAD, C28.0–.7 status and concrete decisions, every NO 
 | P2.12 | A178 engineering, A179 native comparative quality, applicable direct-provider control |
 
 All scope decisions above reflect user's clarifications and accepted review direction. Remaining implementation details are conditional engineering decisions, not predetermined new contracts. C28 is intended to be a small, effective change in default information delivery using existing orchestration mechanisms.
+
+## 15. Implementation and engineering record
+
+Code checkpoint `b93eeadc39375daa45fba0877c2198b604b8dbec` on the agreed feature branch; exact C27 baseline `4c04f6799cf41bd752a82a603d890d2dbbef2c1e`. [CI #46676006215](https://github.com/apathoid/role-orchestrator/actions/runs/46676006215) SUCCESS; Node 24.21.0 with committed lock files. See STATUS for intermediate failure history and full suite. This is executor verification, not independent review or native quality evidence.
+
+### 15.1 Ownership and flow audit
+
+| Record | Source and authority | C28 delivery |
+|---|---|---|
+| Literal user turns, native blocks, attachment/skill refs | Original accepted user record, ordered native input and existing selection/scope | Mandatory literal chronology and existing C24 selection preserved |
+| Decisions, findings, assessments, summaries | Model content; trusted author and accepted Decision/journal refs; existing support validation | Ordinary bounded history; no semantic ranking, mandatory report or claim merge |
+| Native tool/message observations, artifacts | Adapter capture and existing provenance/availability; operation journal; C26 live/historical ports | Explicit scoped retrieval; no automatic detailed activity history; no capture or retention changes |
+| Ordinary provider output | ProviderResult.output and proven outputObservationRef/attested parse, or existing synthetic output record | Optional checked resultRef on outcome receipt; ordinary default delivery, original completeness, no inferred result from text/prefix/exit; distinct correction identity |
+| Admission, Action/Attempt, disposition, outcomes, effects, cancellation, correction | Host-owned technical facts from existing reducer and journal | Bounded current/persistent preview and correction; explicit existing WorkMap retains historical relationships; discovery counts distinct from byte omission |
+| Explicit history and handoff | Accepted contextRequest or Action.contextRefs, existing authority and range semantics | Existing ContextPort and packer, original refs; no grant via Finding.supports or automatic Worker knowledge broadcast |
+
+The concrete durable gap was loss of the ordinary-result relation when native capture and synthetic output were deduplicated. Outcome.outputRefs also contains other observations and declaredResult may instead identify a Controller declaration. Therefore preserve the checked canonical relation, not another body. Snapshot schema v1 accepts optional resultRef; missing link is unknown, no migration. Late link is checked against same-attempt original capture; independent reports with equal text stay independent. Exact correlated truncated report stays truncated; for unproven incomplete native output the raw capture remains retrievable, not fabricated as final. Existing correction remains complete-declaration-specific. WorkMap and current outcome previews derive optional resultRefs from receipts. No new independently mutable state.
+
+### 15.2 Conditional decisions and engineering evidence
+
+- C28.0: inspected producers, acceptance, snapshot decoder and derived projection, existing native ACP/CLI and context ports. Baseline is pinned, actual accepted snapshots used in comparison. Prior debug3 archive not rerun or independently inspected in this execution.
+- C28.1: NO CHANGE to finding publication: built-in ACP/CLI ordinary results already provide the native path; custom ProviderPort may supply optional findings, subject to existing author and support checks in receiveWorkerFindings. Existing Controller legacy/text/MCP declaration routes remain. No evidence that symmetric Worker MCP submit_decision or publication lifecycle is necessary. A malformed optional Worker finding does not destroy its valid ordinary output (C28 integration fixture).
+- C28.2: NO CHANGE to C26 evidence ports, addressing, scope and ranges. Existing live and historical regression suite exercises them; supports is not a permission grant. Scope check in bindContextAccess continues to apply. No new obligation to cite primary evidence.
+- C28.3: selection occurs before compactContext. User, accepted Decisions, assessments, findings, summaries, correlated ordinary outputs, explicit and active correction records eligible; no raw backfill. Exact whole result remains eligible alongside requested range; reserve bounded current knowledge using existing packer before older completed uncertainty. No quotas, consumption tracking or semantic ranking. Retain accepted Decisions: no proved safe structural reduction required.
+- C28.4: default avoids orderedWorkMap construction; explicit workCursor builds existing derived view, including 0, stable cursor, end/invalid/budget semantics. Current preview retains pending dependencies, active work, recent outcomes, persistent uncertainty and primary diagnostic/status lookup. Result references added only to existing outcome/WorkMap records for discovery. Policy exclusion counters distinguish non-default from omitted/representation budget. No new index/cache.
+- C28.5: existing scoped list/fetch, explicit contextRequest and Worker contextRefs sufficient in exercised paths. Actual Codex child fixture uses WorkMap then exact historical refs; SDK and selected handoff regressions remain. NO CHANGE to new search/filter/tool/schema proposal; optional result relation in existing view only. Bare continue and optional ordinary Controller report pass, including report distinct from MCP declaration; no new continuation payload field.
+- C28.6: tests/integration/c28-knowledge-exchange.test.js has five targeted cases (identity/codec, failed and incomplete/empty without findings, bare continue/ordinary report, competition against older uncertainty, selected range with ordinary whole); tests/contracts/acp-provider.test.js asserts distinct real SDK report and declaration identity. Existing continuity, evidence, local-store, mutable-context, retry, correction, Codex and C24 fixtures retain assertions with explicit history requests where needed. Historical C21/C27 exact-equality comparison pinned to C27 rather than weakened to accept unrelated differences. Full root CI 874/874 (4 foundation + 31 core + 126 contracts + 709 integration + 4 acceptance); Linux PTY 15/15 separately. All CI steps including Nix and lock-file verification successful. No real model or client inference from transport fixtures.
+- C28.7: measured comparison below; real matched native evaluation not executed. No automatic fallback or new model duty introduced.
+
+### 15.3 Same-snapshot comparison (A177)
+
+`node scripts/c28-context-comparison.mjs` in CI (synthetic accepted Orchestrator ingress, exact baseline via historical source, current snapshot/renderer). 24 configurations: 1/2 Workers, 0/100/1000 intermediate observations per Worker, 32 KiB/1 MiB, default/explicit access; all three renderers (legacy, intent_text, intent_mcp), section lengths, context/Host/map/result/decision/raw bytes, full/excerpt/unavailable and excluded/omitted counts, five construction samples, heap delta and RSS samples. Actual saved history equality, result values under adequate budget and explicit WorkMap relations checked (new resultRefs verified from receipts).
+
+Representative **default intent_mcp** at 1 MiB (UTF-8 bytes and mean construction ms, not model latency):
+
+| Workers | Observations per Worker | C27 prompt B | C28 prompt B | C27 ms | C28 ms |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 0 | 15026 | 15325 | 0.135 | 0.151 |
+| 1 | 100 | 98198 | 15329 | 1.073 | 0.310 |
+| 1 | 1000 | 849700 | 15331 | 6.950 | 0.817 |
+| 2 | 0 | 16055 | 16163 | 0.187 | 0.200 |
+| 2 | 100 | 182498 | 16169 | 1.454 | 0.375 |
+| 2 | 1000 | 1060834 | 16172 | 11.729 | 1.467 |
+
+Two Workers × 1000: map 376756→117 B, result bytes 480→1257, Decision bytes 2→768, history omitted/unrepresented 967→0, policy excluded 2000, full rows 1039→6 (different delivery policy, not capture loss). At fixed knowledge the default prompt grows only by counter digits. Zero-observation overhead is real. Sampled heap delta for this case 1037928→11201536 B, RSS 184459264→187101184 B; mixed samples are not a memory reduction or peak-memory guarantee. No proportional construction-time guarantee; the existing journal is still read. No further speculative cache/index justified by this comparison.
+
+Full numeric rows are in the linked CI log. This comparator isolates intermediate activity and Worker count; it does not independently measure the full requested findings-heavy/Decision-count/Controller-only/correction/recovery cross-product or real model/provider wire-token totals. Existing regression and historical comparators are separate supporting evidence, not a substitute for missing matched C28 measurements. Exact new resultRef through a combined late receipt + disk Store reopen is not separately demonstrated by the new codec test; existing Store/recovery regressions pass. A165/A177 and A170 limitations are recorded in the matrix; no exhaustive-coverage claim.
+
+### 15.4 Native and review disposition
+
+Local environment lacked a checkout with usable GitHub network/DNS, Node 24/Nix and authenticated independent native agents/client. Engineering ran on GitHub Actions. No N1–N12 actual matched model runs (including Terra, applicable direct provider control, native subagents or Zed) and no operation-wide provider tokens/cost or quality measured. A179 UNVERIFIED, not FAIL or PASS. No independent review of implementation yet. No merge to master. The delivery documentation-only commit has its own CI status, distinct from the successful code checkpoint.
