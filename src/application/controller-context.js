@@ -20,7 +20,7 @@ export const controllerInstructions = [
   'A null maxInvocations or remaining means no cumulative invocation limit; actual active and charged counts and concurrent limits still apply.',
   'Delegation and wait are model-owned choices. acceptedActionIds records your acceptance of specific terminal actions.',
   'Profiles expose logical reasoning levels, not their private native mapping. Different models at the same level are not guaranteed equal. Omit reasoningLevel to use the trusted profile default or native mode.',
-  'Retrieval of live observations, history and workMap is optional and reads existing scoped records only. workMap is a derived Host lifecycle view, not dispatch. WorkMap rows are delivered only on request: set nextController.contextRequest.workCursor to 0 for a fresh page or use its returned nextCursor. Where recorded, resultRefs identifies reports received for an attempt, including late reports, not necessarily its authoritative outcome. resultAttribution describes the original receipt(s) and model profile; reported terminal/effect may differ from the current attempt outcome. Missing links do not establish that no result existed. excludedByDefault counts rows not requested, not rows lost to the byte budget. Missing, omitted or unavailable records do not establish whether an Action exists or what its state is. Host lifecycle facts do not replace native observations or your assessment. Use actual scoped Action/Attempt IDs and refs; never invent references. total counts the original traversal, liveTotal counts current work; lifecycle and refs remain current. Base64 chunks are lossless stored bytes (UTF-8/json/binary), not a promise that truncated capture can be reconstructed. A direct answer does not require a Worker. Original reports may be incomplete or unavailable.',
+  'Retrieval of live observations, history and workMap is optional and reads existing scoped records only. workMap is a derived Host lifecycle view, not dispatch. WorkMap rows are delivered only on request: set nextController.contextRequest.workCursor to 0 for a fresh page or use its returned nextCursor. Where recorded, resultRefs identifies reports received for an attempt, including late reports, not necessarily its authoritative outcome. resultAttribution describes the original receipt(s) and model profile; reported terminal/effect may differ from the current attempt outcome. reportsTotal, when present, counts all linked reports; omittedMetadataFields marks reduced metadata. Status lookup previews may omit outputRefs (outputRefsTotal); fetch the original receipt if needed. Missing links do not establish that no result existed. excludedByDefault counts rows not requested, not rows lost to the byte budget. Missing, omitted or unavailable records do not establish whether an Action exists or what its state is. Host lifecycle facts do not replace native observations or your assessment. Use actual scoped Action/Attempt IDs and refs; never invent references. total counts the original traversal, liveTotal counts current work; lifecycle and refs remain current. Base64 chunks are lossless stored bytes (UTF-8/json/binary), not a promise that truncated capture can be reconstructed. A direct answer does not require a Worker. Original reports may be incomplete or unavailable.',
   'Replanning can add Actions with fresh IDs or cancel existing Actions. Dispatched Actions cannot be replaced under the same ID.',
   'An explicit retry uses a new action ID, retryOf with the original attempt ID and a supported retryBasis. Unknown effects remain relevant to your decisions about independent actions.',
   'Workspace files and branches may change during the operation. You determine whether earlier findings still apply. Reported locations, versions and times describe individual observations.',
@@ -207,15 +207,17 @@ function recordedResultRefs(state) {
  * Project ordinary report attribution only onto selected items. Receipt facts
  * are intentionally not the authoritative (possibly merged) Attempt outcome.
  * @param {Operation} state
+ * @param {Map<string,number>} [latestReceiptRevision] invocation-local delivery boundary facts
  */
-export function resultAttribution(state){
+export function resultAttribution(state,latestReceiptRevision){
   const attempts=new Map(state.attempts.map(attempt=>[attempt.attemptId,attempt]));
   /** @type {Map<string,NonNullable<ContextItem['resultAttribution']>>} */
   const links=new Map();
-  for(const event of state.events){
+  for(const [index,event] of state.events.entries()){
     if(event.kind!=='attempt.outcome'||!event.resultRef)continue;
     const attempt=attempts.get(event.outcome.attemptId);
     if(!attempt)continue;
+    latestReceiptRevision?.set(event.resultRef,index+1);
     const prior=links.get(event.resultRef);
     links.set(event.resultRef,{actionId:attempt.actionId,profileId:attempt.route?.profileId,
       reports:[...(prior?.reports??[]),{eventId:event.eventId,terminal:event.outcome.terminal,
@@ -367,7 +369,9 @@ export function pendingControllerHistoryRequest(state, attemptId) {
 export function controllerContext(state, catalog, correction, lookups, maxBytes = defaultContextMaxBytes, preferences, requested = [], workCursor,projectText=false,undetached) {
   const explicitWorkPage = workCursor !== undefined;
   workCursor ??= 0;
-  const attribution=resultAttribution(state);
+  /** @type {Map<string,number>} */
+  const latestReceiptRevision=new Map();
+  const attribution=resultAttribution(state,latestReceiptRevision);
   /** @param {ContextItem} item @returns {ContextItem} */
   const attribute=item=>{
     const report=attribution.get(item.ref);
@@ -538,11 +542,15 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     // Other native diagnostic bodies remain addressable, not an automatic
     // reconstruction of arbitrary intermediate tool activity.
     attempt.outcome?.diagnostics[0]?.ref ? [attempt.outcome.diagnostics[0].ref] : []));
+  const statusRefs=new Set();
   for (const event of state.events.slice(deliveryBoundary)) {
     if (event.kind !== 'attempt.outcome') continue;
     for (const item of event.observations ?? []) {
       if (!item.providerRef && item.ref.startsWith('attempt-status:') &&
-          item.provenance?.kind === 'provider_report') technicalRefs.add(item.ref);
+          item.provenance?.kind === 'provider_report') {
+        technicalRefs.add(item.ref);
+        statusRefs.add(item.ref);
+      }
     }
   }
   // These are receipts emitted directly by the Host, not provider-local
@@ -582,9 +590,19 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
         ...(undetached&&{runtimeSlotRetained:undetached.has(attemptId)})},undetached?.has(attemptId)??false);
     }
   }
+  // A lookup receipt contains the original report, not a second authoritative
+  // outcome. Default delivery needs the typed status, not its entire output
+  // directory. Explicit requests still materialize the unmodified observation.
   const ordinaryCandidates = history.filter(item => !item.attemptId ||
     item.kind === 'finding' || item.summary || resultRefs.has(item.ref) || item === stored ||
-    technicalRefs.has(item.ref));
+    technicalRefs.has(item.ref)).map(item=>{
+      if(!statusRefs.has(item.ref))return item;
+      const value=/** @type {{outcome:import('../core/contracts.js').Outcome,dispatchCertainty:string}} */ (item.value);
+      if(!value?.outcome?.outputRefs?.length)return item;
+      const {outputRefs,...outcome}=value.outcome;
+      return {...item,completeness:/** @type {const} */('truncated'),
+        value:{...value,outcome,outputRefsTotal:outputRefs.length,outputRefsOmitted:true}};
+    });
   const excludedByDefault = history.length - ordinaryCandidates.length;
   const historicalPending = state.attempts.filter(attempt =>
     attempt.attemptId !== currentControllerId && attempt.status !== 'terminal');
@@ -701,6 +719,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // This is a journal boundary, not a model-consumption watermark.
   const currentKnowledge=newest.filter(item=>!isLiteralUserMessage(item)&&(
     (item.receivedSequence!==undefined&&item.receivedSequence.revision>deliveryBoundary)||
+    (latestReceiptRevision.get(item.ref)??0)>deliveryBoundary||
     (lastDecision?.kind==='controller.responded'&&(
       item.receivedSequence?.revision===lastDecisionIndex+1||
       (item.attemptId!==undefined&&item.attemptId===lastDecision.attemptId)))));

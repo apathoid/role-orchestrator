@@ -104,6 +104,35 @@ function boundHistoryPage(item, maxBytes) {
 export function boundContextItem(item, maxBytes, excerptLimit = maxExcerptBytes) {
   if (maxBytes <= 0) return undefined;
   if (!(typeof item.value === 'string' && item.value.length > maxBytes) && jsonBytes(item) <= maxBytes) return item;
+  if (item.resultAttribution) {
+    // Like native metadata, receipt attribution is optional presentation.
+    // First keep the original bounded body, then use its remaining bytes for
+    // technical metadata. Do not make the entire report array a prerequisite.
+    const {resultAttribution, ...base}=item;
+    const bounded=boundContextItem(base,maxBytes,excerptLimit);
+    if(!bounded)return undefined;
+    const full={...bounded,resultAttribution};
+    if(jsonBytes(full)<=maxBytes)return full;
+    const {reports,...identity}=resultAttribution;
+    const omittedMetadataFields=[...new Set([...(bounded.omittedMetadataFields??[]),'resultAttribution.reports'])];
+    /** @param {number} count */
+    const partial=count=>({...bounded,omittedMetadataFields,
+      resultAttribution:{...identity,reports:count?reports.slice(-count):[],reportsTotal:resultAttribution.reportsTotal??reports.length}});
+    let low=0,high=reports.length-1;
+    /** @type {ContextItem | undefined} */
+    let selected;
+    while(low<=high){
+      const mid=Math.floor((low+high)/2);
+      const candidate=partial(mid);
+      if(jsonBytes(candidate)<=maxBytes){selected=candidate;low=mid+1;}
+      else high=mid-1;
+    }
+    if(selected)return selected;
+    const marker={...bounded,omittedMetadataFields:[...new Set([...(bounded.omittedMetadataFields??[]),'resultAttribution'])]};
+    // At an exact byte boundary, as for native metadata, prioritize access
+    // to the body over an omission marker which cannot itself fit.
+    return jsonBytes(marker)<=maxBytes?marker:bounded;
+  }
   if (item.native) {
     const {native, ...base} = item;
     const bounded = boundContextItem(base, maxBytes, excerptLimit);

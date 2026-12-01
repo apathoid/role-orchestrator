@@ -821,10 +821,19 @@ export function createOrchestrator(deps) {
             const receipt = observations.find(item =>
               item.ref === declared.observationRef && item.source === 'model_claim' &&
               item.provenance?.kind === 'model' && item.completeness === 'complete' &&
+              !conflictingReports.has(item.providerRef??'') &&
               parsed.value.outputRefs.some(pointer => pointer.ref === item.ref &&
                 pointer.source === 'model_claim' && pointer.kind === 'output'));
             declaredResult = receipt && sameRecord(receipt.value, declared.value)
               ? {ref:receipt.ref,representation: /** @type {const} */ ('declared_value')} : undefined;
+          } else if (!(reply.outputObservationParsed===true &&
+              declaredResult?.representation==='reported_text' &&
+              observations.some(item=>item.ref===declaredResult?.ref&&item.completeness==='complete') &&
+              sameRecord(result.output,declared.value))) {
+            // Independent declarations need their own identity. Equal JSON
+            // values do not prove that the ordinary report is the declaration.
+            // Retain the existing attested native-text parsing path only.
+            declaredResult=undefined;
           }
         }
         if (signal.aborted) {
@@ -1240,7 +1249,8 @@ export function createOrchestrator(deps) {
         if (declaredResult && !validRejectedResult({outcome, observations, dispatchCertainty: certainty}, declaredResult)) {
           // Do not substitute an arbitrary historical ref when validation fails.
           const fallback = {ref: 'controller-output:' + attemptId, representation: /** @type {const} */ ('declared_value')};
-          declaredResult = validRejectedResult({outcome, observations, dispatchCertainty: certainty}, fallback) ? fallback : undefined;
+          declaredResult = !reply.controllerDeclaration &&
+            validRejectedResult({outcome, observations, dispatchCertainty: certainty}, fallback) ? fallback : undefined;
         }
         if(!handoff&&reply.contentUnavailable)contentFailure={profileId:selectedProfile.profileId,resource:'user_content:'+reply.contentUnavailable.cause};
         if(!handoff&&reply.settingUnavailable){
