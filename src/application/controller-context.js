@@ -444,7 +444,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   const attemptedActionIds = new Set(state.attempts.map(attempt => attempt.actionId));
   const blockedActionIds = new Set(state.events.flatMap(event => event.kind === 'action.cancelled' ||
     event.kind === 'action.rejected' ? [event.actionId] : []));
-  const currentActionEvents = state.events.flatMap((event,index) => {
+  const currentActionEvents = state.events.flatMap(/** @returns {unknown[]} */ (event,index) => {
     if (event.kind === 'controller.responded') return (event.admissions ?? []).filter(item =>
       index >= lastDecisionIndex || (item.kind === 'accepted' && (pendingActionIds.has(item.action.actionId) ||
         (!attemptedActionIds.has(item.action.actionId) && !blockedActionIds.has(item.action.actionId))))).map(item =>

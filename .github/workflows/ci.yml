@@ -34,6 +34,8 @@ jobs:
         run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
       - name: Specification links, checkJs and import boundaries
         run: nix develop --no-update-lock-file --command npm run check
+      - name: C28 same-snapshot Controller context comparison (synthetic)
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c28-context-comparison.mjs
       - name: Foundation and package tests
         run: |
           nix develop --no-update-lock-file --command npm run test:foundation
