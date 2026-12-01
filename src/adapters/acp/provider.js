@@ -757,7 +757,11 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         finishMessage(result.outcome.terminal === 'completed');
         if (result.outcome.terminal === 'completed' && !resultTruncated && finalMessageRef) {
           result.outputObservationRef = finalMessageRef;
-          if (invocation.kind === 'controller' && controllerDelivery !== 'intent_mcp') result.outputObservationParsed = true;
+          if (invocation.kind === 'controller' && controllerDelivery !== 'intent_mcp') {
+            result.outputObservationParsed = true;
+            if (controllerDelivery==='intent_text' && result.controllerDeclaration?.kind==='intent')
+              result.controllerDeclaration.observationRef=finalMessageRef;
+          }
         }
         const stopRef=publish({ ref: 'acp-stop', sourceId: sessionId, kind: 'provider_report', completeness: 'complete',
           value: { stopReason: stopReason ?? null, truncated, historyTruncated:truncated,

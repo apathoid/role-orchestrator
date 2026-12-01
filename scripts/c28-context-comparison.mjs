@@ -13,9 +13,11 @@ import {compileExternalTool,createExternalToolPort} from '../src/application/con
 import {createAuthorityGrant,createPermissionBroker} from '../src/main/index.js';
 import {randomUUID} from 'node:crypto';
 import {createLocalStateStore} from '../src/adapters/state/local-store.js';
+import {declarationFixture,lateWorkerFixture,attributionFixture,statusLookupFixture} from '../tests/fixtures/c28-r2.js';
 
 const baseline='4c04f6799cf41bd752a82a603d890d2dbbef2c1e';
 const reviewBaseline='5296dc766bee57fd59bf17435d2eb8baf537f345';
+const r2Baseline='2c0fe4fcdbf740149e4d37472a25d20858b1266a';
 const bytes=value=>Buffer.byteLength(JSON.stringify(value),'utf8');
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const hostOf=context=>context.find(x=>x.ref==='host:invocation-context').value;
@@ -23,7 +25,9 @@ async function load(dir){
   const c=await at(dir,'src/application/controller-context.js');
   const p=await at(dir,'src/adapters/invocation-prompt.js');
   const f=await at(dir,'tests/fixtures/application.js');
-  return {...c,...p,...f};
+  const h=await at(dir,'src/application/handoff.js');
+  const b=await at(dir,'src/application/context-bundle.js');
+  return {...c,...p,...f,...h,...b};
 }
 async function fixture(count,workers){
   const actions=Array.from({length:workers},(_,i)=>({actionId:'worker-'+i,kind:'delegate',profileId:'primary',
@@ -284,7 +288,10 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   const previous=join(directory,'review');await mkdir(previous,{recursive:true});
   execFileSync('tar',['-x','-C',previous],{input:execFileSync('git',['archive',reviewBaseline],{cwd:root,maxBuffer:64*1024*1024})});
   await symlink(resolve(root,'node_modules'),join(previous,'node_modules'),'dir');
-  const before=await load(old),review=await load(previous),after=await load(root);
+  const reviewedR=join(directory,'review-r');await mkdir(reviewedR,{recursive:true});
+  execFileSync('tar',['-x','-C',reviewedR],{input:execFileSync('git',['archive',r2Baseline],{cwd:root,maxBuffer:64*1024*1024})});
+  await symlink(resolve(root,'node_modules'),join(reviewedR,'node_modules'),'dir');
+  const before=await load(old),review=await load(previous),reviewR=await load(reviewedR),after=await load(root);
   for(const workers of [1,2]){
     for(const count of [0,100,1000]){
       const {snapshot,invocation}=await fixture(count,workers);
@@ -312,7 +319,8 @@ await withOwnedRun('c28-context-comparison',async directory=>{
             }
             for(const item of selected)assert.deepEqual(a.context.find(i=>i.ref===item.ref)?.value,item.value);
           }
-          console.log(JSON.stringify({workers,count,budget,explicit,baseline:b.metrics,review:r.metrics,current:a.metrics}));
+          const rr=measure(reviewR,snapshot,invocation,budget,selected,explicit?0:undefined);
+          console.log(JSON.stringify({workers,count,budget,explicit,baseline:b.metrics,review:r.metrics,reviewR:rr.metrics,current:a.metrics}));
         }
       }
     }
@@ -361,7 +369,8 @@ await withOwnedRun('c28-context-comparison',async directory=>{
           console.log('C28R_RED_GREEN '+JSON.stringify({finding:'P1.2',review:'no direct tool effect fact',current:settings.turns}));
         }
       }
-      console.log('C28R_COMPARISON '+JSON.stringify({name,budget,settings,baseline:rows[0].metrics,review:rows[1].metrics,current:rows[2].metrics}));
+      const rr=measure(reviewR,snapshot,invocation,budget,requested,explicit?0:undefined,options);
+      console.log('C28R_COMPARISON '+JSON.stringify({name,budget,settings,baseline:rows[0].metrics,review:rows[1].metrics,reviewR:rr.metrics,current:rows[2].metrics}));
     }
   }
   const boundary=await boundaryFixture();
@@ -393,4 +402,65 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   assert.deepEqual(red,{native:'truncated',synthetic:'complete',correctionIsNative:false,resultIsNative:true});
   assert.deepEqual(green,{native:'truncated',synthetic:undefined,correctionIsNative:true,resultIsNative:true});
   console.log('C28R_RED_GREEN '+JSON.stringify({finding:'P2.2',review:red,current:green}));
+
+  // R2: same accepted journal, actual runtime arrival boundary, and same
+  // budget. The red assertion checks the ordinary BODY, not just its ref.
+  const late=await lateWorkerFixture(join(directory,'r2-late-worker'));
+  const historical=reviewR.controllerContext(late.snapshot,hostOf(late.invocation.context).catalog,undefined,undefined,8192);
+  const corrected=late.invocation.context;
+  assert.notEqual(historical.find(i=>i.ref===late.ref)?.value,late.value);
+  assert.equal(corrected.find(i=>i.ref===late.ref)?.value,late.value);
+  console.log('C28R2_RED_GREEN '+JSON.stringify({finding:'R2-P2.1',budget:8192,
+    bodyRevision:late.original.receivedSequence.revision,dispatchRevision:late.priorDispatch,receiptRevision:late.resultRevision,
+    reviewR:historical.find(i=>i.ref===late.ref)?.value===late.value,current:true,
+    reviewBytes:bytes(historical),currentBytes:bytes(corrected)}));
+
+  const attribution=await attributionFixture(join(directory,'r2-attribution'));
+  for(const budget of [4096,65536,1048576]){
+    const red=reviewR.handoffContext(attribution.snapshot,[attribution.ref],budget);
+    const green=after.handoffContext(attribution.snapshot,[attribution.ref],budget);
+    const r=red.find(i=>i.ref===attribution.ref),g=green.find(i=>i.ref===attribution.ref);
+    if(budget===65536){
+      assert.notEqual(r?.value,attribution.value);
+      assert.equal(g?.value,attribution.value);
+      assert.equal(g.resultAttribution.reportsTotal,97);
+    }
+    console.log('C28R2_ATTRIBUTION '+JSON.stringify({budget,reviewBytes:bytes(red),currentBytes:bytes(green),
+      originalBytes:bytes(attribution.original),reviewBody:r?.value===attribution.value,
+      currentBody:g?.value===attribution.value,reviewCompleteness:r?.completeness,currentCompleteness:g?.completeness,
+      reports:g?.resultAttribution?.reports?.length,reportsTotal:g?.resultAttribution?.reportsTotal,omitted:g?.omittedMetadataFields}));
+  }
+  for(const mode of ['different','equal','truncated','parsed','parsed-no-ref','pointer']){
+    const red=await declarationFixture(reviewR,{mode}),green=await declarationFixture(after,{mode});
+    if(['different','equal','truncated','parsed-no-ref'].includes(mode)){
+      assert.equal(red.rejection.result?.ref,red.reportRef);
+      assert.equal(green.rejection.result,undefined);
+      assert.equal(green.correction.result.kind,'unknown');
+    }else{
+      const ref=mode==='parsed'?green.reportRef:green.declarationRef;
+      assert.equal(green.rejection.result.ref,ref);
+    }
+    console.log('C28R2_DECLARATION '+JSON.stringify({mode,reviewR:!!red.rejection.result,current:!!green.rejection.result,
+      currentCorrection:green.correction.result.kind,ordinaryCompleteness:green.ordinary?.completeness}));
+  }
+  for(const count of [0,10,1000]){
+    const f=await statusLookupFixture(join(directory,'r2-status-'+count),count);
+    for(const budget of [32768,1048576]){
+      const r=measure(reviewR,f.snapshot,f.invocation,budget,[],undefined);
+      const g=measure(after,f.snapshot,f.invocation,budget,[],undefined);
+      const red=r.context.find(i=>i.ref===f.original.ref),green=g.context.find(i=>i.ref===f.original.ref);
+      assert.equal(green.value.outcome.terminal,'completed');
+      assert.equal(green.value.outcome.effect,'confirmed');
+      assert.equal(g.context.find(i=>i.ref===f.priorRef)?.value,'Prior ordinary report');
+      if(count===1000&&budget===1048576){
+        assert.equal(red.value.outcome.outputRefs.length,count);
+        assert.equal(green.value.outputRefsTotal,count);
+        assert.ok(bytes(green)<bytes(red)/10);
+      }
+      console.log('C28R2_STATUS '+JSON.stringify({count,budget,originalBytes:bytes(f.original),
+        reviewStatusBytes:red?bytes(red):0,currentStatusBytes:bytes(green),
+        reviewPromptBytes:r.metrics.prompt.intent_mcp.bytes,currentPromptBytes:g.metrics.prompt.intent_mcp.bytes,
+        reviewOrdinary:r.context.find(i=>i.ref===f.priorRef)?.value==='Prior ordinary report',currentOrdinary:true}));
+    }
+  }
 });

@@ -135,7 +135,8 @@ export function createCodexProvider({ providerId, configuration, environment = p
           reportedInputCount:finished.execution.usage.inputTokens,reportedOutputCount:finished.execution.usage.outputTokens});
         const result = receiveCodexResult(finished, request, observe);
         if (controllerDelivery && result.outcome.terminal === 'completed' && result.decisionTextError === undefined) {
-          result.controllerDeclaration = {kind:'intent',value:result.output};
+          result.controllerDeclaration = {kind:'intent',value:result.output,
+            ...(result.outputObservationParsed===true&&result.outputObservationRef&&{observationRef:result.outputObservationRef})};
         }
         return result;
       } catch (error) {

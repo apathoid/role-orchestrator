@@ -44,6 +44,10 @@
  * were derived by parsing that complete reported text, not another message.
  * Omit for unproven correlation; built-in adapters do not identify failed
  * intermediate messages as final results.
+ * A separate controllerDeclaration may name its own exact observationRef;
+ * a text adapter may name the same complete parsed native message explicitly.
+ * Without that declaration pointer, ordinary output identity alone is not
+ * proof of the separate declaration's source, even for equal JSON values.
  * This is optional technical provenance, not a capability or an admission field.
  * @typedef {{outcome: Outcome, output?: unknown, outputObservationRef?: string, outputObservationParsed?: true, findings?: unknown, dispatchCertainty: 'not_sent' | 'sent' | 'unknown',
  *   reasoningUnavailable?: 'session_option_unavailable' | 'session_option_rejected',

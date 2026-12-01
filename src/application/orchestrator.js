@@ -811,29 +811,29 @@ export function createOrchestrator(deps) {
             } : {ref: canonicalRef, representation: 'declared_value'};
           }
         }
-        // The MCP submission is its own model-declared observation, never
-        // the text of the native final message. Require an exact current
-        // attempt pointer and complete source provenance for correction refs.
-        if (!handoff && result.controllerDeclaration) {
+        // A separate declaration owns its correction reference. A text
+        // adapter can explicitly name the exact parsed final message; an
+        // independent submission can name its own declared value. Neither
+        // value equality nor an attestation about ordinary output alone
+        // proves the identity of a separate declaration.
+        if (!handoff && result.controllerDeclaration && !result.decisionTextError) {
           const declared = result.controllerDeclaration;
-          if (declared.kind !== 'intent') declaredResult = undefined;
-          else if (declared.observationRef) {
+          const ordinaryReference=declaredResult;
+          declaredResult=undefined;
+          if (declared.kind==='intent' && declared.observationRef) {
             const receipt = observations.find(item =>
               item.ref === declared.observationRef && item.source === 'model_claim' &&
               item.provenance?.kind === 'model' && item.completeness === 'complete' &&
               !conflictingReports.has(item.providerRef??'') &&
               parsed.value.outputRefs.some(pointer => pointer.ref === item.ref &&
                 pointer.source === 'model_claim' && pointer.kind === 'output'));
-            declaredResult = receipt && sameRecord(receipt.value, declared.value)
-              ? {ref:receipt.ref,representation: /** @type {const} */ ('declared_value')} : undefined;
-          } else if (!(reply.outputObservationParsed===true &&
-              declaredResult?.representation==='reported_text' &&
-              observations.some(item=>item.ref===declaredResult?.ref&&item.completeness==='complete') &&
-              sameRecord(result.output,declared.value))) {
-            // Independent declarations need their own identity. Equal JSON
-            // values do not prove that the ordinary report is the declaration.
-            // Retain the existing attested native-text parsing path only.
-            declaredResult=undefined;
+            if(receipt && sameRecord(receipt.value,declared.value)){
+              declaredResult={ref:receipt.ref,representation:typeof receipt.value==='string'?'reported_text':'declared_value'};
+            }else if(receipt && ordinaryReference?.ref===receipt.ref &&
+                ordinaryReference.representation==='reported_text' &&
+                reply.outputObservationParsed===true && sameRecord(result.output,declared.value)){
+              declaredResult=ordinaryReference;
+            }
           }
         }
         if (signal.aborted) {
