@@ -803,8 +803,10 @@ export function createOrchestrator(deps) {
           if (result.dispatchCertainty!=='not_sent' && output.kind==='accepted') {
             resultRef = resultOriginalProven && original ? original.ref : canonicalRef;
           }
-          if (addressable && !exactIncomplete) {
-            declaredResult = originalProven && original ? {
+          if (addressable) {
+            // The correction may address the original incomplete report.
+            // Completeness belongs to the stored observation, not its pointer.
+            declaredResult = (originalProven || exactIncomplete) && original ? {
               ref: original.ref, representation: typeof original.value === 'string' ? 'reported_text' : 'declared_value',
             } : {ref: canonicalRef, representation: 'declared_value'};
           }

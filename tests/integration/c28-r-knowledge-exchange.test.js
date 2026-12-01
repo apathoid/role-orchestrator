@@ -87,7 +87,7 @@ for(const value of ['partial text',{rows:[1,2]},false,0,null,'']){
         controllerRef=observe({ref:'controller-truncated',kind:'model',sourceId:'native-controller',completeness:'truncated',value});
         const intent={nextController:{continue:true}};
         const declarationRef=observe({ref:'separate-declaration',kind:'model',sourceId:'proposal',completeness:'complete',value:intent});
-        return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId,{outputRefs:[workerRef,controllerRef,declarationRef].slice(1).map(ref=>({ref,source:'model_claim',kind:'output'}))}),
+        return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId,{outputRefs:[controllerRef,declarationRef].map(ref=>({ref,source:'model_claim',kind:'output'}))}),
           output:value,outputObservationRef:controllerRef,controllerDeclaration:{kind:'intent',value:intent,observationRef:declarationRef}};
       }
       for(const ref of [workerRef,controllerRef]){
@@ -119,14 +119,16 @@ test('C28-R RA: incomplete rejected declaration is not relabelled complete for c
     }
     const error=inv.context.find(item=>item.ref==='host:decision-error');
     assert.equal(error.value.category,'invalid_json');
-    assert.equal(error.value.result.kind,'unknown');
+    assert.equal(error.value.result.kind,'reference');
+    assert.equal(error.value.result.ref,ref);
+    assert.equal(error.value.result.storedCompleteness,'truncated');
     assert.equal(inv.context.find(item=>item.ref===ref).completeness,'truncated');
     return final(inv);
   }});
   try{
     const state=await(await fx.api.submit(request())).completion;
     assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');
-    assert.equal(state.events.find(e=>e.kind==='controller.invalid_proposal').result,undefined);
+    assert.deepEqual(state.events.find(e=>e.kind==='controller.invalid_proposal').result,{ref,representation:'reported_text'});
     assert.ok(!operationHistory(state).some(item=>item.ref==='controller-output:'+state.attempts[0].attemptId));
   }finally{await fx.api.close();}
 });
