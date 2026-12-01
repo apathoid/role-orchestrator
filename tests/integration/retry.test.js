@@ -42,6 +42,8 @@ async function scenario({ supportsIdempotency, approveRetry, basis, originalEffe
       }
 
       const context = invocation.context[1].value;
+      if(invocation.context.some(item=>item.ref==='continue') &&
+        context.outcomes.some(item=>item.actionId==='read'))return final(invocation);
       const prior = context.outcomes.find(item => item.actionId === 'original') ??
         context.workMap.entries.find(item => item.actionId === 'original');
       if (!prior) {

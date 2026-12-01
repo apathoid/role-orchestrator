@@ -466,7 +466,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     ? (event.admissions ?? []).flatMap(item => item.kind === 'accepted' &&
       (pendingActionIds.has(item.action.actionId) ||
         (!attemptedActionIds.has(item.action.actionId) && !blockedActionIds.has(item.action.actionId)))
-      ? item.action.dependsOn : []) : []));
+      ? item.action.dependsOn.map(dependency=>dependency.actionId) : []) : []));
   const currentOutcomes = historicalOutcomes.filter(attempt => recentAttempts.has(attempt.attemptId) ||
     pendingDependencies.has(attempt.actionId) || attempt.outcome?.terminal === 'unknown' ||
     attempt.outcome?.effect === 'unknown' || attempt.outcome?.effect === 'possible');

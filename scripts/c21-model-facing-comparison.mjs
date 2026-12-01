@@ -290,9 +290,12 @@ await withOwnedRun('C21-comparison',async directory=>{
 // C27's exact presentation comparison is a historical regression, not
 // an equality claim about C28. Execute it in the archived C27 checkout.
 await withOwnedRun('C27-historical-comparison',async directory=>{
-  execFileSync('tar',['-xf','-','-C',directory],{input:execFileSync('git',['archive','4c04f6799cf41bd752a82a603d890d2dbbef2c1e'],{maxBuffer:32*1024*1024})});
-  await symlink(resolve(root,'node_modules'),join(directory,'node_modules'),'dir');
-  // git archive inside C27's comparator still needs the repository objects.
-  await symlink(resolve(root,'.git'),join(directory,'.git'),'dir');
-  execFileSync(process.execPath,[join(directory,'scripts/c27-context-comparison.mjs')],{cwd:directory,stdio:'inherit'});
+  const checkout=join(directory,'c27');
+  execFileSync('git',['worktree','add','--detach',checkout,'4c04f6799cf41bd752a82a603d890d2dbbef2c1e'],{cwd:root,stdio:'inherit'});
+  try{
+    await symlink(resolve(root,'node_modules'),join(checkout,'node_modules'),'dir');
+    execFileSync(process.execPath,[join(checkout,'scripts/c27-context-comparison.mjs')],{cwd:checkout,stdio:'inherit'});
+  }finally{
+    execFileSync('git',['worktree','remove','--force',checkout],{cwd:root,stdio:'inherit'});
+  }
 });

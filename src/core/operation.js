@@ -324,7 +324,7 @@ export function validRejectedResult(receipt, result) {
  * or successful-effect assertion. A late receipt may point to a previously
  * captured observation of the same attempt, never to a different attempt.
  * @param {readonly Event[]} events
- * @param {Pick<Extract<Event,{kind:'attempt.outcome'}>,'outcome'|'observations'|'dispatchCertainty'|'resultRef'>} receipt
+ * @param {Pick<Extract<Event,{kind:'attempt.outcome'}>,'outcome'|'observations'|'dispatchCertainty'|'resultRef'|'late'>} receipt
  * @param {number} [throughRevision]
  */
 export function validModelResult(events, receipt, throughRevision = events.length) {
@@ -333,7 +333,7 @@ export function validModelResult(events, receipt, throughRevision = events.lengt
   const matches = (receipt.observations ?? []).filter(item => item.ref === receipt.resultRef);
   // Ordinary receipts contain their selected result. Scan only the prior
   // prefix for a late pointer whose body has already been committed.
-  if (!matches.length) {
+  if (!matches.length && receipt.late) {
     for (let i=0;i<throughRevision;i++) {
       const prior=events[i];
       if (prior.kind==='attempt.outcome' && prior.outcome.attemptId===receipt.outcome.attemptId) {
@@ -347,7 +347,8 @@ export function validModelResult(events, receipt, throughRevision = events.lengt
   // A synthetic output is created by the Host from ProviderResult.output.
   // Native correlation is selected at acceptance and must have the exact
   // canonical outcome membership; equal text alone is never a proof.
-  if (!item.providerRef) return item.provenance.sourceId===receipt.outcome.attemptId;
+  if (!item.providerRef) return item.provenance.sourceId===receipt.outcome.attemptId &&
+    (item.ref==='attempt-output:'+receipt.outcome.attemptId || item.ref==='controller-output:'+receipt.outcome.attemptId);
   const pointers=receipt.outcome.outputRefs.filter(pointer=>pointer.ref===item.ref);
   return pointers.length===1 && pointers[0].source==='model_claim' && pointers[0].kind==='output';
 }

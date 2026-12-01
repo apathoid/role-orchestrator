@@ -721,13 +721,13 @@ export function createOrchestrator(deps) {
       const receipt = {
         kind: /** @type {const} */ ('attempt.outcome'),
         outcome: reply ? bindOutcomeEvidence(current.operationId, reply.outcome, known) : attempt.outcome,
-        dispatchCertainty: reply?.dispatchCertainty ?? attempt.dispatchCertainty, observations,
+        dispatchCertainty: reply?.dispatchCertainty ?? attempt.dispatchCertainty, observations, late: /** @type {const} */ (true),
         resultRef: reply && resultRef && !current.events.some(event=>event.kind==='attempt.outcome' &&
           event.outcome.attemptId===attemptId && event.resultRef===resultRef) ? resultRef : undefined,
       };
       if (!validModelResult(current.events,receipt)) receipt.resultRef=undefined;
       return transition(current, {
-        ...receipt, late: true, findings: handoff && receiveWorkerFindings(current, receipt, reply?.findings),
+        ...receipt, findings: handoff && receiveWorkerFindings(current, receipt, reply?.findings),
       });
     }
 
@@ -769,7 +769,8 @@ export function createOrchestrator(deps) {
           // A parallel model claim or equal-text independent report is NOT an
           // identity proof. Keep the legacy synthetic output when unmatched.
           const reported = reply.outputObservationRef && (observations.find(item=>item.ref===reply.outputObservationRef) ??
-            lateObservations.find(item=>item.ref===reply.outputObservationRef));
+            lateObservations.find(item=>item.ref===reply.outputObservationRef) ??
+            [...providerReports.values()].find(item=>item.ref===reply.outputObservationRef));
           const original = reported && reported.source==='model_claim' && reported.provenance?.kind==='model' &&
             reported.completeness==='complete' &&
             parsed.value.outputRefs.some(pointer=>pointer.ref===reported.ref || pointer.ref===reported.providerRef)
