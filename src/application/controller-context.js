@@ -437,6 +437,34 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     return [];
   });
   const historicalOutcomes = state.attempts.filter(attempt => attempt.outcome);
+  const lastDecisionIndex = state.events.findLastIndex(event => event.kind === 'controller.responded');
+  const recentAttempts = new Set(state.events.slice(Math.max(0,lastDecisionIndex+1)).flatMap(event =>
+    event.kind === 'attempt.outcome' ? [event.outcome.attemptId] : []));
+  const pendingActionIds = new Set(state.attempts.filter(attempt => attempt.status !== 'terminal').map(attempt => attempt.actionId));
+  const attemptedActionIds = new Set(state.attempts.map(attempt => attempt.actionId));
+  const blockedActionIds = new Set(state.events.flatMap(event => event.kind === 'action.cancelled' ||
+    event.kind === 'action.rejected' ? [event.actionId] : []));
+  const currentActionEvents = state.events.flatMap((event,index) => {
+    if (event.kind === 'controller.responded') return (event.admissions ?? []).filter(item =>
+      index >= lastDecisionIndex || (item.kind === 'accepted' && (pendingActionIds.has(item.action.actionId) ||
+        (!attemptedActionIds.has(item.action.actionId) && !blockedActionIds.has(item.action.actionId))))).map(item =>
+      item.kind === 'accepted' ? {kind:item.kind,action:{actionId:item.action.actionId,
+        profileId:item.action.profileId,dependsOn:item.action.dependsOn}} : item);
+    if (event.kind === 'action.rejected' || event.kind === 'action.deferred' || event.kind === 'action.cancelled') {
+      if (index >= lastDecisionIndex || (event.kind === 'action.deferred' &&
+        !attemptedActionIds.has(event.actionId) && !blockedActionIds.has(event.actionId))) {
+        if (event.kind === 'action.cancelled') return [{kind:event.kind,actionId:event.actionId,source:event.source}];
+        return [{kind:event.kind,actionId:event.actionId,code:event.code,resource:event.resource,category:event.category,
+          ...(event.kind === 'action.rejected' && event.code === 'CAPABILITY_UNAVAILABLE' && event.category === 'skill' ? {
+            detail: 'Skill ID is not registered in the Host Catalog. Native capabilities are independent of this catalog.',
+          } : {})}];
+      }
+    }
+    return [];
+  });
+  const currentOutcomes = historicalOutcomes.filter(attempt => recentAttempts.has(attempt.attemptId) ||
+    attempt.outcome?.terminal === 'unknown' || attempt.outcome?.effect === 'unknown' ||
+    attempt.outcome?.effect === 'possible');
   const historicalPending = state.attempts.filter(attempt =>
     attempt.attemptId !== currentControllerId && attempt.status !== 'terminal');
   const categories = {
@@ -448,7 +476,9 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     pendingAttempts: historicalPending.length,
   };
   const technicalCoverage = Object.fromEntries(Object.entries(categories).map(([key, total]) =>
-    [key, { total, represented: total, omitted: total }]));
+    [key, { total, represented: total, omitted: total,
+      ...(key==='actions' ? {excludedByDefault: total-currentActionEvents.length} :
+        key==='outcomes' ? {excludedByDefault: total-currentOutcomes.length} : {}) }]));
   const historyRequestBudget = requested.find(item => item.ref === 'host:history-request-budget')?.value;
   const requestReport = historyRequestBudget && typeof historyRequestBudget === 'object' &&
     'requested' in historyRequestBudget && 'represented' in historyRequestBudget &&
@@ -635,20 +665,20 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   for (const value of facts.unresolvedAttempts) if (!tryAdd(host.value.unresolvedAttempts, value)) break;
   for (const value of facts.effectUncertainties) if (!tryAdd(host.value.effectUncertainties, value)) break;
   for (const value of facts.cancellations) if (!tryAdd(host.value.cancellations, value)) break;
-  for (const attempt of historicalOutcomes) {
+  for (const attempt of historicalPending) {
+    if (!tryAdd(host.value.pendingAttempts, {attemptId: attempt.attemptId,
+      actionId: attempt.actionId, status: attempt.status})) break;
+  }
+  for (const event of currentActionEvents) if (!tryAdd(host.value.actions, event)) break;
+  // Current outcomes and pending work precede redundant settled history.
+  for (const attempt of currentOutcomes.slice().reverse()) {
     if (!attempt.outcome) continue;
     const { attemptId, terminal, effect, diagnostics } = attempt.outcome;
     if (!tryAdd(host.value.outcomes, { actionId: attempt.actionId, attemptId, terminal, effect,
       code: diagnostics[0]?.code })) break;
   }
-  for (const attempt of historicalPending) {
-    if (!tryAdd(host.value.pendingAttempts, {attemptId: attempt.attemptId,
-      actionId: attempt.actionId, status: attempt.status})) break;
-  }
-  // Action event preview is redundant with much of workMap; do not allow it
-  // to exhaust the budget before model-selected work/history, without removing
-  // any original action or decision from the authoritative journal.
-  for (const event of actionEvents) if (!tryAdd(host.value.actions, event)) break;
+  // Historical settled relations remain in the explicitly requested WorkMap
+  // and accepted Decisions; do not automatically refill their preview.
   host.value.actionEvents.represented = host.value.actions.length;
   host.value.actionEvents.omitted = actionEvents.length - host.value.actions.length;
   const representedCounts = {
