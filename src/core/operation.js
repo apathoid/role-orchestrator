@@ -347,9 +347,10 @@ export function validModelResult(events, receipt, throughRevision = events.lengt
   // A synthetic output is created by the Host from ProviderResult.output.
   // Native correlation is selected at acceptance and must have the exact
   // canonical outcome membership; equal text alone is never a proof.
-  if(item.completeness==='unavailable'||item.value===undefined)return false;
+  // Previously written synthetic unavailable result links remain readable.
   if (!item.providerRef) return item.provenance.sourceId===receipt.outcome.attemptId &&
     (item.ref==='attempt-output:'+receipt.outcome.attemptId || item.ref==='controller-output:'+receipt.outcome.attemptId);
+  if(item.completeness==='unavailable'||item.value===undefined)return false;
   const pointers=receipt.outcome.outputRefs.filter(pointer=>pointer.ref===item.ref);
   return pointers.length===1 && pointers[0].source==='model_claim' && pointers[0].kind==='output';
 }

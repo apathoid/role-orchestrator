@@ -76,6 +76,16 @@ for (const cancelled of [true, false]) {
       let lateRef;
       const { api, invocations, closed } = setup({ store, authority, permissions, tools, async respond(invocation, count) {
         if (count === 2) {
+          // C28-R: actual ToolPort receipts survive persistence and are
+          // directly discoverable without reintroducing tool output bodies.
+          const host=invocation.context.find(item=>item.ref==='host:invocation-context').value;
+          const facts=host.technicalReceipts.filter(item=>item.ref===lateRef||item.ref.startsWith('host:tool:'));
+          assert.equal(facts.length,2);
+          assert.deepEqual(facts.map(item=>[item.status,item.effect]).sort(),[['completed','unknown'],['unknown','unknown']]);
+          assert.equal(facts.find(item=>item.ref===lateRef).late,true);
+          assert.ok(facts.every(item=>!Object.hasOwn(item,'output')));
+          assert.ok(!invocation.context.some(item=>item.ref===lateRef));
+          assert.equal(host.technicalCoverage.technicalReceipts.represented,2);
           const evidence = await invocation.contextAccess.fetch(lateRef);
           assert.equal(evidence.kind, 'available');
           assert.deepEqual(evidence.item.value.output, { releaseId: 'release-321',nested:{rows:[1,2]} });
