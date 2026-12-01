@@ -18,6 +18,7 @@ import { createCatalog } from '../../src/application/configuration/catalog.js';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
 import { request } from '../fixtures/core.js';
 import { decodeDecision } from '../../src/core/contracts.js';
+import { decodeSnapshot, encodeSnapshot } from '../../src/core/snapshot.js';
 import { providerContract } from '../fixtures/provider-contract.js';
 import { withOwnedRun } from '../../scripts/owned-run.mjs';
 
