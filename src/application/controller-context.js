@@ -20,7 +20,7 @@ export const controllerInstructions = [
   'A null maxInvocations or remaining means no cumulative invocation limit; actual active and charged counts and concurrent limits still apply.',
   'Delegation and wait are model-owned choices. acceptedActionIds records your acceptance of specific terminal actions.',
   'Profiles expose logical reasoning levels, not their private native mapping. Different models at the same level are not guaranteed equal. Omit reasoningLevel to use the trusted profile default or native mode.',
-  'Retrieval of live observations, history and workMap is optional and reads existing scoped records only. workMap is a derived Host lifecycle view, not dispatch. Missing, omitted or unavailable records do not establish whether an Action exists or what its state is. Host lifecycle facts do not replace native observations or your assessment. Use actual scoped Action/Attempt IDs and refs; never invent references. total counts the original traversal, liveTotal counts current work; lifecycle and refs remain current. Base64 chunks are lossless stored bytes (UTF-8/json/binary), not a promise that truncated capture can be reconstructed. A direct answer does not require a Worker. Original reports may be incomplete or unavailable.',
+  'Retrieval of live observations, history and workMap is optional and reads existing scoped records only. workMap is a derived Host lifecycle view, not dispatch. WorkMap rows are delivered only on request: set nextController.contextRequest.workCursor to 0 for a fresh page or use its returned nextCursor. excludedByDefault counts rows not requested, not rows lost to the byte budget. Missing, omitted or unavailable records do not establish whether an Action exists or what its state is. Host lifecycle facts do not replace native observations or your assessment. Use actual scoped Action/Attempt IDs and refs; never invent references. total counts the original traversal, liveTotal counts current work; lifecycle and refs remain current. Base64 chunks are lossless stored bytes (UTF-8/json/binary), not a promise that truncated capture can be reconstructed. A direct answer does not require a Worker. Original reports may be incomplete or unavailable.',
   'Replanning can add Actions with fresh IDs or cancel existing Actions. Dispatched Actions cannot be replaced under the same ID.',
   'An explicit retry uses a new action ID, retryOf with the original attempt ID and a supported retryBasis. Unknown effects remain relevant to your decisions about independent actions.',
   'Workspace files and branches may change during the operation. You determine whether earlier findings still apply. Reported locations, versions and times describe individual observations.',
@@ -378,8 +378,18 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // only a lifecycle boundary, not historical work to tell itself about.
   const currentControllerId = state.attempts.findLast(attempt =>
     attempt.actionId === attempt.attemptId && attempt.status !== 'terminal')?.attemptId;
-  const ordered = orderedWorkMap(state, history);
+  // A default invocation needs discovery counts, not every historical row
+  // and its potentially large reference arrays. Derive counts from the same
+  // accepted Actions and Attempts; only an explicit cursor needs the map.
+  const ordered = explicitWorkPage ? orderedWorkMap(state, history) : [];
   const live = ordered.filter(item => !('attemptId' in item.row) || item.row.attemptId !== currentControllerId);
+  const liveTotal = explicitWorkPage ? live.length : (() => {
+    const attempted = new Set(state.attempts.map(item => item.actionId));
+    const unstarted = new Set(state.events.flatMap(event => event.kind === 'controller.responded'
+      ? (event.admissions ?? []).flatMap(admission => admission.kind === 'accepted' &&
+          !attempted.has(admission.action.actionId) ? [admission.action.actionId] : []) : []));
+    return unstarted.size + state.attempts.filter(item => item.attemptId !== currentControllerId).length;
+  })();
   // A continuation describes the membership of the original journal prefix.
   // Rows retain their original admission/reservation position but their
   // lifecycle and refs are projected from current state. New work is visible
@@ -387,7 +397,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   const revision = typeof workCursor === 'object' ? workCursor.revision : state.events.length;
   const index = typeof workCursor === 'object' ? workCursor.index : 0;
   const validRevision = Number.isSafeInteger(revision) && revision >= 0 && revision <= state.events.length;
-  const excluded = validRevision ? controllerAtRevision(state, revision) : undefined;
+  const excluded = explicitWorkPage && validRevision ? controllerAtRevision(state, revision) : undefined;
   const workRows = live.filter(item => item.order < revision &&
     (!('attemptId' in item.row) || item.row.attemptId !== excluded)).map(item => item.row);
   // Legacy nonzero numeric offsets cannot be interpreted safely on a mutable
@@ -395,6 +405,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   const cursorAvailable = validRevision && (workCursor === 0 || typeof workCursor === 'object') &&
     Number.isSafeInteger(index) && index >= 0 && index <= workRows.length;
   const from = cursorAvailable ? index : workRows.length;
+  const workTotal = explicitWorkPage ? workRows.length : liveTotal;
   const rawFacts = coordinationFacts(state, lookups);
   const facts = {
     ...rawFacts,
@@ -473,10 +484,11 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
         })(),
         pending: pendingControllerReasoning(state) ?? null,
       },
-      workMap: { total: workRows.length, liveTotal: live.length, cursor: workCursor,
-        nextCursor: cursorAvailable ? { revision, index: workRows.length } : undefined,
+      workMap: { total: workTotal, liveTotal, cursor: workCursor,
+        nextCursor: explicitWorkPage && cursorAvailable ? { revision, index: workRows.length } : undefined,
         ...(!cursorAvailable ? { unavailableReason: 'invalid_cursor' } : {}),
-        represented: workRows.length, omitted: workRows.length,
+        ...(!explicitWorkPage && { excludedByDefault: workTotal }),
+        represented: workTotal, omitted: workTotal,
         historyCursor: 0, entries: /** @type {typeof workRows} */ ([]) },
       technicalCoverage,
       ...(requested.length && { historyRequestCoverage: {
@@ -523,8 +535,8 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   const candidates = deduplicateInlineResults([...requestedCandidates, ...(prefer ? [source] : []),
     ...ordinary.slice().reverse().filter(item => !prefer || item !== source)]);
   // Reserve the actual bounded representation using the same packer/order
-  // as final delivery. Explicit work pages precede recovery; default map
-  // rows and legacy previews do not. No separate budget or percentage.
+  // as final delivery. Explicit work pages precede recovery; ordinary
+  // technical previews do not. No separate budget or percentage.
   const digits = String(maxBytes).length;
   const requestedCount = requestedCandidates.length;
   const priority = candidates.slice(0, requestedCount + (prefer ? 1 : 0));
@@ -544,15 +556,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     if (!prefer) return;
     const available = Math.max(0, maxBytes - used + 1 - digits);
     const recoveryItems = priority.slice(requestedCount);
-    // Where both fit, keep at least the existing minimal addressable
-    // identity of the first default work row. A large full body must not
-    // automatically erase the whole map when an ordinary excerpt and
-    // that identity can coexist. There is no fixed byte/percentage quota.
-    const row = !explicitWorkPage && workRows[from];
-    const together = row && compactContext(recoveryItems,
-      Math.max(0, available - byteLength(minimalWorkRow(row))), false);
-    const bounded = together && together.context.length ? together :
-      compactContext(recoveryItems, available, false);
+    const bounded = compactContext(recoveryItems, available, false);
     used += reservedBytes(bounded.context);
   }
   if (!explicitWorkPage) reserveRecovery();
@@ -606,13 +610,13 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     represented++;
   }
   host.value.workMap.represented = represented;
-  host.value.workMap.omitted = workRows.length - represented;
+  host.value.workMap.omitted = workTotal - represented;
   // A cursor is offered only when a subsequent nonempty page exists.
   // If nothing fits, a retry with this same cursor and budget cannot progress.
   const next = from + represented;
-  host.value.workMap.nextCursor = cursorAvailable && represented > 0 && next < workRows.length
+  host.value.workMap.nextCursor = explicitWorkPage && cursorAvailable && represented > 0 && next < workRows.length
     ? { revision, index: next } : undefined;
-  if (cursorAvailable && represented === 0 && from < workRows.length) {
+  if (explicitWorkPage && cursorAvailable && represented === 0 && from < workRows.length) {
     host.value.workMap.unavailableReason = 'budget';
   }
   if (explicitWorkPage) reserveRecovery();

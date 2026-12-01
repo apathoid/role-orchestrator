@@ -1,6 +1,6 @@
 # Активный план реализации и приёмки
 
-## C28 — Model-owned Knowledge Exchange (PLANNED; UNVERIFIED)
+## C28 — Model-owned Knowledge Exchange (IN PROGRESS; UNVERIFIED)
 
 [Agreed detailed executor plan](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md), A165–A179 in the [single matrix](../../tests/ACCEPTANCE_MATRIX.md). Branch `feature/model-owned-knowledge-exchange` from master `4c04f6799cf41bd752a82a603d890d2dbbef2c1e` (C27 merged, PR #10). User approved plan preparation after architectural review. Planning HEAD in handoff; no implementation or C28 tests yet.
 
@@ -10,7 +10,7 @@
 | C28.1 | Existing model-owned findings; Worker research, optional minimal change or justified NO CHANGE |
 | C28.2 | Evidence accessibility/authority through existing C26 contracts; conditional local correction |
 | C28.3 | Default delivery of model results/findings/Decisions and current technical facts, exclude detailed native history, preserve explicit selection and budget/correction |
-| C28.4 | WorkMap Delivery Optimization: retain implementation/workCursor and explicit pages, exclude full automatic delivery; no replacement map |
+| C28.4 | Initial implementation: explicit-only page construction, retain workCursor, discovery counts; regression and current technical state audit UNVERIFIED |
 | C28.5 | Verify historical discovery and inter-model handoff including applicable non-MCP paths; conditional minimal extension |
 | C28.6 | Actual admitted regressions, preservation and architectural audit |
 | C28.7 | Same-snapshot prompt/Host cost comparison and separate native comparative quality (A179) |
