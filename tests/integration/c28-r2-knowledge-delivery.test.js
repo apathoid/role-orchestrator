@@ -38,18 +38,19 @@ test('C28-R2 LA late Worker result during live Controller survives tight context
   assert.deepEqual(delivered.receivedSequence,f.original.receivedSequence);
   assert.equal(host(f.invocation).technicalCoverage.effectUncertainties.omitted>0,true);
   assert.ok(bytes(f.invocation.context.slice(1))<=8192);
-  const repeated=controllerContext(f.repeated,[],undefined,undefined,1048576).find(i=>i.ref===f.ref);
+  const repeated=controllerContext(f.repeated,host(f.invocation).catalog,undefined,undefined,8192).find(i=>i.ref===f.ref);
   assert.equal(repeated.value,f.value);
   assert.equal(repeated.resultAttribution.reports.length,2);
   assert.equal(repeated.resultAttribution.reports.at(-1).terminal,'failed');
   assert.equal(f.repeated.attempts.find(a=>a.attemptId===f.workerId).outcome.terminal,'completed');
 });
-test('C28-R2 AB long accepted receipt metadata cannot crowd out selected content',{timeout:15000},async t=>{
+test('C28-R2 AB long accepted receipt metadata cannot crowd out selected content',{timeout:30000},async t=>{
   const f=await attributionFixture(await directory(t));
   const full=handoffContext(f.snapshot,[f.ref],1048576).find(i=>i.ref===f.ref);
   assert.equal(full.resultAttribution.reports.length,97);
   const actual=handoffContext(f.snapshot,[f.ref],65536);
   const selected=actual.find(i=>i.ref===f.ref);
+  assert.deepEqual(f.handoff,actual);
   assert.equal(selected.value,f.value);assert.equal(selected.completeness,'complete');
   assert.equal(selected.resultAttribution.actionId,'source');
   assert.equal(selected.resultAttribution.reportsTotal,97);

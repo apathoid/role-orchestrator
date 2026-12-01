@@ -104,7 +104,8 @@ export async function lateWorkerFixture(directory){
         const positional=await inv.contextAccess.fetch(canonical.item.receivedSequence);
         assert.equal(positional.item.value,value);
         const range=await inv.contextAccess.fetch(ref,inv.operationId,{offset:7});
-        assert.deepEqual(range.bytes,Uint8Array.from(Buffer.from(value).subarray(7)));
+        assert.equal(range.kind,'chunk');
+        assert.deepEqual(Buffer.from(range.base64,'base64'),Buffer.from(value).subarray(7));
         return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'Independent receiver'};
       }
       turn++;
@@ -195,14 +196,33 @@ export async function attributionFixture(directory,{reports=96,idBytes=800}={}){
           usage:{inputTokens:i+1,outputTokens:null,cost:null},outputRefs:[{ref,kind:'output',source:'model_claim'}]})};
       const next=applyEvent(state,event);assert.equal(next.kind,'applied');
       assert.deepEqual(next.state.attempts,state.attempts);
+      assert.deepEqual(await store.commit(state.operationId,state.revision,next.state),{kind:'committed'});
       state=next.state;
     }
-    const stored=await store.load(state.operationId);
-    assert.deepEqual(await store.commit(state.operationId,stored.revision,state),{kind:'committed'});
     await store.close();await store.open();snapshot=accepted(await store.load(state.operationId));
     assert.equal(snapshot.events.filter(e=>e.kind==='attempt.outcome'&&e.resultRef===ref).length,reports+1);
     assert.equal(exact(snapshot,independent).value,value);
-    return {snapshot,invocation,ref,value,original:exact(snapshot,ref),independent,workerId};
+    let handoff,controllers=0;
+    const resumed=setup({store,idPrefix:'r2-recipient-',maxInvocations:8,maxConcurrentInvocations:2,
+      context:{handoffMaxBytes:65536,fetchMaxBytes:65536},
+      async respond(inv){
+        if(inv.kind==='delegate'){
+          handoff=inv.context;
+          assert.equal(handoff.find(i=>i.ref===ref)?.value,value);
+          assert.ok(!handoff.some(i=>i.ref===independent));
+          assert.equal((await inv.contextAccess.fetch(ref)).item.value,value);
+          assert.deepEqual(await inv.contextAccess.fetch(independent),{kind:'unavailable',reason:'denied'});
+          return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'Independent receiver'};
+        }
+        if(++controllers===1)return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),
+          controllerDeclaration:{kind:'intent',value:{additions:[action('recipient',[ref])],waitPolicy:wait('recipient')}}};
+        return final(inv);
+      }});
+    try{
+      const done=await(await resumed.api.resume(snapshot.operationId,{requestId:'select-attributed-report',text:'Send the chosen report'})).completion;
+      assertFinished(resumed,done);assert.ok(handoff);
+    }finally{await resumed.api.close();}
+    return {snapshot,invocation,ref,value,original:exact(snapshot,ref),independent,workerId,handoff};
   }finally{await fx.api.close();await store.close();}
 }
 

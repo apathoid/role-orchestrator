@@ -414,6 +414,13 @@ await withOwnedRun('c28-context-comparison',async directory=>{
     bodyRevision:late.original.receivedSequence.revision,dispatchRevision:late.priorDispatch,receiptRevision:late.resultRevision,
     reviewR:historical.find(i=>i.ref===late.ref)?.value===late.value,current:true,
     reviewBytes:bytes(historical),currentBytes:bytes(corrected)}));
+  const laterRed=reviewR.controllerContext(late.repeated,hostOf(late.invocation.context).catalog,undefined,undefined,8192);
+  const laterGreen=after.controllerContext(late.repeated,hostOf(late.invocation.context).catalog,undefined,undefined,8192);
+  const updated= laterGreen.find(i=>i.ref===late.ref);
+  assert.equal(updated?.value,late.value);
+  assert.equal(updated.resultAttribution.reports.length,2);
+  console.log('C28R2_LATE_UPDATE '+JSON.stringify({budget:8192,reviewBody:laterRed.find(i=>i.ref===late.ref)?.value===late.value,
+    currentBody:true,currentReports:updated.resultAttribution.reports.length}));
 
   const attribution=await attributionFixture(join(directory,'r2-attribution'));
   for(const budget of [4096,65536,1048576]){
