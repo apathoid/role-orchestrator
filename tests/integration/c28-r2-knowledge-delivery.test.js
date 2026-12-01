@@ -71,10 +71,13 @@ test('C28-R2 AB long accepted receipt metadata cannot crowd out selected content
   assert.equal(packed.omitted,0);assert.equal(packed.unrepresented,0);assert.equal(packed.excerpted,1);
   // Other explicitly selected content can precede this report without the
   // enormous optional attribution making the selected report unavailable.
-  const multiple=handoffContext(f.snapshot,[f.independent,f.ref],65536);
-  assert.equal(multiple.find(i=>i.ref===f.independent)?.value,f.value);
-  assert.equal(multiple.find(i=>i.ref===f.ref)?.value,f.value);
-  assert.ok(bytes(multiple)<=65536);
+  for(const refs of [[f.independent,f.ref],[f.ref,f.independent]]){
+    const multiple=handoffContext(f.snapshot,refs,65536);
+    assert.deepEqual(multiple.map(i=>i.ref),refs);
+    assert.equal(multiple.find(i=>i.ref===f.independent)?.value,f.value);
+    assert.equal(multiple.find(i=>i.ref===f.ref)?.value,f.value);
+    assert.ok(bytes(multiple)<=65536);
+  }
   const controller=controllerContext(f.snapshot,[],undefined,undefined,32768,undefined,[f.original]);
   assert.equal(controller.find(i=>i.ref===f.ref)?.value,f.value);
   assert.ok(bytes(controller.slice(1))<=32768);

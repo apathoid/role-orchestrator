@@ -444,9 +444,22 @@ await withOwnedRun('c28-context-comparison',async directory=>{
       currentBody:g?.value===attribution.value,reviewCompleteness:r?.completeness,currentCompleteness:g?.completeness,
       reports:g?.resultAttribution?.reports?.length,reportsTotal:g?.resultAttribution?.reportsTotal,omitted:g?.omittedMetadataFields}));
   }
-  const multi=after.handoffContext(attribution.snapshot,[attribution.independent,attribution.ref],65536);
-  assert.ok([attribution.independent,attribution.ref].every(ref=>multi.find(i=>i.ref===ref)?.value===attribution.value));
-  console.log('C28R2_ATTRIBUTION_COMPETITION '+JSON.stringify({budget:65536,bytes:bytes(multi),bothBodies:true}));
+  // The first local single-record repair still spent almost the whole
+  // budget on its optional attribution. Pin that exact implementation
+  // for the two-record regression only; do not rerun all older comparisons.
+  const intermediate=join(directory,'r2-single-record');await mkdir(intermediate,{recursive:true});
+  execFileSync('tar',['-x','-C',intermediate],{input:execFileSync('git',['archive','cb288f66f7b92125d8f392cc4f20e7b756d71be0'],{cwd:root,maxBuffer:64*1024*1024})});
+  await symlink(resolve(root,'node_modules'),join(intermediate,'node_modules'),'dir');
+  const firstRepair=await at(intermediate,'src/application/handoff.js');
+  for(const refs of [[attribution.independent,attribution.ref],[attribution.ref,attribution.independent]]){
+    const red=firstRepair.handoffContext(attribution.snapshot,refs,65536);
+    const green=after.handoffContext(attribution.snapshot,refs,65536);
+    const bodies=rows=>refs.map(ref=>rows.find(i=>i.ref===ref)?.value===attribution.value);
+    assert.deepEqual(bodies(green),[true,true]);
+    if(refs[0]===attribution.ref)assert.deepEqual(bodies(red),[true,false]);
+    console.log('C28R2_ATTRIBUTION_COMPETITION '+JSON.stringify({budget:65536,attributedFirst:refs[0]===attribution.ref,
+      firstRepairBodies:bodies(red),currentBodies:bodies(green),currentBytes:bytes(green)}));
+  }
   for(const mode of ['different','equal','truncated','parsed','parsed-no-ref','pointer']){
     const red=await declarationFixture(reviewR,{mode}),green=await declarationFixture(after,{mode});
     if(['different','equal','truncated','parsed-no-ref'].includes(mode)){

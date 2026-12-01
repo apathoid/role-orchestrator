@@ -100,6 +100,38 @@ function boundHistoryPage(item, maxBytes) {
   return jsonBytes(marker) <= maxBytes ? marker : undefined;
 }
 
+/**
+ * Extend an already bounded representation with as much receipt metadata as
+ * fits. Never shorten its value to make room for an optional report array.
+ * @param {ContextItem} bounded
+ * @param {NonNullable<ContextItem['resultAttribution']>} resultAttribution
+ * @param {number} maxBytes
+ * @returns {ContextItem}
+ */
+function projectResultAttribution(bounded,resultAttribution,maxBytes){
+  const full={...bounded,resultAttribution};
+  if(jsonBytes(full)<=maxBytes)return full;
+  const {reports,...identity}=resultAttribution;
+  const omittedMetadataFields=[...new Set([...(bounded.omittedMetadataFields??[]),'resultAttribution.reports'])];
+  /** @param {number} count */
+  const partial=count=>({...bounded,omittedMetadataFields,
+    resultAttribution:{...identity,reports:count?reports.slice(-count):[],reportsTotal:resultAttribution.reportsTotal??reports.length}});
+  let low=0,high=reports.length-1;
+  /** @type {ContextItem | undefined} */
+  let selected;
+  while(low<=high){
+    const mid=Math.floor((low+high)/2);
+    const candidate=partial(mid);
+    if(jsonBytes(candidate)<=maxBytes){selected=candidate;low=mid+1;}
+    else high=mid-1;
+  }
+  if(selected)return selected;
+  const marker={...bounded,omittedMetadataFields:[...new Set([...(bounded.omittedMetadataFields??[]),'resultAttribution'])]};
+  // At an exact byte boundary, as for native metadata, prioritize access
+  // to the body over an omission marker which cannot itself fit.
+  return jsonBytes(marker)<=maxBytes?marker:bounded;
+}
+
 /** @param {ContextItem} item @param {number} maxBytes @param {number} [excerptLimit] @returns {ContextItem | undefined} */
 export function boundContextItem(item, maxBytes, excerptLimit = maxExcerptBytes) {
   if (maxBytes <= 0) return undefined;
@@ -111,27 +143,7 @@ export function boundContextItem(item, maxBytes, excerptLimit = maxExcerptBytes)
     const {resultAttribution, ...base}=item;
     const bounded=boundContextItem(base,maxBytes,excerptLimit);
     if(!bounded)return undefined;
-    const full={...bounded,resultAttribution};
-    if(jsonBytes(full)<=maxBytes)return full;
-    const {reports,...identity}=resultAttribution;
-    const omittedMetadataFields=[...new Set([...(bounded.omittedMetadataFields??[]),'resultAttribution.reports'])];
-    /** @param {number} count */
-    const partial=count=>({...bounded,omittedMetadataFields,
-      resultAttribution:{...identity,reports:count?reports.slice(-count):[],reportsTotal:resultAttribution.reportsTotal??reports.length}});
-    let low=0,high=reports.length-1;
-    /** @type {ContextItem | undefined} */
-    let selected;
-    while(low<=high){
-      const mid=Math.floor((low+high)/2);
-      const candidate=partial(mid);
-      if(jsonBytes(candidate)<=maxBytes){selected=candidate;low=mid+1;}
-      else high=mid-1;
-    }
-    if(selected)return selected;
-    const marker={...bounded,omittedMetadataFields:[...new Set([...(bounded.omittedMetadataFields??[]),'resultAttribution'])]};
-    // At an exact byte boundary, as for native metadata, prioritize access
-    // to the body over an omission marker which cannot itself fit.
-    return jsonBytes(marker)<=maxBytes?marker:bounded;
+    return projectResultAttribution(bounded,resultAttribution,maxBytes);
   }
   if (item.native) {
     const {native, ...base} = item;
@@ -164,24 +176,46 @@ export function unavailableContext(ref, unavailableReason) {
  * JSON records, including metadata, references and separators. Literal user
  * messages are mandatory; unavailable/missing references are optional and
  * may be represented only by a bounded aggregate when they do not fit.
+ * Within each existing priority group, first pack bodies and then extend
+ * represented records with optional receipt attribution from the same
+ * remaining budget. This is not a second body-packing pass: no record is
+ * reselected, reordered, enlarged, or given a separate quota.
  * @param {readonly ContextItem[]} items @param {number} maxBytes @param {boolean} keepRefs
+ * @param {readonly number[]} [priorityEnds] existing group boundaries (exclusive indexes)
  */
-export function compactContext(items, maxBytes, keepRefs) {
+export function compactContext(items, maxBytes, keepRefs, priorityEnds=[]) {
   /** @type {ContextItem[]} */
   const context = [];
   let remaining = Math.max(0, maxBytes - 2);
   let omitted = 0, excerpted = 0, unrepresented = 0;
-  for (const item of items) {
+  const boundaries=new Set(priorityEnds);
+  /** @type {{index:number,attribution:NonNullable<ContextItem['resultAttribution']>,shortened:boolean}[]} */
+  const pendingAttribution=[];
+  function enrich(){
+    for(const {index,attribution,shortened} of pendingAttribution){
+      const base=context[index],before=jsonBytes(base);
+      const enriched=projectResultAttribution(base,attribution,before+remaining);
+      remaining-=jsonBytes(enriched)-before;
+      context[index]=enriched;
+      if(!shortened&&enriched.resultAttribution!==attribution)excerpted++;
+    }
+    pendingAttribution.length=0;
+  }
+  for (const [index,item] of items.entries()) {
+    if(boundaries.has(index))enrich();
     // Literal user instructions are not optional, even under a tiny budget.
     if (isLiteralUserMessage(item)) {
       context.push(item);
       continue;
     }
-    const bounded = boundContextItem(item, remaining - 1);
+    const {resultAttribution,...withoutAttribution}=item;
+    const base=resultAttribution?withoutAttribution:item;
+    const bounded = boundContextItem(base, remaining - 1);
     if (bounded) {
+      if(resultAttribution)pendingAttribution.push({index:context.length,attribution:resultAttribution,shortened:bounded!==base});
       context.push(bounded);
       remaining -= jsonBytes(bounded) + 1;
-      if (bounded !== item) excerpted++;
+      if (bounded !== base) excerpted++;
       continue;
     }
     omitted++;
@@ -203,5 +237,6 @@ export function compactContext(items, maxBytes, keepRefs) {
       unrepresented++;
     }
   }
+  enrich();
   return { context, omitted, excerpted, unrepresented };
 }

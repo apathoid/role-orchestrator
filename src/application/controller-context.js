@@ -884,7 +884,8 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // Explicitly requested records take precedence without duplicating their
   // original inline bodies from the ordinary newest-first history.
   const bounded = compactContext(candidates,
-    Math.max(0, maxBytes - used + 1), false);
+    Math.max(0, maxBytes - used + 1), false,
+    [requestedCount,currentStart,currentStart+currentKnowledge.length]);
   host.value.historyBudget.omitted = bounded.omitted;
   host.value.historyBudget.excerpted = bounded.excerpted;
   host.value.historyBudget.unrepresented = bounded.unrepresented;
