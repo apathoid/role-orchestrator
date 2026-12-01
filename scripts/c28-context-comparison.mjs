@@ -301,6 +301,7 @@ await withOwnedRun('c28-context-comparison',async directory=>{
     return {...await at(dir,'tests/fixtures/application.js'),...await at(dir,'src/main/index.js'),
       ...await at(dir,'src/adapters/state/local-store.js')};
   }
+  const r3Cases=[];
   for(const mode of ['schema','admission']){
     const prior=await fragmentedCorrection(await r3Version(reviewedR),join(directory,'r3-r-'+mode),{mode});
     const red=await fragmentedCorrection(await r3Version(reviewedR2),join(directory,'r3-r2-'+mode),{mode});
@@ -313,8 +314,9 @@ await withOwnedRun('c28-context-comparison',async directory=>{
       inline:f.correction.result.inline??null,ref:f.rejection.result?.ref??null,
       category:f.rejection.category,fetched:f.fetched.kind,final:f.state.status});
     console.log('C28R3_RED_GREEN '+JSON.stringify({mode,c28r:evidence(prior),c28r2:evidence(red),current:evidence(green)}));
-    assertCorrectionIdentity(green,mode);
+    r3Cases.push({green,mode});
   }
+  for(const {green,mode} of r3Cases)assertCorrectionIdentity(green,mode);
   for(const workers of [1,2]){
     for(const count of [0,100,1000]){
       const {snapshot,invocation}=await fixture(count,workers);

@@ -51,7 +51,9 @@ export async function fragmentedCorrection(version,cwd,{mode='schema',reopen=fal
     }else state=await task.completion;
     await fx.api.close();await store.close();await store.open();
     reopened=await store.load(state.operationId);
-    assert.deepEqual(reopened.events,state.events);
+    // Snapshot decoding materializes optional undefined fields. Compare the
+    // exact persisted JSON values, not the in-memory shape of absent keys.
+    assert.deepEqual(JSON.parse(JSON.stringify(reopened.events)),JSON.parse(JSON.stringify(state.events)));
     const first=calls[0].reply;
     const receipt=reopened.events.find(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===firstId);
     const rejection=reopened.events.find(e=>e.kind==='controller.invalid_proposal'&&e.attemptId===firstId);
