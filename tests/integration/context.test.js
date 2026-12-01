@@ -59,8 +59,8 @@ test('a configured byte budget compacts history and preserves selected refs and 
   const second = invocations.filter(item => item.kind === 'controller')[1];
   const host = second.context[1].value;
   assert.equal(host.historyBudget.maxBytes, maxBytes);
-  assert.ok(host.historyBudget.excerpted > 0);
-  assert.equal(second.context.find(item => item.ref === refs.get('recent')).value, 'small report');
+  assert.ok(host.historyBudget.excludedByDefault > 0);
+  assert.equal(second.context.find(item => item.ref === refs.get('recent')), undefined);
   const sourceAttempt = finished.attempts.find(item => item.actionId === 'source');
   assert.equal(host.unresolvedAttempts[0].attemptId, sourceAttempt.attemptId);
 

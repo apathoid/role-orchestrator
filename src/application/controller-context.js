@@ -25,7 +25,7 @@ export const controllerInstructions = [
   'An explicit retry uses a new action ID, retryOf with the original attempt ID and a supported retryBasis. Unknown effects remain relevant to your decisions about independent actions.',
   'Workspace files and branches may change during the operation. You determine whether earlier findings still apply. Reported locations, versions and times describe individual observations.',
   'Optional findings preserve model claims in history. Each finding has a new findingId, author (your profileId), claim, subject, supports, and uncertainties. Use an earlier finding reference in supersedes to revise it. Cite findings by their finding:<id> context reference.',
-  'Model summaries are separate claims citing covered observation references.',
+  'Model summaries are separate claims citing covered observation references. Standard context carries recorded Decisions, findings, summaries and correlated ordinary results, not detailed native observation history. historyBudget.excludedByDefault counts records outside that automatic selection; original scoped records remain addressable. Findings, summaries and retrieval are optional; no report is required for continuation.',
   'Context excerpts are partial. Missing references and byte-budget omissions may be marked explicitly; absence of a marker is not proof of full coverage.',
   'Assess each material user requirement, including explicit checks, using fulfilled, partial, unverified or unavailable. Set the assessment author to your profileId. Evidence references may be empty; when citing evidence, use actual scoped observation or finding references. Explain material gaps, including any unmet user evidence requirements.',
   'If a requested check must run after a change, distinguish evidence from before the change from evidence that covers the new state. Use unverified when a required check lacks matching confirmation and explain what remains open.',
@@ -406,6 +406,13 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     Number.isSafeInteger(index) && index >= 0 && index <= workRows.length;
   const from = cursorAvailable ? index : workRows.length;
   const workTotal = explicitWorkPage ? workRows.length : liveTotal;
+  // A delivery selection, not a relevance or completeness judgment.
+  // Old receipts without a result relation remain accessible through history.
+  const resultRefs = new Set(state.events.flatMap(event => event.kind === 'attempt.outcome' && event.resultRef
+    ? [event.resultRef] : []));
+  const ordinaryCandidates = history.filter(item => !item.attemptId ||
+    item.kind === 'finding' || item.summary || resultRefs.has(item.ref) || item === stored);
+  const excludedByDefault = history.length - ordinaryCandidates.length;
   const rawFacts = coordinationFacts(state, lookups);
   const facts = {
     ...rawFacts,
@@ -512,8 +519,8 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
       actionEvents: { total: actionEvents.length, represented: actionEvents.length, omitted: actionEvents.length },
       outcomes: /** @type {{actionId: string, attemptId: string, terminal: string, effect: string, code?: string}[]} */ ([]),
       pendingAttempts: /** @type {{attemptId: string, actionId: string, status: string}[]} */ ([]),
-      historyBudget: { maxBytes, omitted: history.length, excerpted: history.length,
-        unrepresented: history.length },
+      historyBudget: { maxBytes, excludedByDefault, omitted: history.length + requestedCandidates.length,
+        excerpted: history.length + requestedCandidates.length, unrepresented: history.length + requestedCandidates.length },
     },
   };
   /** @param {unknown} value */
@@ -525,10 +532,13 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // rows. Reserve only the bytes its actual bounded materialization would
   // consume, not a fixed percentage or a per-role allocation.
   const baseBytes = byteLength(correctionItem ? [host, correctionItem] : [host]);
-  const requestedRefs = new Set(requestedCandidates.map(item => item.ref));
-  const requestedPositions = new Set(requestedCandidates.flatMap(item => item.receivedSequence
+  // A range or excerpt does not replace a separately selected whole result.
+  const requestedWhole = requestedCandidates.filter(item => !item.ref.startsWith('host:history-chunk:') &&
+    item.excerpt === undefined && item.completeness !== 'unavailable' && item.value !== undefined);
+  const requestedRefs = new Set(requestedWhole.map(item => item.ref));
+  const requestedPositions = new Set(requestedWhole.flatMap(item => item.receivedSequence
     ? [JSON.stringify(item.receivedSequence)] : []));
-  const ordinary = history.filter(item => isLiteralUserMessage(item) ||
+  const ordinary = ordinaryCandidates.filter(item => isLiteralUserMessage(item) ||
     (!requestedRefs.has(item.ref) &&
       (!item.receivedSequence || !requestedPositions.has(JSON.stringify(item.receivedSequence)))));
   const prefer = source && ordinary.includes(source);
@@ -701,10 +711,10 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     }
   }
   if (resultDelivery) {
-    const delivered = bounded.context.find(item => item.ref === resultDelivery.ref ||
-      (source?.receivedSequence && item.receivedSequence &&
+    const delivered = bounded.context.find(item => !item.ref.startsWith('host:history-chunk:') &&
+      (item.ref === resultDelivery.ref || (source?.receivedSequence && item.receivedSequence &&
         item.receivedSequence.revision === source.receivedSequence.revision &&
-        item.receivedSequence.index === source.receivedSequence.index));
+        item.receivedSequence.index === source.receivedSequence.index)));
     resultDelivery.inline = !delivered ? (stored && !source ? 'unavailable' : 'omitted') :
       delivered.duplicateOf ? 'duplicate_inline' : delivered.excerpt !== undefined ? 'excerpt' :
         delivered.completeness === 'unavailable' || delivered.value === undefined ? 'unavailable' : delivered.completeness;
@@ -731,8 +741,12 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   }
   /** @type {Map<string, ContextItem>} */
   const selectedByRef = new Map();
+  /** @type {ContextItem[]} */
+  const retained = [];
   for (const item of bounded.context) {
-    if (!redundantSelfMarker(item, selectedByRef.get(item.ref))) selectedByRef.set(item.ref, item);
+    if (redundantSelfMarker(item, selectedByRef.get(item.ref))) continue;
+    selectedByRef.set(item.ref, item);
+    retained.push(item);
   }
   /** @type {ContextItem[]} */
   const selectedHistory = [];
@@ -745,8 +759,8 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
       selectedByRef.delete(original.ref);
     }
   }
-  const selectedRequests = bounded.context.filter(item => selectedByRef.has(item.ref) &&
-    !redundantSelfMarker(item, selectedByRef.get(item.ref))).reverse();
+  const selectedOrdinary = new Set(selectedHistory);
+  const selectedRequests = retained.filter(item => !selectedOrdinary.has(item)).reverse();
   /** @type {ContextItem[]} */
   const items = [request, host, ...selectedHistory, ...selectedRequests];
   if (correctionItem) items.push(correctionItem);

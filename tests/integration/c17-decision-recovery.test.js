@@ -108,7 +108,8 @@ test('C17R recovery reserve precedes default work previews and chronological pro
     assert.ok(source);
     const all=controllerContext(prefix,[],rejection.reason,undefined,65536);
     const chronological=all.filter(i=>[rejectedRef,'later-a','later-b'].includes(i.ref)).map(i=>i.ref);
-    assert.deepEqual(chronological,[rejectedRef,'later-a','later-b']);
+    assert.deepEqual(chronological,[rejectedRef]);
+    assert.deepEqual(history.filter(i=>[rejectedRef,'later-a','later-b'].includes(i.ref)).map(i=>i.ref),[rejectedRef,'later-a','later-b']);
     // Default workMap is not requested; correction precedes ordinary previews.
     const small=controllerContext(prefix,[],rejection.reason,undefined,6500);
     const recovered=small.find(i=>i.ref===rejectedRef);

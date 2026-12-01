@@ -25,6 +25,9 @@ test('C28: ordinary result links retain exact native and synthetic identity acro
     controller++;
     if(controller===1)return final(invocation,{finalAssessment:undefined,additions:[action('native'),action('structured')],
       waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'native'},{kind:'action',id:'structured'}]}});
+    assert.equal(invocation.context.find(item=>item.ref===nativeRef)?.value,'same report');
+    assert.equal(invocation.context.some(item=>item.ref===intermediateRef),false);
+    assert.ok(invocation.context.find(item=>item.ref==='host:invocation-context').value.historyBudget.excludedByDefault>0);
     return final(invocation);
   }});
   try{
