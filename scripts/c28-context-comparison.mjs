@@ -12,6 +12,7 @@ import {encodeSnapshot,decodeSnapshot} from '../src/core/snapshot.js';
 import {compileExternalTool,createExternalToolPort} from '../src/application/configuration/external-tools.js';
 import {createAuthorityGrant,createPermissionBroker} from '../src/main/index.js';
 import {randomUUID} from 'node:crypto';
+import {createLocalStateStore} from '../src/adapters/state/local-store.js';
 
 const baseline='4c04f6799cf41bd752a82a603d890d2dbbef2c1e';
 const reviewBaseline='5296dc766bee57fd59bf17435d2eb8baf537f345';
@@ -21,7 +22,8 @@ const hostOf=context=>context.find(x=>x.ref==='host:invocation-context').value;
 async function load(dir){
   const c=await at(dir,'src/application/controller-context.js');
   const p=await at(dir,'src/adapters/invocation-prompt.js');
-  return {...c,...p};
+  const f=await at(dir,'tests/fixtures/application.js');
+  return {...c,...p,...f};
 }
 async function fixture(count,workers){
   const actions=Array.from({length:workers},(_,i)=>({actionId:'worker-'+i,kind:'delegate',profileId:'primary',
@@ -138,6 +140,103 @@ async function controllerFixture({turns=1,raw=0,findings=0,mode='legacy',reports
     return {snapshot:decoded.value,invocation,declarations,ordinaryReports};
   }finally{await fixture.api.close();}
 }
+// Deterministic admitted concurrency: the second Worker completes after
+// the previous Controller's dispatch and before its Decision commit.
+async function boundaryFixture(){
+  const both=Promise.withResolvers(),release=Promise.withResolvers(),committed=Promise.withResolvers();
+  let started=0,turn=0,bId,snapshot,invocation;
+  const actions=['a','b'].map(id=>({actionId:id,kind:'delegate',profileId:'primary',objective:id,
+    expectedResult:'report',dependsOn:[],contextRefs:[]}));
+  const fx=setup({maxConcurrentInvocations:3,maxInvocations:6,context:{controllerMaxBytes:1048576},
+    emit(event){if(bId&&event.attemptId===bId&&event.eventName==='attempt.outcome')committed.resolve();},
+    async respond(call){
+      if(call.kind==='delegate'){
+        if(call.actionId==='b')bId=call.attemptId;
+        if(++started===2)both.resolve();await both.promise;
+        if(call.actionId==='b'){
+          await release.promise;
+          return {dispatchCertainty:'sent',outcome:outcome(call.attemptId,{terminal:'failed',effect:'none'})};
+        }
+        return {dispatchCertainty:'sent',outcome:outcome(call.attemptId),output:'A'};
+      }
+      if(++turn===1)return final(call,{finalAssessment:undefined,additions:actions,
+        waitPolicy:{kind:'next_completion',targets:actions.map(a=>({kind:'action',id:a.actionId}))}});
+      if(turn===2){
+        release.resolve();await committed.promise;
+        return final(call,{contextCursor:0,finalAssessment:undefined,nextController:{continue:true}});
+      }
+      snapshot=await fx.api.inspect(call.operationId);invocation=call;
+      return final(call);
+    }});
+  try{
+    const state=await(await fx.api.submit(request({text:'Boundary fixture'}))).completion;
+    assert.equal(state.status,'finished',fx.respondErrors.map(String).join('\n'));
+    assert.equal(turn,3);
+    const decoded=decodeSnapshot(encodeSnapshot(snapshot));assert.equal(decoded.kind,'accepted');
+    return {snapshot:decoded.value,invocation,bId};
+  }finally{release.resolve();await fx.api.close();}
+}
+// A real Store commit failure leaves the ordinary report durable but no
+// accepted second Decision. Reopen and resume via a fresh Controller.
+async function recoveryFixture(directory){
+  const first=createLocalStateStore(directory);
+  await first.open();
+  let fault=false,id,oldReports=[];
+  const wrapped={...first,async commit(operationId,revision,next,...rest){
+    if(!fault&&next.events.at(-1)?.kind==='controller.responded'&&
+        next.events.filter(e=>e.kind==='controller.responded').length===2){
+      fault=true;return {kind:'unavailable'};
+    }
+    return first.commit(operationId,revision,next,...rest);
+  }};
+  const before=setup({store:wrapped,maxInvocations:5,respond(call,_,observe){
+    const value='Durable ordinary report '+call.attemptId;
+    const ref=observe({ref:'ordinary',kind:'model',sourceId:'native',completeness:'complete',value});
+    oldReports.push(ref);
+    return {dispatchCertainty:'sent',outcome:outcome(call.attemptId,{outputRefs:[{ref,kind:'output',source:'model_claim'}]}),
+      output:value,outputObservationRef:ref,controllerDeclaration:{kind:'intent',value:{nextController:{continue:true}}}};
+  }});
+  try{
+    const task=await before.api.submit(request({text:'Recover durable reports'}));id=task.operation.operationId;
+    await assert.rejects(task.completion,e=>e.code==='STORE_UNAVAILABLE');assert.equal(fault,true);
+    const saved=await first.load(id);assert.equal(saved.status,'active');
+    assert.equal(saved.events.filter(e=>e.kind==='controller.responded').length,1);
+    assert.equal(saved.events.filter(e=>e.kind==='attempt.outcome'&&e.resultRef).length,2);
+  }finally{await before.api.close();await first.close();}
+  const second=createLocalStateStore(directory);await second.open();
+  let snapshot,invocation;
+  const resumed=setup({store:second,idPrefix:'comparison-recovery-',maxInvocations:5,
+    async respond(call){snapshot=await resumed.api.inspect(call.operationId);invocation=call;return final(call);}});
+  try{
+    const state=await(await resumed.api.resume(id)).completion;
+    assert.equal(state.status,'finished',resumed.respondErrors.map(String).join('\n'));
+    assert.equal(resumed.invocations.length,1);
+    assert.equal(state.events.filter(e=>e.kind==='operation.recovered').length,1);
+    const decoded=decodeSnapshot(encodeSnapshot(snapshot));assert.equal(decoded.kind,'accepted');
+    return {snapshot:decoded.value,invocation,oldReports};
+  }finally{await resumed.api.close();await second.close();}
+}
+// Actual historical and current ProviderPort acceptance, not manufactured
+// invalid snapshots. A known exact truncated capture is not a full copy.
+async function partialFixture(version){
+  let ref,attemptId;
+  const fx=version.setup({maxInvocations:3,respond(call,count,observe){
+    if(count!==1)return version.final(call);
+    attemptId=call.attemptId;
+    ref=observe({ref:'partial',kind:'model',sourceId:'native',completeness:'truncated',value:'{partial'});
+    return {dispatchCertainty:'sent',outcome:outcome(attemptId,{outputRefs:[{ref,kind:'output',source:'model_claim'}]}),
+      output:'{partial',outputObservationRef:ref,decisionTextError:'invalid_json'};
+  }});
+  try{
+    const state=await(await fx.api.submit(request())).completion;
+    assert.equal(state.status,'finished',fx.respondErrors.map(String).join('\n'));
+    const receipt=state.events.find(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===attemptId);
+    const correction=state.events.find(e=>e.kind==='controller.invalid_proposal');
+    const copy=receipt.observations.find(i=>i.ref==='controller-output:'+attemptId);
+    return {native:receipt.observations.find(i=>i.ref===ref).completeness,synthetic:copy?.completeness,
+      correctionIsNative:correction.result?.ref===ref,resultIsNative:receipt.resultRef===ref};
+  }finally{await fx.api.close();}
+}
 function measure(version,snapshot,invocation,budget,requested,workCursor,options={}){
   const catalog=hostOf(invocation.context).catalog;
   const make=()=>version.controllerContext(snapshot,catalog,options.correction,undefined,budget,undefined,requested,workCursor);
@@ -253,9 +352,44 @@ await withOwnedRun('c28-context-comparison',async directory=>{
         for(const record of history.filter(i=>i.kind==='finding'))assert.deepEqual(current.context.find(i=>i.ref===record.ref)?.value,record.value);
         if(correction)assert.equal(current.context.find(i=>i.ref==='host:decision-error')?.value.code,'INVALID_PROPOSAL');
         if(settings.followup)assert.equal(current.context.find(i=>i.ref==='comparison-followup')?.value,'Literal continuation 🧪');
-        if(settings.unknownTool)assert.equal(hostOf(current.context).technicalReceipts.filter(i=>i.effect==='unknown').length,settings.turns);
+        if(settings.unknownTool){
+          assert.equal(hostOf(current.context).technicalReceipts.filter(i=>i.effect==='unknown').length,settings.turns);
+          const old=rows[1].context;
+          assert.equal(old.filter(i=>i.ref.startsWith('host:tool:')).length,0);
+          assert.equal(hostOf(old).technicalReceipts,undefined);
+          console.log('C28R_RED_GREEN '+JSON.stringify({finding:'P1.2',review:'no direct tool effect fact',current:settings.turns}));
+        }
       }
       console.log('C28R_COMPARISON '+JSON.stringify({name,budget,settings,baseline:rows[0].metrics,review:rows[1].metrics,current:rows[2].metrics}));
     }
   }
+  const boundary=await boundaryFixture();
+  const recovery=await recoveryFixture(join(directory,'recovery-store'));
+  for(const [name,fixture] of [['QC09-between-dispatch-and-decision',boundary],['QC12-durable-recovery',recovery]]){
+    const {snapshot,invocation}=fixture,history=after.operationHistory(snapshot);
+    assert.deepEqual(history,before.operationHistory(snapshot));assert.deepEqual(history,review.operationHistory(snapshot));
+    for(const budget of [32768,1048576]){
+      const rows=[before,review,after].map(version=>measure(version,snapshot,invocation,budget,[],undefined));
+      if(name.startsWith('QC09')){
+        const result=row=>hostOf(row.context).outcomes.find(i=>i.attemptId===boundary.bId);
+        assert.equal(result(rows[1]),undefined);
+        assert.equal(result(rows[2])?.terminal,'failed');
+        assert.equal(result(rows[2])?.effect,'none');
+        if(budget===1048576)console.log('C28R_RED_GREEN '+JSON.stringify({finding:'P1.1',review:false,current:true}));
+      }else if(budget===1048576){
+        for(const ref of recovery.oldReports){
+          const item=rows[2].context.find(i=>i.ref===ref);
+          assert.equal(item?.value,history.find(i=>i.ref===ref).value);
+          assert.equal(item.resultAttribution.profileId,'primary');
+          assert.equal(rows[1].context.find(i=>i.ref===ref).resultAttribution,undefined);
+        }
+        console.log('C28R_RED_GREEN '+JSON.stringify({finding:'P2.1',review:false,current:true,reopenedReports:recovery.oldReports.length}));
+      }
+      console.log('C28R_COMPARISON '+JSON.stringify({name,budget,baseline:rows[0].metrics,review:rows[1].metrics,current:rows[2].metrics}));
+    }
+  }
+  const red=await partialFixture(review),green=await partialFixture(after);
+  assert.deepEqual(red,{native:'truncated',synthetic:'complete',correctionIsNative:false,resultIsNative:true});
+  assert.deepEqual(green,{native:'truncated',synthetic:undefined,correctionIsNative:true,resultIsNative:true});
+  console.log('C28R_RED_GREEN '+JSON.stringify({finding:'P2.2',review:red,current:green}));
 });

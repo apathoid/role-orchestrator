@@ -479,6 +479,23 @@ test('late evidence after the cleanup deadline is committed while the connection
   assert.equal(conflicting.resultAttribution.reports[0].terminal,'failed');
   assert.equal(conflicting.resultAttribution.reports[0].effect,'none');
   assert.equal(reopened.attempts[0].outcome.terminal,'completed');
+  await api.close();
+  const resumed=setup({store,idPrefix:'late-reopened-',respond(invocation){
+    const original=invocation.context.find(item=>item.ref===nativeRef);
+    const contrary=invocation.context.find(item=>item.ref===contradiction.resultRef);
+    assert.equal(original.resultAttribution.profileId,'primary');
+    assert.equal(original.resultAttribution.reports[0].terminal,'completed');
+    assert.equal(contrary.resultAttribution.reports[0].terminal,'failed');
+    assert.equal(invocation.context[1].value.outcomes.find(item=>item.attemptId===loaded.attempts[0].attemptId).terminal,'completed');
+    return final(invocation);
+  }});
+  try{
+    const completed=await(await resumed.api.resume(loaded.operationId,{requestId:'after-late-reopen',text:'Continue from the recorded facts'})).completion;
+    assert.equal(completed.status,'finished');
+    assert.deepEqual(resumed.respondErrors,[]);
+    assert.equal(resumed.invocations.length,1);
+    assert.deepEqual(completed.attempts[0],loaded.attempts[0]);
+  }finally{await resumed.api.close();}
 });
 
 

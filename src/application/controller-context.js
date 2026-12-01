@@ -549,6 +549,13 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // aliases. Keep compact typed facts and original addresses, not tool bodies.
   /** @type {unknown[]} */
   const technicalReceipts=[];
+  /** @type {unknown[]} */
+  const persistentTechnicalReceipts=[];
+  /** @param {ContextItem} item @param {unknown} fact @param {boolean} [held] */
+  function addTechnicalReceipt(item,fact,held=false){
+    ((item.receivedSequence?.revision??0)>deliveryBoundary||held?
+      technicalReceipts:persistentTechnicalReceipts).push(fact);
+  }
   /** @type {Map<string,{item:ContextItem,status:string,reason?:unknown}>} */
   const cleanup=new Map();
   for(const item of history){
@@ -560,7 +567,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
         value.toolId===item.provenance.sourceId&&
         item.ref===(value.late===true?'host:tool-late:':'host:tool:')+value.callId&&
         (value.status==='unknown'||value.effect==='unknown')){
-      technicalReceipts.push({ref:item.ref,attemptId,callId:value.callId,toolId:value.toolId,
+      addTechnicalReceipt(item,{ref:item.ref,attemptId,callId:value.callId,toolId:value.toolId,
         status:value.status,effect:value.effect,late:value.late===true});
     }
     if(item.provenance.sourceId===attemptId&&
@@ -571,8 +578,8 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   }
   for(const [attemptId,{item,status,reason}] of cleanup){
     if(status==='not_confirmed'||(item.receivedSequence?.revision??0)>deliveryBoundary){
-      technicalReceipts.push({ref:item.ref,attemptId,recordedCleanupStatus:status,reason,
-        ...(undetached&&{runtimeSlotRetained:undetached.has(attemptId)})});
+      addTechnicalReceipt(item,{ref:item.ref,attemptId,recordedCleanupStatus:status,reason,
+        ...(undetached&&{runtimeSlotRetained:undetached.has(attemptId)})},undetached?.has(attemptId)??false);
     }
   }
   const ordinaryCandidates = history.filter(item => !item.attemptId ||
@@ -588,7 +595,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     cancellations: facts.cancellations.length,
     outcomes: historicalOutcomes.length,
     pendingAttempts: historicalPending.length,
-    technicalReceipts: technicalReceipts.length,
+    technicalReceipts: technicalReceipts.length+persistentTechnicalReceipts.length,
   };
   const technicalCoverage = Object.fromEntries(Object.entries(categories).map(([key, total]) =>
     [key, { total, represented: total, omitted: total,
@@ -814,6 +821,10 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   const boundedCurrent=compactContext(candidates.slice(currentStart,currentStart+currentKnowledge.length),
     Math.max(0,maxBytes-used+1-digits),false);
   used+=reservedBytes(boundedCurrent.context);
+  // Older uncertainty is still directly discoverable when it fits, but
+  // cannot displace the bounded new knowledge reservation.
+  for(const receipt of persistentTechnicalReceipts.slice().reverse())
+    if(!tryAdd(host.value.technicalReceipts,receipt))break;
   for (const value of facts.effectUncertainties) if (!tryAdd(host.value.effectUncertainties, value)) break;
   for (const value of facts.cancellations) if (!tryAdd(host.value.cancellations, value)) break;
   packOutcomes(persistentOutcomes);

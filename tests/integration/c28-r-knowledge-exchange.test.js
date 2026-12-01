@@ -167,3 +167,35 @@ test('C28-R HT: retained slot and subsequent detachment are actual runtime facts
     assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');assert.equal(turn,3);
   }finally{detach.resolve();await fx.api.close();}
 });
+
+test('C28-R RA: knowledge of a support or result reference is not a grant to the Worker',async()=>{
+  let turn=0,reportRef;
+  const fx=setup({maxInvocations:6,async respond(inv,_,observe){
+    if(inv.kind==='delegate'){
+      if(inv.actionId==='original'){
+        reportRef=observe({ref:'report',kind:'model',sourceId:'native',completeness:'complete',value:'Original report'});
+        return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId,{outputRefs:[{ref:reportRef,source:'model_claim',kind:'output'}]}),
+          output:'Original report',outputObservationRef:reportRef};
+      }
+      assert.equal(inv.context.length,1);
+      const finding=inv.context[0];
+      assert.equal(finding.ref,'finding:bridge');
+      assert.deepEqual(finding.value.supports,[reportRef]);
+      assert.deepEqual(await inv.contextAccess.fetch(reportRef),{kind:'unavailable',reason:'denied'});
+      assert.ok(inv.contextAccess.list().items.every(item=>item.ref!==reportRef));
+      return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'Independent assessment'};
+    }
+    if(++turn===1)return final(inv,{finalAssessment:undefined,additions:[action('original')],waitPolicy:wait(['original'])});
+    if(turn===2){
+      assert.equal(inv.context.find(item=>item.ref===reportRef).resultAttribution.actionId,'original');
+      return final(inv,{finalAssessment:undefined,nextController:{continue:true},
+        findings:[{findingId:'bridge',author:'primary',claim:'Reported result',subject:'task',supports:[reportRef],uncertainties:[]}]});
+    }
+    if(turn===3)return final(inv,{finalAssessment:undefined,additions:[action('review','primary',['finding:bridge'])],waitPolicy:wait(['review'])});
+    return final(inv);
+  }});
+  try{
+    const state=await(await fx.api.submit(request())).completion;
+    assert.equal(state.status,'finished');assert.deepEqual(fx.respondErrors,[]);assert.equal(turn,4);
+  }finally{await fx.api.close();}
+});
