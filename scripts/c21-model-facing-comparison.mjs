@@ -11,6 +11,7 @@ const builds=[
   ['C','71d6b2d64de96c43076021878e82387adc79a049'],
   ['C22A','f6d89a354724b9d11893c730d4f0871b1dfe067e'],
   ['C25B','b3d7e2ec473692fe8338fccf0806bbcc435ed1b0'],
+  ['C26B','0d93e06c59e120b9fbd9c27f165094e178e3ad92'],
   ['D',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()],
 ];
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
@@ -80,7 +81,7 @@ await withOwnedRun('C21-comparison',async directory=>{
           prompts[delivery??'legacy']={totalBytes:Buffer.byteLength(text),...parts};
         }
         let c22;
-        if(label==='C22A'||label==='D'){
+        if(label==='C22A'||label==='C26B'||label==='D'){
           const invalid=await rpc('tools/call',{name:bridge.evidenceListToolName,arguments:{unknown:true}});
           const invalidValue=JSON.parse(invalid.result.content[0].text);
           assert.equal(invalidValue.kind,'unavailable');assert.equal(invalidValue.reason,'invalid_input');
@@ -114,7 +115,7 @@ await withOwnedRun('C21-comparison',async directory=>{
       assert.equal(state.assessment.answer,answer);
     }finally{await fixture.api.close()}
 
-    if(label==='C22A'||label==='D'){
+    if(label==='C22A'||label==='C26B'||label==='D'){
       const {decodeControllerIntent}=await at(dir,'src/core/controller-intent.js');
       const {materializeControllerIntent}=await at(dir,'src/application/controller-intent.js');
       const primary=({code,path,expected})=>({code,path,expected});
@@ -196,7 +197,7 @@ await withOwnedRun('C21-comparison',async directory=>{
     }finally{await nativeFixture.api.close()}
     // C26-R TD01/02: compare the actual maximum registered catalog, not a
     // mock AttemptTools that bypasses ToolDefinition validation.
-    if(label==='C25B'||label==='D'){
+    if(label==='C25B'||label==='C26B'||label==='D'){
       const {compileExternalTool,createExternalToolPort}=await at(dir,'src/application/configuration/external-tools.js');
       const names=['context_list','context_fetch','submit_decision','evidence_list','evidence_fetch',
         'role_orchestrator_evidence_list','role_orchestrator_evidence_fetch'];
@@ -248,7 +249,7 @@ await withOwnedRun('C21-comparison',async directory=>{
   }
   assert.deepEqual(rows.find(r=>r.label==='C25B').c26rRegisteredCatalog.names,rows.find(r=>r.label==='D').c26rRegisteredCatalog.names);
   for(const row of rows){
-    if(row.label==='D'){
+    if(row.label==='C26B'||row.label==='D'){
       // C26 intentionally extends only the two live retrieval schemas. Keep
       // exact historical assertions and the unaffected schemas unchanged.
       const expected=structuredClone(rows[0].schema);
@@ -260,10 +261,31 @@ await withOwnedRun('C21-comparison',async directory=>{
       fetch.representation={type:'string',enum:['value','chunk']};
       assert.deepEqual(row.schema,expected);
       const baseline=rows.find(x=>x.label==='C25B');
-      assert.deepEqual(row.prompts,baseline.prompts,'C26 adds no prompt section or instructions');
+      if(row.label==='C26B') {
+        assert.deepEqual(row.prompts,baseline.prompts,'C26 adds no prompt section or instructions');
+      }else{
+        const c26=rows.find(x=>x.label==='C26B');
+        const removed=Buffer.byteLength('\nAn Assessment requirement reason, if present, must be a non-empty string.');
+        const expectedPrompts=structuredClone(c26.prompts);
+        for(const [delivery,added] of [
+          ['intent_text',', final Controller message'],
+          ['intent_mcp',', arguments for submit_decision'+'{"intent":}'],
+        ]){
+          const delta=Buffer.byteLength(added)-removed;
+          expectedPrompts[delivery].totalBytes+=delta;
+          expectedPrompts[delivery].instructionBytes+=delta;
+        }
+        assert.deepEqual(row.prompts,expectedPrompts,'C27 changes only the documented Intent reference bytes');
+        assert.equal(row.toolSchemaBytes,c26.toolSchemaBytes);
+        assert.equal(row.schemaWireBytes,c26.schemaWireBytes);
+        assert.deepEqual(row.c26rRegisteredCatalog,c26.c26rRegisteredCatalog);
+      }
     }else assert.deepEqual(row.schema,rows[0].schema);
     assert.deepEqual(row.pageRefs,rows[0].pageRefs);
   }
   for(const row of rows){delete row.schema;delete row.pageRefs;}
   console.log('C21_COMPARISON '+JSON.stringify({scope:'deterministic provider-boundary fixture and actual historical ACP SDK subprocess/Orchestrator/live MCP sparse-event fixture; no real model/tokenizer or native-quality measurement',rows}));
 });
+
+// C27 extends the same baseline comparison with bounded snapshot coverage.
+await import('./c27-context-comparison.mjs');

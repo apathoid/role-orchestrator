@@ -1,5 +1,24 @@
 # Активный план реализации и приёмки
 
+## C27 — Model-facing Interface & Context Efficiency (IMPLEMENTATION COMPLETE; engineering VERIFIED; architecture APPROVED; native UNVERIFIED; merge pending)
+
+[Reviewed detailed plan](C27_MODEL_FACING_CONTEXT_EFFICIENCY.md), A155–A164 in the [single matrix](../../tests/ACCEPTANCE_MATRIX.md). Branch `feature/model-facing-context-efficiency` from master `0d93e06c59e120b9fbd9c27f165094e178e3ad92` (C26 merged, PR #9). Planning HEAD `1b2454dd632cf938f92a52e6d94959d5836a1726`. Review baseline `c79ead6f937d266e0e803745490565b4e3d87260`. C27-R1 corrects the ACP normalization expectation, removes unsupported restoration, investigates explicit aliases and extends the existing comparator. Full engineering verification at `cad9dab18ffdb6943deb643087de3f60c26d4ef5` / [CI #46491584124](https://github.com/apathoid/role-orchestrator/actions/runs/46491584124) SUCCESS; repeat independent architectural review APPROVED. All P2 findings closed; final P3 clarifications are documentation-only. See [STATUS](STATUS.md) and C27 engineering record for scope, quantitative evidence and known limitations. Final documentation SHA is checked separately and recorded in the delivery report, without a self-referential STATUS commit. Native C27.9 UNVERIFIED; PR #10 not merged; no new implementation cluster authorized.
+
+| Stage | Required engineering result |
+|---|---|
+| C27.0 | Verify baseline and actual owners, representation/coverage comparator and fixtures |
+| C27.1 | Transport-specific examples, preserve normal dual Intent structure description and bounded fallback, consolidate only demonstrated redundant RO instructions |
+| C27.2 | Annotation-only schema investigation; positive affected-native and actual MCP wire compatibility required for optional production change |
+| C27.3 | Exact capability-map overlap research; conditional compact Catalog without new retrieval or trusted Catalog changes |
+| C27.4 | WorkMap audit; preserve technical relationships and actual availability; no repacking; conditional change |
+| C27.5 | Lifecycle/history overlap and duplicate-target regression investigation; conditional local corrections |
+| C27.6 | Limited stable-prefix study; conditional local presentation change, no cache invariant |
+| C27.7 | Full existing regressions, resource and ownership audit |
+| C27.8 | Same-input bytes/resources plus identity- and relationship-level coverage |
+| C27.9 | Separate matched native comparison or UNVERIFIED |
+
+Research/conditional stages may close with justified NO CHANGE. Do not equate overlap with redundancy or saved availability with delivered availability. No new semantic gates, reconstruction obligations, user-text rewriting, budgets, provider schema rewriting, session lifecycle, context engine, runtime token accounting or mandatory model behavior. Existing C26 evidence retained; C26 sections below describe historical checkpoints, not current merge authorization/status. No merge of C27 without separate approval.
+
 ## C26 — Final Boundary Correction (ENGINEERING VERIFIED; native UNVERIFIED; final acceptance pending)
 
 Branch `feature/evidence-accessibility`. `004e73069545355d60a5c1441dbaaf0cfecc0952` / [CI #46291760118](https://github.com/apathoid/role-orchestrator/actions/runs/46291760118) SUCCESS (41/41 steps; Node 24.21.0; root 867/867 = foundation 4, core 31, contracts 125, integration 703, acceptance 4; actual Linux PTY 15/15; zero failures in applicable suites; specification/checkJs/import, all resource probes and historical comparisons, locked Nix flake/build/install/package/NixOS/release and lock immutability).

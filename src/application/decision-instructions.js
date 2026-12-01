@@ -8,7 +8,7 @@ Provide the requested result directly, including its applicable content and form
 rather than merely reporting that it has been prepared. When the request is for an action or an external artifact,
 provide the appropriate outcome, artifact references and material limitations.`;
 
-export const decisionCoordinationContract = `Decision fields describe transport, not an obligatory workflow: a direct finalAssessment, optional delegation,
+export const decisionCoordinationRules = `Decision fields describe transport, not an obligatory workflow: a direct finalAssessment, optional delegation,
 wait for accepted Actions, clarification, cancellation or explicit nextController.continue are all valid. Optional findings may accompany a decision.
 Include at least one effective action: finalAssessment, clarification, waitPolicy, additions with waitPolicy/continue,
 cancellations or nextController.continue:true. No clarification with waitPolicy.
@@ -17,7 +17,11 @@ Do not combine waitPolicy with nextController.continue:true. A reasoningLevel al
 Wait targets must be nonempty. acceptedActionIds must name terminal Actions.
 retryOf and retryBasis appear together; a new Action uses a fresh actionId.
 contextRequest needs continue:true plus a ref or cursor/workCursor. Requested refs must be unique;
-0 starts a traversal; a subsequent page uses the returned {revision,index}, not a numeric offset.
+0 starts a traversal; a subsequent page uses the returned {revision,index}, not a numeric offset.`;
+
+// The legacy Decision reference retains its original standalone guidance.
+// ControllerIntent already describes Requirement.reason in the shared input description.
+export const decisionCoordinationContract = `${decisionCoordinationRules}
 An Assessment requirement reason, if present, must be a non-empty string.`;
 
 export const decisionContract = `Decision v1 — declared result of a completed Controller invocation, not a format for native thoughts, plans, tools, progress, Worker results or the user's answer.

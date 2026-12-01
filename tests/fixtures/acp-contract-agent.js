@@ -76,7 +76,7 @@ agent()
     if (scenario === 'init-exit') process.exit(1);
     if (scenario === 'c25-limit-before') return { protocolVersion: 1, _meta: { payload: c25OverLimit() } };
     return { protocolVersion: scenario === 'bad-version' ? 2 : 1,
-      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
+      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
   })
   .onRequest(a.session.new, async ({ params }) => {
     if (scenario === 'c20-silent-session-new') {
@@ -84,7 +84,7 @@ agent()
       return new Promise(()=>{});
     }
     if (params.cwd !== process.cwd()) throw Error('cwd mismatch');
-    if (scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
+    if (scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
       assert.equal(params.mcpServers[0]?.type, 'http');
       mcpUrl = params.mcpServers[0].url;
     }
@@ -812,6 +812,32 @@ agent()
       if (scenario === 'c18-overflow-refusal') return {stopReason:'refusal'};
       if (scenario === 'c18-overflow-cancelled') return {stopReason:'cancelled'};
       if (scenario !== 'c18-overflow-text') await message('after-large-native','ordinary native final message');
+      return {stopReason:'end_turn'};
+    }
+    if (scenario === 'c27-alias') {
+      const rpc=async(method,params,id)=>{
+        const response=await fetch(mcpUrl,{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({jsonrpc:'2.0',id,method,params})});
+        assert.equal(response.status,200);
+        const packet=await response.json();
+        assert.ok(packet.result,JSON.stringify(packet));
+        return packet.result;
+      };
+      const listing=await rpc('tools/list',{},1);
+      const alias='role_orchestrator_submit_decision_1';
+      assert.ok(listing.tools.some(tool=>tool.name==='submit_decision'&&tool.description==='External submit_decision'));
+      assert.ok(listing.tools.some(tool=>tool.name==='role_orchestrator_submit_decision'&&tool.description==='External role_orchestrator_submit_decision'));
+      assert.ok(listing.tools.some(tool=>tool.name===alias));
+      const reference=readInvocationPrompt(prompt).instructions.find(item=>item.startsWith('ControllerIntent'));
+      const label='Shape example ONLY (not task strategy), arguments for '+alias+':\n';
+      assert.ok(reference?.includes(label));
+      const args=JSON.parse(reference.slice(reference.indexOf(label)+label.length));
+      assert.deepEqual(args,{intent:{finalAssessment:{overall:'complete',answer:'Example answer'}}});
+      assert.ok(prompt.includes('MCP '+alias+'({intent,replaces?})'));
+      const receipt=JSON.parse((await rpc('tools/call',{name:alias,arguments:args},2)).content[0].text);
+      assert.equal(receipt.kind,'proposal_pending');
+      assert.equal(receipt.registered,true);
+      await message('c27-native-final','Ordinary native final text');
       return {stopReason:'end_turn'};
     }
     if (scenario === 'c18-text' || scenario === 'c18-mcp') {

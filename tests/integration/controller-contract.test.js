@@ -1,10 +1,12 @@
 import { readInvocationPrompt } from '../fixtures/read-invocation-prompt.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { assessmentAnswerGuidance, decisionContract, decisionCoordinationContract, decisionExample } from '../../src/application/decision-instructions.js';
-import { controllerIntentContract } from '../../src/application/controller-intent-instructions.js';
+import { assessmentAnswerGuidance, decisionContract, decisionCoordinationContract, decisionCoordinationRules, decisionExample } from '../../src/application/decision-instructions.js';
+import { controllerIntentContract, controllerIntentInputDescription } from '../../src/application/controller-intent-instructions.js';
 import { controllerInstructions } from '../../src/application/controller-context.js';
 import { decodeDecision } from '../../src/core/contracts.js';
+import { decodeControllerIntent } from '../../src/core/controller-intent.js';
+import { startMcpBridge } from '../../src/adapters/mcp-bridge.js';
 import { parseDecisionText, renderInvocationPrompt } from '../../src/adapters/invocation-prompt.js';
 import { setup, final } from '../fixtures/application.js';
 import { outcome, request } from '../fixtures/core.js';
@@ -228,7 +230,7 @@ test('C19 answer guidance is delivered once in every Controller transport withou
       assert.equal(prompt.split(assessmentAnswerGuidance).length, 2);
       assert.equal(prompt.split('Observation completeness describes capture completeness, not tool success or evidence sufficiency.').length, 2);
       assert.match(prompt,/canonical ref identifies a recorded item in its authorized scope/);
-      assert.equal(prompt.split(decisionCoordinationContract).length,2);
+      assert.equal(prompt.split(controllerDelivery ? decisionCoordinationRules : decisionCoordinationContract).length,2);
       assert.match(prompt,/Evidence references may be empty/);
       assert.doesNotMatch(prompt,/do not enumerate history by default/);
       if(controllerDelivery==='intent_mcp'){
@@ -245,4 +247,82 @@ test('C19 answer guidance is delivered once in every Controller transport withou
       assert.deepEqual(parseDecisionText(raw), {output:{finalAssessment:{answer}}});
     }
   } finally { await api.close(); }
+});
+
+test('C27 actual ControllerIntent example follows the selected transport and negotiated MCP alias', async () => {
+  const {api, invocations}=setup();
+  try {
+    assert.equal((await(await api.submit(request())).completion).status,'finished');
+    const invocation=invocations[0];
+    const expected={finalAssessment:{overall:'complete',answer:'Example answer'}};
+    const extract=(prompt,label)=>{
+      const reference=readInvocationPrompt(prompt).instructions.find(x=>x.startsWith('ControllerIntent'));
+      assert.ok(reference);
+      assert.ok(reference.includes(controllerIntentInputDescription));
+      assert.ok(reference.includes(label+'\n'));
+      return JSON.parse(reference.slice(reference.indexOf(label+'\n')+label.length+1));
+    };
+    const repeated='Identical user, role, and skill data.\nAn Assessment requirement reason, if present, must be a non-empty string.';
+    const enriched={...invocation,objective:repeated,userConstraints:[repeated,repeated],
+      instructions:[repeated,...invocation.instructions,repeated],
+      skillInstructions:[{id:'sample',status:'complete',instructions:repeated}]};
+    const textPrompt=renderInvocationPrompt({...enriched,controllerDelivery:'intent_text'},'fixture');
+    const payload=extract(textPrompt,'Shape example ONLY (not task strategy), final Controller message:');
+    assert.deepEqual(payload,expected);
+    assert.equal(decodeControllerIntent(parseDecisionText(JSON.stringify(payload)).output).kind,'accepted');
+    const reconstructed=readInvocationPrompt(textPrompt);
+    assert.equal(reconstructed.objective,repeated);
+    assert.deepEqual(reconstructed.userConstraints,[repeated,repeated]);
+    assert.deepEqual(reconstructed.instructions.filter(x=>x===repeated),[repeated,repeated]);
+    assert.deepEqual(reconstructed.skillInstructions,enriched.skillInstructions);
+    const stop=new AbortController();
+    const externalTools={
+      list:()=>['submit_decision','role_orchestrator_submit_decision'].map(id=>({
+        id,description:'External '+id,effect:'read',inputSchema:{type:'object'},
+      })),
+      async call(){return {status:'completed',effect:'none',output:'external'};},
+    };
+    for(const tools of [undefined,externalTools]){
+      const bridge=await startMcpBridge({signal:stop.signal,attemptId:invocation.attemptId,
+        controllerDelivery:'intent_mcp',externalTools:tools});
+      try{
+        const alias=bridge.decisionToolName;
+        assert.equal(alias,tools?'role_orchestrator_submit_decision_1':'submit_decision');
+        const prompt=renderInvocationPrompt({...enriched,controllerDelivery:'intent_mcp',controllerDecisionToolName:alias},'fixture');
+        const args=extract(prompt,'Shape example ONLY (not task strategy), arguments for '+alias+':');
+        assert.deepEqual(args,{intent:expected});
+        assert.ok(prompt.includes('MCP '+alias+'({intent,replaces?})'));
+        const rpc=async(method,params,id)=>{
+          const response=await fetch(bridge.url,{method:'POST',headers:{'content-type':'application/json'},
+            body:JSON.stringify({jsonrpc:'2.0',id,method,params})});
+          assert.equal(response.status,200);
+          return (await response.json()).result;
+        };
+        const listing=await rpc('tools/list',{},1);
+        const tool=listing.tools.find(x=>x.name===alias);
+        assert.ok(tool.description.includes(controllerIntentInputDescription));
+        assert.deepEqual(tool.inputSchema,{type:'object',properties:{intent:{},replaces:{type:'string'}},
+          required:['intent'],additionalProperties:false});
+        const receipt=JSON.parse((await rpc('tools/call',{name:alias,arguments:args},2)).content[0].text);
+        assert.equal(receipt.kind,'proposal_pending');
+        assert.equal(receipt.registered,true);
+        const selected=await bridge.finalizeDecision();
+        assert.equal(selected.kind,'intent');
+        assert.equal(selected.value.finalAssessment.answer,'Example answer');
+        const actual=readInvocationPrompt(prompt);
+        assert.deepEqual(actual.userConstraints,[repeated,repeated]);
+        assert.deepEqual(actual.instructions.filter(x=>x===repeated),[repeated,repeated]);
+        assert.deepEqual(actual.skillInstructions,enriched.skillInstructions);
+      }finally{bridge.close();}
+    }
+    stop.abort();
+    const reference=readInvocationPrompt(textPrompt).instructions.find(x=>x.startsWith('ControllerIntent'));
+    assert.equal(reference.split('Requirement reason (if present)').length,2);
+    assert.doesNotMatch(reference,/An Assessment requirement reason, if present/);
+    const legacy=renderInvocationPrompt(enriched,'fixture');
+    assert.ok(legacy.includes(decisionContract));
+    const worker=renderInvocationPrompt({...enriched,kind:'delegate',instructions:[repeated,repeated]},'fixture');
+    assert.deepEqual(readInvocationPrompt(worker).instructions,[repeated,repeated]);
+    assert.doesNotMatch(worker,/Shape example ONLY/);
+  }finally{await api.close();}
 });

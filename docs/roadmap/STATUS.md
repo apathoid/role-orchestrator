@@ -1,5 +1,72 @@
 # Role Orchestrator — оперативный статус
 
+## C27 — Model-facing Interface & Context Efficiency (IMPLEMENTATION COMPLETE; ENGINEERING VERIFIED at cad9dab1; architecture APPROVED; native UNVERIFIED; merge pending)
+
+**Branch:** `feature/model-facing-context-efficiency`; implementation baseline `0d93e06c59e120b9fbd9c27f165094e178e3ad92`; planning HEAD `1b2454dd632cf938f92a52e6d94959d5836a1726`; review baseline `c79ead6f937d266e0e803745490565b4e3d87260` (CHANGES REQUESTED). Correction implementation/test checkpoint `e2e3866a1b23b599c244023101de33f2192b6d70`; verified branch HEAD `c51e460bac6e726d1b7028a36604e5d465ced76c`; generated PR checkout `b5cb8af7d461437b25cc2c7453a8484a3a2af320`. Additional test-only comparator coverage `396125b822db4d174e045390bfbf6b451c90350c` and evidence docs follow, no further production change. Final substantive checkpoint / repeat review HEAD `cad9dab18ffdb6943deb643087de3f60c26d4ef5`, generated PR merge checkout `23a277696c7eb7f962823788a3bba20dbb800514`; independent architectural review APPROVED (user-supplied final closure review), all P2 findings CLOSED. Final documentation-only commit verification is reported separately in delivery/PR evidence; no self-referential checkpoint commit. [Draft PR #10](https://github.com/apathoid/role-orchestrator/pull/10) unmerged. [C27 plan and R1 audit](C27_MODEL_FACING_CONTEXT_EFFICIENCY.md), [A155–A164](../../tests/ACCEPTANCE_MATRIX.md).
+
+**Earlier production verification:** [CI #46490098091](https://github.com/apathoid/role-orchestrator/actions/runs/46490098091) SUCCESS (Node 24.21.0, locked ACP SDK 2.4.0, Ajv 8.20.0). Root 869/869 = foundation 4, core 31, provider contracts 126, integration 704, acceptance 4; Linux PTY 15/15. Specification/checkJs/import, all resource probes, C17/C21 including C27 comparator, C17R, C15/C15R/permission, C24 comparisons, locked Nix flake/build/install/package/NixOS/release and lock immutability all PASS. The job checks the generated PR merge checkout above, not a local clone. **Final substantive engineering verification:** [CI #46491584124](https://github.com/apathoid/role-orchestrator/actions/runs/46491584124) SUCCESS on branch HEAD `cad9dab18ffdb6943deb643087de3f60c26d4ef5`, generated checkout `23a277696c7eb7f962823788a3bba20dbb800514`; 41/41 steps, Node 24.21.0, locked ACP SDK 2.4.0, root 869/869 (4 foundation, 31 core, 126 provider contracts, 704 integration, 4 acceptance), actual Linux PTY 15/15, zero failures. All specification/checkJs/import, resource probes, historical comparators including C27, locked Nix flake/build/install/package/NixOS/release and lock immutability PASS. Verified directly from job steps and logs, including additional fixture results below. A155–A164 engineering PASS, conditional investigations closed as described below.
+
+**Historical failures, not current defects:** [#46482823018](https://github.com/apathoid/role-orchestrator/actions/runs/46482823018) on `20431127964e70483124b7e0af51fd26906300d6`: root 868/868, PTY 15/15, C17/C21 PASS; C27 comparator FAILED because fixture omitted Outcome.outputRefs. [#46484572459](https://github.com/apathoid/role-orchestrator/actions/runs/46484572459) at review baseline FAILED new ACP alias test because expected raw arguments instead of normalized Intent. P2.1 correction asserts complete normalized record; subprocess independently asserts original MCP arguments and registration. [#46488676860](https://github.com/apathoid/role-orchestrator/actions/runs/46488676860) at intermediate `0aee7a11dfd5c78b11af3fc7e6a4bf2962f2efd3` passed provider contracts 126/126, integration 704/704, all root test counts 869/869, PTY 15/15 and resource probes; cancelled before comparisons by conservative correction. No claim that intermediate pre-packing candidate was verified.
+
+### Review findings and actual request RED/GREEN
+
+P2.1 FIXED (normalized ACP result and native ordinary final message; existing text and MCP finality regressions PASS). P2.2 NO CHANGE to old distinct-ref inline dedup: ordinary ingress canonicalizes same Attempt/providerRef; equivalent reports reuse ref, conflicting reports do not become another observation, late commit excludes known refs. Prior artificial distinct-ref journal bypassed dispatch and actual snapshot decoder returns corrupt for all three synthetic projection controls. No supported legacy/injected producer proved; remove unsupported post-packing value restoration. P2.3 NOT APPLICABLE to removed mechanism.
+
+P2.4 FIXED in the demonstrated full-value case. Archived C26 and current actual Orchestrator/ProviderPort/Intent/ContextPort/request-materialization/packing runs, same accepted journal. Equivalent repeat and conflicting report did not create an additional observation; independent equal report retained a separate canonical ref. Canonical and positional addresses both materialized the same ref and journal position. C26 rendered a self-referencing unavailable marker plus the full value; C27 omits only that marker when the direct target actually appears with identical remaining metadata. Exact assertion: all other final records and Host counters unchanged. Both selections are covered (requested/materialized/presented = 2/2/2), not two independent bodies. No pre-packing coalescence, refill, restoration or object-identity dependency. Different metadata, excerpted/omitted target retain baseline; no general resolver.
+
+| Actual request fixture | Baseline bundle B | C27 bundle B | Result |
+|---|---:|---:|---|
+| Canonical only | 6347 | 6347 | Direct full unchanged |
+| Position only | 6297 | 6297 | Direct full unchanged |
+| Canonical then position | 7451 | 6372 | Self marker removed, full body unchanged |
+| Position then canonical | 7454 | 6375 | Same, -1079 B |
+| Fetch excerpt (1024 B) | 25180 | 25180 | Separate canonical and positional excerpts unchanged |
+| Packing excerpt (8192 B) | 8021 | 8021 | Two excerpts unchanged |
+| Tiny budget (1 B) | 2037 | 2037 | Both selections omitted, mandatory overflow unchanged |
+| Whole plus two ranges | 8964 | 8964 | Exact whole and chunks at offsets 0/7 unchanged |
+
+The prior synthetic distinct-ref projection controls (full/excerpt/omitted target) remain byte-exact baseline, 2966/3470/2692 B, including pre-existing orphan marker when target omitted. These are invalid snapshots and not runtime RED/GREEN evidence. Single-materialization-omission fixture verified in CI #46491584124: requested refs 2, materialized refs 1, omitted during materialization 1, materialized records 1, presented records 0, omitted during presentation 1; both bundles 2059 B, history budget 1102 B. Exact C26/C27 equality. Both stages of bounded omission remain distinct.
+
+### C27 measured research (CI #46490098091, UTF-8 bytes)
+
+| Same-input C21 fixture | C26 | C27 | Delta |
+|---|---:|---:|---:|
+| Legacy total prompt | 12993 | 12993 | 0 |
+| Intent text total | 12535 | 12487 | -48 |
+| Intent MCP total | 13325 | 13293 | -32 |
+| Intent text instructions | 9730 | 9682 | -48 |
+| Intent MCP instructions | 9730 | 9698 | -32 |
+| Maximal registered catalog wire pages | 76640 / 188783 / 113331 | 76640 / 188783 / 113331 | 0 / 0 / 0 |
+
+All 12 registered tool names, 32768-byte schema and 1024-character description unchanged. C27.2/P3.3: schema annotation-only local Ajv corpus 29/29 equal validity, schema 124→513 B (+389); positive supported native harness compatibility UNVERIFIED. NO CHANGE to inner `intent:{}`.
+
+| Catalog test-only candidate | Baseline B | Candidate B (includes reference metadata) | Added instruction B | Net saving B | Referencing profiles |
+|---|---:|---:|---:|---:|---:|
+| Empty | 2 | 2 | 163 | -163 | 0 |
+| Seven profiles / two providers | 18749 | 6264 | 163 | 12322 | 5 |
+| Mixed injected/empty/absent/selectable | 24553 | 9571 | 163 | 14819 | 6 |
+| One profile | 2663 | 2663 | 163 | -163 | 0 |
+
+Exact reconstruction PASS. Added instruction cost shown even when no references, a conservative research estimate. Savings substantial in the synthetic repeated-map fixture, not evidence that native models resolve cross-profile references reliably or that all real catalogs are large. Retain self-contained Catalog, trusted Catalog and native capabilities untouched; NO CHANGE.
+
+P2.5/P3.1: seven accepted Controller-only invocations × 170 reports (zero Workers), parallel Worker fixture with 1200 explicit Outcome members, correction/follow-up, explicit requests and saturated contexts. 12 same-snapshot cases (CI #46491584124) exact deep-equal context and rendered technical/literal projection. Examples:
+
+| Snapshot / budget | MCP total C26 → C27 B | Saved full / excerpt / omitted (both) | Output membership / also delivered |
+|---|---|---|---|
+| Controller-only, 1 MiB | 619535 → 619503 | 1027 / 0 / 0 | 1020 / 1020 |
+| Controller-only, 32 KiB | 43994 → 43962 | 28 / 0 / 999 | 0 / 0 (minimal rows) |
+| Parallel, 1 MiB | 796697 → 796665 | 1205 / 0 / 0 | 1200 / 1200 |
+| Parallel, 32 KiB | 44187 → 44155 | 26 / 1 / 1178 | 0 / 0 (minimal rows) |
+| Explicit history/work page, 64 KiB | 77029 → 76997 | 99 / 1 / 1105 | 0 / 0 (minimal rows) |
+
+WorkMap bytes 192950 (Controller-only 1 MiB), 226364 (parallel 1 MiB), 780 (parallel 32 KiB); lifecycle and Catalog, exact relation fields and history/bundle bytes equal in each baseline/current case. CI #46491584124 low-overlap fixture: same 1200 unique Outcome memberships at 290000 B optional context budget, 95 refs also delivered (7.9%), bundle 290090 B, 97 full / 0 excerpt / 1108 omitted; high-overlap at 1048576 B budget retains 1200/1200 (100%), bundle 784321 B. Both comparisons exact C26/C27 equal, WorkMap 226364 B in both high/low cases. All 1200 memberships remain accessible despite substantially different inline history coverage. Overlap is not safe removable information. No WorkMap or lifecycle normalization.
+
+Actual consecutive pairs in stable transport: no-Worker 6 pairs, MCP prefix 1159–1160→10971–10972 B (+9812); legacy 289–290→10602–10603; text 300–301→10096–10097. After Worker/correction/follow-up, 3 pairs: MCP 1159→10997 (+9838); legacy 289→10628; text 300→10122. Independent reviewer isolated reorder of saved real prompts 1425→14658 (6 plan-review pairs), 1425→11449 (20 tests pairs), not new native C27 runs. Actual ACP ordered-content, literal text and historical correction regressions PASS. No cache-hit/token/quality inference.
+
+Resource samples (three warmed construction + serialization samples, same-process sequential baseline/current, sampled heap/RSS not true peaks or allocation counts): Controller-only large 7.92–10.09→8.03–19.10 ms, heap 128.4→101.0 MB, RSS 304.6→316.8 MB; parallel large 9.98–11.39→9.26–9.60 ms, heap 189.1→167.3 MB, RSS 369.3→373.0 MB; parallel saturated 1.90–2.03→1.85–2.60 ms, heap 195.2→88.2 MB, RSS 377.4→321.9 MB. No generalized speed or memory claim: order, JIT/GC and only three samples limit inference; full raw `C27_CONTEXT` in CI logs. No new retained index or packing traversal; final existing selection map only compares metadata on self markers.
+
+P3.2 instruction redundancy audit completed in plan §15; retain intentional overlaps for distinct ownership/field/transport facts. P3.4 evidence updated. Final repeat-review P3.1–P3.4 closed by documentation: excerpt/self-marker boundary (independent isolated review, no new end-to-end test at those exact parameters), presentedRecords selection coverage vs physical count, canonical-only aggregate comparator scope, final substantive CI and extra fixture results. See C27 engineering record §15 and CONTEXT_AND_RECOVERY. No production correction or new comparator assertions required. Static audit and verified engineering regressions: unchanged decoder, bridge, provider adapter/session, trusted Catalog, ContextPort, permissions, admission, resource limits, user/role/skill content and WorkMap; no new model obligation, cache, persistent state or repacking. Final documentation-only changes retain this verified production/test checkpoint; final docs SHA CI is tracked in delivery evidence. Native C27.9 UNVERIFIED (real harness, matched quality/cost/cache, private trace replay); local Git checkout unavailable (DNS), Node 22.16.0 and no Nix/native harness locally; actual Node24/Nix via Actions. Do not merge. Earlier C26 evidence below is historical.
+
 ## C26 — Final Boundary Correction (ENGINEERING VERIFIED; native UNVERIFIED; final acceptance pending)
 
 Branch `feature/evidence-accessibility`. `004e73069545355d60a5c1441dbaaf0cfecc0952` / [CI #46291760118](https://github.com/apathoid/role-orchestrator/actions/runs/46291760118) SUCCESS (41/41 steps; Node 24.21.0; root 867/867 = foundation 4, core 31, contracts 125, integration 703, acceptance 4; actual Linux PTY 15/15; zero failures in applicable suites; specification/checkJs/import, all resource probes and historical comparisons, locked Nix flake/build/install/package/NixOS/release and lock immutability).

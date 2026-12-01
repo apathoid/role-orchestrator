@@ -1,6 +1,6 @@
 // Model-facing model-owned ControllerIntent, not an alternative admission
 // schema. The full canonical Decision v1 decoder remains authoritative.
-import { assessmentAnswerGuidance, decisionCoordinationContract } from './decision-instructions.js';
+import { assessmentAnswerGuidance, decisionCoordinationRules } from './decision-instructions.js';
 
 export const controllerIntentExample = '{"finalAssessment":{"overall":"complete","answer":"Example answer"}}';
 
@@ -33,13 +33,23 @@ Explicit null is invalid. String IDs and string refs, clarification.question, Fi
 overall/status/answer, uncertainty, dependencies and continuation. The Host does
 not invent a semantic default, resolve evidence relevance or choose a strategy.`;
 
-export const controllerIntentContract = `${controllerIntentInputDescription}
-${decisionCoordinationContract}
+const controllerIntentReference = `${controllerIntentInputDescription}
+${decisionCoordinationRules}
 
-${assessmentAnswerGuidance}
+${assessmentAnswerGuidance}`;
 
-Shape example ONLY (not task strategy):
+export const controllerIntentContract = `${controllerIntentReference}
+
+Shape example ONLY (not task strategy), final Controller message:
 ${controllerIntentExample}`;
+
+/** @param {string} toolName */
+export function controllerIntentMcpContract(toolName) {
+  return `${controllerIntentReference}
+
+Shape example ONLY (not task strategy), arguments for ${toolName}:
+{"intent":${controllerIntentExample}}`;
+}
 
 // Only the MCP delivery path advertises this native-turn contract.
 export const controllerIntentMcpDelivery = `Use the invocation-scoped MCP submit_decision({intent,replaces?}) to register a model-owned ControllerIntent proposal.
