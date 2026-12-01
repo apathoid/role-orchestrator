@@ -1,5 +1,21 @@
 # Активный план реализации и приёмки
 
+## C28-R — Correction after independent C28 review (FULL CI PASS; repeat review/native UNVERIFIED)
+
+Same feature branch and reviewed HEAD `5296dc766bee57fd59bf17435d2eb8baf537f345`; [correction record](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md#16-c28-r--correction-record). Code checkpoint `63b2fe32476ff2d851a69d6c6cc0c5c18efae327`; exact engineering status in STATUS. Existing A165–A179, no additional requirements IDs.
+
+| Stage | Disposition |
+|---|---|
+| C28-R.0 | Baseline investigated; pinned RED/GREEN reproduction P1.1/P1.2/P2.1/P2.2, P2.3 supported by actual runtime fixture, P2.4 verified via late/reopen and discrepancy |
+| C28-R.1 | Implemented trusted dispatch boundary; controlled parallel legacy/Intent cases PASS |
+| C28-R.2 | Implemented bounded Host-owned unknown-effect and cleanup facts; actual tool and detach fixtures PASS |
+| C28-R.3 | Implemented receipt attribution and source completeness; structured/falsy/empty, correction and scoped support fixtures PASS |
+| C28-R.4 | Actual late capture/reopen, resumed context, separate conflicting valid core report and duplicate/invalid refs exercised; no new recovery mechanism |
+| C28-R.5 | Extended existing three-build comparator PASS; P3.1 NO CHANGE, P3.2 native turn-cost question retained |
+| C28-R.6 | FULL CI PASS; repeat independent review and A179 pending, scoped residual verification in §16 |
+
+Preserve model-first/provider-first, optional retrieval/continuation/findings, original refs/capture/access, explicit WorkMap and existing limits. No merge without user authorization. Prior C28 section remains historical.
+
 ## C28 — Model-owned Knowledge Exchange (IMPLEMENTED; ENGINEERING CI PASS at b93eeadc; independent review and native UNVERIFIED)
 
 [Agreed detailed executor plan](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md), A165–A179 in the [single matrix](../../tests/ACCEPTANCE_MATRIX.md). Branch `feature/model-owned-knowledge-exchange` from master `4c04f6799cf41bd752a82a603d890d2dbbef2c1e` (C27 merged, PR #10). User approved plan preparation after architectural review. Planning HEAD in handoff; implementation checkpoints and exact-SHA engineering results tracked in STATUS.

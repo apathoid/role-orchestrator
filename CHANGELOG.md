@@ -1,5 +1,13 @@
 # Changelog
 
+## C28-R — Knowledge exchange correction (implemented; FULL CI PASS; native UNVERIFIED)
+
+- Classify recent technical facts by linked committed Controller dispatch, not Decision acceptance.
+- Deliver bounded own Host unknown-effect and cleanup receipts; reserve current knowledge before older persistent facts.
+- Preserve Action/profile/report attribution for correlated ordinary results and separate received report facts from authoritative merged outcome.
+- Retain exact truncated source, including rejected-result correction; verify late report identity/reopen, conflicting receipts and scoped handoff.
+- Extend existing C27/C28/C28-R comparator and integration coverage. No new durable subsystem, mandatory retrieval/finding or native-history fallback. See C28 §16 and STATUS.
+
 ## C28 — Model-owned Knowledge Exchange (implemented; engineering CI PASS; native UNVERIFIED)
 
 - Select model-owned findings, summaries, ordinary results, Decisions and required current technical state before default context packing; intermediate captured native history remains explicitly accessible.

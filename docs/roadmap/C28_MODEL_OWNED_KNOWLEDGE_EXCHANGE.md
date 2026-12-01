@@ -6,7 +6,7 @@
 - Branch: `feature/model-owned-knowledge-exchange`
 - Implementation baseline: `4c04f6799cf41bd752a82a603d890d2dbbef2c1e` (master после merge C27, PR #10).
 - Acceptance: A165–A179, [единственная матрица](../../tests/ACCEPTANCE_MATRIX.md).
-- Status: implemented; code checkpoint engineering CI PASS; independent review and native acceptance UNVERIFIED. Planning HEAD фиксируется в handoff, не самоссылочным коммитом. Actual evidence and limitations: §15.
+- Status: original C28 implemented and engineering CI PASS; independent review returned CHANGES REQUESTED; C28-R correction implemented, repeat independent review and native acceptance UNVERIFIED. Planning HEAD фиксируется в handoff, не самоссылочным коммитом. Historical evidence §15; current correction §16 and STATUS.
 - Scope approved by user after architecture review: remove excessive default delivery, preserve model ownership and WorkMap contract; review P1.1/P1.2 no longer blocking, P2.1 resolved by retention, P2.8 not applicable to retained contract; remaining findings covered below.
 
 ## 1. Цель и критерий результата
@@ -247,3 +247,56 @@ Full numeric rows are in the linked CI log. This comparator isolates intermediat
 ### 15.4 Native and review disposition
 
 Local environment lacked a checkout with usable GitHub network/DNS, Node 24/Nix and authenticated independent native agents/client. Engineering ran on GitHub Actions. No N1–N12 actual matched model runs (including Terra, applicable direct provider control, native subagents or Zed) and no operation-wide provider tokens/cost or quality measured. A179 UNVERIFIED, not FAIL or PASS. No independent review of implementation yet. No merge to master. The delivery documentation-only commit has its own CI status, distinct from the successful code checkpoint.
+
+## 16. C28-R — Correction record
+
+User-approved correction after independent review of `5296dc766bee57fd59bf17435d2eb8baf537f345`. Review accepted the architectural direction, not implementation completeness. No new C29 or changed product scope. Code checkpoint `63b2fe32476ff2d851a69d6c6cc0c5c18efae327`, [CI #46683317179](https://github.com/apathoid/role-orchestrator/actions/runs/46683317179): FULL CI PASS. Node 24.21.0; foundation 4/4, core 31/31, provider contracts 126/126, integration 722/722, acceptance 4/4; root total 887/887, PTY 15/15 separately. All 42 workflow steps successful, including checkJs/specification/import boundaries, C18N/C18N-R/C20/C20-R probes, historical C17/C21/C17R/C15/C15R/C24 comparisons, locked Nix flake/package build, installed package, public import, NixOS evaluation, release/archive/metadata checks and lock-file immutability. Native readiness step records UNVERIFIED, not native PASS.
+
+### 16.1 Review findings and disposition
+
+| Finding | Baseline disposition / implementation decision | Evidence |
+|---|---|---|
+| P1.1 | REPRODUCED; use linked last accepted Controller attempt's committed dispatch revision, not later controller.responded or model-supplied cursor. No linked dispatch: conservative zero boundary, not inferred delivery or consumption. Same boundary for recent outcomes/actions, current knowledge and technical references. | Pinned same-snapshot RED/GREEN; deterministic actual concurrent Worker success and failed/no output/effect none, legacy and normalized Intent, active Worker and later historical ordinary result. |
+| P1.2 | REPRODUCED; retain compact own ToolPort receipt facts for status/effect unknown. No arbitrary provider aliases, native tool transcript, tool bodies or speculative replay. | Actual tool receipts, late effect and reopen in external-tool-review; pinned comparator with unknown effects. |
+| P2.1 | REPRODUCED; derive optional resultAttribution from exact resultRef receipts, action and trusted route profile; apply only to represented/selected ordinary result, including handoff. No new store or broad access. | Two different profiles/native source identity; reopened reports; same-snapshot RED/GREEN; original body/ref/provenance preserved. |
+| P2.2 | REPRODUCED; same accepted captured value keeps exact source completeness; no fabricated complete synthetic copy, including rejected declaration correction. Separate MCP declaration remains independent. Legacy synthetic unavailable links remain readable. | Historical provider fixture RED creates complete synthetic copy; GREEN points to truncated source. Six values including object, false, 0, null and empty string; C17 correction ref and fetch now assert stored truncated completeness. |
+| P2.3 | SUPPORTED; explicit bounded latest recorded cleanup receipt, pending or newly detached; runtimeSlotRetained is actual current runtime slot fact only, not process state after restart. | Controlled real runtime pending close/deadline, retained slot, detachment, ordinary native observation excluded. |
+| P2.4 | SUPPORTED verification gap; actual late native result retains checked resultRef through LocalStateStore close/reopen, resume; conflicting valid report has independent attribution, does not overwrite authoritative merged attempt; duplicate/invalid refs checked. No new persistence/recovery mechanism. | local-store integration; conflict exercised by valid core event + real Store, not multiple resolutions of a native ProviderResult promise. |
+| P2.5 | SUPPORTED incomplete measurement; extend existing comparator with C27 baseline, C28 review and C28-R. | New groups, comparison PASS at code checkpoint. |
+| P3.1 | NO CHANGE — measured original legacy/intent_text declaration material and independent MCP ordinary output. Normalized accepted Decisions, aliases, exact original observation and correction semantics do not establish safe redundant-record removal. No new declaration classifier or persistent metadata merely for smaller metric. | Three renderer contracts and separate native declaration/ordinary/attribution byte measurements. |
+| P3.2 | NO CHANGE — Codex explicit retrieval fixture can require five vs three invocations; retry fixture also exercises retrieval. Turn count is not a failure or runtime gate. | Existing fixtures; actual model-level turn cost remains A179. |
+| P3.3 | NO CHANGE to authority contract; support/result ref knowledge is not authority, no mandatory evidence gate. | Worker selected only finding; fetch of supported result denied, list excludes it; independent assessment allowed. |
+
+### 16.2 Quantitative comparison
+
+`scripts/c28-context-comparison.mjs` now loads three pinned builds and checks accepted same snapshots at 32 KiB and 1 MiB; existing Worker-count/native-history configurations and explicit WorkMap pages retained. Additional groups: initial/single/24-turn Controller-only, fixed knowledge with zero vs 2400 intermediate native records, findings-heavy, legacy and intent_text Decision history, ordinary MCP results, no-report bare continue, correction, actual user continuation, unknown ToolPort effects, actual parallel boundary and durable Store recovery. Measures UTF-8 prompt bytes for three renderers, attribution, original native declarations and independent ordinary output, findings, decisions, summaries, technical facts, WorkMap, selected history, mandatory text, coverage and construction-time/heap/RSS samples. Exact original values/refs/relations are checked, not just counts.
+
+Final successful comparator [CI #46683317179](https://github.com/apathoid/role-orchestrator/actions/runs/46683317179), code `63b2fe32476ff2d851a69d6c6cc0c5c18efae327`, 1 MiB, intent_mcp rendered prompt bytes (snapshot/fixture measurements, not model tokens):
+
+| Case | C27 | C28 review | C28-R |
+|---|---:|---:|---:|
+| Initial | 12955 | 13728 | 14257 |
+| Single | 14691 | 14611 | 15467 |
+| Long with explicit WorkMap/history | 470723 | 156124 | 160710 |
+| Fixed knowledge, no raw | 75060 | 49368 | 53954 |
+| Fixed knowledge, 2400 raw | 1060818 | 49418 | 54004 |
+| Findings-heavy | 121340 | 93576 | 96205 |
+| Legacy Decisions | 73087 | 49757 | 54343 |
+| intent_text Decisions | 70185 | 50247 | 54833 |
+| Ordinary MCP reports | 61012 | 38077 | 42663 |
+| Bare continue | 45941 | 27374 | 27984 |
+| Active correction | 243613 | 33334 | 36126 |
+| User continuation | 242310 | 32266 | 34895 |
+| Unknown effect | 121110 | 17782 | 19656 |
+| Parallel result between dispatch and Decision | 16624 | 16093 | 17292 |
+| Durable recovery | 15080 | 15139 | 16157 |
+| 1 Worker × 1000 raw | 849700 | 15331 | 16301 |
+| 2 Workers × 1000 raw each | 1060834 | 16172 | 17306 |
+
+At fixed knowledge 2400 extra raw records add only 50 prompt bytes in C28-R; mean construction time for the many-raw case 18.622 / 3.008 / 5.274 ms. Extra attribution and technical fields increase fixed and knowledge-related cost relative to review baseline. Legacy and text declaration materials measured 19316 / 15444 bytes in C28-R; MCP ordinary results are independent. No retained/peak memory or native token/cost conclusion. Final code comparator (including additional recovery and RED/GREEN) PASS in #46683317179. RED/GREEN logs: P1.1 missing→present, P1.2 no direct tool-effect fact→4 facts, P2.1 missing→present on two reopened reports, P2.2 native truncated + synthetic complete + non-native correction→native truncated with native correction and no synthetic copy.
+
+### 16.3 Verification scope and remaining limits
+
+C28-R.0–.5 implemented and exercised; C28-R.6 status above. New integration family `tests/integration/c28-r-knowledge-exchange.test.js`, expanded `external-tool-review.test.js`, `local-store.test.js`, corrected `c17-decision-recovery.test.js`, extended existing comparator. Regression runs and superseded failures in STATUS. No invalid artificial snapshot used as runtime-defect evidence. Existing C17 assertion changed deliberately: exact source is truncated, not a synthetic complete copy. Original native capture, explicit retrieval and correction address remain available. No history fallback, provider-specific heuristic, mandatory findings, retrieval, model consumption tracking, extra durable index, migration, quota, process management or automatic retry.
+
+No exhaustive TB/HT/RA/LR cross-product: not every cancellation/rejection/late outcome during parallel Controller, transport-specific mode, or budget combination independently isolated. In particular late Worker outcome during a live Controller plus disk reopen is not one combined fixture; the actual late native receipt and independent parallel boundary are separate tests. Conflict fixture uses valid core event path and actual disk Store, not a second actual native provider callback. Independent TB/HT/RA/LR regression scope and existing related checks are distinguished from a claim of exhaustive coverage. A179/N1–N12 real matched native quality, applicable direct provider control and operation-wide tokens/cost remain UNVERIFIED (local network/DNS, missing authenticated models/client and Node 24/Nix checkout). Repeat independent review of C28-R pending. No merge authorized.
