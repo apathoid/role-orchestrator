@@ -406,8 +406,8 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   // R2: same accepted journal, actual runtime arrival boundary, and same
   // budget. The red assertion checks the ordinary BODY, not just its ref.
   const late=await lateWorkerFixture(join(directory,'r2-late-worker'));
-  const historical=reviewR.controllerContext(late.snapshot,hostOf(late.invocation.context).catalog,undefined,undefined,8192);
-  const corrected=late.invocation.context;
+  const historical=reviewR.controllerContext(late.snapshot,hostOf(late.invocation.context).catalog,undefined,undefined,8192,undefined,[],undefined,true,new Set());
+  const corrected=after.controllerContext(late.snapshot,hostOf(late.invocation.context).catalog,undefined,undefined,8192,undefined,[],undefined,true,new Set());
   assert.notEqual(historical.find(i=>i.ref===late.ref)?.value,late.value);
   assert.equal(corrected.find(i=>i.ref===late.ref)?.value,late.value);
   console.log('C28R2_RED_GREEN '+JSON.stringify({finding:'R2-P2.1',budget:8192,
@@ -423,6 +423,13 @@ await withOwnedRun('c28-context-comparison',async directory=>{
     currentBody:true,currentReports:updated.resultAttribution.reports.length}));
 
   const attribution=await attributionFixture(join(directory,'r2-attribution'));
+  for(const budget of [4096,65536]){
+    const r=reviewR.handoffContext(attribution.singleSnapshot,[attribution.ref],budget);
+    const g=after.handoffContext(attribution.singleSnapshot,[attribution.ref],budget);
+    assert.equal(r.find(i=>i.ref===attribution.ref)?.value,attribution.value);
+    assert.deepEqual(g,r);
+    console.log('C28R2_SINGLE_ATTRIBUTION '+JSON.stringify({budget,reviewBytes:bytes(r),currentBytes:bytes(g),body:true}));
+  }
   for(const budget of [4096,65536,1048576]){
     const red=reviewR.handoffContext(attribution.snapshot,[attribution.ref],budget);
     const green=after.handoffContext(attribution.snapshot,[attribution.ref],budget);
@@ -437,6 +444,9 @@ await withOwnedRun('c28-context-comparison',async directory=>{
       currentBody:g?.value===attribution.value,reviewCompleteness:r?.completeness,currentCompleteness:g?.completeness,
       reports:g?.resultAttribution?.reports?.length,reportsTotal:g?.resultAttribution?.reportsTotal,omitted:g?.omittedMetadataFields}));
   }
+  const multi=after.handoffContext(attribution.snapshot,[attribution.independent,attribution.ref],65536);
+  assert.ok([attribution.independent,attribution.ref].every(ref=>multi.find(i=>i.ref===ref)?.value===attribution.value));
+  console.log('C28R2_ATTRIBUTION_COMPETITION '+JSON.stringify({budget:65536,bytes:bytes(multi),bothBodies:true}));
   for(const mode of ['different','equal','truncated','parsed','parsed-no-ref','pointer']){
     const red=await declarationFixture(reviewR,{mode}),green=await declarationFixture(after,{mode});
     if(['different','equal','truncated','parsed-no-ref'].includes(mode)){

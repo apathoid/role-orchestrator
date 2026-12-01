@@ -189,6 +189,7 @@ export async function attributionFixture(directory,{reports=96,idBytes=800}={}){
   try{
     let state=await(await fx.api.submit(request())).completion;assertFinished(fx,state);
     await fx.api.close();
+    const singleSnapshot=accepted(state);
     for(let i=0;i<reports;i++){
       const event={kind:'attempt.outcome',eventId:'late-'+i+'-'+ 'z'.repeat(idBytes),operationId:state.operationId,
         receivedAt:101+i,late:true,dispatchCertainty:'sent',resultRef:ref,observations:[],
@@ -222,13 +223,13 @@ export async function attributionFixture(directory,{reports=96,idBytes=800}={}){
       const done=await(await resumed.api.resume(snapshot.operationId,{requestId:'select-attributed-report',text:'Send the chosen report'})).completion;
       assertFinished(resumed,done);assert.ok(handoff);
     }finally{await resumed.api.close();}
-    return {snapshot,invocation,ref,value,original:exact(snapshot,ref),independent,workerId,handoff};
+    return {snapshot,singleSnapshot,invocation,ref,value,original:exact(snapshot,ref),independent,workerId,handoff};
   }finally{await fx.api.close();await store.close();}
 }
 
 // SL: the report must originate from actual negotiated lookupStatus, not
 // an invented status observation. Original receipt remains scoped and exact.
-export async function statusLookupFixture(directory,count){
+export async function statusLookupFixture(directory,count,{terminal='completed',effect='confirmed'}={}){
   await mkdir(directory,{recursive:true});
   const store=createLocalStateStore(directory);await store.open();
   let priorRef,snapshot,invocation,original,preview,calls=0;
@@ -247,18 +248,24 @@ export async function statusLookupFixture(directory,count){
       capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
       async lookupStatus(query){
         calls++;
-        return {dispatchCertainty:'sent',outcome:outcome(query.attemptId,{effect:'confirmed',
+        return {dispatchCertainty:'sent',outcome:outcome(query.attemptId,{terminal,effect,
           diagnostics:count?[{code:'PROVIDER_DISCONNECTED',ref:'native-output-0'}]:[],
           outputRefs:Array.from({length:count},(_,i)=>({ref:'native-output-'+i,source:'provider_reported',kind:'output'}))})};
       },
       async respond(inv){
         invocation=inv;snapshot=accepted(await current.api.inspect(inv.operationId));
         const status=operationHistory(snapshot).find(i=>i.ref.startsWith('attempt-status:'));
-        const fetched=await inv.contextAccess.fetch(status.ref);
-        assert.equal(fetched.kind,'available');original=fetched.item;
-        assert.equal(original.completeness,'complete');
-        assert.equal(original.value.outcome.outputRefs.length,count);
-        preview=inv.context.find(i=>i.ref===status.ref);
+        if(terminal==='unknown'){
+          // Existing lookup contract treats an unknown terminal as unresolved.
+          assert.equal(status,undefined);
+          assert.equal(host(inv).unresolvedAttempts.find(i=>i.attemptId===lost.attempts.at(-1).attemptId).statusLookup,'unresolved');
+        }else{
+          const fetched=await inv.contextAccess.fetch(status.ref);
+          assert.equal(fetched.kind,'available');original=fetched.item;
+          assert.equal(original.completeness,'complete');
+          assert.equal(original.value.outcome.outputRefs.length,count);
+          preview=inv.context.find(i=>i.ref===status.ref);
+        }
         assert.equal(inv.context.find(i=>i.ref===priorRef)?.value,'Prior ordinary report');
         return final(inv);
       }});
@@ -267,7 +274,7 @@ export async function statusLookupFixture(directory,count){
       assertFinished(current,state);assert.equal(calls,1);
       await current.api.close();await store.close();await store.open();
       const reopened=accepted(await store.load(state.operationId));
-      assert.deepEqual(exact(reopened,original.ref),original);
+      if(original)assert.deepEqual(exact(reopened,original.ref),original);
       return {snapshot,invocation,original,preview,priorRef,count};
     }finally{await current.api.close();}
   }finally{await old.api.close();await store.close();}

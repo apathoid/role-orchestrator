@@ -598,7 +598,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     technicalRefs.has(item.ref)).map(item=>{
       if(!statusRefs.has(item.ref))return item;
       const value=/** @type {{outcome:import('../core/contracts.js').Outcome,dispatchCertainty:string}} */ (item.value);
-      if(!value?.outcome?.outputRefs?.length)return item;
+      if(value?.outcome?.attemptId!==item.attemptId||!Array.isArray(value.outcome.outputRefs)||!value.outcome.outputRefs.length)return item;
       const {outputRefs,...outcome}=value.outcome;
       return {...item,completeness:/** @type {const} */('truncated'),
         value:{...value,outcome,outputRefsTotal:outputRefs.length,outputRefsOmitted:true}};

@@ -822,8 +822,8 @@ export function createOrchestrator(deps) {
           declaredResult=undefined;
           if (declared.kind==='intent' && declared.observationRef) {
             const receipt = observations.find(item =>
-              item.ref === declared.observationRef && item.source === 'model_claim' &&
-              item.provenance?.kind === 'model' && item.completeness === 'complete' &&
+              item.ref === declared.observationRef && item.providerRef && item.source === 'model_claim' &&
+              !item.summary && item.provenance?.kind === 'model' && item.completeness === 'complete' &&
               !conflictingReports.has(item.providerRef??'') &&
               parsed.value.outputRefs.some(pointer => pointer.ref === item.ref &&
                 pointer.source === 'model_claim' && pointer.kind === 'output'));
