@@ -762,6 +762,13 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             if (controllerDelivery==='intent_text' && result.controllerDeclaration?.kind==='intent')
               result.controllerDeclaration.observationRef=finalMessageRef;
           }
+        } else if (result.outcome.terminal === 'completed' && !resultTruncated &&
+            controllerDelivery === 'intent_text' && result.controllerDeclaration?.kind === 'intent') {
+          // parseDecisionText above produced this declaration directly from
+          // the complete assembled output. Fragmented native observations
+          // need not name that whole message; reuse the Host's existing
+          // synthetic output instead of publishing a second full body.
+          result.controllerDeclaration.derivedFromOutput = true;
         }
         const stopRef=publish({ ref: 'acp-stop', sourceId: sessionId, kind: 'provider_report', completeness: 'complete',
           value: { stopReason: stopReason ?? null, truncated, historyTruncated:truncated,

@@ -815,7 +815,9 @@ export function createOrchestrator(deps) {
         // adapter can explicitly name the exact parsed final message; an
         // independent submission can name its own declared value. Neither
         // value equality nor an attestation about ordinary output alone
-        // proves the identity of a separate declaration.
+        // proves the identity of a separate declaration. A separate direct
+        // derivation attestation can identify the existing synthetic value
+        // when there is no whole native message pointer.
         if (!handoff && result.controllerDeclaration && !result.decisionTextError) {
           const declared = result.controllerDeclaration;
           const ordinaryReference=declaredResult;
@@ -834,6 +836,17 @@ export function createOrchestrator(deps) {
                 reply.outputObservationParsed===true && sameRecord(result.output,declared.value)){
               declaredResult=ordinaryReference;
             }
+          } else if (declared.kind==='intent' && declared.observationRef===undefined &&
+              declared.derivedFromOutput===true && reply.outputObservationRef===undefined &&
+              ordinaryReference?.ref==='controller-output:'+attemptId &&
+              ordinaryReference.representation==='declared_value' &&
+              resultRef===ordinaryReference.ref &&
+              observations.some(item=>item.ref===ordinaryReference.ref &&
+                item.completeness==='complete' && sameRecord(item.value,declared.value))) {
+            // The adapter explicitly attests direct derivation; equality
+            // merely verifies the accepted synthetic body. No parsing or
+            // fallback from an invalid native reference takes place here.
+            declaredResult=ordinaryReference;
           }
         }
         if (signal.aborted) {

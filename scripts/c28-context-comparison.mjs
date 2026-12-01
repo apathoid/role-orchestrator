@@ -310,7 +310,8 @@ await withOwnedRun('c28-context-comparison',async directory=>{
     assert.equal(red.rejection.result,undefined);
     assert.equal(red.correction.result.kind,'unknown');
     const evidence=f=>({nativeFragments:f.native.length,outputObservationRef:f.first.outputObservationRef??null,
-      syntheticCompleteness:f.synthetic.completeness,correction:f.correction.result.kind,
+      syntheticCompleteness:f.synthetic.completeness,derivedFromOutput:f.first.controllerDeclaration?.derivedFromOutput??null,
+      correction:f.correction.result.kind,
       inline:f.correction.result.inline??null,ref:f.rejection.result?.ref??null,
       category:f.rejection.category,fetched:f.fetched.kind,final:f.state.status});
     console.log('C28R3_RED_GREEN '+JSON.stringify({mode,c28r:evidence(prior),c28r2:evidence(red),current:evidence(green)}));

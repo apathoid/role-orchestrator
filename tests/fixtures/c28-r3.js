@@ -107,7 +107,16 @@ export async function fragmentedCorrection(version,cwd,{mode='schema',reopen=fal
 }
 
 export function assertCorrectionIdentity(f,mode){
-  if(mode==='valid'||mode==='truncated')return;
+  if(mode==='truncated'){
+    assert.equal(f.first.output,undefined);
+    assert.equal(f.receipt.resultRef,undefined);
+    return;
+  }
+  if(mode==='valid'){
+    assert.equal(f.first.controllerDeclaration.derivedFromOutput,true);
+    return;
+  }
+  if(['schema','admission'].includes(mode))assert.equal(f.first.controllerDeclaration.derivedFromOutput,true);
   const original=mode==='single'||mode==='overflow';
   const ref=original?f.first.outputObservationRef:f.synthetic.ref;
   assert.deepEqual(f.rejection.result,{ref,representation:original?'reported_text':'declared_value'});
