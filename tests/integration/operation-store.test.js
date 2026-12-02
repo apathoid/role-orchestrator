@@ -264,7 +264,7 @@ test('C30-R T14-T18 artifact scope preserves historical and foreign sources with
     assert.equal(foreign.kind,'chunk');
     assert.deepEqual(Buffer.from(foreign.base64,'base64'),bytes);
     assert.equal(foreign.item.ref,legacyRef);
-    assert.deepEqual(foreign.item.provenance,prior.events.flatMap(e=>e.observations??[]).find(o=>o.ref===legacyRef).provenance);
+    assert.deepEqual(JSON.parse(JSON.stringify(foreign.item.provenance)),prior.events.flatMap(e=>e.observations??[]).find(o=>o.ref===legacyRef).provenance);
   }finally{await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([a.close(),b.close()]);}
 }));
 
@@ -299,10 +299,14 @@ test('C30-R T25/T26 late provider callback cannot mutate a new owner after runti
     await first.api.cancel(id);await closing.promise;expire();await work.completion;
     await assert.rejects(b.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
     await first.api.close();await a.close();
-    const saved=await(await second.api.resume(id,{requestId:'new',text:'new owner'})).completion;
+    // Cancellation is terminal under the reducer. Test actual acquisition
+    // by the new runtime without inventing a continuation of cancelled work.
+    await b.acquireOperation(id);
+    const saved=await second.api.inspect(id);
     observeLate();reply.resolve(final(invocation));detached.resolve();
     await new Promise(resolve=>setImmediate(resolve));
     assert.deepEqual(await second.api.inspect(id),saved);
+    await b.releaseOperation(id);
   }finally{detached.resolve();reply.resolve(undefined);await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([a.close(),b.close()]);}
 }));
 
