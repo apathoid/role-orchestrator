@@ -1,81 +1,87 @@
-# Продукт и функциональные требования
+<a name="продукт-и-функциональные-требования"></a>
+# Product and functional requirements
 
-## Назначение
+<a name="назначение"></a>
+## Purpose
 
-Role Orchestrator даёт пользователю единую задачу и историю исполнения при работе с несколькими доступными моделями/агентами. Польза нескольких исполнителей — специализация, независимое мнение, разделение объёма, выбор подходящих инструментов и стоимости. Количество исполнителей само по себе не является метрикой качества.
+Role Orchestrator gives the user one task and execution history while working with multiple available models/agents. Multiple executors may provide specialization, independent opinions, division of workload and a choice of suitable tools and cost. Executor count is not itself a quality metric.
 
-Обычный coding-агент остаётся владельцем своих инструментов. Orchestrator добавляет межвызовную координацию, выбор исполнителей моделью, передачу ограниченного релевантного контекста, управление ресурсами, наблюдаемость и сохранение прогресса. Он не требует специальных subagents какого-либо провайдера.
+An ordinary coding agent remains the owner of its tools. The Orchestrator adds inter-invocation coordination, model-selected executors, delivery of bounded relevant context, resource management, observability and progress persistence. It requires no provider-specific subagents.
 
-Целевой пользовательский опыт — взаимодействие с моделями, максимально близкое к непосредственному использованию выбранного нативного провайдера: свободный пользовательский ввод, доступные в клиенте вложения, ссылки, контекстные действия, нативные настройки и взаимодействия. Role Orchestrator должен быть максимально незаметен там, где оркестрирование не требуется, и полезен там, где оно необходимо. Это принцип развития продукта, а не утверждение о полной поддержке всех таких возможностей в текущей версии. Границы реализации определены в [архитектуре](ARCHITECTURE.md#принципы-владения-и-provider-first); фактическую готовность подтверждают существующие проверки и STATUS.
+The target user experience is interaction with models as close as possible to direct use of the selected native provider: free-form input, attachments, links and context actions available in the client, native settings and interactions. Role Orchestrator should be as unobtrusive as possible where orchestration is unnecessary and useful where it is needed. This is a product development principle, not a claim that the current version fully supports all such capabilities. Implementation boundaries are defined in [architecture](ARCHITECTURE.md#ownership-principles-and-provider-first); actual readiness is established by existing checks and STATUS.
 
-## Термины
+<a name="термины"></a>
+## Terms
 
-| Термин | Значение |
+| Term | Meaning |
 |---|---|
-| Host | Приложение, которое принимает запрос и выполняет инфраструктурные решения |
-| Controller | Модель, выбирающая следующие действия и оценивающая результаты; Router/Planner — возможные обязанности этого же вызова |
-| Provider | Внешний исполнитель/model service; adapter переводит его протокол в контракт ядра |
-| Profile | Именованное назначение provider + model + параметры вызова |
-| Role | Инструкция о цели/обязанностях исполнителя; не право и не стадия |
-| Tool | Возможность конкретной операции, обычно принадлежащая провайдеру |
-| Skill | Контекстная инструкция для выбранной задачи, без самостоятельного исполнения/выдачи прав |
-| Plugin | Явно подключаемый доверенный код, регистрирующий предусмотренный тип расширения |
-| Operation | Одно пользовательское поручение с продолжением, результатами и ресурсами |
-| Attempt | Один dispatch к провайдеру с уникальной идентичностью и наблюдаемым исходом |
-| Workspace context | Указанная среда/рабочая директория; не снимок файлов и не VCS-идентичность |
-| Observation / finding | Полученное сообщение или наблюдение / вывод модели с основаниями |
+| Host | Application that receives the request and makes infrastructure decisions |
+| Controller | Model selecting subsequent actions and evaluating results; Router/Planner may be responsibilities of this same invocation |
+| Provider | External executor/model service; the adapter translates its protocol into the core contract |
+| Profile | Named assignment of provider + model + invocation parameters |
+| Role | Instructions about the executor's objective/responsibilities; neither authority nor a stage |
+| Tool | Capability to perform a specific operation, usually provider-owned |
+| Skill | Contextual instructions for a selected task, without independent execution or granting authority |
+| Plugin | Explicitly connected trusted code registering a supported extension type |
+| Operation | One user task including continuation, results and resources |
+| Attempt | One dispatch to a provider with a unique identity and observable outcome |
+| Workspace context | Specified environment/working directory; not a file snapshot or VCS identity |
+| Observation / finding | Received message or observation / model conclusion with grounds |
 
-## Обязательные требования
+<a name="обязательные-требования"></a>
+## Mandatory requirements
 
-| ID | Наблюдаемое поведение |
+| ID | Observable behavior |
 |---|---|
-| R01 | Принять запрос с текстом, приложениями/ссылками, workspace при необходимости; поддержать задачу без файлов |
-| R02 | Controller может дать прямой ответ без обязательных Explorer/Planner/Reviewer вызовов |
-| R03 | Controller выбирает роли, профили, инструменты, последовательность, параллельность и перепланирование |
-| R04 | Delegation передаёт цель, критерии, ограничения и контекст; результат возвращается родительской операции |
-| R05 | Зависимости действий исполняются корректно; нет повторного dispatch из-за дубликата сообщения |
-| R06 | По мере результатов можно добавлять, отменять незапущенные действия и менять будущие назначения |
-| R07 | Инструменты выбранного исполнителя доступны согласно настройкам пользователя/провайдера; нет автоматического sandbox по роли |
-| R08 | User/provider permissions сохраняются; модель, skill и проектный конфиг не могут их расширять |
-| R09 | Изменение workspace само по себе не вызывает остановку, re-review, потерю findings или сброс прогресса |
-| R10 | Ядро запускается и восстанавливается без Git и без репозитория; VCS discovery делает исполнитель |
-| R11 | Контекст хранит observations, модельные выводы, неопределённости и результаты с происхождением |
-| R12 | Модель может переиспользовать/оспорить finding, запросить новые данные, сообщить частичный итог |
-| R13 | Host не присваивает смысловой PASS на основании exit 0, числа агентов или заполненных полей |
-| R14 | Отмена останавливает новые dispatch, передаётся активным исполнителям и сохраняет известные/неизвестные исходы |
-| R15 | Restart восстанавливает контекст и расход; неизвестные эффекты не воспроизводятся автоматически |
-| R16 | Лимиты учитывают весь operation, включая дочерние и неудачные вызовы; недоступные метрики помечаются unknown |
-| R17 | Конфигурация валидируется до использования; профили и роли не содержат имён провайдеров в логике core |
-| R18 | Generic ACP и CLI/headless adapters реализуют один порт; минимум два разных реальных исполнителя подтверждают переносимость |
-| R19 | Внешний ACP Host поддерживает согласованные с клиентом сессии, prompt, progress, permission и cancel; CLI предоставляет тот же продуктовый смысл |
-| R20 | Skills, provider plugins и tool extensions подключаются явно и не могут регистрировать обход core invariants |
-| R21 | Диагностика объясняет каждый dispatch, ожидание, отказ, отмену и recovery конкретными id и причинами |
-| R22 | Потеря диагностического sink не ломает исполнение; потеря обязательного durable commit не выдаётся за подтверждённый dispatch/result |
-| R23 | Ресурсы процесса/сессии имеют владельца и cleanup; поздние события сохраняются без возобновления отменённой работы |
-| R24 | SDK/protocol ошибки, permission denial, tool failure, модельная оценка и неизвестный исход различимы |
-| R25 | Установленный продукт, публичные API и документация использования независимы от тестовых средств, coding instructions и исходного checkout; исходный Git может содержать их без runtime-зависимости |
-| R26 | Поведение сохраняется при нескольких operation; независимые задачи не блокируются из-за локальной проблемы одной |
-| R27 | Пользователь видит профиль, существенный прогресс, ограничения и основание вывода; принятие пользователем отделено от оценки модели |
-| R28 | Пользовательский ответ на уточнение продолжает ту же operation с сохранением расхода; новое поручение имеет новый id |
-| R29 | Production-исходники — JavaScript ESM; JSDoc/checkJs защищают контракты без обязательной транспиляции приложения |
-| R30 | Репозиторий предоставляет Nix flake; готовый продукт устанавливается и запускается через packages/apps в Nix/NixOS, не требует development или записи в Nix store |
-| R31 | GitHub CI проверяет доступные на текущем этапе свойства; при появлении реализации обязательны regression и Nix package checks; непроведённые native проверки не считаются PASS |
+| R01 | Accept a request with text, attachments/links and workspace when needed; support tasks without files |
+| R02 | Controller can provide a direct answer without mandatory Explorer/Planner/Reviewer invocations |
+| R03 | Controller chooses roles, profiles, tools, sequencing, parallelism and replanning |
+| R04 | Delegation conveys objective, criteria, constraints and context; result returns to the parent operation |
+| R05 | Action dependencies are respected; duplicate messages do not cause repeated dispatch |
+| R06 | As results arrive, actions can be added, unstarted actions cancelled and future assignments changed |
+| R07 | Selected executor tools are available according to user/provider settings; no automatic role-based sandbox |
+| R08 | User/provider permissions are preserved; model, skill and project config cannot extend them |
+| R09 | Workspace changes by themselves do not cause stopping, re-review, loss of findings or progress reset |
+| R10 | Core starts and recovers without Git or a repository; executor performs VCS discovery |
+| R11 | Context retains observations, model conclusions, uncertainties and results with provenance |
+| R12 | Model may reuse/challenge a finding, request new data or report a partial result |
+| R13 | Host does not assign semantic PASS based on exit 0, agent count or filled fields |
+| R14 | Cancellation stops new dispatches, is delivered to active executors and preserves known/unknown outcomes |
+| R15 | Restart recovers context and usage; unknown effects are not replayed automatically |
+| R16 | Limits account for the entire operation, including child and failed invocations; unavailable metrics are marked unknown |
+| R17 | Configuration is validated before use; profiles/roles do not embed provider names in core logic |
+| R18 | Generic ACP and CLI/headless adapters implement one port; at least two different real executors establish portability |
+| R19 | External ACP Host supports client-agreed sessions, prompt, progress, permission and cancel; CLI provides the same product semantics |
+| R20 | Skills, provider plugins and tool extensions are connected explicitly and cannot register bypasses of core invariants |
+| R21 | Diagnostics explain each dispatch, wait, rejection, cancellation and recovery with concrete IDs and reasons |
+| R22 | Diagnostic sink loss does not break execution; loss of required durable commit is not presented as confirmed dispatch/result |
+| R23 | Process/session resources have an owner and cleanup; late events are retained without restarting cancelled work |
+| R24 | SDK/protocol errors, permission denial, tool failure, model assessment and unknown outcome are distinguishable |
+| R25 | Installed product, public APIs and usage documentation are independent of test tooling, coding instructions and original checkout; source Git may contain them without runtime dependence |
+| R26 | Behavior is preserved across multiple operations; a local problem in one does not block independent tasks |
+| R27 | User sees profile, meaningful progress, limitations and grounds for conclusions; user acceptance is distinct from model assessment |
+| R28 | A user's clarification answer continues the same operation with retained usage; a new task has a new ID |
+| R29 | Production source is JavaScript ESM; JSDoc/checkJs protect contracts without mandatory application transpilation |
+| R30 | Repository provides a Nix flake; the product installs and runs through packages/apps on Nix/NixOS without development or writes to the Nix store |
+| R31 | GitHub CI verifies currently available properties; implemented behavior requires regression and Nix package checks; unexecuted native checks are not PASS |
 
-### Адаптивный reasoning effort (реализовано; native приёмка ещё не завершена)
+<a name="адаптивный-reasoning-effort-реализовано-native-приёмка-ещё-не-завершена"></a>
+### Adaptive reasoning effort (implemented; native acceptance remains open)
 
-| ID | Наблюдаемое поведение |
+| ID | Observable behavior |
 |---|---|
-| R32 | Controller выбирает профиль и разрешённый reasoning level для каждого нового вызова специалиста; trusted mapping унифицирует названия провайдеров, native/отсутствующее поле сохраняют прежнее поведение config v1 |
-| R33 | Controller выбирает effort собственного следующего хода и может явно продолжить без делегирования/внешнего события; неподдерживаемый собственный выбор показывается пользователю, подтверждение настройки не является gate |
+| R32 | Controller selects a profile and allowed reasoning level for each new specialist invocation; trusted mapping unifies provider names for levels, native/absent field preserves previous config v1 behavior |
+| R33 | Controller selects its own next-turn effort and may explicitly continue without delegation/external event; unsupported self-selection is shown to the user, and setting confirmation is not a gate |
 
-Точный контракт: [reasoning effort](REASONING_EFFORT.md). R32–R33 реализованы и покрыты автоматизированными тестами C11R; реальные Codex CLI/ACP/Zed и применение настройки конкретными моделями остаются UNVERIFIED до C12.
+Exact contract: [reasoning effort](REASONING_EFFORT.md). R32–R33 are implemented and covered by automated C11R tests; actual Codex CLI/ACP/Zed and application of the setting by specific models remain UNVERIFIED pending native acceptance.
 
-## Качество и исключения
+<a name="качество-и-исключения"></a>
+## Quality and exclusions
 
-Core MUST быть проверяем без внешней модели, сети, файлов проекта и установленной VCS. Это требование тестируемости, не имитация способности LLM рассуждать. Production transport MUST не подменять неизвестные результаты синтетическим успехом.
+Core MUST be testable without an external model, network, project files or installed VCS. This is a testability requirement, not an imitation of LLM reasoning ability. Production transport MUST NOT replace unknown outcomes with synthetic success.
 
-Не входят в продукт: собственная изоляция исполнения, гарантированная защита от произвольного кода того же пользователя, file locking/CAS исходников, Git consistency manager, автоматический rollback проекта, универсальный анализ опасности shell-команд, глобальная актуальность findings, обязательное множество агентов, миграция предыдущих систем.
+The product excludes its own execution isolation, guaranteed protection against arbitrary code of the same user, source file locking/CAS, a Git consistency manager, automatic project rollback, universal shell-command danger analysis, global finding freshness, compulsory multiple agents and migration of previous systems.
 
-Параметры контекстного объёма, параллельности, таймаутов и затрат конфигурируемы по реальным ресурсам. Число этапов и необходимость review не ограничиваются произвольной архитектурной квотой. Если пользователь требует конкретную проверку, отсутствие её подтверждения отражается в оценке требования; Host не придумывает обязательный маршрут для её получения.
+Context volume, concurrency, timeout and cost parameters are configurable according to actual resources. Stage count and the need for review are not constrained by an arbitrary architectural quota. If the user requires a particular check, lack of its confirmation is reflected in the requirement assessment; the Host does not invent a mandatory route to obtain it.
 
-Обязательность R25 означает независимость **установленного продукта** от тестового harness, scripts, внутренних инструкций и исходного Git. Тесты и средства сопровождения при этом сохраняются в исходном репозитории и обязательном CI. Реальные A-сценарии, результаты их запуска и M01–M04 отслеживаются в единственной матрице приёмки; готовность не следует из числа прошедших unit tests.
+R25 requires independence of the **installed product** from the test harness, scripts, internal instructions and original Git checkout. Tests and maintenance tooling remain in the source repository and mandatory CI. Actual A scenarios, execution results and M01–M04 are tracked in the sole acceptance matrix; readiness does not follow from the number of passing unit tests.

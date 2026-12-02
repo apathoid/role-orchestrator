@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — C29 repository organization
+
+- Present English public usage and engineering navigation; preserve original historical records and existing product contracts.
+- Split mandatory CI into static, regression, comparative, resource and distribution workflows. Keep locked toolchain, historical probes and local aggregate; remove duplicated execution of its constituent suites.
+- Ship the new user guides and license in the explicit npm/Nix distribution boundary. Track exact-SHA verification and open acceptance obligations in the engineering roadmap.
+
+
 ## C28-R3 — Final Controller correction identity verification (implemented; FULL CI PASS; native UNVERIFIED)
 
 - Preserve correction reference to existing complete synthetic Controller output when the text adapter attests direct derivation and no whole native observation exists. No unrelated-output fallback; original native and incomplete sources retained.

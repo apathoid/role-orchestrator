@@ -1,20 +1,23 @@
-# Адаптивный reasoning effort
+<a name="адаптивный-reasoning-effort"></a>
+# Adaptive reasoning effort
 
-**Статус: C11R реализован и проверен на автоматизированных fixtures; поддержка конкретных внешних моделей/версий, нативные пробы CLI/ACP и Zed остаются UNVERIFIED до C12.** Это расширение существующего выбора исполнителя и единого цикла координации. Оно не вводит отдельный Router, scheduler, классификатор сложности или обязательное делегирование.
+**Status: C11R is implemented and verified on automated fixtures; support for specific external models/versions and native CLI/ACP and Zed probes remain UNVERIFIED.** This extends existing executor selection and the single coordination loop. It introduces no separate Router, scheduler, complexity classifier or mandatory delegation.
 
-## 1. Владение и границы
+<a name="1-владение-и-границы"></a>
+## 1. Ownership and boundaries
 
-Controller оценивает сложность, неопределённость, требования и пользу дальнейшей работы. Он выбирает профиль и reasoning level специалиста, собственный effort следующего хода, необходимость самостоятельного продолжения, делегирования или завершения. Модель может изменить решение после новых observations либо продолжить рассуждение на уже доступном контексте.
+The Controller assesses complexity, uncertainty, requirements and the value of further work. It chooses specialist profile and reasoning level, its own next-turn effort, and whether to continue independently, delegate or finish. The model may change its decision after new observations or continue reasoning with already available context.
 
-Host проверяет форму и идентичность решения, членство выбора в доверенном каталоге, полномочия, отмену и ресурсы. Application разрешает пользовательское соответствие level → native effort. Адаптер проверяет техническую поддержку и передаёт значение через контракт конкретного провайдера. Core не знает нативные имена, flags или ACP option ids.
+Host validates decision shape and identity, selection membership in the trusted catalog, authority, cancellation and resources. Application resolves user-defined level → native effort mapping. The adapter checks technical support and delivers the value through the specific provider contract. Core does not know native names, flags or ACP option IDs.
 
-Нет обязательного внешнего события между самостоятельными ходами Controller. Нет специальных квот на смену effort, запрета понижения, правила «повысить после N ошибок», оценки полезности хода Host или обязательного специалиста для более глубокого анализа. На данном этапе отдельный механизм предотвращения циклической смены effort не вводится. Возможные изменения поведения рассматриваются по реальным наблюдениям, а не предполагаемому риску.
+No mandatory external event between independent Controller turns. No special quotas on effort changes, ban on lowering, rule to increase after N errors, Host judgment of turn utility or mandatory specialist for deeper analysis. No separate mechanism preventing cyclic effort changes is introduced. Possible changes are considered on actual observations, not speculative risks.
 
-Обычные ограничения operation, cancellation и правила неизвестных эффектов продолжают действовать для всех вызовов. Это не новые ограничения reasoning. Разрешённая самостоятельная работа не гарантирует полезность каждого хода; Host не оценивает её семантически.
+Ordinary operation limits, cancellation and unknown-effect rules apply to every invocation. These are not new reasoning restrictions. Authorized independent work does not guarantee each turn is useful; Host does not assess it semantically.
 
-## 2. Доверенная конфигурация профиля
+<a name="2-доверенная-конфигурация-профиля"></a>
+## 2. Trusted profile configuration
 
-Config остаётся **schemaVersion: 1**; C24 заменяет прежние inline mapping/default на trusted templates. Миграции нет: старые `profile.reasoningEffort`/`defaultReasoningLevel` отклоняются. Отсутствие ссылки в профиле сохраняет native mode.
+Config remains **schemaVersion: 1**; C24 replaces former inline mapping/default with trusted templates. There is no migration: old `profile.reasoningEffort`/`defaultReasoningLevel` are rejected. Absence of a profile reference preserves native mode.
 
 ```json
 {
@@ -37,17 +40,18 @@ Config остаётся **schemaVersion: 1**; C24 заменяет прежни�
 }
 ```
 
-Фрагмент конфигурации; native значения иллюстративны, не доказательство совместимости реального агента. Шаблон может использоваться несколькими профилями. Logical ID непустой, уникальный в template; рекомендуемые уровни `minimal`, `low`, `medium`, `high`, `xhigh` не закрытый enum. Default обязателен и ссылается на option даже для одного элемента. Порядок не задаёт мощность; разные logical IDs могут иметь одинаковые native значения. `native` доступен явно только при объявлении, не имеет nativeValue и не отправляет override. Project preferences, модель и skill не добавляют mappings/authority. Модель видит логические уровни, не private mapping.
+Configuration fragment; native values are illustrative, not evidence of real agent compatibility. A template may be shared across profiles. Logical IDs are nonempty and unique within a template; suggested levels `minimal`, `low`, `medium`, `high`, `xhigh` are not a closed enum. Default is required and references an option even for a single option. Order does not imply strength; distinct logical IDs may map to identical native values. `native` is explicitly available only when declared, has no nativeValue and sends no override. Project preferences, model and skill cannot add mappings/authority. The model sees logical levels, not private mappings.
 
-Один provider/model может иметь несколько профилей по существующим причинам. Создавать профиль на каждый effort не требуется. Эффективная настройка для конкретного вызова имеет приоритет над нативным default только при selectable-выборе; adapter обязан проверить и документировать этот приоритет. В режиме native сохраняется прежний порядок нативных настроек.
+One provider/model may have multiple profiles for existing reasons. A separate profile per effort is unnecessary. The effective setting for an invocation overrides native default only for a selectable choice; the adapter must verify and document precedence. Native mode retains native setting precedence.
 
-## 3. Каталог и выбор специалиста
+<a name="3-каталог-и-выбор-специалиста"></a>
+## 3. Catalog and specialist selection
 
-Модельный каталог профиля содержит `reasoning: {mode: "native"}` либо `{mode: "selectable", levels: [...], defaultLevel: "..."}`. Сообщать доступные сведения о поддержке с источником и областью provider/model/session. Доверенное объявление, известная поддержка adapter и ответ конкретной сессии не равны друг другу. Не выдавать неизвестное за unsupported.
+The model-facing profile catalog contains `reasoning: {mode: "native"}` or `{mode: "selectable", levels: [...], defaultLevel: "..."}`. Report available support information with source and provider/model/session scope. Trusted declaration, known adapter support and a specific session's response are distinct. Do not equate unknown with unsupported.
 
-Нативный mapping и launch settings не нужны Controller; adapter получает разрешённое значение отдельно. Не передавать секреты или неограниченный provider payload в каталог.
+The Controller does not need native mapping or launch settings; the adapter receives the resolved value separately. Do not deliver secrets or unbounded provider payloads in the catalog.
 
-В существующий delegate Action добавляется необязательное `reasoningLevel`:
+The existing delegate Action accepts optional `reasoningLevel`:
 
 ```json
 {
@@ -62,13 +66,14 @@ Config остаётся **schemaVersion: 1**; C24 заменяет прежни�
 }
 ```
 
-При отсутствии поля используется default выбранного selectable-профиля либо native. Явный отсутствующий level даёт адресный отказ action до модельного prompt; независимые разрешённые actions продолжаются. Controller получает причину и актуальные доступные варианты. Отсутствующий default не разрешается случайным первым элементом.
+If absent, use the selected selectable profile's default or native. An explicitly requested missing level produces a specific action refusal before model prompt; independent authorized actions continue. Controller receives the reason and current available choices. A missing default is not resolved by selecting the first option arbitrarily.
 
-Разные actions одной operation могут иметь разные profiles/levels. Следующее действие может изменить effort в любую сторону. Уже запущенный invocation не перенастраивается. Effort — параметр вызова, а не обязательная стадия, роль, оценка достаточности evidence или изменение прав.
+Different actions in one operation may use different profiles/levels. The next action may change effort in either direction. A running invocation is not reconfigured. Effort is an invocation parameter, not a mandatory stage, role, judgment of evidence sufficiency or change of permissions.
 
-## 4. Следующий ход Controller
+<a name="4-следующий-ход-controller"></a>
+## 4. Next Controller turn
 
-Начальный Controller использует default своего выбранного профиля либо native. Для динамики добавляется необязательное поле Decision:
+The initial Controller uses the selected profile default or native. Decision accepts an optional field for dynamic selection:
 
 ```json
 {
@@ -79,99 +84,106 @@ Config остаётся **schemaVersion: 1**; C24 заменяет прежни�
 }
 ```
 
-Это фрагмент Decision; остальные обязательные поля существующего контракта сохраняются.
+This is a Decision fragment; the existing contract's other required fields remain.
 
-- `reasoningLevel` выбирается из текущего разрешённого Controller-профиля. Смена самого Controller-профиля не входит в это расширение.
-- `continue: true` — явное решение модели сделать следующий самостоятельный ход, в том числе на том же контексте и с тем же effort. Не требуется action, ответ пользователя или событие внешнего исполнителя.
-- `continue` можно опустить, когда другое решение уже предусматривает следующий ход, например после результатов specialists. Одно изменение настройки без содержательного управляющего действия не создаёт автоматического вызова.
-- `nextController` не пуст; содержит level, `continue: true` или оба. При level без continue должны оставаться действительные additions/cancellations/wait и другие предусмотренные основания следующего хода. Пустой Decision по-прежнему INVALID_PROPOSAL.
-- `nextController` несовместим с finalAssessment и clarification: после завершения или ответа пользователя новый цикл начинается с действующего default. Для ожидания worker допустим level вместе с waitPolicy, но `continue: true` и waitPolicy взаимоисключающие.
-- Additions и `continue: true` совместимы: допустимые workers запускаются обычным coordinator, следующий Controller получает pending/results snapshot, соблюдая общий лимит. Не добавлять новый scheduler, общее обязательное ожидание workers или второй конкурирующий Controller.
-- Выбор **одноразовый**: применяется к следующему новому Controller invocation, затем используется default, если модель не предложила новый выбор. При continue без level используется default. Это не липкая глобальная настройка. Каталог/контекст показывают текущий фактический выбор, default и pending selection.
-- Принятое решение и привязка его выбора к следующему attempt сохраняются долговременно. Повтор Decision, CAS retry или redelivery не потребляют выбор дважды. Первая новая попытка Controller, в том числе correction-вызов, потребляет выбор; повтор доставки результата не является новым вызовом.
-- Pending selection, ещё не использованный до crash, сохраняется при техническом recovery, даже если generation счётчик увеличился. Только явное пользовательское продолжение/superseding решение снимает прежний pending выбор и использует действующий default; прошлые routes не меняются. Если dispatch уже мог состояться, нельзя считать выбор неиспользованным и автоматически повторять попытку.
-- Последовательные самостоятельные ходы, включая чередование levels, разрешены до обычного общего ресурсного предела. Effort-specific anti-loop gate не вводится.
+- `reasoningLevel` is selected from the current authorized Controller profile. Changing the Controller profile itself is not part of this extension.
+- `continue: true` is the model's explicit decision to make another independent turn, including with unchanged context and effort. No action, user reply or external executor event is required.
+- `continue` may be omitted when another decision already entails a next turn, e.g. after specialist results. A setting change alone without substantive control action does not trigger an automatic invocation.
+- `nextController` is nonempty: level, `continue: true`, or both. Level without continue requires valid additions/cancellations/wait or another specified basis for a next turn. Empty Decision remains INVALID_PROPOSAL.
+- `nextController` is incompatible with finalAssessment and clarification: after completion or user reply the new cycle starts at the effective default. Worker waiting permits level with waitPolicy, but `continue: true` and waitPolicy are mutually exclusive.
+- Additions and `continue: true` are compatible: ordinary coordinator launches eligible workers, next Controller receives pending/results snapshot under shared limits. No new scheduler, mandatory waiting for all workers or second competing Controller.
+- Selection is **one-shot**: applied to the next new Controller invocation, then default unless the model makes another choice. Continue without level uses default. It is not a sticky global setting. Catalog/context show current actual choice, default and pending selection.
+- Accepted decision and binding of its selection to the next attempt are durable. Decision replay, CAS retry or redelivery do not consume twice. The first new Controller attempt, including a correction invocation, consumes the choice; result redelivery is not a new invocation.
+- Pending selection unused before crash survives technical recovery even if generation counter increased. Only explicit user continuation/superseding decision clears prior pending selection and uses current default; historical routes stay unchanged. If dispatch may already have occurred, do not consider selection unused and automatically replay the attempt.
+- Consecutive independent turns, including alternating levels, are permitted up to the ordinary overall resource limit. No effort-specific anti-loop gate.
 
-### Неподдерживаемый выбор Controller
+<a name="неподдерживаемый-выбор-controller"></a>
+### Unsupported Controller selection
 
-Если Controller запросил для себя неизвестный/неподдерживаемый level, либо adapter явно не способен применить выбранное значение, **показать техническую ошибку пользователю**. То же относится к неподдерживаемому стартовому default.
+If Controller requests an unknown/unsupported level for itself, or the adapter explicitly cannot apply it, **show the user a technical error**. Same for unsupported initial default.
 
-Не делать автоматическую correction-сессию на прежнем effort, silent downgrade, повтор с default или принудительную делегацию. Сохранить operation, причину, профиль/level, доступные варианты и имеющийся прогресс. Использовать существующий technical waiting/result path, а не новую state machine. Для продолжения нужен явный пользовательский resume после выбора допустимой конфигурации/решения; старый расход сохраняется.
+Do not automatically start a correction session at previous effort, silently downgrade, replay with default or force delegation. Preserve operation, reason, profile/level, available choices and progress. Use existing technical waiting/result path, not a new state machine. Continuation requires explicit user resume after valid configuration/decision; prior resource use remains.
 
-Независимые уже разрешённые worker actions не отменяются из-за ошибки настройки Controller; их результаты сохраняются. Ошибка собственного выбора адресуется next Controller dispatch, а не автоматически всей партии additions. Последующие действия без нового действительного решения не придумываются. Публичные API, CLI и ACP показывают ошибку явно, без пустого успешного ответа и ложного complete.
+Independent already authorized worker actions are not cancelled because of a Controller setting error; retain their results. Own selection error applies to next Controller dispatch, not automatically to all additions. Do not invent subsequent actions without a new valid decision. Public APIs, CLI and ACP expose the error explicitly, without empty success or false complete.
 
-Не путать неподдерживаемую настройку с отсутствием acknowledgment. Последнее не является этой ошибкой.
+Do not confuse unsupported settings with missing acknowledgment. The latter is not this error.
 
-## 5. Разрешение, dispatch и provenance
+<a name="5-разрешение-dispatch-и-provenance"></a>
+## 5. Resolution, dispatch and provenance
 
-Владение распределено однозначно:
+Ownership is explicit:
 
-| Этап | Владелец | Сохраняемый смысл |
+| Stage | Owner | Preserved meaning |
 |---|---|---|
-| Mapping | Доверенная конфигурация | Разрешённые level → native effort |
-| Выбор | Controller или deterministic default | Запрошенный level и источник выбора |
-| Материализация | Application/catalog resolver | Разрешённое native value и configurationRef |
-| Передача | Provider adapter | Что и каким поддерживаемым интерфейсом было передано |
-| Acknowledgment | Provider через adapter | Что подтвердил/отклонил источник, если сообщает |
-| Применимость результата | Модель | Достаточность сведений для задачи |
+| Mapping | Trusted configuration | Authorized level → native effort |
+| Selection | Controller or deterministic default | Requested level and selection source |
+| Materialization | Application/catalog resolver | Resolved native value and configurationRef |
+| Delivery | Provider adapter | What was delivered and through which supported interface |
+| Acknowledgment | Provider via adapter | What source confirmed/rejected, if reported |
+| Result applicability | Model | Adequacy of information for the task |
 
-Расширить существующие Profile/Catalog, Action, Decision, Invocation и Attempt.route. Отдельная сущность исполнения или вторая история reasoning не нужна.
+Extend existing Profile/Catalog, Action, Decision, Invocation and Attempt.route. No separate execution entity or second reasoning history is needed.
 
-Invocation передаёт неизменяемый разрешённый выбор. Для новой route использовать `reasoning: {mode: "native"}` либо `{mode: "selectable", level, nativeValue, selectionSource}`, где selectionSource различает `model` и `default`. Для воспроизводимости остаются configurationRef, profileId, providerId, model и idempotencyKey. Логический запрос сохраняется в Decision/Action; конкретная route фиксирует разрешённое назначение попытки. Нативное значение не восстанавливается задним числом из нового конфига.
+Invocation carries an immutable resolved choice. For a new route use `reasoning: {mode: "native"}` or `{mode: "selectable", level, nativeValue, selectionSource}`, where selectionSource distinguishes `model` and `default`. configurationRef, profileId, providerId, model and idempotencyKey remain for reproducibility. Logical request is stored in Decision/Action; specific route records resolved attempt assignment. Do not reconstruct native value retroactively from new config.
 
-Route — намерение dispatch, не доказательство отправки настройки или её исполнения. Факты adapter submission/acknowledgment хранятся как коррелированные observations с attemptId, источником и временем; route не переписывается. Отсутствие observation означает отсутствие сведений, а не отказ.
+Route is dispatch intent, not evidence of setting delivery or execution. Adapter submission/acknowledgment facts are correlated observations with attemptId, source and time; route is not rewritten. Missing observation means missing information, not refusal.
 
-Различать `configured` (разрешено конфигом), `submitted` (адаптер передал значение) и `acknowledged` (провайдер подтвердил настройку). Это минимальный словарь фактов, не обязательная цепочка gates. Даже acknowledgment не измеряет внутренний объём reasoning и не доказывает качество ответа. Host-observed передача и provider-reported подтверждение имеют разное provenance.
+Distinguish `configured` (authorized by config), `submitted` (adapter delivered value) and `acknowledged` (provider confirmed setting). This is a minimal vocabulary of facts, not mandatory gates. Even acknowledgment does not measure internal reasoning or establish response quality. Host-observed delivery and provider-reported confirmation have distinct provenance.
 
-При чтении snapshot явный logical level принятого Controller Decision или Worker Action требует записанного selectable mode, соответствующего level и model selectionSource. Совпадающие, но противоречивые копии route в journal и attempt не проходят валидацию.
+On snapshot reads, explicit logical level of an accepted Controller Decision or Worker Action requires recorded selectable mode, corresponding level and model selectionSource. Matching but contradictory copies of route in journal and attempt fail validation.
 
-Старые snapshots без reasoning читаются как **настройка исторического вызова не записана**. Это не то же, что default native для отсутствующего поля в новом конфиге. Не отбрасывать прошлые observations/findings и не выводить effort по названию модели.
+Old snapshots without reasoning are read as **historical invocation setting not recorded**. This is not the same as native default for an absent field in new config. Do not discard historical observations/findings or infer effort from model name.
 
-Повтор с прежним idempotencyKey требует эквивалентности эффективного provider request по контракту адаптера, включая model/effort и прочие значимые параметры. Для новых worker попыток Host сохраняет в route requestHash материализованного входа (включая objective, expectedResult, инструкции/skills, выбранный контекст и constraints). При несовпадающем requestHash, неизвестном историческом hash или изменённой route повтор по provider_idempotency запрещён; при внешних вложениях он также запрещён, поскольку совпадение ref не подтверждает неизменность фактических байтов; альтернативные user_approval/no_effect основания не меняются. Совпадения level недостаточно после изменения mapping. Если исторические параметры неизвестны, нельзя заявить доказанную эквивалентность. Новый effort не разрешает replay неизвестного эффекта. Независимое новое рассуждение остаётся допустимым.
+Replay with the previous idempotencyKey requires effective provider request equivalence under adapter contract, including model/effort and other material parameters. For new worker attempts Host retains materialized input requestHash in route (including objective, expectedResult, instructions/skills, selected context and constraints). Mismatched requestHash, unknown historical hash or changed route prohibit provider_idempotency replay; external attachments also prohibit it because matching refs do not establish actual byte immutability; alternative user_approval/no_effect bases are unchanged. Matching level is insufficient after mapping change. Unknown historical parameters cannot establish equivalence. New effort does not authorize replay of an unknown effect. Independent new reasoning remains allowed.
 
-## 6. Адаптеры и ошибки
+<a name="6-адаптеры-и-ошибки"></a>
+## 6. Adapters and errors
 
-| Ситуация | Требуемое поведение |
+| Situation | Required behavior |
 |---|---|
-| Значение не разрешено профилем | Адресный отказ до prompt; worker → Controller, собственный Controller → пользователь |
-| Поддержанный способ передачи, отдельного acknowledgment нет | Вызов разрешён; submission recorded, acknowledgment неизвестен |
-| Провайдер явно отклонил настройку до prompt | Не отправлять prompt с подменённым значением; адресная ошибка |
-| Провайдер подтвердил значение | Сохранить provider-reported факт без вывода о качестве |
-| Расхождение/отказ обнаружен после возможного prompt dispatch | Сохранить результаты и реальные сведения об эффекте; сообщить расхождение, не повторять автоматически |
-| Невозможно получить диагностические metadata | Не блокировать вызов только из-за отсутствия metadata |
+| Value not authorized by profile | Specific refusal before prompt; worker → Controller, own Controller → user |
+| Supported delivery method, no separate acknowledgment | Invocation allowed; submission recorded, acknowledgment unknown |
+| Provider explicitly rejected setting before prompt | Do not send prompt with substituted value; specific error |
+| Provider confirmed value | Preserve provider-reported fact without quality inference |
+| Mismatch/refusal detected after possible prompt dispatch | Preserve results and actual effect information; report mismatch, no automatic replay |
+| Diagnostic metadata unavailable | Do not block invocation solely because metadata is missing |
 
-Отсутствие достоверного механизма передачи выбранной настройки — capability error. Отсутствие отдельного подтверждения после передачи по поддержанному контракту — информационная неопределённость. Не объединять их в один `confirmed` gate. Не путать uncertainty effort с неизвестностью внешних эффектов.
+Absence of a reliable way to deliver selected settings is a capability error. Absence of separate acknowledgment after delivery via supported contract is informational uncertainty. Do not combine into one `confirmed` gate. Do not confuse effort uncertainty with unknown external effects.
 
-**CLI:** проверить официальный контракт установленной версии и приоритет над native profile; передавать параметр отдельными argv без shell interpolation. Native mode не добавляет override. Adapter не реконструирует effort из текста задачи. Флаги/ключи зафиксировать только после проверки, включая ошибки и cancellation.
+**CLI:** verify the installed version's official contract and precedence over native profile; pass parameter as separate argv without shell interpolation. Native mode adds no override. Adapter does not reconstruct effort from task text. Specify flags/keys only after checking, including errors and cancellation.
 
-**Generic ACP:** использовать возможности конкретного агента/model/session. Сначала выбрать модель, затем получить актуальные config options, выбрать однозначно определённый selector, проверить значение и выполнить поддерживаемый запрос до prompt. Selector задаётся документированным protocol contract либо явной доверенной adapter-конфигурацией. Не угадывать его regex/названием/первой похожей опцией; не предполагать обязательность категории reasoning для любого ACP агента. При смене модели options могут измениться. Отсутствие достаточного acknowledgment само по себе не добавляет gate. Параллельные attempts не должны менять effort друг другу; настройки принадлежат соответствующей сессии.
+**Generic ACP:** use the specific agent/model/session capabilities. First select model, then obtain current config options, select an unambiguous selector, validate value and perform supported request before prompt. Selector is defined by documented protocol contract or explicit trusted adapter configuration. Do not guess by regex/name/first similar option; do not assume reasoning category is mandatory for every ACP agent. Model changes may change options. Missing sufficient acknowledgment alone adds no gate. Parallel attempts must not change each other's effort; settings belong to their session.
 
-**Plugins:** тот же общий Invocation/ProviderPort. Адаптер может реализовать другое нативное представление без provider branching в core. Native-профили старых расширений продолжают работать. Если расширение не умеет selectable-setting, явно отказать именно в выбранной возможности; не молча игнорировать поле.
+**Plugins:** same common Invocation/ProviderPort. An adapter may implement another native representation without provider branches in core. Native profiles of old extensions continue working. If an extension cannot support a selectable setting, refuse that selected capability explicitly; do not silently ignore the field.
 
-## 7. Диагностика и качество
+<a name="7-диагностика-и-качество"></a>
+## 7. Diagnostics and quality
 
-Inspect/trace/export показывают profile/model, logical level, источник default/model, mapping/configurationRef и доступные submission/acknowledgment facts с их авторством. Для Controller дополнительно доступны причина следующего хода (decisionId), pending/consumed selection и адресная ошибка. Старые маршруты объяснимы без текущего plugin или исходного config. Соблюдать существующие redaction, bounded output и правила capture; hidden chain of thought не требуется.
+Inspect/trace/export show profile/model, logical level, default/model source, mapping/configurationRef and available submission/acknowledgment facts with attribution. Controller additionally exposes reason for next turn (decisionId), pending/consumed selection and specific error. Historical routes are interpretable without current plugin or original config. Preserve existing redaction, bounded output and capture rules; hidden chain of thought is not required.
 
-Все вызовы, включая самостоятельные Controller и неудачные, учитываются существующим ledger. Native usage остаётся measured либо unknown; не изобретать цену уровней. Разные уровни не меняют authority, concurrency, ownership, cancellation или правила recovery.
+All invocations, including independent Controller and failures, are accounted for by existing ledger. Native usage remains measured or unknown; do not invent level prices. Levels do not alter authority, concurrency, ownership, cancellation or recovery rules.
 
-Тесты с управляемыми решениями доказывают корректность координации, а не оптимальность выбора LLM. Реальные пробы должны отдельно установить поддержку конкретных providers/versions и наблюдаемую полезность: качество результата, время, доступный usage и ненужные делегирования. Эффективность — проверяемая цель, не обещание автоматического улучшения от высокого effort.
+Tests with controlled decisions establish coordination correctness, not LLM selection optimality. Real probes must separately establish support of specific providers/versions and observed benefit: result quality, time, available usage and unnecessary delegation. Efficiency is a verifiable goal, not a promise of automatic improvement with high effort.
 
-## 8. Фактически реализованные границы и проверка
+<a name="8-фактически-реализованные-границы-и-проверка"></a>
+## 8. Implemented boundaries and verification
 
-- Schema v1: `features.reasoningEffort` и явные profile template references принимаются trusted decoder, не project preferences. Модель видит только `mode`, логические уровни, default и источник; **не** значения нативного mapping. Отсутствие поля в старом snapshot/route означает `not_recorded`, а не выбранный сейчас default.
-- `Action.reasoningLevel` проверяется при admission конкретного worker. `Decision.nextController` с `continue:true` даёт самостоятельный новый Controller turn без новых событий/делегирования; выбор привязывается через `reasoningDecisionId` к одной попытке и фиксируется в `Attempt.route.reasoning`. При явном пользовательском продолжении pending выбор сбрасывается; технический recovery не потребляет его.
-- ProviderPort с `supportsReasoningSelection: true` подтверждает, что адаптер **умеет принимать** selectable-выбор. Старые плагины без флага выполняют native; selectable отклоняется до `open()`. Это декларация поддержанного пути, не гарантия нативного ACK.
-- Codex CLI: для selectable-профиля в argv конкретной попытки добавляется `-c model_reasoning_effort=<nativeValue as JSON string>`; `native` не добавляет override и сохраняет профиль через `--profile`. Значение не формируется из model prompt и не исполняется shell. Версия реального Codex и его подтверждённое поведение должны проверяться отдельно.
-- Generic ACP: после выбора модели адаптер использует единственный `select`-selector категории `thought_level` из `session.configOptions`, проверяет допустимость нативного значения, вызывает `session/set_config_option`, проверяет effective value и неизменность model перед `session/prompt`. Агенты, не публикующие такой selector, пока **не поддерживают selectable** в этом адаптере. Протокольные fixtures не доказывают совместимость всех ACP агентов.
-- `operationTrace` показывает requested/source/effective выбор, configurationRef, dispatchCertainty и записанное ACP config-option acknowledgment (если доступно). Его отсутствие равно `not_recorded`, **не** failure. Отдельное подтверждение настройки не измеряет внутренний ход рассуждения. Trace/export ограничены размером, используют redaction, но оператор не должен включать в них secrets без доверенной конфигурации redaction.
-- Неподдерживаемый собственный Controller level приводит к явному `CAPABILITY_UNAVAILABLE` с operation/profile/known levels, без fallback. Для продолжения нужен пользовательский follow-up/resume с действующим trusted config. Ни один уровень не получает специальную квоту или ранжирование интеллекта.
+- Schema v1: `features.reasoningEffort` and explicit profile template references are accepted by trusted decoder, not project preferences. The model sees only `mode`, logical levels, default and source; **not** native mapping values. Missing field in old snapshot/route means `not_recorded`, not today's chosen default.
+- `Action.reasoningLevel` is validated on admission of the specific worker. `Decision.nextController` with `continue:true` permits an independent new Controller turn without new events/delegation; choice binds via `reasoningDecisionId` to one attempt and is recorded in `Attempt.route.reasoning`. Explicit user continuation clears pending choice; technical recovery does not consume it.
+- ProviderPort `supportsReasoningSelection: true` confirms adapter **can accept** selectable choice. Old plugins without flag execute native; selectable is refused before `open()`. This declares a supported path, not native ACK guarantee.
+- Codex CLI: for selectable profile add `-c model_reasoning_effort=<nativeValue as JSON string>` to specific attempt argv; `native` adds no override and retains profile via `--profile`. Value is not constructed from model prompt or executed by shell. Actual Codex version and confirmed behavior require separate verification.
+- Generic ACP: after model selection, adapter uses a single `select` selector of category `thought_level` from `session.configOptions`, validates native value, calls `session/set_config_option`, verifies effective value and unchanged model before `session/prompt`. Agents not publishing such a selector do **not yet support selectable** in this adapter. Protocol fixtures do not establish compatibility of all ACP agents.
+- `operationTrace` shows requested/source/effective choice, configurationRef, dispatchCertainty and recorded ACP config-option acknowledgment if available. Absence is `not_recorded`, **not** failure. Separate setting acknowledgment does not measure internal reasoning. Trace/export are size-bounded and redacted, but operator must not include secrets without trusted redaction configuration.
+- Unsupported own Controller level yields explicit `CAPABILITY_UNAVAILABLE` with operation/profile/known levels, without fallback. Continuation requires user follow-up/resume with current trusted config. No level receives a special quota or intelligence ranking.
 
-Подробные протоколы автоматизированных тестов и реальных native-проб — служебные материалы разработки и не входят в пакет продукта. Следующий C12 повторно проверяет интегрированный продукт целиком.
+Detailed automated and native probe protocols are engineering materials and are not shipped with the product. C12 verifies the integrated product separately.
 
-## Проверка реальных моделей
+<a name="проверка-реальных-моделей"></a>
+## Real model verification
 
-Автоматизированные сценарии A44–A54 проверяют конфигурацию, выбор, журнал, idempotency и delivery на doubles/fixture. Они не устанавливают реальную способность данной версии Codex CLI/ACP агента применять запрошенный effort или повышать качество решения. Отдельная native-проверка обязана фиксировать версию, модель, объявленные варианты, факт set/launch и полученный ответ; отсутствие provider ACK не является доказательством неподдерживаемости. Внешняя native-приёмка и реальное поведение Controller остаются UNVERIFIED.
+Automated A44–A54 scenarios verify configuration, selection, journal, idempotency and delivery on doubles/fixtures. They do not establish a particular Codex CLI/ACP agent version's actual ability to apply requested effort or improve result quality. Separate native checks must record version, model, declared choices, set/launch facts and received response; missing provider ACK is not evidence of non-support. External native acceptance and real Controller behavior remain UNVERIFIED.
 
-## C24 — Пользовательский default
+<a name="c24--пользовательский-default"></a>
+## C24 — User default
 
-User settings задают initial Controller reasoning default и default после завершения одноразового model selection. Они не изменяют Worker defaults и не ограничивают выбор модели. Принятые logical/native choices, binding identity и источник фиксируются для generation; несовместимое изменение accepted mapping при recovery не заменяется текущим default. Explicit continuation может принять новые settings. Native sentinel не отправляет override. См. [общие настройки](PROVIDERS_AND_CONFIGURATION.md#c24--общие-настройки-пользователя).
+User settings specify initial Controller reasoning default and default after one-shot model selection finishes. They do not alter Worker defaults or constrain model selection. Accepted logical/native choices, binding identity and source are recorded for the generation; incompatible changes to accepted mapping during recovery are not replaced by current default. Explicit continuation may accept new settings. Native sentinel sends no override. See [common settings](PROVIDERS_AND_CONFIGURATION.md#c24--общие-настройки-пользователя).

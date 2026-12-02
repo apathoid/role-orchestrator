@@ -1,97 +1,112 @@
-# Модельное исполнение
+<a name="модельное-исполнение"></a>
+# Model execution
 
-## Контекст Controller
+<a name="контекст-controller"></a>
+## Controller context
 
-Controller получает буквальный запрос, доступные приложения, текущие ограничения пользователя, доступный каталог профилей/ролей/tools/skills, оставшиеся ресурсы, последние результаты и ссылки на историю. Инструкция сообщает: можно ответить сразу; делегировать только при ожидаемой пользе; самостоятельно проверить нужные свойства среды; не считать предыдущие выводы текущей истиной; изменять стратегию при новой информации.
+The Controller receives the literal request, available attachments, current user constraints, available catalog of profiles/roles/tools/skills, remaining resources, recent results and history references. Instructions explain that it may answer directly, delegate only when useful, independently inspect relevant properties of the environment, treat previous conclusions as potentially stale, and change strategy in light of new information.
 
-Host не просит обязательную классификацию `investigate/review/change`. Такие слова допустимы в задаче и инструкциях. Выбор «сложности» — модельная оценка для распределения ресурсов, не обязательное числовое поле и не переключатель workflow.
+The Host does not demand a mandatory `investigate/review/change` classification. Such words may appear in tasks and instructions. Complexity is a model judgment for allocating resources, not a mandatory numeric field or workflow selector.
 
-## Основные сценарии
+<a name="основные-сценарии"></a>
+## Principal scenarios
 
-### Прямой ответ
+<a name="прямой-ответ"></a>
+### Direct answer
 
-1. Запрос сохранён; Controller вызван с контекстом.
-2. Модель отвечает без делегирования, если информации достаточно.
-3. Host сохраняет результат и доставляет его клиенту. Никакого обязательного review или VCS discovery.
+1. The request is persisted and the Controller invoked with context.
+2. The model answers without delegation if it has enough information.
+3. The Host persists and delivers the result to the client. No mandatory review or VCS discovery.
 
-### Исследование без изменения исходников
+<a name="исследование-без-изменения-исходников"></a>
+### Investigation without source changes
 
-1. Модель интерпретирует запрет исправления как ограничение задачи и передаёт его специалисту при необходимости.
-2. Исполнитель использует доступные инструменты в своей обычной среде. Может обнаружить, что нужный запуск пишет временные файлы; согласование определяется действующей пользовательской/провайдерской политикой.
-3. Нет автоматического перевода в Host read-only sandbox. Если пользователь требует техническую гарантию, доступность её выясняется по конкретному native enforcement contract, а не названию роли.
-4. Модель связывает вывод с фактическими observations и сообщает ограничения.
+1. The model interprets a prohibition on repairs as a task constraint and passes it to a specialist if needed.
+2. The executor uses available tools in its normal environment. It may discover that a necessary command writes temporary files; approval follows the applicable user/provider policy.
+3. There is no automatic transition to a Host read-only sandbox. If the user requires a technical guarantee, its availability is determined from the actual native enforcement contract, not the role name.
+4. The model relates its conclusion to actual observations and reports limitations.
 
-### Работа с VCS
+<a name="работа-с-vcs"></a>
+### Working with VCS
 
-1. Пользователь просит анализ пяти коммитов или иной истории.
-2. Модель/исполнитель выясняет доступную VCS, наличие истории и смысл выбранного диапазона.
-3. Если данных недостаточно, уточняет диапазон/контекст либо сообщает ограничение. Orchestrator не запускает `git init`, `status`, `rev-parse` или обход `.git` перед началом.
-4. Идентичность выбранных объектов может попасть в observations как необязательные метаданные. Смена checkout не превращает их автоматически в invalid.
+1. The user requests analysis of five commits or other history.
+2. The model/executor determines which VCS and history are available and the meaning of the selected range.
+3. If data is insufficient, it clarifies the range/context or reports the limitation. Orchestrator does not run `git init`, `status`, `rev-parse` or traverse `.git` before starting.
+4. Identity of selected objects may be recorded as optional observation metadata. A checkout change does not automatically invalidate them.
 
-### Изменение с проверкой
+<a name="изменение-с-проверкой"></a>
+### Changes with verification
 
-1. Модель формулирует намерение и использует действующие разрешения пользователя/провайдера; Host не требует второго подтверждения уже предоставленного scope.
-2. Исполнитель меняет файлы своими средствами. Конкурентные правки обрабатываются им в рамках обычной работы.
-3. Модель выбирает проверку, специалиста или дополнительное исследование. Обязательная пользовательская проверка остаётся видимым требованием.
-4. Неудача теста может привести к исследованию причины, fix или частичному итогу; Host не назначает маршрут Reviewer -> Fix по коду завершения.
-5. Assessment отдельно отражает сделанные изменения, наблюдавшиеся проверки, вывод и неопределённости.
+1. The model states its intent and uses the existing user/provider permissions; the Host does not require a second confirmation of already granted scope.
+2. The executor changes files using its tools. It handles concurrent edits as part of normal work.
+3. The model selects a check, specialist or further investigation. A check explicitly required by the user remains a visible requirement.
+4. A test failure may lead to diagnosis, a fix or a partial result; the Host does not prescribe a Reviewer -> Fix route based on exit status.
+5. The assessment separately records changes, observed checks, conclusions and uncertainties.
 
-### Несколько моделей
+<a name="несколько-моделей"></a>
+### Multiple models
 
-1. Controller выбирает независимые подзадачи и соответствующие профили; формирует handoffs.
-2. Coordinator запускает доступные actions в пределах concurrency/resources и указанной зависимости.
-3. При `next_completion` возвращает первый доступный результат и список остальных pending. Модель решает ждать, продолжить или отменить ненужное.
-4. Разногласие двух исполнителей — контекст, а не majority vote. Controller может попросить различающую проверку, сузить гипотезу или сохранить неопределённость.
-5. Следующая задача может снова требовать только один профиль. Состав агентов не фиксирован.
+1. The Controller chooses independent subtasks and suitable profiles and prepares handoffs.
+2. The Coordinator launches available actions within concurrency/resources and specified dependencies.
+3. With `next_completion`, it returns the first available result and the list of remaining pending actions. The model decides whether to wait, continue or cancel unnecessary work.
+4. Disagreement between executors is context, not a majority vote. The Controller may request a discriminating check, narrow the hypothesis or retain uncertainty.
+5. The next task may again require only one profile. Agent composition is not fixed.
 
-### Изменившаяся среда
+<a name="изменившаяся-среда"></a>
+### Changed environment
 
-1. Пользователь/скрипт меняет файлы, индекс, branch или проект в рабочей директории.
-2. Сам по себе этот факт не вызывает никакой host transition.
-3. Если инструмент сообщил конфликт, исчезнувший файл или другой контекст, адаптер передаёт observation. Необязательный `reportedContext` содержит сообщённые источником `location`, `version` или `reportedAt`. История сохраняет эти сведения рядом с временем приёма и provenance. Запись доступна Controller на следующем предусмотренном моделью ходе и специалисту по выбранной ссылке.
-4. Модель выбирает re-read, новый путь, корректировку плана или уточнение. Изменение вне согласованных ресурсов регулируется доступным permission contract, а не проверкой «репозиторий тот же».
+1. A user or script changes files, index, branch or project in the workspace.
+2. This fact alone causes no Host transition.
+3. If a tool reports a conflict, missing file or different context, the adapter delivers an observation. Optional `reportedContext` contains source-reported `location`, `version` or `reportedAt`. History preserves these details with receipt time and provenance. The record is available to the Controller on its next model-chosen turn and to a specialist through the selected reference.
+4. The model chooses re-reading, a new approach, plan adjustment or clarification. Changes beyond authorized resources are governed by the available permission contract, not a same-repository check.
 
-### Уточнение и ожидание пользователя
+<a name="уточнение-и-ожидание-пользователя"></a>
+### Clarification and waiting for the user
 
-1. Controller сообщает конкретный вопрос и варианты при необходимости.
-2. Operation waiting содержит questionId; активные actions либо продолжаются по явному решению, либо отменяются. Host не прерывает независимую работу по умолчанию.
-3. Ответ с questionId добавляется в ту же историю; бюджет сохраняется. Дубликат доставки не создаёт новый ход.
+1. The Controller supplies a specific question and options where appropriate.
+2. The waiting operation contains a questionId; active actions continue or are cancelled according to an explicit decision. The Host does not interrupt independent work by default.
+3. A reply with the questionId is appended to the same history; the budget is retained. Duplicate delivery does not create another turn.
 
-### Прерывание и resume
+<a name="прерывание-и-resume"></a>
+### Interruption and resume
 
-1. Сохранить известные результаты и неопределённые attempts; не делать выводов из отсутствия diff.
-2. На resume загрузить state, актуальные permissions/configuration и контекст; не выполнять VCS freshness check.
-3. Если адаптер реально предоставляет status lookup по attempt id, можно получить факт без повторения операции.
-4. Controller получает unknown явно и выбирает разрешённое продолжение. Автоматический повтор неизвестного effectful invocation запрещён.
+1. Preserve known results and uncertain attempts; do not infer anything from the absence of a diff.
+2. On resume, load state, current permissions/configuration and context; do not perform a VCS freshness check.
+3. If the adapter actually supports status lookup by attempt ID, a fact may be obtained without repeating the operation.
+4. The Controller receives explicit unknown status and chooses an authorized continuation. Automatic replay of an unknown effectful invocation is prohibited.
 
 ## Acceptance
 
-Controller оценивает каждое существенное требование: выполнено, частично, не подтверждено или невыполнимо в имеющихся условиях. Host валидирует существование ссылок и форму, но не семантическую полноту. Технически завершённый transport не является принятием результата пользователем.
+The Controller assesses each material requirement as fulfilled, partial, unconfirmed or infeasible under available conditions. The Host validates references and shape, not semantic completeness. Technical transport completion is not user acceptance.
 
-Буквальный запрос и пользовательские ограничения, включая явно запрошенную проверку, доступны Controller на каждом ходе. В assessment модель указывает идентификатор требования, статус, ссылки и при необходимости краткое `reason`. Host проверяет авторство по профилю вызова, уникальность идентификаторов в assessment и существование ссылок. На продолжении незакрытые статусы из последней assessment передаются как модельный контекст со ссылкой на полную запись.
+The literal request and user constraints, including explicitly requested verification, are available to the Controller on each turn. In the assessment the model specifies requirement ID, status, references and, when needed, a short `reason`. The Host checks authorship against the invocation profile, uniqueness of assessment identifiers and reference existence. On continuation, unresolved statuses from the latest assessment are delivered as model context with a reference to the complete record.
 
-Повтор проверки не обязателен из-за возраста evidence. Но утверждение «проверка прошла после этой правки» требует соответствующего наблюдения и порядка. Когда таких данных нет, модель сообщает именно отсутствие подтверждения. Нельзя компенсировать пробел синтетическим PASS или обязательным числом reviewing agents.
+A check need not be repeated solely because evidence is old. But a claim that a check passed after a change requires corresponding observation and ordering. If unavailable, the model reports the lack of confirmation. Synthetic PASS or a mandatory number of reviewing agents must not fill that gap.
 
-## Адаптивный reasoning effort (реализовано в Host и adapters)
+<a name="адаптивный-reasoning-effort-реализовано-в-host-и-adapters"></a>
+## Adaptive reasoning effort (implemented in Host and adapters)
 
-[Контракт выбора и продолжения](REASONING_EFFORT.md) добавляет выбор profile + унифицированный level для specialists и одноразовый выбор следующего effort Controller. Controller может сделать новый самостоятельный ход с прежними данными, без делегирования и обязательного внешнего события. Это явное модельное решение в том же loop, не автоматический polling.
+The [selection and continuation contract](REASONING_EFFORT.md) adds specialist profile + unified level selection and one-time selection of the Controller's next effort. The Controller may make another independent turn with existing data, without delegation or a mandatory external event. This is an explicit model decision in the same loop, not automatic polling.
 
-Host не вводит специальные ограничения чередования levels; обычные ресурсы, cancel и recovery сохраняются. Неподдерживаемый effort собственного следующего вызова Controller показывается пользователю без скрытой смены уровня. Отсутствие подтверждения провайдером не означает неподдерживаемость. Контракты и simulated integrations реализованы и проверены CI; нативная проверка самостоятельного поведения конкретных моделей и Zed остаётся UNVERIFIED.
+The Host imposes no special restrictions on alternating levels; ordinary resources, cancellation and recovery remain applicable. Unsupported effort for the Controller's own next invocation is shown to the user without silently changing the level. Lack of provider confirmation does not mean lack of support. Contracts and simulated integrations are implemented and checked in CI; native verification of independent behavior of specific models and Zed remains UNVERIFIED.
 
-## Область интеграционной приёмки
+<a name="область-интеграционной-приёмки"></a>
+## Integration acceptance scope
 
-Публичные API, CLI и внешний ACP host могут проходить один сквозной synthetic сценарий, включая прямой ответ, делегирование, отказ инструмента, отмену и восстановление. Такой PASS подтверждает Host/adapter lifecycle при указанном fixture; отдельный native тест должен проверить реальные версии двух независимых исполнителей, Zed session/new/load/resume, permission и работу вне Git. Отсутствие native доступа отмечается UNVERIFIED, а не заменяется fake tool log.
+Public APIs, CLI and the external ACP host may run the same end-to-end synthetic scenario, including direct answer, delegation, tool refusal, cancellation and recovery. Such a PASS confirms Host/adapter lifecycle for that fixture; separate native tests must cover actual versions of two independent executors, Zed session/new/load/resume, permissions and work outside Git. Missing native access is UNVERIFIED, not replaced with fake tool logs.
 
-### Локальная техническая остановка Controller
+<a name="локальная-техническая-остановка-controller"></a>
+### Local technical Controller stop
 
-Ошибка конкретного Controller invocation останавливает дальнейшие Controller calls до явного продолжения, но не отменяет уже принятые независимые Workers. В `waiting` допускаются только ранее принятые разрешённые actions при локальной причине, с действительными dependencies, authority, cancellation и budgets. Глобальные limits и ожидание вопроса не открывают новые reservations. FIFO применяется к технически готовым reservation requests, не выбирает семантическую стратегию и не прерывает выполняющийся invocation. Ресурс не освобождается до подтверждённого detach.
+A failure of a specific Controller invocation stops further Controller calls until explicit continuation but does not cancel already accepted independent Workers. In `waiting`, only previously accepted authorized actions may run for a local cause, with valid dependencies, authority, cancellation and budgets. Global limits and waiting for a question do not permit new reservations. FIFO applies to technically ready reservation requests, not semantic strategy, and does not interrupt a running invocation. Resources are not released until confirmed detach.
 
 
-## C12R.9 — Controller после многих выполненных поручений
+<a name="c12r9--controller-после-многих-выполненных-поручений"></a>
+## C12R.9 — Controller after many completed assignments
 
-У Controller остаётся один обычный cycle, модель может завершить запрос сразу, создать независимые Actions либо `nextController.continue` с необязательным точечным `contextRequest`. Host не переигрывает Worker и не создаёт отдельного `history-worker`. Производная карта работ объясняет прошлые Action/Attempt/outcome refs даже когда полные отчёты не входят в inline prompt; чтение выбранных старых записей в следующей Controller invocation использует существующий ContextPort с проверкой authority. Доставленные данные не дают разрешения на новые эффекты. Provider-native средства доступны как прежде, независимо от Catalog skills.
+The Controller retains one ordinary cycle; the model may finish immediately, create independent Actions or select `nextController.continue` with an optional targeted `contextRequest`. The Host does not replay a Worker or create a separate `history-worker`. A derived work map describes previous Action/Attempt/outcome references even when complete reports are absent from the inline prompt; reading selected earlier records in the next Controller invocation uses the existing ContextPort with authority checks. Delivered data does not authorize new effects. Provider-native facilities remain available independently of Catalog skills.
 
-Вся техническая компоновка bound by trusted budgets, но гарантии помещаемости user input, инструкции/каталог Host и внутренний native prompt независимы от optional context budget; отсутствие полного результата указывается, а не маскируется семантическим Host summary. Восстановление, отмена, поздний результат и неопределённый эффект сохраняют ранее действующие инварианты.
+Technical composition is bounded by trusted budgets, but guarantees for fitting user input, Host instructions/catalog and the internal native prompt are independent of the optional context budget; absence of a complete result is made explicit rather than masked by a semantic Host summary. Recovery, cancellation, late results and uncertain effects preserve existing invariants.
 
 ## C18N — Choosing evidence in the current Controller turn
 

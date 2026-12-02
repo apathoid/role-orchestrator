@@ -1,12 +1,14 @@
-# Расширения Role Orchestrator
+<a name="расширения-role-orchestrator"></a>
+# Role Orchestrator extensions
 
-## Подключение
+<a name="подключение"></a>
+## Loading extensions
 
-Плагин — доверенный ESM-модуль с правами процесса. Фабрика получает идентификатор своего endpoint, его конфигурацию и функцию регистрации cleanup. Host сохраняет владение журналом операций, разрешениями и бюджетом.
+A plugin is a trusted ESM module with process privileges. Its factory receives the endpoint identifier, endpoint configuration and cleanup registration function. The Host retains ownership of the operation journal, permissions and budget.
 
-Укажите модуль в доверенном JSON-конфиге. Абсолютный путь используется напрямую. Относительный путь с `./` или `../` разрешается от переданного доверенного каталога `directory`. Имя npm-пакета разрешается Node.js относительно установки Role Orchestrator.
+Specify the module in trusted JSON configuration. An absolute path is used directly. A relative path beginning with `./` or `../` is resolved from the supplied trusted `directory`. Node.js resolves an npm package name relative to the Role Orchestrator installation.
 
-Следующий конфиг добавляет текстовый Worker и skill. Controller в примере остаётся на отдельном настроенном профиле.
+The following configuration adds a text Worker and a skill. The Controller in this example uses a separate configured profile.
 
 ```json
 {
@@ -29,7 +31,7 @@
 }
 ```
 
-В программном Host передайте результат `decodeConfiguration` в `loadExtensions`. `directory` задаёт доверенную директорию конфигурации, а `projectText` при наличии передаёт текст проектных предпочтений.
+In a programmatic Host, pass the result of `decodeConfiguration` to `loadExtensions`. `directory` specifies the trusted configuration directory and optional `projectText` supplies project preferences.
 
 ```js
 import { randomUUID } from 'node:crypto';
@@ -47,13 +49,14 @@ export async function configureExtensions(trustedJson, directory, projectText) {
 }
 ```
 
-`extensions.selection` содержит разрешённую эффективную конфигурацию или ошибку предпочтений. `await extensions.selectController()` возвращает выбранный `profile` и `provider` либо причину недоступности. Host может отдельно выбрать допустимый профиль через `selectController(profileId)`. Передайте `profile`, `provider`, `extensions.catalog`, `extensions.providerFor` и при наличии `extensions.tools` в `createOrchestrator` вместе с остальными портами Host. Разрешённые профили определяет доверенный grant. После остановки использующих реестр операций вызовите `await extensions.close()`.
+`extensions.selection` contains the resolved effective configuration or a preferences error. `await extensions.selectController()` returns the selected `profile` and `provider`, or the reason for unavailability. The Host may explicitly select an allowed profile via `selectController(profileId)`. Pass `profile`, `provider`, `extensions.catalog`, `extensions.providerFor` and, when available, `extensions.tools` to `createOrchestrator` together with the other Host ports. The trusted grant determines permitted profiles. After operations using the registry have stopped, call `await extensions.close()`.
 
-Чтобы отключить плагин, укажите `enabled: false` или удалите его запись из доверенного конфига и соберите новый реестр. Уже записанные findings, observations и outcomes остаются доступны в прежнем хранилище. Новые вызовы недоступного профиля получают адресный отказ.
+To disable a plugin, set `enabled: false` or remove its record from trusted configuration and construct a new registry. Recorded findings, observations and outcomes remain available in the original store. New invocations of an unavailable profile receive a specific refusal.
 
-## Минимальная фабрика
+<a name="минимальная-фабрика"></a>
+## Minimal factory
 
-Создайте `review-plugin.mjs` рядом с доверенным конфигом. Manifest объявляет `id`, версию поставки `version`, major API `apiVersion: 1` и имена используемых exports. `providers.<id>.adapter` выбирает плагин по manifest id. `providerId` в `describe()` совпадает с переданным идентификатором endpoint.
+Create `review-plugin.mjs` alongside the trusted configuration. The manifest declares `id`, distribution `version`, major API `apiVersion: 1` and the names of used exports. `providers.<id>.adapter` selects a plugin by manifest ID. `providerId` in `describe()` matches the supplied endpoint identifier.
 
 ```js
 import { randomUUID } from 'node:crypto';
@@ -115,27 +118,29 @@ export async function loadSkill({ id, content, signal }) {
 }
 ```
 
-Фабрика реального адаптера регистрирует ресурсы через `onClose(fn)` при их получении, до завершения инициализации. Сессия владеет своими вызовами. Адаптер связывает события с `attemptId`, реагирует на `signal` и `cancel(session, attemptId)`, а `close(session)` подтверждает отсоединение. Если вызов мог уйти во внешний сервис и его результат неизвестен, верните исход с неизвестным эффектом. При передаче структурированного результата Controller используйте контракт Decision v1. [Контракты исполнения](CONTRACTS.md)
+A real adapter factory registers resources via `onClose(fn)` as they are acquired, before initialization completes. A session owns its invocations. The adapter correlates events with `attemptId`, responds to `signal` and `cancel(session, attemptId)`, and `close(session)` confirms detach. If an invocation may have reached an external service and its outcome is unknown, return an outcome with unknown effect. For a structured Controller result, use the Decision v1 contract. [Execution contracts](CONTRACTS.md)
 
-## Инструкции skill
+<a name="инструкции-skill"></a>
+## Skill instructions
 
-Поместите инструкции обычным текстом в `review.txt`. Каталог получает только метаданные. Controller добавляет `review-guide` в `skills` делегирования, чтобы загрузить текст для этого вызова. При изменении текста увеличьте версию источника. Несовпадение версии между каталогом и чтением, отсутствие ресурса и усечение по лимиту передаются исполнителю явно.
+Put the instructions as plain text in `review.txt`. The catalog receives metadata only. The Controller adds `review-guide` to delegation `skills` to load text for that invocation. Increase the source version when changing its text. A mismatch between catalog and read version, missing resource or truncation by a limit is reported explicitly to the executor.
 
-Для выбранного Worker Host передаёт отдельно role instructions и структурированные `skillInstructions` (id, version, status, текст/причина). Inline-текст доверенного Catalog — самостоятельный источник, не дублируется через loader; при его отсутствии используется loader, а отсутствующий/несогласованный источник явно unavailable. Controller получает только metadata. Те же материализованные инструкции хешируются и передаются CLI/ACP; исторический hash до исправления доставки не считается доказательством эквивалентного prompt. Native skill discovery Controller не изменяется. Поле `Action.skills` относится **исключительно к Host-managed Catalog**. Отсутствие идентификатора в этом каталоге не означает отсутствия provider-native skill, файлов проекта, инструкций, скриптов или terminal tools. Нативная работа не требует регистрации в каталоге Host; он не сканирует проектные директории и не подменяет средства исполнения. Только ошибочно указанный **явный** Host Catalog ID возвращает адресный `CAPABILITY_UNAVAILABLE`, не вывод о нативных возможностях провайдера.
+For a selected Worker the Host delivers role instructions and structured `skillInstructions` (id, version, status, text/reason) separately. Inline text from the trusted Catalog is its own source and is not duplicated via a loader; otherwise the loader is used, and a missing/inconsistent source is explicitly unavailable. The Controller receives metadata only. The same materialized instructions are hashed and delivered to CLI/ACP; a historical hash before the delivery correction does not establish prompt equivalence. Controller native skill discovery is unchanged. `Action.skills` refers **exclusively to the Host-managed Catalog**. An identifier absent from that catalog does not establish absence of a provider-native skill, project file, instruction, script or terminal tool. Native work requires no Host catalog registration; the Host does not scan project directories or replace execution tools. Only an incorrectly specified **explicit** Host Catalog ID produces a specific `CAPABILITY_UNAVAILABLE`, not a conclusion about provider-native capabilities.
 
-Для отказа по явно выбранному незарегистрированному skill Controller получает `CAPABILITY_UNAVAILABLE`, category `skill`, resource (ID) и краткое пояснение в bounded action context: native capabilities независимы от Host Catalog. Registered source unavailable сохраняется отдельным статусом материала/metadata; required provider capability failure и permission denial имеют собственные технические причины. Host не удаляет неизвестный ID из Decision и не ищет замену.
+On refusal of an explicitly selected unregistered skill, the Controller receives `CAPABILITY_UNAVAILABLE`, category `skill`, resource (ID) and a short explanation in bounded action context: native capabilities are independent of Host Catalog. Registered source unavailability remains a distinct material/metadata status; required provider capability failure and permission denial have their own technical reasons. The Host does not remove unknown IDs from Decisions or seek replacements.
 
-Ссылки `resources` описывают ресурсы источника. Они сами по себе не предоставляют доступ к файлам. Явные требования пользователя имеют приоритет при конфликте со skill. Всегда действуют полномочия пользователя и провайдера. Смысл ограничений интерпретирует модель.
+`resources` references describe source resources. They do not themselves grant file access. Explicit user requirements take precedence over conflicting skill instructions. User and provider authority always apply. The model interprets the meaning of constraints.
 
-## Внешние инструменты
+<a name="внешние-инструменты"></a>
+## External tools
 
-Объявите export `tool` в manifest и включите его id в доверенный `tools` список. Определение содержит `id`, `description`, `resource`, `effect` (`read` или `write`), объектную JSON Schema `inputSchema` и `invoke(input, scope)`. Опциональный `cancel(scope)` запрашивает остановку. `scope` содержит `operationId`, `attemptId`, `callId` и `signal`. `invoke` возвращает JSON-значение. Результат получает коррелированную ссылку наблюдения, а превышение лимита возвращает явный статус усечения.
+Declare a `tool` export in the manifest and enable its ID in the trusted `tools` list. The definition contains `id`, `description`, `resource`, `effect` (`read` or `write`), object JSON Schema `inputSchema` and `invoke(input, scope)`. Optional `cancel(scope)` requests cancellation. `scope` contains `operationId`, `attemptId`, `callId` and `signal`. `invoke` returns a JSON value. The result receives a correlated observation reference, and exceeding a limit yields explicit truncation status.
 
-Перед вызовом Host проверяет схему и запрашивает разрешение для `resource` через связанный с попыткой permission broker. Если разрешение недоступно или отклонено, вызов не начинается. При наличии MCP bridge модель видит схему через `tools/list` и вызывает зарегистрированный инструмент через `tools/call`. Встроенные context tools используют только права и ссылки живой попытки. Нативные terminal, edit и VCS принадлежат провайдеру.
+Before invoking, the Host checks the schema and requests permission for `resource` through the attempt-correlated permission broker. If permission is unavailable or refused, the invocation does not start. If an MCP bridge is present, the model sees the schema via `tools/list` and invokes the registered tool via `tools/call`. Built-in context tools use only permissions and references of the live attempt. Native terminal, editing and VCS belong to the provider.
 
-Автор плагина может указать `permissionPreviewFields: ['version', 'target']` для полей, которые безопасно показать пользователю. Broker получает JSON в `action.details` с разрешёнными скалярными значениями верхнего уровня в `arguments`. Остальные поля и вложенные значения скрываются с отметкой `redacted`. Поля, не помещающиеся в предел 4 КиБ, пропускаются целиком с отметкой `truncated`. По умолчанию значения скрыты. Preview предназначен для получателя запроса разрешения и не меняет аргументы, передаваемые в `invoke`.
+Plugin authors may specify `permissionPreviewFields: ['version', 'target']` for fields safe to show the user. The broker receives JSON in `action.details` with allowed top-level scalar values in `arguments`. Other fields and nested values are hidden with a `redacted` indicator. Fields that do not fit within 4 KiB are omitted entirely with a `truncated` indicator. Values are hidden by default. The preview is for the permission request recipient and does not change arguments passed to `invoke`.
 
-Прерванный запущенный вызов сначала получает статус и эффект `unknown`. Если вызов позднее возвращает результат в работающем Host, журнал сохраняет отдельное наблюдение с тем же `callId` и отметкой `late: true`. Оно доступно при чтении истории и передаётся в контекст при допустимом продолжении. Эффект остаётся неизвестным, а получение результата само по себе не запускает новый ход.
+An interrupted running invocation initially receives unknown status and effect. If it later returns a result in the running Host, the journal retains a separate observation with the same `callId` and `late: true`. It is available on history reads and delivered in context on permitted continuation. The effect remains unknown; receiving the result does not itself trigger a new turn.
 
 ### Optional transient model activity
 
@@ -165,9 +170,10 @@ Ordinary MCP requests retain only **active** ID correlation. Identical concurren
 
 The registration contract now accepts the syntactically valid external IDs `context_list`, `context_fetch`, `evidence_list`, `evidence_fetch` and `submit_decision`. The existing MCP bridge assigns each active RO built-in a deterministic free alias; an external tool ID is never silently shadowed. This uses the original `compileExternalTool` + `ToolPort` permission/schema route, not only a synthetic bridge catalog. The historical per-invocation **32-call cumulative** External ToolPort quota was removed; no substitute count quota was introduced. Input/output byte limits, authorization, permission decisions, cancellation, late ToolReceipts and truthful effect/provenance retain their prior contract. Ordinary transport replay remains at-most active correlated and is **not** exactly-once once the active request is freed. Actual ToolReceipts remain accepted observations even when completed transport state is discarded.
 
-## C24 — Native shortcuts и optional input bridge
+<a name="c24--native-shortcuts-и-optional-input-bridge"></a>
+## C24 — Native shortcuts and optional input bridge
 
-Discovery читает только bounded YAML frontmatter (32 KiB) реального `~/.agents/skills/*/SKILL.md` и `<cwd>/.agents/skills/*/SKILL.md`; project имеет приоритет имени, malformed/ambiguous metadata не превращаются в gate. Explicit shortcut или exact discovered absolute path сохраняет user provenance; содержимое SKILL.md не копируется в Host instructions и может измениться. Это не registry разрешённых навыков и не inventory провайдера. Зарегистрированные `--skill` остаются прежним отдельным контрактом. Third-party ProviderPort без новых optional capabilities продолжает обычную работу; адаптеры могут добавлять native bindings и ordered delivery без новых core branches по имени провайдера.
+Discovery reads only bounded YAML frontmatter (32 KiB) from actual `~/.agents/skills/*/SKILL.md` and `<cwd>/.agents/skills/*/SKILL.md`; project names take precedence, malformed/ambiguous metadata does not become a gate. An explicit shortcut or exact discovered absolute path preserves user provenance; SKILL.md contents are not copied into Host instructions and may change. This is neither a registry of allowed skills nor a provider inventory. Registered `--skill` retains its existing separate contract. Third-party ProviderPort implementations without new optional capabilities continue ordinary work; adapters may add native bindings and ordered delivery without adding core branches based on provider name.
 
 ### C24 adapter capabilities and input bridge
 
