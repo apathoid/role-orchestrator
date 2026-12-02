@@ -17,25 +17,33 @@ function outsideFences(body) {
   });
 }
 function anchors(body) {
-  const result = new Set(), counts = new Map();
+  const result = new Set(), usedHeadings = new Set(), counts = new Map();
   for (const line of outsideFences(body)) {
     for (const match of line.matchAll(/<a\s+(?:name|id)="([^"]+)"\s*><\/a>/g)) result.add(match[1]);
     const heading = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line)?.[1];
     if (!heading) continue;
     const slug = heading.toLowerCase().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
       .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '').replace(/ /g, '-');
-    const count = counts.get(slug) ?? 0;
-    result.add(count ? slug + '-' + count : slug);
+    let count = counts.get(slug) ?? 0;
+    let unique = count ? slug + '-' + count : slug;
+    while (usedHeadings.has(unique)) unique = slug + '-' + (++count);
+    usedHeadings.add(unique);
+    result.add(unique);
     counts.set(slug, count + 1);
   }
   return result;
+}
+// Ignore Markdown-looking examples in inline code. Keep code span contents
+// out of link matching, while allowing a code span in an actual link label.
+function withoutInlineCode(line) {
+  return line.replace(/(\x60+)([^\n]*?)\1(?!\x60)/g, span => ' '.repeat(span.length));
 }
 export async function checkDocumentLinks(root, paths) {
   const cache = new Map();
   let links = 0;
   for (const path of paths) {
     for (const line of outsideFences(await readFile(resolve(root, path), 'utf8'))) {
-      for (const match of line.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+      for (const match of withoutInlineCode(line).matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
         const [target, fragment] = match[1].split('#');
         if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
         const actual = target ? resolve(root, dirname(path), decodeURIComponent(target)) : resolve(root, path);

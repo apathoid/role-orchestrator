@@ -3,6 +3,7 @@ import { readdir, readFile, access } from 'node:fs/promises';
 import { resolve, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkDocumentLinks } from './check-document-links.mjs';
+import { checkRegressionSuites } from './check-ci-suites.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 await access(resolve(root, 'development')).then(() => { throw new Error('Legacy development/ must not exist'); }, error => { if (error.code !== 'ENOENT') throw error; });
@@ -80,14 +81,7 @@ for (const suite of ['foundation','core','contracts','integration','acceptance']
 // The root aggregate is a sequential composition of the same suite commands.
 // CI executes those commands independently; adding an aggregate suite must also
 // update regression.yml. Keep this check about engineering coverage, not runtime.
-const aggregateSuites = pkg.scripts.test.split(' && ').map(command => {
-  const match = /^npm run (test:[a-z-]+)$/.exec(command);
-  assert.ok(match, 'Review CI equivalence for aggregate command: ' + command);
-  return match[1];
-});
-const regressionWorkflow = await read('.github/workflows/regression.yml');
-const ciSuites = [...regressionWorkflow.matchAll(/--command npm run (test:[a-z-]+)\b/g)].map(match => match[1]);
-assert.deepEqual([...ciSuites].sort(), [...aggregateSuites].sort(), 'Root test and CI suite coverage differ');
+checkRegressionSuites(pkg.scripts.test, await read('.github/workflows/regression.yml'));
 console.log(JSON.stringify({markdownFiles:paths.length,localLinks:linkCount,
   requirements:requirements.length,acceptanceScenarios:scenarios.length,migrationCriteria:migration.length,
   runtimeTests:'NOT RUN: specification validation only'},null,2));
