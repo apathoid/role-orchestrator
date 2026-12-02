@@ -6,6 +6,7 @@ import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
+import { createOperationStateStore } from '../../src/adapters/state/operation-store.js';
 import { applyEvent, resourceSnapshot } from '../../src/core/operation.js';
 import { setup } from '../fixtures/application.js';
 import { request } from '../fixtures/core.js';
@@ -20,11 +21,11 @@ for (const [boundary, status, effects] of [
   ['after_outcome_commit', 'terminal', 1],
   ['after_terminal_commit', 'terminal', 1],
   ['after_delivery', 'terminal', 1],
-]) {
-  test('durable dispatch crash boundary: ' + boundary, { timeout: 5000 }, async t => {
+ ]) for(const scoped of (['after_dispatch_record','after_provider_dispatch','after_delivery'].includes(boundary)?[false,true]:[false])) {
+  test('durable dispatch crash boundary: ' + boundary+(scoped?' (C30 scoped)':''), { timeout: 5000 }, async t => {
     const directory = await fs.mkdtemp(join(tmpdir(), 'role-orchestrator-crash-'));
     t.after(() => fs.rm(directory, { recursive: true, force: true }));
-    const child = fork(new URL('../fixtures/dispatch-crash.js', import.meta.url), [directory, boundary], { silent: true });
+    const child = fork(new URL('../fixtures/dispatch-crash.js', import.meta.url), [directory, boundary, '',scoped?'scoped':'legacy'], { silent: true });
     const exit = once(child, 'exit');
     t.after(async () => { child.kill('SIGKILL'); await exit; });
     const { operationId, delivered } = await Promise.race([
@@ -35,7 +36,7 @@ for (const [boundary, status, effects] of [
     child.kill('SIGKILL');
     assert.deepEqual(await exit, [null, 'SIGKILL']);
 
-    const durable = createLocalStateStore(directory);
+    const durable = scoped?createOperationStateStore(directory):createLocalStateStore(directory);
     await durable.open();
     t.after(() => durable.close());
     const persisted = await durable.load(operationId);
@@ -47,12 +48,16 @@ for (const [boundary, status, effects] of [
     if (status === 'dispatched') assert.equal(attempt.dispatchCertainty, 'unknown');
 
     const { api, invocations, events } = setup({ store: durable, idPrefix: 'recovered-' });
-    const duplicate = await api.submit(request());
-    const redelivered = await duplicate.completion;
-    assert.equal(redelivered.operationId, operationId);
-    if (boundary === 'after_terminal_commit' || boundary === 'after_delivery') {
-      assert.equal(redelivered.status, 'finished');
-      assert.equal(redelivered.assessment.answer, 'Direct answer');
+    if(scoped&&persisted.status==='active'){
+      // An active journal without a local execution is not a completion.
+      await assert.rejects(api.submit(request()),{code:'STORE_UNAVAILABLE'});
+    }else{
+      const redelivered=await(await api.submit(request())).completion;
+      assert.equal(redelivered.operationId,operationId);
+      if(boundary==='after_terminal_commit'||boundary==='after_delivery'){
+        assert.equal(redelivered.status,'finished');
+        assert.equal(redelivered.assessment.answer,'Direct answer');
+      }
     }
     assert.equal(invocations.length, 0);
     const completed = await (await api.resume(operationId)).completion;
@@ -86,9 +91,9 @@ for (const [boundary, status, effects] of [
   });
 }
 
-test('an unacknowledged durable dispatch record is read but does not send an invocation', async t => {
+for(const scoped of [false,true])test('an unacknowledged durable dispatch record is read but does not send an invocation'+(scoped?' (C30 scoped)':''), async t => {
   const directory = await fs.mkdtemp(join(tmpdir(), 'role-orchestrator-ack-'));
-  const durable = createLocalStateStore(directory);
+  const durable = scoped?createOperationStateStore(directory):createLocalStateStore(directory);
   await durable.open();
   t.after(async () => { await durable.close(); await fs.rm(directory, { recursive: true, force: true }); });
   let lostAcknowledgement = false;
@@ -136,9 +141,9 @@ test('a provider disconnect round-trips its exact terminal uncertainty through t
   assert.equal(restored.attempts[0].dispatchCertainty, 'unknown');
 });
 
-test('outcome CAS conflict and lost final ACK retry only the local record', async t => {
+for(const scoped of [false,true])test('outcome CAS conflict and lost final ACK retry only the local record'+(scoped?' (C30 scoped)':''), async t => {
   const directory = await fs.mkdtemp(join(tmpdir(), 'role-orchestrator-delivery-'));
-  const durable = createLocalStateStore(directory);
+  const durable = scoped?createOperationStateStore(directory):createLocalStateStore(directory);
   await durable.open();
   t.after(async () => { await durable.close(); await fs.rm(directory, { recursive: true, force: true }); });
   let outcomeConflict = true;
@@ -219,4 +224,30 @@ test('durable outcome and final delivery survive a failing diagnostic sink', asy
   assert.equal(redelivered.assessment.answer, completed.assessment.answer);
   assert.equal(redelivered.attempts[0].outcome.terminal, 'completed');
   assert.equal(restarted.invocations.length, 0);
+});
+
+test('C30-R T45-T49 binding before confirmed initial commit never triggers duplicate dispatch',async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'ro-initial-ack-'));
+  const store=createOperationStateStore(directory);
+  await store.open();
+  t.after(async()=>{await store.close();await fs.rm(directory,{recursive:true,force:true});});
+  let id;
+  const first=setup({store:{...store,async commit(operationId,revision,next,payloads){
+    id=operationId;
+    assert.equal(revision,null);
+    assert.equal((await store.commit(operationId,revision,next,payloads)).kind,'committed');
+    return {kind:'unavailable'};
+  }}});
+  await assert.rejects(first.api.submit(request()),{code:'STORE_UNAVAILABLE'});
+  assert.equal(first.invocations.length,0);
+  assert.equal((await store.load(id)).status,'active');
+  await first.api.close();
+  const next=setup({store,idPrefix:'next-'});
+  try{
+    await assert.rejects(next.api.submit(request()),{code:'STORE_UNAVAILABLE'});
+    assert.equal(next.invocations.length,0);
+    const recovered=await(await next.api.resume(id)).completion;
+    assert.equal(recovered.status,'finished');
+    assert.equal(next.invocations.length,1);
+  }finally{await next.api.close();}
 });

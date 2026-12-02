@@ -93,8 +93,15 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   async function storedTurn(sessionId,request,session){
     const id=operationRequestId(sessionId,request.requestId);
     // null is an explicit new-format initial target, not missing metadata.
-    if(request.operationId!==undefined)return api.findRequest(id,true,request.operationId,sessionId);
-    if(request.targetOperationId!==undefined)return api.findRequest(id,true,request.targetOperationId,sessionId);
+    if(request.operationId!==undefined||request.targetOperationId!==undefined){
+      const target=request.operationId!==undefined?request.operationId:request.targetOperationId;
+      const operation=await api.findRequest(id,true,target,sessionId);
+      if(operation&&request.targetOperationId!==undefined){
+        const range=turnRange(operation,id);
+        if(!range||range.continuing!==(request.targetOperationId!==null))throw invalid('Stored turn identity does not match its target');
+      }
+      return operation;
+    }
     // Historical, incomplete membership is never guessed from an arbitrary
     // Operation. Search only known members and the old initial identity.
     const matches=await Promise.all([...session.operations.map(op=>api.findRequest(id,true,op)),api.findRequest(id,true,null)]);

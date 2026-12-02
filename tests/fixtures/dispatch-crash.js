@@ -1,11 +1,12 @@
 import { appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
+import { createOperationStateStore } from '../../src/adapters/state/operation-store.js';
 import { final, setup } from './application.js';
 import { request } from './core.js';
 
-const [, , directory, boundary, cwd] = process.argv;
-const durable = createLocalStateStore(directory);
+const [, , directory, boundary, cwd, layout] = process.argv;
+const durable = layout==='scoped'?createOperationStateStore(directory):createLocalStateStore(directory);
 await durable.open();
 const pause = (operationId, delivered = false) => {
   process.send({ operationId, delivered });

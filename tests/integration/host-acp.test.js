@@ -1505,7 +1505,11 @@ test('C24 final T32 ACP redelivery remains read-only after reducing decoded admi
   }finally{await first.close();}
   const wire=()=>readFile(join(cwd,'c24-wire.jsonl'),'utf8');
   const before=await wire();
-  const updated=JSON.parse(await readFile(config,'utf8'));updated.input={maxBytes:64};await writeFile(config,JSON.stringify(updated));
+  const stateDir=join(cwd,'state');
+  const names=(await readdir(stateDir,{recursive:true})).filter(name=>name.endsWith('.blob')||/^[a-f0-9]{64}.*\.json$/u.test(name.split('/').at(-1))&&name.startsWith('operations-v2/'));
+  const saved=await Promise.all(names.map(name=>readFile(join(stateDir,name))));
+  assert.ok(names.some(name=>name.endsWith('.blob')));
+  const updated=JSON.parse(await readFile(config,'utf8'));updated.input={maxBytes:64};updated.storage.artifactRetention={maxAgeMs:0,maxBytes:0};await writeFile(config,JSON.stringify(updated));
   const second=launch(cwd,config);
   try{
     await initialize(second.agent);
@@ -1515,6 +1519,7 @@ test('C24 final T32 ACP redelivery remains read-only after reducing decoded admi
     await assert.rejects(send(second,sessionId,'accepted-initial',[blocks[0],{...image,data:Buffer.alloc(3*1024*1024,8).toString('base64')}]));
     await assert.rejects(send(second,sessionId,'new-large'));
     assert.equal(await wire(),before,'no duplicate or rejected native dispatch');
+    assert.deepEqual(await Promise.all(names.map(name=>readFile(join(stateDir,name)))),saved);
     assert.equal((await send(second,sessionId,'new-small',[{type:'text',text:'new small turn'}])).stopReason,'end_turn');
     assert.equal((await wire()).trim().split('\n').length,3);
   }finally{await second.close();}

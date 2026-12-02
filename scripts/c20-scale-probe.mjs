@@ -137,7 +137,7 @@ console.log('C20_SCALE '+JSON.stringify({node:process.version,scope:'real local-
              const found=await reader.list(id);
              measures.push({kind,reads,bytes,ms:performance.now()-start,entries:found.length});
              if(kind==='full')assert.equal(found.length,16);
-             if(kind==='matched')assert.deepEqual(found,[state]);
+             if(kind==='matched'){assert.equal(found.length,1);assert.equal(encodeSnapshot(found[0]),encodeSnapshot(state));}
              if(kind==='absent')assert.deepEqual(found,[]);
            }
            console.log('C30R_LEGACY_LOOKUP '+JSON.stringify({operations:16,measures,scope:'same legacy snapshots; actual readFile calls and bytes; filename filtering only, no timing threshold'}));
