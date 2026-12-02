@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import { access, stat } from 'node:fs/promises';
 import { constants, fstatSync } from 'node:fs';
 import { delimiter, isAbsolute, resolve } from 'node:path';
@@ -13,7 +12,7 @@ import { runCli } from '../hosts/cli.js';
 import { dispatchCommand, hostError, HostError, isAdministrativeAction, operationTrace } from '../hosts/commands.js';
 import { cliConfiguration, cliStoreSelection, configurationPath, executionControlRef } from './cli-config.js';
 import { knownConfigurationSecrets } from './configuration-secrets.js';
-import { LocalStoreError, probeLocalStore, readLocalOperation } from '../adapters/state/local-store.js';
+import { operationDirectory, probeScopedOperation, readInitialOperationId, readScopedOperation } from '../adapters/state/operation-store.js';
 import { controlStreams } from '../hosts/control-streams.js';
 
 const cwd = process.cwd();
@@ -116,9 +115,10 @@ process.exitCode = process.argv[2] === 'acp' ? await (await import('./acp.js')).
         else stop.signal.addEventListener('abort', cancelForeground, { once: true });
       };
       const startsWork = invocation.command.action === 'run' || invocation.command.action === 'resume';
-      const discoveryDeadline = performance.now() + 5_000;
-      for (;;) {
-        const descriptor = await readDescriptor(stateDirectory).catch(error => {
+      const target=invocation.command.action==='run'?await readInitialOperationId(stateDirectory,invocation.command.requestId):invocation.command.operationId;
+      const descriptorDirectory=target===undefined?undefined:operationDirectory(stateDirectory,target);
+      {
+        const descriptor = descriptorDirectory===undefined?undefined:await readDescriptor(descriptorDirectory).catch(error => {
           if (administrative) throw new HostError('STORE_UNAVAILABLE', 'Cannot read control descriptor in State Store ' + stateDirectory);
           throw error;
         });
@@ -152,7 +152,7 @@ process.exitCode = process.argv[2] === 'acp' ? await (await import('./acp.js')).
               break;
             } catch(error) {
               if (connection !== 0 || !reconnectKey || stop.signal.aborted || hostError(error).code !== 'CONTROL_RESPONSE_LOST') throw error;
-              const current = await readDescriptor(stateDirectory);
+              const current = descriptorDirectory===undefined?undefined:await readDescriptor(descriptorDirectory);
               if (current?.token !== descriptor.token || current.path !== descriptor.path) throw error;
               void input.report('Control connection lost; reconnecting the original work binding without replay.');
             } finally { watch.abort(); await polling; }
@@ -163,9 +163,6 @@ process.exitCode = process.argv[2] === 'acp' ? await (await import('./acp.js')).
         let owner;
         /** @type {Awaited<ReturnType<typeof import('./runtime.js').openRuntime>> | undefined} */
         let runtime;
-        /** @type {PromiseWithResolvers<Awaited<ReturnType<typeof import('./runtime.js').openRuntime>>>} */
-        const readiness = Promise.withResolvers();
-        void readiness.promise.catch(() => {});
         try {
           if (administrative) {
             const { action, operationId } = invocation.command;
@@ -173,20 +170,13 @@ process.exitCode = process.argv[2] === 'acp' ? await (await import('./acp.js')).
             let operation;
             try {
               if (action === 'cancel') {
-                // Preserve snapshot diagnostics, then observe ownership as late
-                // as possible. A busy writer still takes the existing discovery
-                // path even when the saved snapshot cannot be read.
-                try {
-                  await readLocalOperation(stateDirectory, operationId);
-                } catch (error) {
-                  if (!(error instanceof LocalStoreError && error.reason === 'absent')) throw error;
-                } finally {
-                  await probeLocalStore(stateDirectory);
-                }
+                operation=await readScopedOperation(stateDirectory,operationId);
+                if(!operation)throw new HostError('INVALID_PROPOSAL','Unknown Operation');
+                await probeScopedOperation(stateDirectory,operationId);
               } else {
                 // Atomic snapshots can be observed without acquiring writer
                 // ownership. The live endpoint remains preferred above.
-                operation = await readLocalOperation(stateDirectory, operationId);
+                operation = await readScopedOperation(stateDirectory, operationId);
               }
             } catch (error) {
               const issue = hostError(error);
@@ -206,27 +196,18 @@ process.exitCode = process.argv[2] === 'acp' ? await (await import('./acp.js')).
           const { openRuntime } = await import('./runtime.js');
           runtime = await openRuntime({ configuration, configurationDirectory, stateDirectory,
             permissions: { handleRequest:clients.handlePermission }, interactions: { available:clients.available,handleRequest:clients.handleInteraction }, launch: invocation.launch,
-          }, startsWork ? async () => {
-            const startupDeadline = performance.now() + 30_000;
-            owner = await openControl(stateDirectory, configurationRef, async (command, accepted) => {
-              if (runtime) return dispatchCommand(runtime.api, command, accepted);
-              const timer = new AbortController();
-              try {
-                const ready = await Promise.race([
-                  readiness.promise,
-                  delay(Math.max(0, startupDeadline - performance.now()), undefined, { ref: false, signal: timer.signal })
-                    .then(() => { throw new HostError('CONTROL_STARTUP_TIMEOUT', 'The live owner has not finished initialization'); }),
-                ]);
-                return dispatchCommand(ready.api, command, accepted);
-              } finally { timer.abort(); }
-            }, invocation.launch, { ...controlStreams(() => runtime?.api), pending:clients.pending,respond:clients.respond,
-              ownerAccepted:(id,requestId,enabled)=>clients.accept(id,requestId,true,enabled),ownerDetached:clients.detach }).catch(error => {
-              if (!['EPERM', 'EAFNOSUPPORT', 'ENOSYS'].includes(error?.code)) throw error;
-              process.stderr.write('CONTROL_UNAVAILABLE: local socket transport unavailable; this process retains writer ownership\n');
-              return undefined;
+            operationOwnership:{
+              acquired:async id=>{try{await owner?.bindOperation(id);}catch{process.stderr.write('CONTROL_UNAVAILABLE: Operation descriptor could not be published\n');}},
+              released:async id=>{try{await owner?.unbindOperation(id);}catch{/* stale address is not ownership */}},
+            },
+          });
+          if(startsWork)owner=await openControl(stateDirectory,configurationRef,(command,accepted)=>dispatchCommand(/** @type {NonNullable<typeof runtime>} */ (runtime).api,command,accepted),
+            invocation.launch,{...controlStreams(()=>runtime?.api),pending:clients.pending,respond:clients.respond,
+              ownerAccepted:(id,requestId,enabled)=>clients.accept(id,requestId,true,enabled),ownerDetached:clients.detach},
+            {directoryForOperation:id=>operationDirectory(stateDirectory,id),initialOperation:id=>readInitialOperationId(stateDirectory,id)}).catch(error=>{
+              if(!['EPERM','EAFNOSUPPORT','ENOSYS'].includes(error?.code))throw error;
+              process.stderr.write('CONTROL_UNAVAILABLE: local socket transport unavailable\n');return undefined;
             });
-          } : undefined);
-          readiness.resolve(runtime);
           const api = runtime.api;
           const cancel = onAccepted(id => api.cancel(id, 'client'));
           let detach = () => {};
@@ -247,17 +228,9 @@ process.exitCode = process.argv[2] === 'acp' ? await (await import('./acp.js')).
             finishPresentation(result);
             return result;
           } finally { detach(); }
-        } catch (error) {
-          readiness.reject(error);
-          if (runtime || hostError(error).code !== 'STATE_STORE_IN_USE') throw error;
-          if (stop.signal.aborted) throw new HostError('CANCELLED', 'Interrupted while waiting for the local owner');
-          if (performance.now() >= discoveryDeadline) {
-            throw new HostError('STATE_STORE_IN_USE', 'State Store ' + stateDirectory + ' has a writer without a reachable CLI control endpoint');
-          }
         } finally {
-          try { await owner?.close(); } finally { await runtime?.close(); }
+          try { await runtime?.close(); } finally { await owner?.close(); }
         }
-        await delay(25);
       }
     } finally { renderer.close(); input.close(); process.removeListener('SIGINT', interrupt); }
   },()=>deferredSummary?.());

@@ -51,12 +51,22 @@ function launchKey(overrides = {}) {
   return JSON.stringify([overrides.controllerProfile ?? null, overrides.preferredSkills ?? null]);
 }
 
-/** @param {string} directory @param {string} configurationRef @param {Execute} execute @param {LaunchOverrides} [launch] @param {ControlStreams} [streams] */
-export async function openControl(directory, configurationRef, execute, launch, streams) {
+/** @param {string} directory @param {string} configurationRef @param {Execute} execute @param {LaunchOverrides} [launch] @param {ControlStreams} [streams] @param {{directoryForOperation:(id:string)=>string, initialOperation:(requestId:string)=>Promise<string|undefined>}} [scope] */
+export async function openControl(directory, configurationRef, execute, launch, streams,scope) {
   const parent = await mkdtemp(join(tmpdir(), 'ro-control-'));
   const descriptor = { path: join(parent, 's'), token: randomUUID(), pid: process.pid };
   const location = join(directory, descriptorName);
   const staging = location + '.' + descriptor.token;
+  /** @type {Set<string>} */
+  const ownedOperations=new Set();
+  /** @param {string|undefined} operationId @param {string} requestId */
+  const requestKey=(operationId,requestId)=>scope?JSON.stringify([operationId,requestId]):requestId;
+  /** @param {string} target */
+  async function publishDescriptor(target){
+    const temporary=target+'.'+descriptor.token;
+    try{await writeFile(temporary,JSON.stringify(descriptor),{mode:0o600,flag:'wx'});await rename(temporary,target);}
+    finally{await rm(temporary,{force:true});}
+  }
   /** @type {Set<Socket>} */
   const sockets = new Set();
   /** @type {Set<Promise<void>>} */
@@ -134,6 +144,10 @@ export async function openControl(directory, configurationRef, execute, launch, 
     if (decoded.kind === 'rejected') throw new HostError('CONTROL_INVALID', 'Invalid control request: ' + decoded.reason.path);
     const { requestId, action, operationId, payload, token } = decoded.value;
     if (token !== descriptor.token) throw new HostError('CONTROL_UNAUTHORIZED', 'Invalid control session token');
+    const target=scope&&action==='run'?await scope.initialOperation(requestId):operationId;
+    if(scope&&(!target||!ownedOperations.has(target)||(operationId!==undefined&&target!==operationId)))
+      throw new HostError('CONTROL_OPERATION_NOT_OWNED','The addressed Operation is not owned by this runtime');
+    const key=requestKey(target,requestId);
     const administrative = isAdministrativeAction(action);
     if (!administrative && payload.configurationRef !== configurationRef) {
       throw new HostError('CONTROL_CONFIGURATION_MISMATCH', 'Live owner uses a different configuration');
@@ -159,7 +173,7 @@ export async function openControl(directory, configurationRef, execute, launch, 
     const {stream: _stream, interactive: _interactive, reconnectKey: _reconnectKey, ...executionPayload} = payload;
     const { configurationRef: _configuration, launch: _launch, ...administrativePayload } = executionPayload;
     const fingerprint = JSON.stringify([action, operationId, administrative ? administrativePayload : executionPayload]);
-    let entry = requests.get(requestId);
+    let entry = requests.get(key);
     if (entry && entry.fingerprint !== fingerprint) throw new HostError('IDENTITY_CONFLICT', 'Request id reused');
     if (stopping || (closing && !entry && (action === 'run' || action === 'resume'))) {
       throw new HostError('CONTROL_CLOSING', 'The live owner is closing');
@@ -180,7 +194,7 @@ export async function openControl(directory, configurationRef, execute, launch, 
       const answerKey = interactive && (action === 'run' || action === 'resume') ? randomUUID() : undefined;
       const result = Promise.resolve().then(() => {
         if (action === 'answer') {
-          const owner = payload.ownerRequestId && requests.get(payload.ownerRequestId);
+          const owner = payload.ownerRequestId && requests.get(requestKey(target,payload.ownerRequestId));
           if (!streams || !owner || !owner.answerKey || owner.answerKey !== payload.answerKey ||
               owner.settled || !owner.ownerBound || owner.ownerClients.size === 0 || owner.operationId !== operationId || !payload.reply || payload.reply.operationId !== operationId) {
             throw new HostError('CONTROL_INTERACTION_OWNER_REQUIRED', 'Interaction answer requires the owning work request');
@@ -188,7 +202,7 @@ export async function openControl(directory, configurationRef, execute, launch, 
           return streams.respond(payload.reply);
         }
         return execute({ action, requestId, operationId, ...payload }, id => {
-        const current = requests.get(requestId);
+        const current = requests.get(key);
         if (current) {
           current.operationId = id;
           current.ownerBound = ownerClients.size > 0 && (streams?.ownerAccepted?.(id,requestId,interactive) ?? true);
@@ -200,7 +214,7 @@ export async function openControl(directory, configurationRef, execute, launch, 
       }); });
       const tracked = { fingerprint, result, clients, ownerClients, views, interactive, ownerBound: false, settled: false, answerKey, action };
       entry = tracked;
-      requests.set(requestId, tracked);
+      requests.set(key, tracked);
       void result.then(() => { tracked.settled = true; }, () => { tracked.settled = true; });
     } else {
       const reconnect = !entry.settled && !!entry.answerKey && payload.reconnectKey === entry.answerKey;
@@ -237,8 +251,7 @@ export async function openControl(directory, configurationRef, execute, launch, 
       server.once('error', reject);
       server.listen(descriptor.path, () => { server.removeListener('error', reject); resolve(undefined); });
     });
-    await writeFile(staging, JSON.stringify(descriptor), { mode: 0o600, flag: 'wx' });
-    await rename(staging, location);
+    if(!scope)await publishDescriptor(location);
   } catch (error) {
     server.close();
     await Promise.allSettled([rm(parent, { recursive: true, force: true }), rm(staging, { force: true })]);
@@ -248,6 +261,20 @@ export async function openControl(directory, configurationRef, execute, launch, 
   /** @type {Promise<void> | undefined} */
   let shutdown;
   return {
+    /** @param {string} id */
+    async bindOperation(id){
+      if(!scope)return;
+      ownedOperations.add(id);
+      try{await publishDescriptor(join(scope.directoryForOperation(id),descriptorName));}
+      catch(error){ownedOperations.delete(id);throw error;}
+    },
+    /** Called under the Operation writer lock. @param {string} id */
+    async unbindOperation(id){
+      if(!scope||!ownedOperations.delete(id))return;
+      const directory=scope.directoryForOperation(id);
+      const current=await readDescriptor(directory);
+      if(current?.token===descriptor.token)await rm(join(directory,descriptorName),{force:true});
+    },
     close() {
       return shutdown ??= (async () => {
         closing = true;
@@ -265,8 +292,10 @@ export async function openControl(directory, configurationRef, execute, launch, 
         }
         await closed;
         try {
-          const current = await readDescriptor(directory);
-          if (current?.token === descriptor.token) await rm(location, { force: true });
+          // Scoped descriptors are removed by unbind while the writer is
+          // held. Never race a new owner during endpoint shutdown.
+          if(!scope){const current = await readDescriptor(directory);
+            if (current?.token === descriptor.token) await rm(location, { force: true });}
         } finally { await rm(parent, { recursive: true, force: true }); }
       })();
     },

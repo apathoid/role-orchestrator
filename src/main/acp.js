@@ -11,6 +11,7 @@ import { controlStreams } from '../hosts/control-streams.js';
 import { userContentFrameBytes, maximumUserContentMaxBytes } from '../application/user-content.js';
 import { renderOrderedTurn } from '../adapters/acp/input.js';
 import { openRuntime } from './runtime.js';
+import { operationDirectory, readInitialOperationId } from '../adapters/state/operation-store.js';
 
 /** @param {string[]} args */
 export async function runAcpStdio(args) {
@@ -30,21 +31,25 @@ export async function runAcpStdio(args) {
     /** @type {ReturnType<typeof serveAcp> | undefined} */
     let host;
     const relay = createAcpRelay(id => host?.route(id), values['relay-client-extension']);
+    /** @type {Awaited<ReturnType<typeof openControl>> | undefined} */
+    let owner;
     const runtime = await openRuntime({
       ...options, permissions: { handleRequest: relay.handleRequest },
+      operationOwnership:{
+        acquired:async id=>{try{await owner?.bindOperation(id);}catch{process.stderr.write('CONTROL_UNAVAILABLE: Operation descriptor could not be published\n');}},
+        released:async id=>{try{await owner?.unbindOperation(id);}catch{/* stale address is not ownership */}},
+      },
       interactions: { available: relay.supportsInput, handleRequest: relay.handleInteraction },
       acp: {
         ...(values['relay-client-tools'] && { bridge: relay.bridge, bridgeCapabilities: relay.bridgeCapabilities }),
         ...(values['relay-client-extension']?.length && { extensionRelay: relay.extensionRelay }),
       },
     });
-    /** @type {Awaited<ReturnType<typeof openControl>> | undefined} */
-    let owner;
     /** @type {Promise<void> | undefined} */
     let stopping;
     function shutdown() {
       return stopping ??= (async () => {
-        try { await owner?.close(); } finally { await runtime.close(); }
+        try { await runtime.close(); } finally { await owner?.close(); }
       })();
     }
     try {
@@ -53,7 +58,7 @@ export async function runAcpStdio(args) {
           throw new HostError('CONTROL_ACP_SESSION_REQUIRED', 'Use the owning ACP session to submit or continue work');
         }
         return dispatchCommand(runtime.api, command);
-      }, undefined, controlStreams(() => runtime.api)).catch(error => {
+      }, undefined, controlStreams(() => runtime.api),{directoryForOperation:id=>operationDirectory(runtime.directory,id),initialOperation:id=>readInitialOperationId(runtime.directory,id)}).catch(error => {
         if (!['EPERM', 'EAFNOSUPPORT', 'ENOSYS'].includes(error?.code)) throw error;
         return undefined;
       });

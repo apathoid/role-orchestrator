@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { open, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { dirname, isAbsolute, join } from 'node:path';
 import { agent, methods, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk';
 import { decode, id, invalid as invalidField, optional, record } from '../core/decode.js';
 import { hostError } from './commands.js';
@@ -40,6 +41,11 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   const changingSettings = new Set();
   /** @type {Map<string, Promise<void>>} */
   const sessionWrites = new Map();
+  /** @type {Map<string,DatabaseSync>} */
+  const sessionOwners=new Map();
+  /** @type {Set<string>} */
+  const legacySessions=new Set();
+  const sessionRoot=join(directory,'sessions-v2');
   let initialized = false;
   /** @type {ClientCapabilities} */
   let capabilities = {};
@@ -67,7 +73,33 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   /** @param {string} sessionId */
   function sessionPath(sessionId) {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(sessionId)) throw invalid('Unknown session');
-    return join(directory, 'client-session-' + sessionId + '.json');
+    return join(sessionRoot,sessionId,'journal.json');
+  }
+  /** @param {string} sessionId */
+  function ownSession(sessionId){
+    if(connection.signal.aborted)throw invalid('ACP connection closed');
+    if(sessionOwners.has(sessionId))return false;
+    const lock=new DatabaseSync(join(dirname(sessionPath(sessionId)),'.writer.sqlite'),{timeout:0});
+    try{lock.exec('BEGIN IMMEDIATE');sessionOwners.set(sessionId,lock);return true;}
+    catch{lock.close();throw invalid('Session is already owned by another connection');}
+  }
+  /** @param {string} sessionId */
+  function releaseSession(sessionId){
+    const lock=sessionOwners.get(sessionId);
+    sessionOwners.delete(sessionId);
+    lock?.close();
+  }
+  /** @param {string} sessionId @param {Session['requests'][number]} request @param {Session} session */
+  async function storedTurn(sessionId,request,session){
+    const id=operationRequestId(sessionId,request.requestId);
+    const target=request.operationId??request.targetOperationId;
+    if(target!==undefined)return api.findRequest(id,true,target,sessionId);
+    // Historical, incomplete membership is never guessed from an arbitrary
+    // Operation. Search only known members and the old initial identity.
+    const matches=await Promise.all([...session.operations.map(op=>api.findRequest(id,true,op)),api.findRequest(id,true,null)]);
+    const distinct=new Map(matches.filter(item=>item!==undefined).map(item=>[item.operationId,item]));
+    if(distinct.size>1)throw invalid('Ambiguous historical turn identity');
+    return distinct.values().next().value;
   }
 
   /** Serialize the existing session journal writes, including preference updates.
@@ -75,14 +107,16 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
    * @param {Session} session @param {Pick<Session,'controllerProfile'|'userSettings'>} [preferences]
    */
   async function save(session, preferences) {
+    if(!sessionOwners.has(session.sessionId))throw invalid('Session is read-only or no longer owned');
     const previous = sessionWrites.get(session.sessionId) ?? Promise.resolve();
     const writing = previous.catch(() => {}).then(async () => {
+      if(!sessionOwners.has(session.sessionId))throw invalid('Session ownership ended');
       const file = sessionPath(session.sessionId);
       const temporary = file + '.' + randomUUID();
       try {
         await writeFile(temporary, JSON.stringify(preferences === undefined ? session : { ...session, ...preferences }), { mode: 0o600, flag: 'wx', flush: true });
         await rename(temporary, file);
-        const handle = await open(directory, 'r');
+        const handle = await open(dirname(file), 'r');
         try { await handle.sync(); } finally { await handle.close(); }
         if (preferences !== undefined) Object.assign(session,preferences);
       } finally { await rm(temporary, { force: true }); }
@@ -161,7 +195,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
 
   /** @param {AgentContext} client @param {Session} session */
   async function publishSkills(client,session) {
-    if(!api.skills)return;
+    if(!api.skills||legacySessions.has(session.sessionId))return;
     try {
       const {commands}=await api.skills(session.cwd);
       const had=session.skillsAdvertised===true;
@@ -191,7 +225,11 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       checkSession(params.cwd, params.mcpServers);
       const session = { sessionId: randomUUID(), cwd: params.cwd, operations: [], requests: [] };
       const options = configOptions(await settingsView(session));
-      await save(session);
+      await mkdir(sessionRoot,{recursive:true,mode:0o700});
+      await mkdir(dirname(sessionPath(session.sessionId)),{mode:0o700});
+      const parent=await open(sessionRoot,'r');try{await parent.sync();}finally{await parent.close();}
+      ownSession(session.sessionId);
+      try{await save(session);}catch(error){releaseSession(session.sessionId);throw error;}
       sessions.set(session.sessionId, session);
       await publishSkills(client,session);
       return { sessionId: session.sessionId, configOptions: options };
@@ -201,8 +239,12 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       checkSession(cwd, params.mcpServers);
       if (turns.has(sessionId) || loading.has(sessionId) || changingSettings.has(sessionId)) throw invalid('Session is busy');
       loading.add(sessionId);
+      let acquired=false;
       try {
-        const file = sessionPath(sessionId);
+        let file = sessionPath(sessionId);
+        const present=await stat(dirname(file)).then(value=>value.isDirectory()).catch(error=>{if(error.code==='ENOENT')return false;throw error;});
+        if(present){acquired=ownSession(sessionId);}
+        else{file=join(directory,'client-session-'+sessionId+'.json');legacySessions.add(sessionId);}
         /** @type {Session} */
         const session = await readFile(file, 'utf8').then(JSON.parse).catch(() => { throw invalid('Unknown session'); });
         if (session.sessionId !== sessionId || !Array.isArray(session.operations) ||
@@ -214,10 +256,12 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           (request.controllerProfile!==undefined&&typeof request.controllerProfile!=='string')||
           (request.userSettings!==undefined&&decode(userSettings,request.userSettings).kind!=='accepted')||
           (request.agentSkill!==undefined&&decode(agentSkill,request.agentSkill).kind!=='accepted')||
-          (request.operationId!==undefined&&!session.operations.includes(request.operationId))))throw invalid('Invalid stored session requests');
+          (request.operationId!==undefined&&!session.operations.includes(request.operationId))||
+          (request.targetOperationId!==undefined&&request.targetOperationId!==null&&!session.operations.includes(request.targetOperationId))||
+          (present&&request.targetOperationId===undefined)))throw invalid('Invalid stored session requests');
         for (const request of session.requests) {
           if (request.operationId) continue;
-          const operation = await api.findRequest(operationRequestId(sessionId, request.requestId));
+          const operation = await storedTurn(sessionId,request,session);
           if (operation&&turnRange(operation,operationRequestId(sessionId,request.requestId))) attach(session, request, operation.operationId);
         }
         session.cwd = cwd;
@@ -231,13 +275,14 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         const changed=featureKinds.flatMap(kind=>previousOverrides[kind]!==undefined&&previousOverrides[kind]!==view.overrides[kind]?[kind+': '+previousOverrides[kind]+' → '+(view[kind]?.current??'not available')]:[]);
         session.userSettings=view.overrides;
         const options=configOptions(view,unavailable);
-        await save(session);
+        if(present)await save(session);
         await replayHistory(session,id=>api.inspect(id),update=>sendUpdate(client,sessionId,update),mode,progressDisplay,connection.signal,replayContent);
         sessions.set(sessionId, session);
         if(changed.length)await sendUpdate(client,sessionId,acpOwnMessage('Stored settings no longer available for future prompts: '+changed.join('; '),{source:'history',recovered:true},sessionId));
         await publishSkills(client,session);
         return { configOptions: options };
-      } finally { loading.delete(sessionId); }
+      } catch(error){if(acquired)releaseSession(sessionId);if(!sessions.has(sessionId))legacySessions.delete(sessionId);throw error;}
+      finally { loading.delete(sessionId); }
     })
     .onRequest(a.session.setConfigOption, async ({ params }) => {
       const { sessionId, configId, value } = params;
@@ -331,26 +376,29 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       turn.stopDisplay=stopDisplay;
       connection.signal.addEventListener('abort',stopDisplay,{once:true});
       try {
+        if(legacySessions.has(sessionId))throw invalid('Historical session is read-only; open a new chat');
         if (!request) {
+          if (continueOperationId && !session.operations.includes(continueOperationId)) throw invalid('Operation belongs to another session');
+          const target=continueOperationId??(newOperation||supersedeOperationId?undefined:session.operations.at(-1));
+          const prior=target?await api.inspect(target):undefined;
+          const targetOperationId=prior&&(continueOperationId||prior.status==='waiting'||prior.status==='finished')?prior.operationId:null;
           const shortcut=/^\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)/u.exec(text);
           const skill=shortcut&&api.selectSkill?await api.selectSkill(session.cwd,shortcut[1]):undefined;
           const view=await api.settings({cwd:session.cwd},selectedProfile,selectedSettings);
           const selection=view.controllerProfile;
           if(selection.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
-          request={requestId,fingerprint,controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
+          request={requestId,fingerprint,targetOperationId,controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
           session.requests.push(request);
           await save(session);
         }
-        let operation = await api.findRequest(durableRequestId);
+        let operation = await storedTurn(sessionId,request,session);
         const duplicate=operation!==undefined;
         if (!operation) {
-          const last = session.operations.at(-1);
-          if (continueOperationId && !session.operations.includes(continueOperationId)) throw invalid('Operation belongs to another session');
-          const target = continueOperationId ?? (newOperation || supersedeOperationId ? undefined : last);
-          const prior = target && await api.inspect(target);
+          const target=request.targetOperationId;
+          const prior=target?await api.inspect(target):undefined;
           const workspaceContext = { cwd: session.cwd };
           const delivery = request;
-          const continuing=Boolean(prior && (continueOperationId || prior.status === 'waiting' || prior.status === 'finished'));
+          const continuing=Boolean(prior);
           /** @param {string} id */
           const accepted = id => {
             turn.operationId = id;
@@ -382,13 +430,13 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               for(const update of progressDisplay==='inline'?acpExecutionInline(event,findings,mode,fact):acpExecutionNotices(event,findings,mode,fact))enqueue(update);
             });
           };
-          const submission = prior && (continueOperationId || prior.status === 'waiting' || prior.status === 'finished')
+          const submission = prior
             ? await api.resume(prior.operationId, { requestId: durableRequestId, ...userInput, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill, replaceSettings:true,
               questionId: prior.waiting?.kind === 'question' ? prior.waiting.questionId : undefined }, accepted)
             : await api.submit({
               schemaVersion: 1, requestId: durableRequestId, ...userInput, attachments: [], userConstraints: [],
               configurationRef: api.configurationRef, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill,
-            }, accepted);
+            }, accepted,sessionId);
           accepted(submission.operation.operationId);
           if (turn.cancelled) await cancel(sessionId);
           // Retain ownership of a submitted operation even if the session journal write fails.
@@ -442,11 +490,17 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
 
   /** @type {AgentConnection} */
   const connection = app.connect({ writable: stream.writable, readable: stream.readable.pipeThrough(capture) });
+  async function drain(){
+    while(turns.size)await Promise.allSettled([...turns.values()].map(turn=>turn.settled));
+    if(connection.signal.aborted){
+      while(sessionWrites.size)await Promise.allSettled([...sessionWrites.values()]);
+      for(const id of sessionOwners.keys())releaseSession(id);
+    }
+  }
+  void connection.closed.then(drain).catch(()=>{});
   return {
     connection,
-    async drain() {
-      while (turns.size) await Promise.allSettled([...turns.values()].map(turn => turn.settled));
-    },
+    drain,
     /** @param {string | undefined} operationId */
     route(operationId) {
       if (!operationId || connection.signal.aborted) return undefined;

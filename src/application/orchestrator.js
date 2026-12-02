@@ -189,18 +189,19 @@ export function createOrchestrator(deps) {
     return state;
   }
 
-  /** @param {string} requestId @param {boolean} [strict] @param {string|null} [operationId] */
-  async function findRequest(requestId,strict=true,operationId) {
+  /** @param {string} requestId @param {boolean} [strict] @param {string|null} [operationId] @param {string} [namespace] */
+  async function findRequest(requestId,strict=true,operationId,namespace) {
     // null explicitly selects the initial-request namespace. An omitted
     // scope is a compatibility/history query, never an admission path.
     const entries = typeof operationId === 'string' ? [await store.load(operationId)].filter(item=>item!==undefined) :
-      await store.list(operationId===null?requestId:undefined);
+      await store.list(operationId===null?requestId:undefined,namespace);
     const matches = entries.filter(isAvailable).filter(item => item.request.requestId === requestId ||
       (operationId!==null&&item.events.some(event => event.kind === 'operation.continued' && event.input.requestId === requestId)));
     if (matches.length>1) throw new OrchestrationError('IDENTITY_CONFLICT','Ambiguous request identity; specify an Operation');
     if (!matches.length && strict && entries.some(item => !isAvailable(item))) {
       throw new OrchestrationError('STORE_UNAVAILABLE', 'Cannot confirm request identity in an unreadable snapshot');
     }
+    if(matches[0])authorizeRedelivery(matches[0]);
     return matches[0];
   }
 
@@ -322,8 +323,8 @@ export function createOrchestrator(deps) {
   async function activeSubmission(state) {
     const current=running.get(state.operationId);
     if(current)return {operation:state,completion:current.completion};
-    if(store.assertOperationIdle&&!store.ownsOperation?.(state.operationId)){
-      await store.assertOperationIdle(state.operationId);
+    if(store.assertOperationIdle){
+      if(!store.ownsOperation?.(state.operationId))await store.assertOperationIdle(state.operationId);
       if(state.status==='active')throw new OrchestrationError('STORE_UNAVAILABLE','Accepted Operation has no local execution; explicitly resume it');
     }
     return { operation: state, completion: Promise.resolve(state) };
@@ -397,8 +398,8 @@ export function createOrchestrator(deps) {
     }
   }
 
-  /** @param {unknown} input @param {(id: string) => void} [accepted] @returns {Promise<Submission>} */
-  async function submit(input, accepted) {
+  /** @param {unknown} input @param {(id: string) => void} [accepted] @param {string} [namespace] @returns {Promise<Submission>} */
+  async function submit(input, accepted,namespace) {
     const initial=prepareUserContent(input,userContentMaxBytes);
     if(initial.kind==='rejected'&&!initial.limitExceeded)throw new OrchestrationError('INVALID_PROPOSAL',initial.reason,initial.path);
     const decoded=initial.kind==='accepted'?decodeRequest(initial.input):undefined;
@@ -412,7 +413,7 @@ export function createOrchestrator(deps) {
     if(ref!==configurationRef)throw new OrchestrationError('PERMISSION_DENIED','Unknown trusted configuration','$.configurationRef');
     return serialize(async () => {
       requireRunning();
-      const entries = await store.list(requestId);
+      const entries = await store.list(requestId,namespace);
       if (entries.some(item => 'kind' in item && item.requestMatch === true)) {
         throw new OrchestrationError('STORE_UNAVAILABLE', 'Stored request is unavailable');
       }
@@ -444,10 +445,10 @@ export function createOrchestrator(deps) {
       const state = createOperation(ids.newId(), request, authority.reference, execution.limits, clock.now(), execution.settings);
       await store.acquireOperation?.(state.operationId,true);
       try {
-        if(store.bindInitialRequest && !await store.bindInitialRequest(requestId,state.operationId)){
+        if(store.bindInitialRequest && !await store.bindInitialRequest(requestId,state.operationId,namespace)){
           // Another runtime published the address before us. Only the exact
           // authoritative snapshot can establish acceptance, never the binding.
-          const prior=await findRequest(requestId,true,null);
+          const prior=await findRequest(requestId,true,null,namespace);
           if(!prior)throw new OrchestrationError('STORE_UNAVAILABLE','Initial request binding exists without confirmed acceptance');
           authorizeRedelivery(prior);
           if(!sameRecord({...prior.request,configurationRef},request))throw new OrchestrationError('IDENTITY_CONFLICT','Request id reused');

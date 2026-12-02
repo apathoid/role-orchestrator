@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
-import { createLocalStateStore } from '../adapters/state/local-store.js';
+import { createOperationStateStore } from '../adapters/state/operation-store.js';
 import { loadProjectPreferences } from '../adapters/configuration/project-file.js';
 import { createAuthorityGrant } from '../application/configuration/authority.js';
 import { decodeConfiguration } from '../application/configuration/decode-config.js';
@@ -28,6 +28,7 @@ import { discoverAgentSkills, selectAgentSkill } from '../adapters/configuration
  *   configuration: string, configurationDirectory?: string, stateDirectory?: string,
  *   project?: {cwd?: string, path?: string}, launch?: unknown,
  *   diagnostics?: DiagnosticPort, authority?: AuthorityPort,
+ *   operationOwnership?: NonNullable<Parameters<typeof createOperationStateStore>[1]>,
  *   acp?: NonNullable<Parameters<typeof loadExtensions>[1]['acp']>,
  *   permissions?: Omit<Parameters<typeof createPermissionBroker>[0], 'authority' | 'ids'>,
  *   interactions?: Omit<Parameters<typeof createInteractionBroker>[0], 'ids'>
@@ -58,7 +59,7 @@ export async function openRuntime(options, onStoreOpen) {
   if (config.value.diagnostics?.captureBodies) {
     try { process.stderr.write('Warning: diagnostic prompt capture is enabled; arbitrary prompt text may contain sensitive data.\n'); } catch { /* Best effort warning. */ }
   }
-  const store = createLocalStateStore(directory);
+  const store = createOperationStateStore(directory,options.operationOwnership);
   const clock = { now: Date.now, monotonicNow: () => performance.now() };
   const ids = { newId: randomUUID };
   const configurationRef = 'config:' + createHash('sha256').update(options.configuration).digest('hex');
@@ -192,7 +193,7 @@ export async function openRuntime(options, onStoreOpen) {
         const operation=await inspect(operationId);
         const item=userAttachments(operation).find(item=>item.ref===ref);
         if(!item||!('payload' in item)||!item.payload)return;
-        const result=await store.readArtifact(item.payload,item.payload.size);
+        const result=await store.readArtifact(item.payload,item.payload.size,operationId);
         if(result.kind==='available')return result.bytes;
       },
       skills: (/** @type {string} */ cwd) => discoverAgentSkills(cwd),

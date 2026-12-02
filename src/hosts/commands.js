@@ -33,7 +33,7 @@ export async function dispatchCommand(api, command, accepted) {
     if(agentSkill||!api.selectSkill||!['run','resume'].includes(action))throw new HostError('INVALID_ARGUMENT','Agent Skill selection unavailable');
     // Advisory lookup: submit/resume still enforce durable request identity.
     // Unrelated unreadable snapshots must not add a CLI-only admission gate.
-    const prior=await api.findRequest?.(requestId,false);
+    const prior=await api.findRequest?.(requestId,false,action==='run'?null:operationId);
     if(prior){
       const continued=prior.events.find(event=>event.kind==='operation.continued'&&event.input.requestId===requestId);
       const stored=action==='run'&&prior.request.requestId===requestId?prior.request:

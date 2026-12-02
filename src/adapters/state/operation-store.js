@@ -12,6 +12,8 @@ const digest=/^[a-f0-9]{64}$/u;
 export const operationDirectory=(directory,operationId)=>join(resolve(directory),'operations-v2',key(operationId));
 /** @param {string} directory */
 const initialDirectory=directory=>join(resolve(directory),'initial-requests-v2');
+/** @param {string} requestId @param {string} [namespace] */
+const initialKey=(requestId,namespace)=>namespace===undefined?key(requestId):key(JSON.stringify([namespace,requestId]));
 /** @param {unknown} error */
 const missing=error=>error instanceof Error&&'code' in error&&error.code==='ENOENT';
 
@@ -27,11 +29,11 @@ async function syncDirectory(path){
 }
 
 /** Read the address, not proof of acceptance. Never fall back after finding
- * a damaged binding. @param {string} directory @param {string} requestId */
-export async function readInitialOperationId(directory,requestId){
+ * a damaged binding. @param {string} directory @param {string} requestId @param {string} [namespace] */
+export async function readInitialOperationId(directory,requestId,namespace){
   try{
-    const raw=JSON.parse(await fs.readFile(join(initialDirectory(directory),key(requestId)),'utf8'));
-    if(raw?.requestId!==requestId||typeof raw.operationId!=='string'||!raw.operationId)throw new LocalStoreError('corrupt_snapshot');
+    const raw=JSON.parse(await fs.readFile(join(initialDirectory(directory),initialKey(requestId,namespace)),'utf8'));
+    if(raw?.requestId!==requestId||raw.namespace!==namespace||typeof raw.operationId!=='string'||!raw.operationId)throw new LocalStoreError('corrupt_snapshot');
     return /** @type {string} */ (raw.operationId);
   }catch(error){if(missing(error))return undefined;throw new LocalStoreError('io',error);}
 }
@@ -125,9 +127,9 @@ export function createOperationStateStore(directory,ownership={}){
       const local=createLocalStateStore(path);
       await local.open(policy);
       try{
-        await ownership.acquired?.(id);
         owned.set(id,local);
-      }catch(error){await local.close();throw error;}
+        await ownership.acquired?.(id);
+      }catch(error){owned.delete(id);await local.close();throw error;}
     },
     releaseOperation:release,
     ownsOperation:id=>owned.has(id),
@@ -135,18 +137,24 @@ export function createOperationStateStore(directory,ownership={}){
       requireOpen();
       if(!owned.has(id))await probeScopedOperation(root,id);
     },
-    async bindInitialRequest(requestId,id){
+    async bindInitialRequest(requestId,id,namespace){
       writer(id);
       // A linked, fsynced complete record is the smallest durable
       // no-overwrite address. A failed or interrupted bind is not evidence
       // that a dispatch happened or that it is safe to retry.
-      const target=join(initial,key(requestId)), temporary=join(initial,'.'+randomUUID()+'.tmp');
+      const target=join(initial,initialKey(requestId,namespace)), temporary=join(initial,'.'+randomUUID()+'.tmp');
       const handle=await fs.open(temporary,'wx',0o600);
       try{
-        try{await handle.writeFile(JSON.stringify({requestId,operationId:id}));await handle.sync();}
+        try{await handle.writeFile(JSON.stringify({requestId,operationId:id,namespace}));await handle.sync();}
         finally{await handle.close();}
         try{await fs.link(temporary,target);}
-        catch(error){if(error instanceof Error&&'code' in error&&error.code==='EEXIST')return false;throw error;}
+        catch(error){if(error instanceof Error&&'code' in error&&error.code==='EEXIST'){
+          // This candidate never published a binding or snapshot.
+          await release(id);
+          await fs.rm(operationDirectory(root,id),{recursive:true,force:true});
+          await syncDirectory(operations);
+          return false;
+        }throw error;}
         await syncDirectory(initial);
         return true;
       }finally{await fs.unlink(temporary).catch(()=>{});}
@@ -156,10 +164,10 @@ export function createOperationStateStore(directory,ownership={}){
       const local=owned.get(id);
       return local?local.load(id):readScopedOperation(root,id);
     },
-    async list(requestId){
+    async list(requestId,namespace){
       requireOpen();
       if(requestId!==undefined){
-        const id=await readInitialOperationId(root,requestId);
+        const id=await readInitialOperationId(root,requestId,namespace);
         if(id!==undefined){
           // A binding is address metadata only. Incomplete publication is
           // deliberately unavailable rather than a new execution.
@@ -167,6 +175,7 @@ export function createOperationStateStore(directory,ownership={}){
           if(!snapshot||snapshot.request.requestId!==requestId)return [{kind:'unavailable',ref:'state:'+key(id),reason:'corrupt_snapshot',requestMatch:true}];
           return [snapshot];
         }
+        if(namespace!==undefined)return [];
         // Historical lookup only, on demand. New-format Operations are never
         // enumerated on initial admission.
         return readOnly(root,async reader=>(await reader.list(requestId)).filter(item=>
