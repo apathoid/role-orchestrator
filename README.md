@@ -62,7 +62,7 @@ Configure an available provider and model first. Provider authentication, tools 
 
 ## Project maturity
 
-The Controller, Workers, durable state, CLI, external ACP host, provider adapters and plugin contracts are implemented. The [capability overview](docs/CAPABILITIES.md) distinguishes engineering and actual SDK fixtures from native verification. Real model/provider quality, graphical Zed behavior and operation on a real NixOS host have separate acceptance obligations; they must not be inferred from green CI.
+The Controller, Workers, durable state, CLI, external ACP host, provider adapters and plugin contracts are implemented. The [capability overview](docs/CAPABILITIES.md) distinguishes engineering and actual SDK fixtures from native verification. Real model/provider quality, graphical client behavior and operation on a real NixOS host have separate acceptance obligations; they must not be inferred from green CI.
 
 See [current engineering status](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md) and [GitHub Actions](https://github.com/apathoid/role-orchestrator/actions) for exact revisions and observed checks. This is a development package, not a signed production release.
 
