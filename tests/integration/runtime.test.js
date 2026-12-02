@@ -207,7 +207,8 @@ test('C23 A127 API owners overlap in one process; closing/failing one does not c
     }
     try{
       const alias=join(directory,'alias');await symlink(stateA,alias);
-      await assert.rejects(openOrchestrator({configuration,stateDirectory:alias}),{code:'STATE_STORE_IN_USE'});
+      const third=await openOrchestrator({configuration,stateDirectory:alias});
+      try{const independent=await third.submit(request({requestId:'alias',text:'independent',configurationRef:third.configurationRef}));assert.equal((await independent.completion).status,'finished');}finally{await third.close();}
       const input=request({requestId:'same',text:'hold',configurationRef:first.configurationRef});
       const [a,b]=await Promise.all([first.submit(input),second.submit(input)]);
       await Promise.all([active(first,a.operation.operationId),active(second,b.operation.operationId)]);
@@ -239,7 +240,7 @@ test('C24-R accepted generation records effective default Controller even withou
 test('C24-R technical recovery keeps accepted Controller despite a new default and legacy global approval hash',()=>withOwnedRun('C24R-recover',async directory=>{
   const {request}=await import('../fixtures/core.js');
   const {createOperation}=await import('../../src/core/operation.js');
-  const {createLocalStateStore}=await import('../../src/adapters/state/local-store.js');
+  const {createOperationStateStore:createLocalStateStore}=await import('../../src/adapters/state/operation-store.js');
   const {mkdir}=await import('node:fs/promises');
   const configuration={schemaVersion:1,controllerProfile:'primary',profiles:{primary:{provider:'test',model:'fixture'},other:{provider:'test',model:'fixture'}},providers:{test:{adapter:'host-fixture'}},plugins:[{id:'host-fixture',module:fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url))}]};
   const first=await openRuntime({configuration:JSON.stringify(configuration),stateDirectory:join(directory,'first')});
@@ -248,6 +249,8 @@ test('C24-R technical recovery keeps accepted Controller despite a new default a
   const stateDirectory=join(directory,'recovery');await mkdir(stateDirectory);const store=createLocalStateStore(stateDirectory);await store.open();
   try{
     const restored=createOperation('recovery-op',accepted.request,accepted.authorityRef,accepted.limits,accepted.acceptedAt,{...accepted.acceptedSettings,approvalMappingsRef:'legacy-global-hash'});
+    await store.acquireOperation(restored.operationId,true);
+    await store.bindInitialRequest(restored.request.requestId,restored.operationId);
     assert.equal((await store.commit(restored.operationId,null,restored)).kind,'committed');
   }finally{await store.close();}
   const second=await openRuntime({configuration:JSON.stringify({...configuration,controllerProfile:'other'}),stateDirectory});
@@ -267,7 +270,7 @@ test('C24-R settings inspection closes trusted plugin factory without opening ex
 test('C24-R2 T05/T06 recovered accepted Worker checks only its admitted approval mapping before native dispatch',{timeout:60000},()=>withOwnedRun('C24R2-worker-approval',async directory=>{
   const {request}=await import('../fixtures/core.js');
   const {createOperation,applyEvent}=await import('../../src/core/operation.js');
-  const {createLocalStateStore}=await import('../../src/adapters/state/local-store.js');
+  const {createOperationStateStore:createLocalStateStore}=await import('../../src/adapters/state/operation-store.js');
   const {mkdir}=await import('node:fs/promises');
   const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
   const configuration={schemaVersion:1,controllerProfile:'primary',
@@ -307,7 +310,9 @@ test('C24-R2 T05/T06 recovered accepted Worker checks only its admitted approval
     let restored=createOperation(original.operationId,original.request,original.authorityRef,original.limits,original.acceptedAt,original.acceptedSettings);
     const store=createLocalStateStore(stateDirectory);await store.open();
     try{
-      assert.equal((await store.commit(restored.operationId,null,restored)).kind,'committed');
+      await store.acquireOperation(restored.operationId,true);
+    await store.bindInitialRequest(restored.request.requestId,restored.operationId);
+    assert.equal((await store.commit(restored.operationId,null,restored)).kind,'committed');
       for(const event of original.events){
         const revision=restored.revision;
         const applied=applyEvent(restored,event);
