@@ -156,7 +156,7 @@ Numbers in the example are resource settings, not mandatory stage counts. An att
 
 On resume, immutable launch snapshot remains available for explaining history; current trusted prohibitions and disabled endpoints apply to new actions. Optional setting change does not invalidate history. Missing selected profile yields local error allowing new model choice.
 
-Optional `storage.artifactRetention` enables Operation-local published-artifact cleanup when acquiring that Operation's writer. Set `maxAgeMs`, `maxBytes` or both. Scope is described in [retention rules](CONTEXT_AND_RECOVERY.md#retention).
+Optional `storage.artifactRetention` enables Operation-local published-artifact cleanup when preparing that Operation's writer for mutation (not on exact redelivery or terminal-result reads). Set `maxAgeMs`, `maxBytes` or both. Scope is described in [retention rules](CONTEXT_AND_RECOVERY.md#retention).
 
 Trusted user config may specify `permissions.standing` as a list of entries `{ "profileId": "primary", "resource": "fixture:read", "optionId": "deny", "kind": "deny" }`. Each profile/resource pair is unique. Broker checks effective grant and offered options. Standing allow applies on matching option ID and kind. Standing deny remains refusal when matching option is absent. Project preferences cannot set these rules.
 

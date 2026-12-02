@@ -7,6 +7,7 @@ Current operational status: [roadmap STATUS](https://github.com/apathoid/role-or
 - Give each default diagnostic sink its own rotating NDJSON stream. Earlier logs remain intact; file and archive limits are per stream, not aggregate.
 - Allow independent ACP/CLI/API runtimes to share one configuration-scoped Store. Use Operation-local snapshots, artifacts, retention, writer locks and addressed control descriptors; retain exact initial redelivery and scope continuation IDs to their Operation.
 - Isolate ACP session journals and settings; reject concurrent writable load of the same session. Preserve read-only historical state, artifacts and session history without automatic migration; historical execution resume is deferred. Stop old writers before upgrade.
+- C30-R corrects session-scoped initial recovery, read-only redelivery, exact artifact source validation, binding collision ordering, late writer fencing and stale foreground cancellation/control acquisition tokens. Legacy initial lookup filters known unrelated filename digests; unknown legacy identity still fails closed.
 - No new global coordination, workspace lock, model-facing obligation or execution timeout. See STATUS for exact-SHA engineering verification and native limitations.
 
 ## Unreleased — C29 repository organization
