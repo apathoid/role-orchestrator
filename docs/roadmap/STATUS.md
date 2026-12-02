@@ -13,7 +13,7 @@
 - Native acceptance remains separate and open. No fixture, package build, synthetic comparison or prior engineering PASS closes a real-provider/client scenario. See [current native acceptance](NATIVE_ACCEPTANCE.md), the [sole product acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md), and original [native procedures and gaps](NATIVE_ACCEPTANCE_HISTORY.md).
 - C28-R3 final independent review and A179/N1–N12 remain UNVERIFIED. Exact earlier code checkpoint `78ee502bab79052f193f4a39b1dc8b1fe4404e9e`, [CI #46700827553](https://github.com/apathoid/role-orchestrator/actions/runs/46700827553), root 925/925 and PTY 15/15, recorded at that revision only; see [historical status](STATUS_HISTORY.md) and [C28 correction record](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md#18-c28-r3--final-controller-correction-identity-verification).
 - Prior native obligations (including F4, A61, A66, independent real providers, Zed, NixOS and model-quality/resource comparisons) remain as recorded unless supported by explicit later evidence. No closure inferred from a subsequent cluster. No private native logs in Git.
-- Next agreed action: complete remaining C29 work, verify final exact-SHA engineering results, obtain independent preservation review and confirm required-check transition. No master merge without separate authorization.
+- **Next agreed action:** complete remaining C29 work, verify final exact-SHA engineering results, obtain independent preservation review and confirm required-check transition. No master merge without separate authorization.
 
 ## History and normative sources
 

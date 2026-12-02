@@ -49,3 +49,7 @@ Public README, user guides, contributing and engineering entrypoints are English
 ## Outstanding verification
 
 Required master branch-protection details return HTTP 403 (rulesets listing empty); required-check transition UNVERIFIED. Local checkout DNS unavailable, so CI provides actual engineering execution. Independent preservation review has not yet been obtained; executor self-review is not independent review. Real native scenarios remain UNVERIFIED and outside C29 runtime-change scope. Later revisions require their own exact-SHA results; no intermediate PASS transfers automatically.
+
+## Documentation transition regression
+
+At `fe17a57a14386f9939a39fb309dec8e884f2098d`, [regression #46815390873](https://github.com/apathoid/role-orchestrator/actions/runs/46815390873) failed in acceptance `handoff preserves permanent knowledge and all four executable regression suites`: the assertion required a Russian `Следующий шаг` label in STATUS. The test retains the same nonempty next-action requirement with the English `Next agreed action:` marker; other assertions and product matrix are unchanged. Static, comparative, resources and distribution succeeded on that SHA. This is a genuine failed checkpoint, not an accepted revision; the updated test requires GREEN on a subsequent revision.
