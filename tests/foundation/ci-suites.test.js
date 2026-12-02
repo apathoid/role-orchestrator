@@ -50,3 +50,29 @@ test('C29-R: skipped, masked or multiplied mandatory suites and changed shell wr
   ]) assert.throws(() => checkRegressionSuites(scripts.test, mutate(change)), /Review/);
   assert.throws(() => checkRegressionSuites(scripts.test, workflow.replace('exit "$status"', 'exit 0')), /unsupported regression command/);
 });
+
+test('C29-R2: matching aggregate and CI cannot both omit a mandatory suite', () => {
+  for (const [suite, jobName] of [['contracts','provider-contracts'], ['core','foundation-core']]) {
+    const local = scripts.test.split(' && ').filter(item => item !== 'npm run test:' + suite).join(' && ');
+    const document = parse(workflow);
+    const steps = document.jobs[jobName].steps;
+    const index = steps.findIndex(step => step.run === 'nix develop --no-update-lock-file --command npm run test:' + suite);
+    assert.ok(index >= 0);
+    steps.splice(index, 1);
+    const changed = stringify(document);
+    assert.notEqual(local, scripts.test);
+    assert.throws(() => checkRegressionSuites(local, changed),
+      new RegExp('Missing mandatory regression suite: ' + suite));
+  }
+});
+test('C29-R2: a matching additional suite is allowed; unilateral addition is rejected', () => {
+  const local = scripts.test + ' && npm run test:new';
+  const changed = mutate(job => job.steps.push({
+    name: 'Additional regression',
+    run: 'nix develop --no-update-lock-file --command npm run test:new',
+  }));
+  assert.deepEqual(checkRegressionSuites(local, changed),
+    local.split(' && ').map(item => item.slice('npm run '.length)).sort());
+  assert.throws(() => checkRegressionSuites(scripts.test, changed), /coverage differ/);
+  assert.throws(() => checkRegressionSuites(local, workflow), /coverage differ/);
+});
