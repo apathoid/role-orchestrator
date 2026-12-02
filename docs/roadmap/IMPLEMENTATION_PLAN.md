@@ -1,5 +1,11 @@
 # Активный план реализации и приёмки
 
+## C29 — Repository Organization & CI Architecture (ACTIVE; PLANNED)
+
+Branch `feature/repository-organization`, implementation baseline `e207a4fc9a417c12a49007e8c2b0d2db0faf6ecd`. [Approved detailed plan](C29_REPOSITORY_ORGANIZATION_AND_CI_ARCHITECTURE.md) is the authoritative C29 execution plan; engineering acceptance C29-E01–E24. C29.0–C29.9 cover inventory, English public docs, current status/history, English normative consolidation, engineering guidance/checker, scripts, independent CI workflows, package/reference compatibility, independent preservation/translation/regression review and comparative CI evaluation. No fixed execution order or runtime workflow; no changes to product contracts, runtime prompts/behavior, provider adapters or licensing. Preserve all prior open obligations; native acceptance remains separate. Current implementation NOT STARTED; planning HEAD supplied in handoff. No merge without user authorization.
+
+The earlier plans below are historical context, preserved intact pending the C29 history reorganization. They are not active execution instructions for C29.
+
 ## C28-R3 — Final Controller Correction Identity Verification (FULL CI PASS; final review/native UNVERIFIED)
 
 Same feature branch; review baseline `f20d102a91e2b9a8667d5bca1c16fbbf09daa151`, code checkpoint `78ee502bab79052f193f4a39b1dc8b1fe4404e9e`. [Correction record](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md#18-c28-r3--final-controller-correction-identity-verification); exact engineering evidence in STATUS. Existing A165–A179 only, directly A170/A176/A178.
