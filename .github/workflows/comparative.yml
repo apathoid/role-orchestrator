@@ -1,0 +1,109 @@
+name: Comparative checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ro-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  controller-context:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          kvm: false
+          diagnostic-endpoint: ""
+      - name: Node 24 version
+        run: nix develop --no-update-lock-file --command node --version
+      - name: Root locked npm installation
+        run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: C28 same-snapshot Controller context comparison (synthetic)
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c28-context-comparison.mjs
+      - name: C17 deterministic baseline Controller payload and parser comparison
+        run: nix develop --no-update-lock-file --command node scripts/c17-prompt-comparison.mjs
+      - name: C21 deterministic A/B/C Controller and MCP comparison
+        run: nix develop --no-update-lock-file --command node scripts/c21-model-facing-comparison.mjs
+      - name: C17R deterministic Controller preparation and diagnostic overhead comparison
+        run: nix develop --no-update-lock-file --command node scripts/c17r-preparation-benchmark.mjs
+      - name: Verify committed lock files unchanged
+        if: always()
+        run: git diff --exit-code -- flake.lock package-lock.json
+  presentation-transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          kvm: false
+          diagnostic-endpoint: ""
+      - name: Node 24 version
+        run: nix develop --no-update-lock-file --command node --version
+      - name: Root locked npm installation
+        run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: C15 deterministic baseline presentation comparison
+        run: nix develop --no-update-lock-file --command node scripts/c15-presentation-benchmark.mjs
+      - name: C15R actual SDK transcript red/green and history comparison
+        run: |
+          nix develop --no-update-lock-file --command node scripts/c15r-transcript-probe.mjs
+          nix develop --no-update-lock-file --command node scripts/c15-presentation-benchmark.mjs --c15r
+      - name: C15R-GUI-R1 planning baseline versus corrected ACP transport fixture
+        run: nix develop --no-update-lock-file --command node scripts/c15r-gui-r1-transport-benchmark.mjs
+      - name: C15R-GUI-R2 deterministic R1 versus compact UX bounded transport
+        run: nix develop --no-update-lock-file --command node scripts/c15r-gui-r1-transport-benchmark.mjs --r2
+      - name: Verify committed lock files unchanged
+        if: always()
+        run: git diff --exit-code -- flake.lock package-lock.json
+  interaction:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          kvm: false
+          diagnostic-endpoint: ""
+      - name: Node 24 version
+        run: nix develop --no-update-lock-file --command node --version
+      - name: Root locked npm installation
+        run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: C15R.6 baseline permission and form red/green evidence
+        run: nix develop --no-update-lock-file --command node scripts/c15r6-interaction-baseline.mjs
+      - name: C15R.6R provider pattern red subprocess and bounded green worker
+        run: nix develop --no-update-lock-file --command node scripts/c15r6r-validation-probe.mjs
+      - name: C15R.6R-Final user cancellation during pending regex red/green
+        run: nix develop --no-update-lock-file --command node scripts/c15r6r-final-cancel-probe.mjs
+      - name: C24 no-feature text-only actual ACP transport comparison
+        run: nix develop --no-update-lock-file --command node scripts/c24-text-only-probe.mjs
+      - name: C24-R2 reviewed baseline text-only actual ACP transport comparison
+        run: nix develop --no-update-lock-file --command node scripts/c24-text-only-probe.mjs 25ec07792bedf182df3bc46966d013da1b90aa81
+      - name: Verify committed lock files unchanged
+        if: always()
+        run: git diff --exit-code -- flake.lock package-lock.json

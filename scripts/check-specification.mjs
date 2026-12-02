@@ -31,6 +31,7 @@ const paths = [
   resolve(root, 'tests/ACCEPTANCE_MATRIX.md'),
   ...await markdownFiles(resolve(root, 'docs')),
   ...await markdownFiles(resolve(root, '.agents')),
+  resolve(root, 'scripts/README.md'),
 ];
 let linkCount = 0;
 for (const path of paths) {
@@ -53,7 +54,7 @@ assert.deepEqual(stages, [1,2,3,4,5,6,7,8,9], 'C12 stages are contiguous');
 const matrix = await read('tests/ACCEPTANCE_MATRIX.md');
 const product = await read('docs/PRODUCT.md');
 const requirements = [...product.matchAll(/^\| (R\d+) \|/gm)].map(m => m[1]);
-assert.equal(requirements.length, 33, 'R01-R33 source requirements');
+assert.deepEqual(requirements, Array.from({length: 33}, (_, i) => 'R' + String(i + 1).padStart(2, '0')), 'R01-R33 must be present and contiguous');
 for (const id of requirements) {
   assert.ok(new RegExp('\\b' + id + '\\b').test(matrix), 'Unmapped requirement: ' + id);
   assert.ok(new RegExp('^\\| ' + id + ' \\| A\\d+', 'm').test(matrix), 'Missing R->A traceability row: ' + id);
@@ -67,6 +68,17 @@ for (const suite of ['foundation','core','contracts','integration','acceptance']
   const tests = (await readdir(resolve(root,'tests',suite))).filter(x=>/\.test\.(?:js|mjs)$/.test(x));
   assert.ok(tests.length > 0, 'Missing mandatory suite ' + suite);
 }
+// The root aggregate is a sequential composition of the same suite commands.
+ // CI executes those commands independently; adding an aggregate suite must also
+ // update regression.yml. Keep this check about engineering coverage, not runtime.
+const aggregateSuites = pkg.scripts.test.split(' && ').map(command => {
+  const match = /^npm run (test:[a-z-]+)$/.exec(command);
+  assert.ok(match, 'Review CI equivalence for aggregate command: ' + command);
+  return match[1];
+});
+const regressionWorkflow = await read('.github/workflows/regression.yml');
+const ciSuites = [...regressionWorkflow.matchAll(/--command npm run (test:[a-z-]+)\b/g)].map(match => match[1]);
+assert.deepEqual([...ciSuites].sort(), [...aggregateSuites].sort(), 'Root test and CI suite coverage differ');
 console.log(JSON.stringify({markdownFiles:paths.length,localLinks:linkCount,
   requirements:requirements.length,acceptanceScenarios:scenarios.length,migrationCriteria:migration.length,
   runtimeTests:'NOT RUN: specification validation only'},null,2));

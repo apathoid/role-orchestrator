@@ -1,0 +1,91 @@
+name: Resource checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ro-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mcp-resources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          kvm: false
+          diagnostic-endpoint: ""
+      - name: Node 24 version
+        run: nix develop --no-update-lock-file --command node --version
+      - name: Root locked npm installation
+        run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: C18N bounded ordinary MCP request retention (synthetic, GC)
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c18n-mcp-memory-probe.mjs
+      - name: C18N-R real ToolPort memory and preflight comparison (synthetic, GC)
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c18nr-correction-probe.mjs
+      - name: Verify committed lock files unchanged
+        if: always()
+        run: git diff --exit-code -- flake.lock package-lock.json
+  operation-scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          kvm: false
+          diagnostic-endpoint: ""
+      - name: Node 24 version
+        run: nix develop --no-update-lock-file --command node --version
+      - name: Root locked npm installation
+        run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: C20 timer inventory and durable operation scale (synthetic, GC)
+        run: |
+          grep -RnE 'setTimeout|AbortSignal\.timeout|setInterval|requestTimeout|headersTimeout|schedule\(' src
+          nix develop --no-update-lock-file --command node --expose-gc scripts/c20-scale-probe.mjs
+      - name: Verify committed lock files unchanged
+        if: always()
+        run: git diff --exit-code -- flake.lock package-lock.json
+  acp-resources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          kvm: false
+          diagnostic-endpoint: ""
+      - name: Node 24 version
+        run: nix develop --no-update-lock-file --command node --version
+      - name: Root locked npm installation
+        run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: C20-R independent ACP result capture scale (actual SDK, GC)
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c20r-acp-capture-probe.mjs
+      - name: Verify committed lock files unchanged
+        if: always()
+        run: git diff --exit-code -- flake.lock package-lock.json

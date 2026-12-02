@@ -1,0 +1,153 @@
+name: Regression
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ro-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  foundation-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          kvm: false
+          diagnostic-endpoint: ""
+      - name: Node 24 version
+        run: nix develop --no-update-lock-file --command node --version
+      - name: Root locked npm installation
+        run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: Foundation regression
+        run: nix develop --no-update-lock-file --command npm run test:foundation
+      - name: Core behavior regression
+        run: nix develop --no-update-lock-file --command npm run test:core
+      - name: Verify committed lock files unchanged
+        if: always()
+        run: git diff --exit-code -- flake.lock package-lock.json
+  provider-contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          kvm: false
+          diagnostic-endpoint: ""
+      - name: Node 24 version
+        run: nix develop --no-update-lock-file --command node --version
+      - name: Root locked npm installation
+        run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: Provider contract regression
+        run: nix develop --no-update-lock-file --command npm run test:contracts
+      - name: Verify committed lock files unchanged
+        if: always()
+        run: git diff --exit-code -- flake.lock package-lock.json
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          kvm: false
+          diagnostic-endpoint: ""
+      - name: Node 24 version
+        run: nix develop --no-update-lock-file --command node --version
+      - name: Root locked npm installation
+        run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: Integration regression
+        run: |
+          set +e
+          nix develop --no-update-lock-file --command npm run test:integration > "$RUNNER_TEMP/orchestrator-integration.log" 2>&1
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "Integration regressions failed with exit code $status; exact test failures follow:"
+            grep -E '✖|test at tests/|AssertionError|TypeError|SyntaxError|error TS|assert\.|at (file:|TestContext)' "$RUNNER_TEMP/orchestrator-integration.log" | head -n 160 | cut -c 1-500 || true
+            echo "Final integration summary:"
+            tail -n 55 "$RUNNER_TEMP/orchestrator-integration.log" | cut -c 1-500
+            exit "$status"
+          fi
+          tail -n 20 "$RUNNER_TEMP/orchestrator-integration.log"
+      - name: Verify committed lock files unchanged
+        if: always()
+        run: git diff --exit-code -- flake.lock package-lock.json
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          kvm: false
+          diagnostic-endpoint: ""
+      - name: Node 24 version
+        run: nix develop --no-update-lock-file --command node --version
+      - name: Root locked npm installation
+        run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: Acceptance regression
+        run: nix develop --no-update-lock-file --command npm run test:acceptance
+      - name: Verify committed lock files unchanged
+        if: always()
+        run: git diff --exit-code -- flake.lock package-lock.json
+  linux-pty:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          kvm: false
+          diagnostic-endpoint: ""
+      - name: Node 24 version
+        run: nix develop --no-update-lock-file --command node --version
+      - name: Root locked npm installation
+        run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: Actual Linux PTY transport fixture (not native LLM)
+        run: |
+          command -v script
+          nix develop --no-update-lock-file --command node --test tests/pty/cli.test.js
+      - name: Native readiness (UNVERIFIED without real agents/client)
+        run: echo "Real model provider, independent ACP agent, Zed and NixOS native acceptance are UNVERIFIED in this workflow."
+      - name: Verify committed lock files unchanged
+        if: always()
+        run: git diff --exit-code -- flake.lock package-lock.json
