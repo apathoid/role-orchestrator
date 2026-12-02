@@ -3,8 +3,10 @@
 
 Diagnostics are a product responsibility from the working core onward. They explain where work stands, which technical condition prevents the next action and which component returned a result. Logs do not judge model-work quality.
 
+## Diagnostic events and defaults
+
 <a name="событие"></a>
-## Events
+### Events
 
 Required fields: schemaVersion, eventId, receivedAt, sequence, level, component, eventName, operationId when available, attemptId/actionId/decisionId when available, reasonCode, safe details. Provider times are separate from receivedAt; duration uses a monotonic clock. Client and internal ACP sessions correlate via separate IDs.
 
@@ -26,42 +28,14 @@ For handoff, `context.materialized`, `context.truncated` and `context.unavailabl
 `deferred` when slots are occupied and `rejected` on denial are distinct. Waiting without reasonCode/owner/reference is a diagnostic defect. Do not log model reasoning as mandatory telemetry; visible decisions and outputs suffice when agreed content retention is enabled.
 
 <a name="по-умолчанию"></a>
-## Defaults
+### Defaults
 
 Human-readable user progress; structured rotating NDJSON sink in state directory; stderr for CLI diagnostics, stdout only for chosen result/ACP protocol. Redact credentials, auth headers, known secret environment values and known sensitive fields before sink delivery. Arbitrary text may contain unrecognized secrets, so full prompts/tool bodies are not logged by default. Body capture requires explicit configuration and warning about data sensitivity, not a promise of perfect redaction.
 
 Diagnostic sink is bounded and best effort. Overflow does not block provider stream: record dropped count and compact warning. Durable task outcome does not go exclusively to this sink; StateStore remains source of truth. Diagnostic file retention and task context retention remain separate.
 
-<a name="команды-целевого-интерфейса"></a>
-## CLI commands
-
-- `inspect <operationId>`: status/reason, active actions, pending dependencies, remaining budget, latest outcomes, unknown effects and available result.
-- `trace <operationId>`: ordered technical events; explicitly indicate missing log portions.
-- `diagnose`: configuration, state directory availability and configured adapter launch paths; no model invocation or Git discovery.
-- `export-diagnostics <operationId> --output <path>`: bounded redacted JSON/NDJSON package, provenance manifest and unavailable parts. Export does not alter task state or send data to third parties automatically.
-
-These commands are implemented in Hosts; the programmatic API returns equivalent structures without terminal presentation.
-
-<a name="локализация-проблемы"></a>
-## Diagnosing problems
-
-| Symptom | Check | Avoid |
-|---|---|---|
-| No next invocation | Action decision, dependencies, concurrency, budget, permission | Do not assume Git drift or poor reasoning without events |
-| Executor started twice | Decision/action/attempt IDs, redelivery, dispatch log | Do not mask with another global semaphore |
-| Resume stopped | Unknown attempt, config capability, store error | Do not replay an unknown effectful invocation |
-| Answer present, tool proof absent | Visibility capability and provenance | Do not infer either PASS or FAIL |
-| Finding appears lost | contextRefs, truncation, coverage, raw availability | Do not require whole-project re-review |
-| Cancel does not terminate process | Adapter owner, cancel ACK, cleanup boundary | Do not kill user processes by matching name |
-
-<a name="граница-готовности"></a>
-## Readiness boundary
-
-Diagnostics must reproducibly explain failure/cancel/recovery and not alter result when sink is disabled. A native integration report specifies client/agent/protocol versions and actually checked operations. Mock logs are not proof of native compatibility. Do not introduce optional external telemetry collector or dashboard without demonstrated need.
-
-
 <a name="реализованные-средства-c10c11"></a>
-## Implemented diagnostics
+### Implemented diagnostics
 
 CLI: `role-orchestrator diagnose --config FILE --format json`,
 `inspect OPERATION_ID`, `trace OPERATION_ID` and
@@ -131,28 +105,43 @@ user requests and constraints remain available to the executor.
 A large historical StateStore journal does not itself imply
 delivery of all history in the prompt. See [current context contract](CONTEXT_AND_RECOVERY.md).
 
-<a name="эксплуатационная-проверка"></a>
-## Operational verification
+## CLI and operational diagnosis
 
-Supported runtime is Node.js 24, JavaScript ESM; Linux x86_64 is
-the verified CI environment. Nix flake provides CLI/ACP package and apps.
-Native real-executor and Zed/NixOS verification is separate:
-CLI/ACP contract fixtures do not establish native
-permission, reconnect or cancel success. For diagnostic problems first
-correlate `operationId`, `attemptId`, `actionId` and `reasonCode`;
-do not automatically replay an invocation with unknown effects.
+<a name="команды-целевого-интерфейса"></a>
+### CLI commands
+
+- `inspect <operationId>`: status/reason, active actions, pending dependencies, remaining budget, latest outcomes, unknown effects and available result.
+- `trace <operationId>`: ordered technical events; explicitly indicate missing log portions.
+- `diagnose`: configuration, state directory availability and configured adapter launch paths; no model invocation or Git discovery.
+- `export-diagnostics <operationId> --output <path>`: bounded redacted JSON/NDJSON package, provenance manifest and unavailable parts. Export does not alter task state or send data to third parties automatically.
+
+These commands are implemented in Hosts; the programmatic API returns equivalent structures without terminal presentation.
+
+<a name="локализация-проблемы"></a>
+### Diagnosing problems
+
+| Symptom | Check | Avoid |
+|---|---|---|
+| No next invocation | Action decision, dependencies, concurrency, budget, permission | Do not assume Git drift or poor reasoning without events |
+| Executor started twice | Decision/action/attempt IDs, redelivery, dispatch log | Do not mask with another global semaphore |
+| Resume stopped | Unknown attempt, config capability, store error | Do not replay an unknown effectful invocation |
+| Answer present, tool proof absent | Visibility capability and provenance | Do not infer either PASS or FAIL |
+| Finding appears lost | contextRefs, truncation, coverage, raw availability | Do not require whole-project re-review |
+| Cancel does not terminate process | Adapter owner, cancel ACK, cleanup boundary | Do not kill user processes by matching name |
+
+<a name="c23-диагностика-выбранного-store"></a>
+### C23: selected Store diagnostics
+
+`inspect`, `cancel`, `trace` and `export-diagnostics` accept `--state-dir DIR`; explicit selection does not require available/valid config. `diagnose` remains static config check and reports `stateDirectory` and `stateDirectorySource` (`cli_override`, `configuration`, `default_configuration`, `configuration_path`). With an accessible endpoint management commands contact the live owner. If endpoint is absent or unavailable before request dispatch, inspect/trace/export read saved atomic snapshot without writer reservation, even with an active writer; observed revision need not be latest. Offline cancel separately checks writer ownership after snapshot validation. Live owner response error does not permit offline fallback. Live trace/export masks known owner values; offline uses base redaction plus current env values referenced by trusted config when available. Missing config or values does not block export. `manifest.knownValueMasking` reports `available_current_values`, `partial_current_values` or `unavailable`; this describes availability of current values, not a guarantee of no secrets. Historical/changed/unknown values may remain. Inspect exports before third-party sharing. Secrets are not retained for redaction. Atomic no-overwrite export is preserved.
+
+## Provider and Controller diagnostics
 
 <a name="диагностика-reasoning-effort"></a>
-## Reasoning effort diagnostics
+### Reasoning effort diagnostics
 
 In `operationTrace` and export, each attempt includes `reasoning.requestedLevel`, `source` (`model`/`default`), `effective` (recorded dispatch route), `configurationRef`, `submission` (delivery fact certainty) and `nativeConfigAcknowledgment` (`adapter_confirmed` only for verified ACP config option; otherwise `not_recorded`). Pending/consumed Controller selection correlates with `decisionId` and `attemptId`. Export does not emit raw model responses and bounds to the latest 256 attempts and 256 events; known secrets are masked, not delivered to model context.
 
 Configured mapping does not establish provider receipt. Dispatch intention is not ACK. ACP config-option acknowledgment does not establish internal reasoning depth or create a blocking gate. If provider does not report status, write `not_recorded` and retain uncertainty rather than interpret as refusal or default execution. Controller's own `CAPABILITY_UNAVAILABLE` remains visible in API/CLI/ACP and inspect without new model invocation.
-
-<a name="provenance-проверок-на-границе-поставки"></a>
-## Verification provenance at distribution boundary
-
-Implementation complete means checked code for the declared contract; regression verified means OBSERVED result of specific commands/CI on a specific commit; native integration verified means separately OBSERVED result of a real agent/client scenario with versions. These are independent. The historical branch at `cbd8e70` passed [GitHub Actions run 42868825084](https://github.com/apathoid/role-orchestrator/actions/runs/42868825084); this does not verify a newer structure or a particular model. Current detailed results and open obligations belong to the single STATUS, not this normative description.
 
 <a name="c12r-адресные-технические-причины"></a>
 ### C12R: specific technical reasons
@@ -161,9 +150,8 @@ Admission refusal retains category (profile/role/skill/reasoning/adapter) and re
 
 C12R.5: accumulated ACP output cap is an observed `RESOURCE_LIMIT`, distinct from malformed stop reason (`PROTOCOL_ERROR`). Partial text stays truncated and provider stop reports are separately referenced. A transport failure during reasoning selection is not automatically an explicit selection refusal. Cleanup not confirmed by the adapter retains its slot, records a correlated host observation and reports `provider_cleanup_pending` on blocked reservations; eventual detach adds a late host fact without replay. The original native deep invocation's cause remains unknown without its protocol/process evidence.
 
-
 <a name="c12r9--технические-границы-контекста"></a>
-## C12R.9 — Technical context boundaries
+### C12R.9 — Technical context boundaries
 
 `context.host_prepared` records only UTF-8 JSON bytes of prepared **Host context**, record count and (for Controller) `workTotal/workRepresented/workOmitted`, `historyOmitted`. This is not provider system prompt size or model tokens. `context.history_requested` separately records explicit refs/cursor request, materialized/unavailable counts and bytes delivered without storing bodies. `provider.reply_observed` means observed adapter ProviderPort reply with original `dispatchCertainty`, terminal and actually reported usage or `null`; it does not establish internal ACK, context window or cost without a value. Exact adapter-submitted prompt is measured separately by the relevant transport when available; missing metrics are not estimated from Host bytes. These diagnostic events are best effort, do not change journal and are not storage.
 
@@ -174,6 +162,27 @@ Text adapters distinguish malformed JSON (`valid JSON`), valid non-object JSON (
 ### ACP teardown — C12R.10R follow-up
 
 `acp-stop.value.stopReason` is provider terminal report; `Outcome.terminal` and effect are separate invocation records. `acp-process.value` stores first process-owner stop `reason`, actual `exitCode`/`signal`, `errors` and `cancelRequested` (combined abort signal state, not initiator or proof of causal cancellation). Intentional close of a still-open SDK connection adds first reason `teardown: after_exchange | cancellation_deadline`. Missing field does not prove normal teardown: connection may not have been established or transport may have closed it. `after_exchange` does not mean success; `reason: cancelled`/SIGKILL with completed Outcome does not mean task cancellation. Cancellation initiator comes from existing cancellation provenance. Specific ACP close cause is confirmed at SDK/stdout boundary and excluded from stdout I/O failures only by identity; distinct errors including identical text, stderr and cleanup failures retain ordinary handling. Ownership, deadlines, SIGKILL, detach and unknown effects are unchanged.
+
+### C17 — Controller payload observation
+
+Passive observations, correlated by operation/attempt and profile/provider: `context.host_prepared` reports actual serialized Host context UTF-8 bytes, record/excerpt/unavailable counts, represented/omitted work map/history where available. Separate `adapter.prompt.prepared` reports actual rendered text bytes, SHA-256 of those bytes, component sizes including separators, and preparation time; ACP attachment count is not attachment bytes. ACP send-attempt/reply and Codex launch/observed turn/reply are distinct observations, not confirmation of transmission or of internal model context. Observed native session/thread identifier, stop reason and elapsed are supplied when available. ACP observed tool count counts retained native tool identities; Codex counts observed recognized tool completion events, not verified effects. `provider.reply_observed` reports dispatch certainty and usage (including `reportedInputCount` / `reportedOutputCount`, null = unknown); rejection categories also identify parser/decoder/admission stage. Missing event/field, rotated/dropped log, unsupported usage or unexposed native compaction means unknown. These are not model window/token estimates.
+
+Existing trusted `diagnostics.captureBodies` is off by default. If explicitly enabled, warn operator; text capture is private sink-only, not stream/client/context. Trusted `diagnostics.promptCaptureMaxBytes` (integer 1–1048576, default 16384) limits source UTF-8 bytes, independently of context budgets; only complete lines are retained when truncated, known sensitive-key lines omitted and known credentials (including their JSON-escaped forms) redacted. `captureCompleteness` is unavailable/partial/complete_before_redaction; `captureStartBytes`, `captureEndBytes`, `captureSourceBytes` describe sampled source prefix, `captureStoredBytes` the actual redacted body. A source prefix with no complete line is explicitly unavailable. If redacted body exceeds configured byte limit or its serialized NDJSON record including newline exceeds actual file/queue-per-record limit, store a body-free capture event with `captureUnavailableReason=serialized_record_limit`. Even its metadata can be dropped if the file/queue is too small; existing dropped counters and warning apply. The sink queues at most 128 records / 8 MiB of serialized NDJSON plus one separately bounded in-flight record. Rotation/retention are unchanged and the file cap applies per complete line. Numeric reported token counts and null unknown remain numeric/null. Capture is not promised complete after redaction. `promptSha256` and `serializedPromptBytes` describe original rendered text, not redacted bytes or native hidden/system prompt. Existing rotation, permissions and loss semantics apply; never claim arbitrary secret detection. Capture stays outside durable recovery and cannot alter dispatch, model selection or budget. Do not publish private logs without inspection.
+
+<a name="c24--диагностика-native-settings-и-входного-контента"></a>
+### C24 — Native settings and input diagnostics
+
+Accepted logical/native settings and actual route binding retain source; applied/acknowledgment and technical errors do not establish model behavior. Ordered user data has scoped refs and digest/size, without duplicating base64 in ordinary journal. Unavailable/omitted historical content has a technical reason; unsupported mandatory content is refused before workload prompt. Existing capture policy, redaction and C23 offline diagnostics are not replaced with a new service. Native payload quality and actual skill use cannot be inferred from fixture PASS.
+
+### C24 content delivery and current result
+
+For mandatory input delivery refusals use attempt-scoped diagnostics and the known profile with a technical `resource` beginning `user_content:`. Distinguish unsupported ordered adapters, missing input capabilities, native modality/resource transport, unavailable payload and native prompt frame limits. Adapter observations can name the affected reference; no guessed payload identity. ACP and CLI present the current waiting error/question rather than a historical assessment. Historical assessments remain in the durable journal. A refused Worker approval mapping is an attempt-local not-sent failure with `accepted_worker_setting_changed` observation. Do not equate transport acceptance or fixture execution with real-model/native client acceptance.
+
+### C24-R3 delivery provenance
+
+The ACP adapter no longer reports a synthetic native_prompt_frame_limit computed from the decoded input budget. A real adapter-specific pre-send resource refusal may still use the optional technical cause. Historical missing payload vs unavailable native modality/resource transport is preserved per ref in host:user-content-delivery. No guessed provider limitation or suggested semantic alternative.
+
+## Live presentation and persistence
 
 ### C13 — delivery is not diagnostic persistence
 
@@ -186,26 +195,25 @@ Live notices are bounded best effort; a gap is not a replay request. CLI renders
 
 C15R: CLI presentation tool cache is bounded to 128 entries / 256 KiB (including actual key and retained display fields), clears on gap/close; no tool bodies or execution state. A visible compact omission of repeated identical display updates is not loss of native observations or debug events. History outcome classification uses the existing validated journal prefix; no diagnostic replay or sink emission. Existing per-consumer bounds and Writable confirmation remain unchanged.
 
-## C17 — Controller payload observation
+## Verification and distribution
 
-Passive observations, correlated by operation/attempt and profile/provider: `context.host_prepared` reports actual serialized Host context UTF-8 bytes, record/excerpt/unavailable counts, represented/omitted work map/history where available. Separate `adapter.prompt.prepared` reports actual rendered text bytes, SHA-256 of those bytes, component sizes including separators, and preparation time; ACP attachment count is not attachment bytes. ACP send-attempt/reply and Codex launch/observed turn/reply are distinct observations, not confirmation of transmission or of internal model context. Observed native session/thread identifier, stop reason and elapsed are supplied when available. ACP observed tool count counts retained native tool identities; Codex counts observed recognized tool completion events, not verified effects. `provider.reply_observed` reports dispatch certainty and usage (including `reportedInputCount` / `reportedOutputCount`, null = unknown); rejection categories also identify parser/decoder/admission stage. Missing event/field, rotated/dropped log, unsupported usage or unexposed native compaction means unknown. These are not model window/token estimates.
+<a name="граница-готовности"></a>
+### Readiness boundary
 
-Existing trusted `diagnostics.captureBodies` is off by default. If explicitly enabled, warn operator; text capture is private sink-only, not stream/client/context. Trusted `diagnostics.promptCaptureMaxBytes` (integer 1–1048576, default 16384) limits source UTF-8 bytes, independently of context budgets; only complete lines are retained when truncated, known sensitive-key lines omitted and known credentials (including their JSON-escaped forms) redacted. `captureCompleteness` is unavailable/partial/complete_before_redaction; `captureStartBytes`, `captureEndBytes`, `captureSourceBytes` describe sampled source prefix, `captureStoredBytes` the actual redacted body. A source prefix with no complete line is explicitly unavailable. If redacted body exceeds configured byte limit or its serialized NDJSON record including newline exceeds actual file/queue-per-record limit, store a body-free capture event with `captureUnavailableReason=serialized_record_limit`. Even its metadata can be dropped if the file/queue is too small; existing dropped counters and warning apply. The sink queues at most 128 records / 8 MiB of serialized NDJSON plus one separately bounded in-flight record. Rotation/retention are unchanged and the file cap applies per complete line. Numeric reported token counts and null unknown remain numeric/null. Capture is not promised complete after redaction. `promptSha256` and `serializedPromptBytes` describe original rendered text, not redacted bytes or native hidden/system prompt. Existing rotation, permissions and loss semantics apply; never claim arbitrary secret detection. Capture stays outside durable recovery and cannot alter dispatch, model selection or budget. Do not publish private logs without inspection.
+Diagnostics must reproducibly explain failure/cancel/recovery and not alter result when sink is disabled. A native integration report specifies client/agent/protocol versions and actually checked operations. Mock logs are not proof of native compatibility. Do not introduce optional external telemetry collector or dashboard without demonstrated need.
 
-<a name="c23-диагностика-выбранного-store"></a>
-## C23: selected Store diagnostics
+<a name="эксплуатационная-проверка"></a>
+### Operational verification
 
-`inspect`, `cancel`, `trace` and `export-diagnostics` accept `--state-dir DIR`; explicit selection does not require available/valid config. `diagnose` remains static config check and reports `stateDirectory` and `stateDirectorySource` (`cli_override`, `configuration`, `default_configuration`, `configuration_path`). With an accessible endpoint management commands contact the live owner. If endpoint is absent or unavailable before request dispatch, inspect/trace/export read saved atomic snapshot without writer reservation, even with an active writer; observed revision need not be latest. Offline cancel separately checks writer ownership after snapshot validation. Live owner response error does not permit offline fallback. Live trace/export masks known owner values; offline uses base redaction plus current env values referenced by trusted config when available. Missing config or values does not block export. `manifest.knownValueMasking` reports `available_current_values`, `partial_current_values` or `unavailable`; this describes availability of current values, not a guarantee of no secrets. Historical/changed/unknown values may remain. Inspect exports before third-party sharing. Secrets are not retained for redaction. Atomic no-overwrite export is preserved.
+Supported runtime is Node.js 24, JavaScript ESM; Linux x86_64 is
+the verified CI environment. Nix flake provides CLI/ACP package and apps.
+Native real-executor and Zed/NixOS verification is separate:
+CLI/ACP contract fixtures do not establish native
+permission, reconnect or cancel success. For diagnostic problems first
+correlate `operationId`, `attemptId`, `actionId` and `reasonCode`;
+do not automatically replay an invocation with unknown effects.
 
-<a name="c24--диагностика-native-settings-и-входного-контента"></a>
-## C24 — Native settings and input diagnostics
+<a name="provenance-проверок-на-границе-поставки"></a>
+### Verification provenance at distribution boundary
 
-Accepted logical/native settings and actual route binding retain source; applied/acknowledgment and technical errors do not establish model behavior. Ordered user data has scoped refs and digest/size, without duplicating base64 in ordinary journal. Unavailable/omitted historical content has a technical reason; unsupported mandatory content is refused before workload prompt. Existing capture policy, redaction and C23 offline diagnostics are not replaced with a new service. Native payload quality and actual skill use cannot be inferred from fixture PASS.
-
-### C24 content delivery and current result
-
-For mandatory input delivery refusals use attempt-scoped diagnostics and the known profile with a technical `resource` beginning `user_content:`. Distinguish unsupported ordered adapters, missing input capabilities, native modality/resource transport, unavailable payload and native prompt frame limits. Adapter observations can name the affected reference; no guessed payload identity. ACP and CLI present the current waiting error/question rather than a historical assessment. Historical assessments remain in the durable journal. A refused Worker approval mapping is an attempt-local not-sent failure with `accepted_worker_setting_changed` observation. Do not equate transport acceptance or fixture execution with real-model/native client acceptance.
-
-### C24-R3 delivery provenance
-
-The ACP adapter no longer reports a synthetic native_prompt_frame_limit computed from the decoded input budget. A real adapter-specific pre-send resource refusal may still use the optional technical cause. Historical missing payload vs unavailable native modality/resource transport is preserved per ref in host:user-content-delivery. No guessed provider limitation or suggested semantic alternative.
+Implementation complete means checked code for the declared contract; regression verified means OBSERVED result of specific commands/CI on a specific commit; native integration verified means separately OBSERVED result of a real agent/client scenario with versions. These are independent. The historical branch at `cbd8e70` passed [GitHub Actions run 42868825084](https://github.com/apathoid/role-orchestrator/actions/runs/42868825084); this does not verify a newer structure or a particular model. Current detailed results and open obligations belong to the single STATUS, not this normative description.

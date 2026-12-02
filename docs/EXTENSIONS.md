@@ -1,8 +1,10 @@
 <a name="расширения-role-orchestrator"></a>
 # Role Orchestrator extensions
 
+## Trusted extensions and skill instructions
+
 <a name="подключение"></a>
-## Loading extensions
+### Loading extensions
 
 A plugin is a trusted ESM module with process privileges. Its factory receives the endpoint identifier, endpoint configuration and cleanup registration function. The Host retains ownership of the operation journal, permissions and budget.
 
@@ -54,7 +56,7 @@ export async function configureExtensions(trustedJson, directory, projectText) {
 To disable a plugin, set `enabled: false` or remove its record from trusted configuration and construct a new registry. Recorded findings, observations and outcomes remain available in the original store. New invocations of an unavailable profile receive a specific refusal.
 
 <a name="минимальная-фабрика"></a>
-## Minimal factory
+### Minimal factory
 
 Create `review-plugin.mjs` alongside the trusted configuration. The manifest declares `id`, distribution `version`, major API `apiVersion: 1` and the names of used exports. `providers.<id>.adapter` selects a plugin by manifest ID. `providerId` in `describe()` matches the supplied endpoint identifier.
 
@@ -121,7 +123,7 @@ export async function loadSkill({ id, content, signal }) {
 A real adapter factory registers resources via `onClose(fn)` as they are acquired, before initialization completes. A session owns its invocations. The adapter correlates events with `attemptId`, responds to `signal` and `cancel(session, attemptId)`, and `close(session)` confirms detach. If an invocation may have reached an external service and its outcome is unknown, return an outcome with unknown effect. For a structured Controller result, use the Decision v1 contract. [Execution contracts](CONTRACTS.md)
 
 <a name="инструкции-skill"></a>
-## Skill instructions
+### Skill instructions
 
 Put the instructions as plain text in `review.txt`. The catalog receives metadata only. The Controller adds `review-guide` to delegation `skills` to load text for that invocation. Increase the source version when changing its text. A mismatch between catalog and read version, missing resource or truncation by a limit is reported explicitly to the executor.
 
@@ -131,8 +133,10 @@ On refusal of an explicitly selected unregistered skill, the Controller receives
 
 `resources` references describe source resources. They do not themselves grant file access. Explicit user requirements take precedence over conflicting skill instructions. User and provider authority always apply. The model interprets the meaning of constraints.
 
+## External tools and native interactions
+
 <a name="внешние-инструменты"></a>
-## External tools
+### External tools
 
 Declare a `tool` export in the manifest and enable its ID in the trusted `tools` list. The definition contains `id`, `description`, `resource`, `effect` (`read` or `write`), object JSON Schema `inputSchema` and `invoke(input, scope)`. Optional `cancel(scope)` requests cancellation. `scope` contains `operationId`, `attemptId`, `callId` and `signal`. `invoke` returns a JSON value. The result receives a correlated observation reference, and exceeding a limit yields explicit truncation status.
 
@@ -152,7 +156,9 @@ The existing local-control v1 JSON-line endpoint accepts optional `payload.strea
 
 Execution notices may carry committed finding records beside the redacted event. Normal finish drains already queued presentation for a bounded 250 ms per subscriber and may report channel gap (finish_unconfirmed); disconnect closes immediately. Final/interaction replies remain separate. No replay of dropped notices. Standard ACP notice is negotiated separately from explicit extension relay; no changes to opaque extension payloads or permissions.
 
-## C18 — Internal decision control tool versus extensions
+## Controller control and evidence channels
+
+### C18 — Internal decision control tool versus extensions
 
 `submit_decision` is a built-in, attempt-scoped MCP **Controller-only** control tool when opted-in and negotiated. It is not added to `AttemptTools`, `externalTools.list()`, the RO Tool Catalog, or an extension permission resource. Its bounded call/input capacity is separate from the original general-purpose MCP bridge (`context_list/context_fetch` and configured external tools). It never bypasses native permissions, creates a Worker, suppresses other native providers' tools or authorizes new effects. The URL/token identifies a currently active Controller attempt to the extent an HTTP bearer is secret; it cannot prove that the root model rather than an authorized native subagent initiated a call.
 
@@ -160,7 +166,7 @@ Execution notices may carry committed finding records beside the redacted event.
 
 The Controller-only built-in `submit_decision` is not a reserved **external ToolPort ID**: already configured external tools with that ID remain reachable. If present, the invocation-scoped MCP bridge advertises its control tool under the first free `role_orchestrator_submit_decision` / `role_orchestrator_submit_decision_N` alias and reflects that exact name in the Controller's model-facing instructions. Native callers use the advertised name, never a silently shadowed external handler. Tool authorization remains with the original ToolPort; RO does not infer model strategy from names or prohibit provider-native tools. Workers never receive the built-in Controller capability.
 
-## C18N — Built-in discovery namespace and ordinary MCP request lifetime
+### C18N — Built-in discovery namespace and ordinary MCP request lifetime
 
 Optional invocation-scoped RO `evidence_list/evidence_fetch` exposes accepted observations with canonical refs. It is **not** an extension ToolPort, Host-native skill inventory, or a substitute for the provider's terminal/files/subagents. The built-ins `context_list/context_fetch`, `evidence_list/evidence_fetch` and `submit_decision` select distinct deterministic aliases on collision, never shadow a configured external ID; actual names are advertised via MCP and the Controller prompt. The external extension's declared `effect` does not select different request deduplication or replay policies.
 
@@ -170,8 +176,10 @@ Ordinary MCP requests retain only **active** ID correlation. Identical concurren
 
 The registration contract now accepts the syntactically valid external IDs `context_list`, `context_fetch`, `evidence_list`, `evidence_fetch` and `submit_decision`. The existing MCP bridge assigns each active RO built-in a deterministic free alias; an external tool ID is never silently shadowed. This uses the original `compileExternalTool` + `ToolPort` permission/schema route, not only a synthetic bridge catalog. The historical per-invocation **32-call cumulative** External ToolPort quota was removed; no substitute count quota was introduced. Input/output byte limits, authorization, permission decisions, cancellation, late ToolReceipts and truthful effect/provenance retain their prior contract. Ordinary transport replay remains at-most active correlated and is **not** exactly-once once the active request is freed. Actual ToolReceipts remain accepted observations even when completed transport state is discarded.
 
+## Native input and capabilities
+
 <a name="c24--native-shortcuts-и-optional-input-bridge"></a>
-## C24 — Native shortcuts and optional input bridge
+### C24 — Native shortcuts and optional input bridge
 
 Discovery reads only bounded YAML frontmatter (32 KiB) from actual `~/.agents/skills/*/SKILL.md` and `<cwd>/.agents/skills/*/SKILL.md`; project names take precedence, malformed/ambiguous metadata does not become a gate. An explicit shortcut or exact discovered absolute path preserves user provenance; SKILL.md contents are not copied into Host instructions and may change. This is neither a registry of allowed skills nor a provider inventory. Registered `--skill` retains its existing separate contract. Third-party ProviderPort implementations without new optional capabilities continue ordinary work; adapters may add native bindings and ordered delivery without adding core branches based on provider name.
 

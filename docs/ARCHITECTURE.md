@@ -1,8 +1,10 @@
 <a name="архитектура-и-владение"></a>
 # Architecture and ownership
 
+## Ownership and source boundaries
+
 <a name="принципы-владения-и-provider-first"></a>
-## Ownership principles and provider-first
+### Ownership principles and provider-first
 
 The model owns communicated knowledge and reports (C28); the Host delivers them and necessary technical state within existing budgets, rather than reconstructing all native history by default. Original observations and technical relationships remain addressable through existing scope/WorkMap/ContextPort. Absence of a finding does not require reporting, retrieval or automatic history reconstruction.
 
@@ -18,27 +20,8 @@ Provider-first is not blind passthrough: existing authority, permission, resourc
 
 In engineering verification, compare affected user scenarios directly through the provider and through RO where applicable and available. The goal is to determine whether functionality is lost specifically due to RO, not to require identical model behavior, execution time or complete correspondence to every native feature. Verify preservation of RO's execution lifecycle and ordinary path without new required actions. Unexecuted native checks remain UNVERIFIED. These are development criteria, not runtime stages or gates.
 
-<a name="исполнение"></a>
-## Execution
-
-One runtime instance owns its coordinator, provider sessions and selected State Store; independent instances can operate in different Stores, including within one API process. The Controller is an assigned model profile invoked through the same ProviderPort as specialists. "One model" means one profile and no mandatory specialists; subsequent turns of that profile are allowed. A Controller invocation may use native tools if permitted by its actual profile.
-
-```mermaid
-flowchart TD
-  H["CLI / ACP Host / API"] --> A["Application composition"]
-  A --> C["Core coordinator"]
-  C --> P["ProviderPort"]
-  P --> X["ACP / CLI adapters"]
-  C --> S["StateStore port"]
-  S --> F["Local durable store"]
-  C --> K["Context and catalog"]
-  A --> D["Diagnostic sinks"]
-```
-
-Arrows denote calls; port implementations are injected by the composition root. Core does not import infrastructure implementations.
-
 <a name="границы-исходников-новой-реализации"></a>
-## Source boundaries
+### Source boundaries
 
 | Layer | Location | Owns | Does not know |
 |---|---|---|---|
@@ -51,7 +34,7 @@ Arrows denote calls; port implementations are injected by the composition root. 
 JavaScript (.js), ESM and Node.js 24 are the implementation baseline. Contracts use JSDoc and TypeScript checker in allowJs, checkJs, strict, noEmit mode; this is development tooling, not the source language or a mandatory execution stage. No transpilation to dist/ is required. Core uses portable structures/Promise/AbortSignal through declared ports; UUID, time, storage and process execution are injected. Node 24 support is recorded in engines; exact dependency versions and SDK compatibility are checked against the actual toolchain. The user-provided ACP dependency versions are preserved in package.json; do not substitute them without justification. One product package; no monorepo/microservices/DI framework is required.
 
 <a name="владение-состоянием"></a>
-## State ownership
+### State ownership
 
 | Data/resource | Owner / writer | Termination/recovery |
 |---|---|---|
@@ -73,8 +56,38 @@ Local-control v1 is retained; mixed old/new execution peers do not guarantee att
 
 Local-control contract: version, requestId, action, operationId when present, payload; response contains the same requestId and outcome/error. Endpoint descriptor is kept only in the owned state directory and includes random session token and process identity; access is restricted by ordinary user directory permissions. Token is not logged. Incompatible token/version is rejected. This protects the control channel against accidental/foreign access, not a sandbox or guarantee against a malicious process of the same user. Client attach/loss does not repeat a request without requestId dedup. Owner lives while there is active work or a served Host session; shutdown removes only its own endpoint/descriptor and releases the Store.
 
+<a name="workspace-и-полномочия"></a>
+### Workspace and authority
+
+Workspace descriptor contains the working directory and descriptive label if provided. Directory is not normalized to the Git root. Adapter's cwd existence check relates to starting a particular process; lost cwd does not mean loss of all history. The model receives an error and may choose another authorized context.
+
+Do not monitor background file changes for task admission. VCS/change data obtained by the model is valid as observations. Changes to directory contents do not automatically revoke authority. Explicit access to a new resource outside the current policy goes through the existing permission mechanism; it is not determined by the project fingerprint.
+
+Host guarantees limits only where it controls dispatch, a registered tool endpoint or permission response. Instructions such as "do not modify source files" are conveyed to the model and provider; they do not become proven filesystem confinement. The user sets the native permission profile. Do not enable/weaken it through hidden task classification.
+
+## Model-owned execution
+
+<a name="исполнение"></a>
+### Execution
+
+One runtime instance owns its coordinator, provider sessions and selected State Store; independent instances can operate in different Stores, including within one API process. The Controller is an assigned model profile invoked through the same ProviderPort as specialists. "One model" means one profile and no mandatory specialists; subsequent turns of that profile are allowed. A Controller invocation may use native tools if permitted by its actual profile.
+
+```mermaid
+flowchart TD
+  H["CLI / ACP Host / API"] --> A["Application composition"]
+  A --> C["Core coordinator"]
+  C --> P["ProviderPort"]
+  P --> X["ACP / CLI adapters"]
+  C --> S["StateStore port"]
+  S --> F["Local durable store"]
+  C --> K["Context and catalog"]
+  A --> D["Diagnostic sinks"]
+```
+
+Arrows denote calls; port implementations are injected by the composition root. Core does not import infrastructure implementations.
+
 <a name="минимальный-цикл"></a>
-## Minimal coordination loop
+### Minimal coordination loop
 
 1. Host accepts user request/event and persists the operation.
 2. Context builder assembles model context and available catalog.
@@ -85,17 +98,14 @@ Local-control contract: version, requestId, action, operationId when present, pa
 
 Checking one proposal does not block all actions: rejection and reason return to the model; independent already authorized actions continue. Atomic groups are allowed only if required by a demonstrated specific contract, not by default.
 
-<a name="workspace-и-полномочия"></a>
-## Workspace and authority
+### C18 — One Controller Decision lifecycle across transports
 
-Workspace descriptor contains the working directory and descriptive label if provided. Directory is not normalized to the Git root. Adapter's cwd existence check relates to starting a particular process; lost cwd does not mean loss of all history. The model receives an error and may choose another authorized context.
+The provider adapter chooses delivery before prompt based on configured/negotiated capability. `ControllerIntent` is model-authored; technical binding fills only trusted correlation, observed revision, and profile attribution, then invokes the existing canonical Decision v1 decoder and unchanged application admission. MCP `submit_decision` is a local proposal mailbox with a native-completion barrier, **not** a new scheduler, persistent source of truth, Host plan or early dispatch mechanism. The ordinary provider-native tool surface continues for the entire native turn. The Operation journal, independent Workers, authority and resource bounds are unchanged.
 
-Do not monitor background file changes for task admission. VCS/change data obtained by the model is valid as observations. Changes to directory contents do not automatically revoke authority. Explicit access to a new resource outside the current policy goes through the existing permission mechanism; it is not determined by the project fingerprint.
-
-Host guarantees limits only where it controls dispatch, a registered tool endpoint or permission response. Instructions such as "do not modify source files" are conveyed to the model and provider; they do not become proven filesystem confinement. The user sets the native permission profile. Do not enable/weaken it through hidden task classification.
+## Native sessions and live delivery
 
 <a name="внешняя-acp-сессия"></a>
-## External ACP session
+### External ACP session
 
 ACP v1 runs through role-orchestrator acp --config FILE [--state-dir DIR] and reserves stdout for protocol. Sessions persist in the state directory. session/load replays stored conversation and accepts a new absolute cwd without Git discovery or source comparison. Ordered text/image/audio/resource/link blocks are supported; delivery depends on negotiated native capabilities. Standard configOptions and available Agent Skill shortcuts are exposed without a separate native discovery session. Session selection does not modify the accepted generation. Client MCP servers are not accepted. Files and terminal are relayed through nested ACP only with explicit --relay-client-tools and corresponding client capabilities.
 
@@ -103,12 +113,7 @@ The client session retains its operation binding for permission and client tools
 
 An ordinary prompt continues the latest finished or waiting operation. The client can set in _meta.roleOrchestrator a stable requestId for redelivery, continueOperationId to continue the named operation, newOperation: true for a separate task, or supersedeOperationId to replace the named active operation of its session. Continuation with another cwd preserves previously recorded context and history.
 
-<a name="поставка-и-инженерная-инфраструктура"></a>
-## Distribution and engineering infrastructure
-
-The boundary of the installed application is defined by import direction and npm/Nix file allowlists, not physical placement of source tests. src/ does not import tests/, scripts/, .agents/ or coding-agent documentation. JavaScript ESM runs directly; JSDoc/checkJs participate only in development. Engineering-directory reorganization does not change Controller, ProviderPort, authority, state or the lifecycle of the user's operation.
-
-## Live activity and interaction boundary (C13)
+### Live activity and interaction boundary (C13)
 
 The existing Coordinator binds optional ProviderPort activity and native input interaction to the admitted Attempt. Activity is a bounded ephemeral view, not observation, finding or model context; execution notices are a separately bounded delivery view over existing diagnostic facts. Neither owns operation scheduling or model semantics. An interaction broker correlates a live native request to the configured trusted answer owner and existing invocation deadline; permission and Controller clarification remain independent. Local control v1 and ACP hosts consume these APIs using the same single owner and session/operation bindings. ACP capability declaration, negotiated route and trusted authority are separate. No workspace/VCS identity check, filesystem/process isolation, second state writer, durable stream, model reporting call, time-budget change or mandatory retrieval is introduced. Native support remains per transport; absent native events stay absent.
 
@@ -119,6 +124,9 @@ CLI and ACP consume C13 ActivityStream/Execution Events and authoritative operat
 ### C13R/C14R — corrective presentation boundary
 Normal consumer finish is a bounded transport drain after execution, not coordinator work. Committed finding records can flow to scoped subscribers directly from existing journal commit, without a separate state/index or diagnostic sink body. Native activity source metadata and interaction identity use the existing attempt/operation correlation; standard ACP notices are capability-gated presentation, not history or model context. C15 defaults instead to attributed standard agent_message_chunk; the user transcript is recovered from ordered session.requests and exact journal boundaries, not a second execution store. No dispatch/publication reorder; the accepted callback and committed-event projection feed scoped consumers. Native widgets and actionable routes remain independent. See [corrective roadmap](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/C13R_C14R_INTERACTION_RELIABILITY.md).
 
-## C18 — One Controller Decision lifecycle across transports
+## Distribution and engineering
 
-The provider adapter chooses delivery before prompt based on configured/negotiated capability. `ControllerIntent` is model-authored; technical binding fills only trusted correlation, observed revision, and profile attribution, then invokes the existing canonical Decision v1 decoder and unchanged application admission. MCP `submit_decision` is a local proposal mailbox with a native-completion barrier, **not** a new scheduler, persistent source of truth, Host plan or early dispatch mechanism. The ordinary provider-native tool surface continues for the entire native turn. The Operation journal, independent Workers, authority and resource bounds are unchanged.
+<a name="поставка-и-инженерная-инфраструктура"></a>
+### Distribution and engineering infrastructure
+
+The boundary of the installed application is defined by import direction and npm/Nix file allowlists, not physical placement of source tests. src/ does not import tests/, scripts/, .agents/ or coding-agent documentation. JavaScript ESM runs directly; JSDoc/checkJs participate only in development. Engineering-directory reorganization does not change Controller, ProviderPort, authority, state or the lifecycle of the user's operation.

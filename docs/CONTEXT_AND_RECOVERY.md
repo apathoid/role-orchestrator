@@ -1,8 +1,10 @@
 <a name="контекст-findings-и-восстановление"></a>
 # Context, findings and recovery
 
+## Evidence ownership and applicability
+
 <a name="модель-знания"></a>
-## Knowledge model
+### Knowledge model
 
 Store separately: user message, model message, tool event, transport/Host observation, model finding, final assessment and user acceptance. `provider_reported` is not `host_observed`. `exitCode` applies only to the process whose exit is actually observed.
 
@@ -18,8 +20,24 @@ Observations are immutable in meaning. Correcting wrong attribution adds linked 
 
 Controller submits structured findings in optional `Decision.findings`. For specialist, adapter may provide same list in `ProviderResult.findings` separately from ordinary output. `author` matches executing profile ID. Finding is available via `finding:<findingId>` with `model_claim` attribution. `supports` may refer to observations and previously declared findings of same operation. `supersedes` refers to previous structured finding and retains both records with supports. Final assessment may refer to findings of same Decision.
 
+<a name="чего-не-делать"></a>
+### Prohibited mechanisms
+
+No global `fresh/stale` for findings, evidence quorum, Host confirmation of sufficient evidence, mandatory historical/current reconciliation, source epoch for admission or Store revision bound to checkout. Model may mark specific finding irrelevant, keep it open or verify it again.
+
+<a name="граница-применимости-проверок"></a>
+### Applicability of checks
+
+Check results remain historical observations with provenance; mutable workspace or branch change requires no Host stop/recheck. Conclusion freshness is model-owned. After crash `unknown` is uncertain external effect: do not replace with `none` from contradictory snapshot or blindly replay. Tests with fake executor establish this contract but not its observance by any native CLI/ACP agent.
+
+### C19 — Native observation metadata
+
+An optional `native` record on a provider-attributed Observation snapshots fields reported by the current native event: `eventKind`, `nativeToolCallId`, `title`, `kind`, `status`, where actually supplied. C21 permits `title` and `kind` inherited from an earlier attributable report of the same call in the existing invocation-scoped adapter state. `native.inheritedFields` identifies exactly which retained values came from earlier reports, not the current event. An explicit clear does not inherit; missing or unreliable identity does not justify enrichment. No inheritance of status, result, exit, or payload; no synthetic status, backfill, semantic classification or new store. Projection keeps each inherited value and its attribution together or omits the value through the existing bounded mechanism. Each received string is kept unchanged up to 1024 UTF-16 code units; invalid/oversized optional fields are named in receiver-owned `native.omittedFields`, without changing capture completeness or original body. Optional metadata availability is not part of pre-existing provider-ref payload equality; the first accepted snapshot is retained without later mutation. The live and historical directories project available fields after existing metadata, within existing byte limits. `omittedMetadataFields` names omitted fields or the whole `native` record; if even that marker cannot fit at an exact byte boundary, the original accessible representation takes priority. Absence of the metadata or of an omission marker is therefore not proof that a provider omitted the field. The whole snapshot is tried before per-field omission labels. Live directory retains its existing 160-byte reservation for omission labels; historical directory uses its existing 1024-byte row bound, and an extreme exact-size row may have no spare bytes for a label. Controller and Worker handoff use the same bounded ContextItem projection: when the pre-C19 body/excerpt fills its budget, metadata may be omitted without a marker. Historical byte-chunk fetch preserves the raw bytes the original envelope could deliver, including at a saturated response budget; additional native fields and labels use only spare bytes. Historical positional fetch decides fallback from the original record size without the optional native record. Existing access, cursors, canonical identity and durable observations are unchanged. Capture completeness is independent of provider-reported tool status, directory coverage and payload availability. Live directory rows additionally carry optional `hasCapturedValue` when there is spare item budget: this indicates existence of an accepted value, not successful access, source completeness or future availability. Omission of this optional indicator means no displayed fact, not false. Fetch chunks describe saved bytes only; an exhausted page or chunk does not prove exhaustive history or full source capture. No mandatory retrieval or evidence ranking.
+
+## Model-owned context and scoped retrieval
+
 <a name="доставка-контекста"></a>
-## Context delivery
+### Context delivery
 
 Context is bounded by actual provider window and configuration. Mandatory handoff minimum: objective, constraints, active unknown effects, subtask-related results and explicit unavailable portions. Recent events/unresolved requirements have structural priority; semantic selection of relevant findings belongs to Controller.
 
@@ -39,93 +57,14 @@ Trusted adapter may save available bytes via `captureArtifact(bytes)`. It awaits
 
 Adapter delivers model-authored summary as `model_summary` observation with text and `coveredObservationRefs`. Coordinator retains invoked-profile authorship and `model_claim`, checking references to already available original observations of this operation. Saved summary is independently retrievable.
 
-<a name="чего-не-делать"></a>
-## Prohibited mechanisms
-
-No global `fresh/stale` for findings, evidence quorum, Host confirmation of sufficient evidence, mandatory historical/current reconciliation, source epoch for admission or Store revision bound to checkout. Model may mark specific finding irrelevant, keep it open or verify it again.
-
-<a name="локальная-долговременность"></a>
-## Local durability
-
-State directory is explicit, trusted-config selected or automatic by logical config path (see [configuration](PROVIDERS_AND_CONFIGURATION.md)); standard path retained. No migration, discovery or merging history of other Stores. Directory must support selected atomic filesystem operations; unsuitable FS yields specific storage error. One JSON snapshot per operation, temp write → flush → atomic rename with supported directory sync and explicit crash-guarantee boundary. Artifacts are separate bounded files atomically published before snapshot reference. Do not introduce parallel event-sourcing log as second truth.
-
-Writer exclusivity covers only owned state directory. Local SQLite lock (see implementation below), not universal distributed lease. Crash recovery distinguishes live owner and dead process, never unlocks on age alone; if ownership cannot be established, provide specific diagnostics/manual recovery. This is storage restriction, not workspace freshness. Offline inspect/trace/export use existing snapshot decoder and identity validation without writer reservation, opening runtime, cleanup, retention, diagnostic sink or operation write. When control endpoint unavailable, may read atomically published snapshot even with active writer; observed revision need not be latest. Offline cancel does not change snapshot and reports no_live_execution only after observing writer absence; busy/unreachable/corrupt Store is not idle. Only offline cancel after saved-snapshot validation uses existing SQLite writer lock, releases immediately, and does not create missing directory or lock. Descriptor alone does not establish ownership. Recovery and ResumeAuthority unchanged.
-
-Snapshot revision is monotonic. Commit with old revision conflicts; application rereads record. Incompatible version is not overwritten. Future format upgrade support is needed, import of unknown old system is not. Corruption of one operation must not make all others unavailable.
-
-<a name="матрица-сбоев"></a>
-## Failure matrix
-
-| Failure location | Preserved knowledge | Action |
-|---|---|---|
-| Before reservation and dispatch | Invocation not sent | Ordinary new proposal allowed |
-| Only reservation exists, process died | Dispatch not yet authorized | Preserve not_sent and charge, continue under new model decision |
-| Dispatch recorded, process died before outcome | Send may have occurred | Recover unknown, no hidden replay |
-| Provider reliably refused before send | No effect from this invocation | Controller may change profile/input; overall budget retained |
-| Provider lost after dispatch | Possible effects, partial context | Status lookup if available; otherwise model continuation with uncertainty |
-| Confirmed transport resource boundary exceeded | Cause known, dispatch/effect and result completeness established independently | RESOURCE_LIMIT, existing technical waiting/recovery; not Operation-budget exhaustion or replay |
-| Trusted Outcome established, cleanup unconfirmed | Result and observed group-signal error independent; physical exit not substituted | Return established result, retain existing cleanup-pending slot until confirmed detach; absent group at single actual close-boundary check may free slot; if group disappears after rejected close, no automatic re-confirmation, slot may remain until runtime exit |
-| Outcome received, commit uncertain | May already be persisted | Load by attemptId, repeat internal write only |
-| Outcome persisted, client missed response | Fact retained | Redeliver answer without tool replay |
-| Cancel sent, no ACK | No guarantee of termination | Late events allowed; no new dispatch of cancelled action |
-| Diagnostic file full | Business state may be valid | Drop/rotate diagnostics; separate warning without false task failure |
-| Files or Git changed | Ordinary environment only | No mandatory Host recovery |
-
-<a name="неизвестный-эффект"></a>
-## Unknown effects
-
-Do not build a Host analyzer of semantic equivalence of arbitrary commands. Narrow technical rule: do not automatically replay previous attempt after uncertain dispatch. If model proposes repeating operation with possible irreversible effect, it must consider previous outcome; replay is safe with known idempotency/proven absence of effect or informed user approval of risk. Provider idempotency key is used only if actual contract supports it.
-
-Independent read, clarification, analysis and other authorized routes are not blocked by unknown. Unknown does not become global prohibition. Absence of file changes does not establish absence of external effects. Model text 'probably nothing happened' is not transport observation.
-
-## Retention
-
-`inspectFinding(operationId, ref)` shows finding and its support chain within operation. For an attempt-linked record, original record outcome and current attempt state are available. Inspection shows artifact existence without body read; context fetch verifies size/hash on byte delivery.
-
-Trusted `storage.artifactRetention` is supplied on local Store open. `maxAgeMs` counts from operation's last recorded event; `maxBytes` applies to total deletable artifacts, oldest first. Shared blob uses most recent operation. Policy runs on open under writer lock. Active/waiting operations and attempts with possible/unknown effects protect their artifacts including shared blobs. If any snapshot cannot be read unambiguously, cleanup pass is skipped.
-
-Snapshot, finding, assessment and refs persist. On published blob deletion local Store retains reason marker and context fetch returns `unavailable` reason `retention`. Present blob remains readable after failed unlink. Republishing identical bytes restores access by prior refs. On-demand diagnostic export redacts secrets and does not change work state.
-
-Snapshot v1 stores entire operation: identity/revision, refs to trusted configuration and messages, decision/admitted-action history, attempts and ledger. Attempts are accounting source. Unknown usage is JSON null; known zero is numeric. Optional fields may be absent. Unknown version differs from corrupt snapshot.
-
-State stores refs, not adapter objects, AbortSignal, live permission tokens or config secrets. Observation values are JSON data. Producer owns exclusion of secrets from payload.
-
-Local Store opens previously created directory on local FS supporting atomic rename, file/directory sync and interprocess SQLite locks. JSON file is published via temporary file in same directory. Failure after rename may mean new full version is visible, so caller rereads snapshot. Reconfirming same revision requires exact equality with saved record; Store syncs directory again without rewriting snapshot. Listing excludes temporary/lock files. Incompatible/corrupt snapshot is not overwritten.
-
-Writer exclusivity uses `BEGIN IMMEDIATE` transaction via built-in `node:sqlite`. SQLite file locks directory; operation remains JSON. Closing connection or process death releases lock. Lock file remains; age does not affect admission. File guarantees verified on Linux. Network/other filesystems lacking these properties are not verified configurations.
-
-On explicit resume of unfinished operation Coordinator restores history/ledger, applies current trusted grant and limits and starts a new Controller turn as permitted by technical recovery and accepted work described below. Finished operation may return stored answer. Clarification needs correlated user answer. On restart attempts without live owner release slot, while charges and possible external effects remain.
-
-Optional `lookupStatus` addresses original attempt. Allowed when saved route and trusted configuration match, grant valid and `attempt.status` capability negotiated. Result has provider provenance. Later confirmation refines attempt outcome; previous Controller decisions in that response are not executed. Unavailable status check leaves uncertainty visible to model.
-
-Explicit replay uses new action with `retryOf` and `retryBasis`. Coordinator permits `no_effect` for known no-effect outcome, `user_approval` for current trusted decision for attempt/action pair and selected profile, or `provider_idempotency` with previous key on same confirmed route. Key stored only for adapters declaring `supportsIdempotency` as contract. Adapter owns effect dedup by key and refusal of changed logical request with same key. Configuration and model text alone grant no such authority. Unknown outcome remains in history and does not impede independent actions.
-
-List returns valid snapshots and separate `unavailable` records with opaque ref/reason. New snapshot filenames contain operationId and initial requestId digests, so corrupt body cannot make redelivery of same initial requestId start another invocation. Earlier snapshots with only operationId digest remain readable/updatable. If one is corrupt and requestId unknown, new submit is rejected until record recovered; accessible existing operations can still be read/continued by operationId.
-
-On snapshot read Coordinator checks attempt ledger representation against ordered reservation, dispatch and outcome events. Owned-state contradiction is corrupt_snapshot. In particular recorded dispatch cannot become proof of not-sent due to altered attempt status.
-
-<a name="граница-применимости-проверок"></a>
-## Applicability of checks
-
-Check results remain historical observations with provenance; mutable workspace or branch change requires no Host stop/recheck. Conclusion freshness is model-owned. After crash `unknown` is uncertain external effect: do not replace with `none` from contradictory snapshot or blindly replay. Tests with fake executor establish this contract but not its observance by any native CLI/ACP agent.
-
-<a name="восстановление-принятых-actions"></a>
-### Recovery of accepted Actions
-
-Journal admissions, cancellation, reservations and outcomes govern recovery. Accepted not-yet-dispatched Worker may continue after restart including local Controller technical stop; reserved/not_sent retains attempt ID and charge. Dispatched orphan stays unknown/lookup; terminal is not replayed. Cancelled/rejected actions and actions with unmet model-acceptance dependency do not launch. Local Controller failure persists; recovery does not automatically retry Controller. Explicit Controller continuation uses existing user follow-up.
-
-C12R.4: ContextPort directory metadata includes the technical unavailable reason when known. A known reference whose payload has disappeared is distinct from an oversized but present artifact; retention, missing payload, ambiguity and budget remain distinct. A legacy ambiguous reference exposes neither competing record, including positional fetch. This does not introduce a semantic retrieval or freshness gate.
-
-
 <a name="c12r9--непрерывность-без-нового-хранилища"></a>
-## Context continuity without a new store (C12R.9 and C28)
+### Context continuity without a new store (C12R.9 and C28)
 
 Original history remains immutable Operation journal with observations, outputRefs, attribution, attempts, Decisions and artifact receipts; ContextPort.list/fetch read it under existing operation scope, authority and retention. On explicit workCursor under C28, Host derives bounded technical `host:invocation-context.value.workMap` with `total/represented/omitted`, original `actionId/attemptId`, `objectiveRef` to Decision, lifecycle, dispatchCertainty, terminal/effect, outputRefs/observationRefs and capture completeness. Map is not index, persisted state, semantic summary or promise of raw bytes. Retrieval reads existing scoped records, does not launch Actions. Missing/omitted/unavailable does not establish existence, absence or state of Action; Host lifecycle facts do not substitute native observations/model judgment. Results absent from map remain in original history and ContextPort pages; completed attempts with `effect=unknown/possible` separately appear in `effectUncertainties` and are not treated as unfinished.
 
 Controller may *choose* history in accepted `Decision.nextController:{continue:true,contextRequest:{refs:[...],cursor?:0|{revision,index}}}`, without mandatory MCP or new Worker. Sole next Controller invocation uses ordinary authorized ContextPort to deliver explicitly selected refs or catalog page `host:history-page:0` / `host:history-page:<revision>:<index>`, with explicit completeness and unavailability reasons; without request ordinary path remains. External MCP context_list/fetch remain optional. Model chooses refs, new checks and when to stop. No Host summarization/compaction, semantic score, forced replay or persistent native session.
 
 Explicitly requested history reserves actually occupied space in Controller byte budget before optional technical map. Original observations/provenance and refs are not rewritten when technically proven duplicate inline display copies are removed. Literal user input remains mandatory even beyond optional budget; insufficiency is explicit.
-
 
 <a name="c12r9-review--исходные-результаты-достоверность-и-поток-данных"></a>
 ### Original results, certainty and data flow (C12R.9 review)
@@ -163,39 +102,7 @@ Page contains authorized `cursor`, up to 32 records and up to 8192 JSON bytes; `
 
 Late observation may supply body of known output-only ref. Positions of other output refs in original event do not shift; old prefix retains membership while authorized record metadata may reflect current canonical observation and actual `receivedSequence`. If prior legacy positional output-only slot could have meant different ref after old algorithm shift, positional fetch returns `ambiguous` rather than potentially unrelated payload; current ref or canonical observation position available via catalog. Ordinary observation/Decision/finding positions unchanged. No new store, semantic compaction, forced prefetch or mandatory continuation. Standard independent budgets unchanged.
 
-
-### ACP user transcript (C15)
-
-User-facing `session/load` follows accepted `session.requests` order, not Operation order. Exact initial Request or `operation.continued` association and optional `responseEventId` identify the historical question/assessment/status; retry returns the original response without dispatch. Durable RO facts are projected from the existing journal with recovered attribution. Background facts outside the turn boundary are explicitly attributed to their Operation; ambiguous legacy boundaries are disclosed, not guessed. Native activity and transient delivery gaps are not reconstructed. This is a user view, not model context, Observation/evidence, or a second execution journal.
-
-
-C15R history fidelity: ordinary, late and conflicting outcome reports are classified against the actual prior Attempt using the existing snapshot validation ledger and shared reducer classification. This read-only pass uses historical generation/cancellation and no current limits, provider calls or intents; exact duplicates do not create a new durable report. Classification unavailable in invalid/incomplete history is disclosed with a neutral historical outcome report, not inferred from the latest terminal state. Session request order, responseEventId and stable own message IDs remain unchanged.
-
-
-<a name="c16--последовательность-пользовательских-turns-и-восстановление-controller-decision"></a>
-## User-turn ordering and Controller Decision recovery (C16)
-
-Initial `Request.text` remains `Invocation.objective` for each Controller invocation. `operationHistory()` contains original user ContextItem and each `operation.continued` as separate original message with `ref`, `provenance.kind=user`, `sourceId`, `receivedSequence`. `host:invocation-context.value.userTurns` publishes only `initial` and `latest` refs (`ref`, `receivedSequence`); bodies not duplicated or turned by Host into synthetic active objective. `latest` means chronologically latest accepted record, not highest semantic priority. Context packing preserves literal user ContextItems as mandatory; optional history may be incomplete only with existing completeness markers and ContextPort access. Large original user messages alone do not establish actual provider window size.
-
-In `waiting:question` incoming `questionId` confirms correlation, not answer content. In `finished` and `waiting:technical` accepted new `operation.continued` appends message without replacing previous, changing `Request.userConstraints` or authority, or classifying intent. While operation `active`, C16 introduces no new delivery/steering mechanism.
-
-Every rejected Decision attempt is recorded as `controller.invalid_proposal` with `FieldError`, `attemptId` and optional technical parser category (`invalid_json`, `non_object`, `depth`), decoder (`schema_invalid`), admission (`admission_invalid`). No parsing/repair of natural model output or recording entire rejected body added. `host:decision-error` communicates immediate correction with technical path/expected, category and derived counts; `host:invocation-context.value.decisionRecovery.lastRejection` also shows latest historical reason after new input, explicitly `prior_user_turn`. Historical error is not new user-message error. `lastRejection.active` distinguishes active correction and historical refusal in same turn following accepted Decision. Active `host:decision-error` provides original correlated result ref, representation kind, saved completeness, separate inline availability and limited voluntary contextRequest capability (MCP adapter-dependent). Body remains original record; ref does not guarantee complete wire bytes. Correction metadata counts against technical budget; after explicitly requested refs and requested workMap page (including cursor 0), correlated record receives room before ordinary optional previews. Use actual bounded representation in existing shared budget, no new quota; explicitly requested map keeps priority; unrequested map reserves no rows and correction precedes ordinary previews. Budget selection differs from presentation: ordinary selected records retain journal revision/index order; requested pages/chunks preserve separate projection. If source already explicitly materialized, no duplicate reservation.
-
-`totalRejected` and `consecutiveIdentical` derive from sole Operation journal for period since last `operation.continued`. Error signature is category + `FieldError.code/path/expected`; same `attemptId` not counted twice. New category/error or `controller.responded` resets streak, not total. At fifth consecutive identical or tenth total rejection after durable rejection, existing `waiting(kind=technical)` transition occurs with `INVALID_PROPOSAL`, `resource=controller_decision_recovery` and Controller `attemptId===actionId`. Check again before new Controller reservation to close crash gap between rejection and waiting. Plain technical recovery does not reset; only new accepted user turn starts new period. Overall `maxInvocations` never replenished. Provider refusal, cancellation, transport errors and native tool calls are not rejected Decisions.
-
-Controller technical refusal neither cancels nor replays accepted independent Workers. `controllerFailureWaiting()`, lifecycle/late outcomes, authority, cancellation provenance, CAS and unknown-effect protection remain. No second scheduler, mandatory review, artificial workspace, Host Catalog gate for native tools/skills/subagents or Host semantic task-change detection.
-
-## C18 — Intent proposals are not durable admissions
-
-Only the selected completed Controller declaration may reach `controller.responded` after the original `attempt.outcome`; MCP submissions are invocation-local and discarded at close. An observed invalid replacement of a known proposal lineage cannot silently resurrect its earlier candidate. Unobserved client-side MCP failures are not guessed from provider text or reasoning. The selected proposal is separately attributed as a model claim, not as the final native text or a tool effect. Legacy C16 correction counters remain derived exclusively from durable **final** `controller.invalid_proposal` events (5 consecutive identical / 10 total per accepted user turn); invalid intermediate MCP submissions are not journal rejections. On cancellation/ambiguous result/resource loss no pending proposal is admitted and no unknown-effect provider call is blindly replayed. Exact crash-gap and cross-session safety remain subject to the C18 fault/restart acceptance matrix; a hashed `decisionId` alone is not receipt idempotency.
-
-### C18R — Correlated receipt and crash-gap correction
-
-`controller.responded` is idempotent only for the same durable Controller attempt, Decision identity and matching canonical bytes/data. Conflicting identity/content or an attempt mismatch is a technical `IDENTITY_CONFLICT`; an otherwise well-formed Decision is not labeled a model schema violation. Admission and Accepted Worker execution still derive from the **single** Operation journal. The tests distinguish lost acknowledgement before `controller.responded` (no assumed reprocessing), after an actually durable `controller.responded` (no second acceptance) and before Worker reservation/dispatch (existing restart path). A previously dispatched unknown-effect Worker remains unknown/recoverable, never blindly repeated.
-
-Incomplete native agent messages caused by aggregate ACP capture limit remain marked through their provenance and limit observation. A distinct complete MCP submission is a model claim, not proof of execution or a reconstruction of missing native events; it can survive the capture gap only after proven normal native completion. No additional durable pending log is added.
-
-## C18N — Transient current-invocation evidence versus committed history
+### C18N — Transient current-invocation evidence versus committed history
 
 Accepted current-invocation observations already have canonical operation/attempt/provider-local IDs assigned by `providerEvidenceRef`. A borrowed `LiveEvidencePort` now projects their metadata, exact saved values and bounded byte ranges through optional MCP discovery **before** an `attempt.outcome` journal commit. It borrows the existing observation array internally; independently returned metadata and value containers do not expose mutable references to accepted records. It preserves actual provenance and completeness, makes no claim of exhaustive native execution and creates no second journal or observation from a discovery call. On provider detach/abort the live scope closes; any pending late outcome follows existing attribution, cancellation and durable commit rules. A live ref's identity remains the same when its original report is committed, but the early projection is not a promise of durability. Live and historical inline chunks preserve original code units using utf8 for well-formed strings, JSON escaping otherwise; artifact binary ranges unchanged. Historical chunk metadata and registered external ToolResult output are detached from their accepted source records. These boundaries do not require a separate snapshot store or global immutability.
 
@@ -205,46 +112,15 @@ The historical `ContextPort` and its stable `{revision,index}` journal-prefix tr
 
 The Controller's technical preflight maintains an invocation-lifetime, monotonically extended lookup of accepted observation IDs and unreserved provider-local aliases, backed by the **same** original observation array. Historical reference sets are built once from the existing Operation event snapshot. Only references touched by the current decoded Intent are projected into the temporary `EvidenceRefs` consumed by the mutating `admitFindings` validator; shared reference identities are never mutated by that validator. This index has no payload copies, no durable writer, no freshness/relevance interpretation and is released with its invocation. A later independent Worker outcome may become authoritative after a preflight snapshot, which is why preflight remains optional and non-gating.
 
-
-## C19 — Native observation metadata
-
-An optional `native` record on a provider-attributed Observation snapshots fields reported by the current native event: `eventKind`, `nativeToolCallId`, `title`, `kind`, `status`, where actually supplied. C21 permits `title` and `kind` inherited from an earlier attributable report of the same call in the existing invocation-scoped adapter state. `native.inheritedFields` identifies exactly which retained values came from earlier reports, not the current event. An explicit clear does not inherit; missing or unreliable identity does not justify enrichment. No inheritance of status, result, exit, or payload; no synthetic status, backfill, semantic classification or new store. Projection keeps each inherited value and its attribution together or omits the value through the existing bounded mechanism. Each received string is kept unchanged up to 1024 UTF-16 code units; invalid/oversized optional fields are named in receiver-owned `native.omittedFields`, without changing capture completeness or original body. Optional metadata availability is not part of pre-existing provider-ref payload equality; the first accepted snapshot is retained without later mutation. The live and historical directories project available fields after existing metadata, within existing byte limits. `omittedMetadataFields` names omitted fields or the whole `native` record; if even that marker cannot fit at an exact byte boundary, the original accessible representation takes priority. Absence of the metadata or of an omission marker is therefore not proof that a provider omitted the field. The whole snapshot is tried before per-field omission labels. Live directory retains its existing 160-byte reservation for omission labels; historical directory uses its existing 1024-byte row bound, and an extreme exact-size row may have no spare bytes for a label. Controller and Worker handoff use the same bounded ContextItem projection: when the pre-C19 body/excerpt fills its budget, metadata may be omitted without a marker. Historical byte-chunk fetch preserves the raw bytes the original envelope could deliver, including at a saturated response budget; additional native fields and labels use only spare bytes. Historical positional fetch decides fallback from the original record size without the optional native record. Existing access, cursors, canonical identity and durable observations are unchanged. Capture completeness is independent of provider-reported tool status, directory coverage and payload availability. Live directory rows additionally carry optional `hasCapturedValue` when there is spare item budget: this indicates existence of an accepted value, not successful access, source completeness or future availability. Omission of this optional indicator means no displayed fact, not false. Fetch chunks describe saved bytes only; an exhausted page or chunk does not prove exhaustive history or full source capture. No mandatory retrieval or evidence ranking.
-
-
-### C20 — Indefinite invocation and recovery
-
-Status lookup may wait indefinitely when the provider does not reply; explicit user/shutdown cancellation races the existing lookup even if the provider ignores its signal. No independent recovery deadline, watchdog, automatic replay or new lifecycle owner. Persisted finite cumulative and concurrent limits cannot be enlarged by new defaults, even if a project preference narrows the new default. Explicit trusted user/launch reconfiguration retains the existing resume authority semantics. Existing unknown effects are not reclassified as none merely because the operator cancelled a lookup.
-
 ### C20-R capture boundary
 
 History omission does not prevent delivery of an independently complete ACP current message. Existing observations retain their identity and completeness, no reconstruction of omitted tools. The application `captureMaxBytes` bounds artifact capture by ContextPort; ordinary provider-result acceptance is not a cumulative history-byte gate. Context projections remain bounded and retrieval optional. An incomplete anonymous current message cannot be reconstructed from later suffixes; only an existing proven native boundary permits reset.
 
-## C22 — Correction and retrieval information
-
-A technical correction states the prior actual failure (including missing/conflicting proposal) and follows the current invocation's rendered delivery instructions. Ordinary native final text is not a submitted Intent or Assessment. No new result reference, capture, ranking or automatic reuse. The existing rejection journal may retain optional bounded allowedFields or an alternative-form hint; older v1 records without them remain valid. Recovery identity remains [category, code, path, expected], not optional diagnostic detail; thresholds, invocation counts and user-turn boundaries are unchanged.
-
-Historical context_fetch maxBytes limits a range response only with offset, and sourceOperationId remains subject to existing trusted sharing scope (another operation requires a string ref; positional refs remain valid with the explicit current operation ID). Current-invocation evidence_fetch maxBytes limits saved bytes and defaults to offset 0 when supplied alone. These are existing distinct contracts, clarified in own tool descriptions, not new fetch behavior.
-
-<a name="c24--ordered-input-и-принятая-generation"></a>
-## Ordered input and accepted generation (C24)
-
-User settings are recorded at acceptance; repeated requestId does not accept new UI selection as new content, and explicitly changed payload/override conflicts with identity. Explicit continuation may choose new logical profile/settings; technical resume preserves accepted selection and checks mapping compatibility. Historical routes are not rewritten.
-
-Embedded user bytes are published in existing digest-addressed artifact Store with journal acceptance in single-writer commit; staged markers allow cleanup of uncommitted blobs after failure/reopen. Accepted bytes retained for replay independently of ordinary artifact retention. External URIs remain mutable refs, not immutability proof; Host does not dereference them. Historical turns project via existing C16 history selection in decoded input budget; latest required takes priority, omission/unavailability specifically reported rather than hidden. Worker receives only model-selected contextRefs. ACP adapter records actual native prompt indexes for delivered attachments in same `host:ordered-input` attribution as Controller turns; optional handoff metadata cannot displace mapping. No change to model-selected refs or native block order. ACP session/load reproduces user blocks from saved sequence.
-
-### Ordered user content and technical recovery (C24 corrective contract)
-
-Exact current-Operation user-content refs in existing `nextController.contextRequest.refs` select historical native delivery on the next Controller invocation. Selected attachments are not inferred from task text; optional automatic previews cannot consume the budget for an explicitly requested workMap page. The current explicitly selected Agent Skill is a mandatory technical fact, not an optional historical preview. Content identity and stored text ranges remain canonical; legacy adapters receive newline-separated text block projections without changing accepted input or native blocks. A known pre-dispatch Controller crash gap can retain the pending selection across technical recovery; a durable dispatch, an already recorded outcome before recovery, or an explicit continuation consumes/supersedes it. Historical native omissions are explicit and surviving blocks retain exact refs and order. Accepted embedded user payloads remain protected while the corresponding Operation exists, independently of ordinary artifact retention; this is not a bound on total Store size.
-
-### C24-R3 — literal input and unified selection boundary
-
-Literal accepted user text (including the latest continuation) remains mandatory independent of optional context bytes, without Host interpretation. Attachment/skill directory rows are not literal text and use the existing optional budget; explicitly requested workMap pages precede automatic historical previews. Model-facing text fallback joins text blocks with newline separators even on an ordered-capable adapter; only actual delivered native text replaces that fallback with an identity reference. Durable text ranges, ContextPort canonical text and byte-range offsets remain unchanged. The model-facing `host:invocation-context.value.userContentTextRanges` names the basis of preview `start`/`end`: UTF-16 code units in canonical concatenated text, not the newline-separated fallback or native block indexes. ContextPort byte ranges refer to stored bytes (UTF-8 for well-formed literal text). Explicit history requests never replace a mandatory complete literal user record with a partial representation. Same-ref whole-record requests are satisfied by the already delivered complete literal; distinct byte-range responses (including unavailable range markers with the requested ref/offset) remain separately optional. Original text stays in journal order and outside optional history bytes; non-user deduplication remains unchanged. The one accepted nextController Decision supplies both reasoning and history selections: reservation consumes them unless technical recovery proves the previous reservation never reached dispatch or terminal receipt before recovery; explicit continuation supersedes both. Older snapshots that consumed reasoning at reservation remain readable. No dispatch replay, new scheduler, or semantic priority.
-
-## C27 — Explicit history aliases
+### C27 — Explicit history aliases
 
 When canonical and journal-position whole-record requests produce a self-referencing inline duplicate marker, the final Controller representation omits that marker only if the direct saved value of the same record is actually delivered with identical remaining metadata (including journal position and attribution). The existing packing, coverage accounting and byte budgets are unchanged; both selections remain addressable. An excerpted/omitted target or a different metadata projection retains baseline representation. Independent records and byte-range selections are unaffected. No post-packing value restoration, repacking, new retrieval contract or persisted state is introduced.
 
-## C28 — Model-owned knowledge exchange
+### C28 — Model-owned knowledge exchange
 
 Standard history candidates are chosen before existing packing: user records, accepted Decisions, assessments, findings, model summaries, exact correlated ordinary results, active correction and required technical receipts. Detailed intermediate native activity is not automatically selected; original captured data remain available through existing scoped retrieval. `historyBudget.excludedByDefault` is distinct from byte-budget omission/excerpt/unavailable. Explicit ranges and excerpts do not displace a separately eligible whole result. Current work, dependencies, recent outcomes, primary diagnostic/status lookup and persistent uncertainty remain bounded technical delivery; reserve actual bounded current knowledge before older completed uncertainty previews. No category quota or semantic relevance decision. Full WorkMap is constructed only for explicit workCursor, using existing cursor semantics; its optional resultRefs and those of current outcomes derive from checked resultRef receipts. Missing links (including older snapshots) mean unknown identity, not absence of a report. Historical settled rows remain available explicitly. No change to authority, capture, retention, native lifecycle, continuation, or context/resource budgets; no fallback or reporting/retrieval requirement when findings are absent.
 
@@ -267,3 +143,131 @@ A default status lookup preview may omit the report's outputRefs with `outputRef
 ### C28-R3 — attribution retrieval boundary
 
 Derived `resultAttribution` is a presentation of existing receipt relations in Controller context and selected handoff. Ordinary `ContextPort.fetch` addresses the original observation under the existing scope and byte limits, not necessarily its full derived attribution. `reportsTotal` and `omittedMetadataFields` describe presentation omissions; they do not promise that `context_fetch` reconstructs every omitted report or enumerates every linked receipt event. Original journal data and supported observation retrieval remain unchanged. No new report catalogue, WorkMap extension, retrieval method or index.
+
+## State durability and recovery
+
+<a name="локальная-долговременность"></a>
+### Local durability
+
+State directory is explicit, trusted-config selected or automatic by logical config path (see [configuration](PROVIDERS_AND_CONFIGURATION.md)); standard path retained. No migration, discovery or merging history of other Stores. Directory must support selected atomic filesystem operations; unsuitable FS yields specific storage error. One JSON snapshot per operation, temp write → flush → atomic rename with supported directory sync and explicit crash-guarantee boundary. Artifacts are separate bounded files atomically published before snapshot reference. Do not introduce parallel event-sourcing log as second truth.
+
+Writer exclusivity covers only owned state directory. Local SQLite lock (see implementation below), not universal distributed lease. Crash recovery distinguishes live owner and dead process, never unlocks on age alone; if ownership cannot be established, provide specific diagnostics/manual recovery. This is storage restriction, not workspace freshness. Offline inspect/trace/export use existing snapshot decoder and identity validation without writer reservation, opening runtime, cleanup, retention, diagnostic sink or operation write. When control endpoint unavailable, may read atomically published snapshot even with active writer; observed revision need not be latest. Offline cancel does not change snapshot and reports no_live_execution only after observing writer absence; busy/unreachable/corrupt Store is not idle. Only offline cancel after saved-snapshot validation uses existing SQLite writer lock, releases immediately, and does not create missing directory or lock. Descriptor alone does not establish ownership. Recovery and ResumeAuthority unchanged.
+
+Snapshot revision is monotonic. Commit with old revision conflicts; application rereads record. Incompatible version is not overwritten. Future format upgrade support is needed, import of unknown old system is not. Corruption of one operation must not make all others unavailable.
+
+<a name="матрица-сбоев"></a>
+### Failure matrix
+
+| Failure location | Preserved knowledge | Action |
+|---|---|---|
+| Before reservation and dispatch | Invocation not sent | Ordinary new proposal allowed |
+| Only reservation exists, process died | Dispatch not yet authorized | Preserve not_sent and charge, continue under new model decision |
+| Dispatch recorded, process died before outcome | Send may have occurred | Recover unknown, no hidden replay |
+| Provider reliably refused before send | No effect from this invocation | Controller may change profile/input; overall budget retained |
+| Provider lost after dispatch | Possible effects, partial context | Status lookup if available; otherwise model continuation with uncertainty |
+| Confirmed transport resource boundary exceeded | Cause known, dispatch/effect and result completeness established independently | RESOURCE_LIMIT, existing technical waiting/recovery; not Operation-budget exhaustion or replay |
+| Trusted Outcome established, cleanup unconfirmed | Result and observed group-signal error independent; physical exit not substituted | Return established result, retain existing cleanup-pending slot until confirmed detach; absent group at single actual close-boundary check may free slot; if group disappears after rejected close, no automatic re-confirmation, slot may remain until runtime exit |
+| Outcome received, commit uncertain | May already be persisted | Load by attemptId, repeat internal write only |
+| Outcome persisted, client missed response | Fact retained | Redeliver answer without tool replay |
+| Cancel sent, no ACK | No guarantee of termination | Late events allowed; no new dispatch of cancelled action |
+| Diagnostic file full | Business state may be valid | Drop/rotate diagnostics; separate warning without false task failure |
+| Files or Git changed | Ordinary environment only | No mandatory Host recovery |
+
+<a name="неизвестный-эффект"></a>
+### Unknown effects
+
+Do not build a Host analyzer of semantic equivalence of arbitrary commands. Narrow technical rule: do not automatically replay previous attempt after uncertain dispatch. If model proposes repeating operation with possible irreversible effect, it must consider previous outcome; replay is safe with known idempotency/proven absence of effect or informed user approval of risk. Provider idempotency key is used only if actual contract supports it.
+
+Independent read, clarification, analysis and other authorized routes are not blocked by unknown. Unknown does not become global prohibition. Absence of file changes does not establish absence of external effects. Model text 'probably nothing happened' is not transport observation.
+
+### Retention
+
+`inspectFinding(operationId, ref)` shows finding and its support chain within operation. For an attempt-linked record, original record outcome and current attempt state are available. Inspection shows artifact existence without body read; context fetch verifies size/hash on byte delivery.
+
+Trusted `storage.artifactRetention` is supplied on local Store open. `maxAgeMs` counts from operation's last recorded event; `maxBytes` applies to total deletable artifacts, oldest first. Shared blob uses most recent operation. Policy runs on open under writer lock. Active/waiting operations and attempts with possible/unknown effects protect their artifacts including shared blobs. If any snapshot cannot be read unambiguously, cleanup pass is skipped.
+
+Snapshot, finding, assessment and refs persist. On published blob deletion local Store retains reason marker and context fetch returns `unavailable` reason `retention`. Present blob remains readable after failed unlink. Republishing identical bytes restores access by prior refs. On-demand diagnostic export redacts secrets and does not change work state.
+
+Snapshot v1 stores entire operation: identity/revision, refs to trusted configuration and messages, decision/admitted-action history, attempts and ledger. Attempts are accounting source. Unknown usage is JSON null; known zero is numeric. Optional fields may be absent. Unknown version differs from corrupt snapshot.
+
+State stores refs, not adapter objects, AbortSignal, live permission tokens or config secrets. Observation values are JSON data. Producer owns exclusion of secrets from payload.
+
+Local Store opens previously created directory on local FS supporting atomic rename, file/directory sync and interprocess SQLite locks. JSON file is published via temporary file in same directory. Failure after rename may mean new full version is visible, so caller rereads snapshot. Reconfirming same revision requires exact equality with saved record; Store syncs directory again without rewriting snapshot. Listing excludes temporary/lock files. Incompatible/corrupt snapshot is not overwritten.
+
+Writer exclusivity uses `BEGIN IMMEDIATE` transaction via built-in `node:sqlite`. SQLite file locks directory; operation remains JSON. Closing connection or process death releases lock. Lock file remains; age does not affect admission. File guarantees verified on Linux. Network/other filesystems lacking these properties are not verified configurations.
+
+On explicit resume of unfinished operation Coordinator restores history/ledger, applies current trusted grant and limits and starts a new Controller turn as permitted by technical recovery and accepted work described below. Finished operation may return stored answer. Clarification needs correlated user answer. On restart attempts without live owner release slot, while charges and possible external effects remain.
+
+Optional `lookupStatus` addresses original attempt. Allowed when saved route and trusted configuration match, grant valid and `attempt.status` capability negotiated. Result has provider provenance. Later confirmation refines attempt outcome; previous Controller decisions in that response are not executed. Unavailable status check leaves uncertainty visible to model.
+
+Explicit replay uses new action with `retryOf` and `retryBasis`. Coordinator permits `no_effect` for known no-effect outcome, `user_approval` for current trusted decision for attempt/action pair and selected profile, or `provider_idempotency` with previous key on same confirmed route. Key stored only for adapters declaring `supportsIdempotency` as contract. Adapter owns effect dedup by key and refusal of changed logical request with same key. Configuration and model text alone grant no such authority. Unknown outcome remains in history and does not impede independent actions.
+
+List returns valid snapshots and separate `unavailable` records with opaque ref/reason. New snapshot filenames contain operationId and initial requestId digests, so corrupt body cannot make redelivery of same initial requestId start another invocation. Earlier snapshots with only operationId digest remain readable/updatable. If one is corrupt and requestId unknown, new submit is rejected until record recovered; accessible existing operations can still be read/continued by operationId.
+
+On snapshot read Coordinator checks attempt ledger representation against ordered reservation, dispatch and outcome events. Owned-state contradiction is corrupt_snapshot. In particular recorded dispatch cannot become proof of not-sent due to altered attempt status.
+
+<a name="восстановление-принятых-actions"></a>
+### Recovery of accepted Actions
+
+Journal admissions, cancellation, reservations and outcomes govern recovery. Accepted not-yet-dispatched Worker may continue after restart including local Controller technical stop; reserved/not_sent retains attempt ID and charge. Dispatched orphan stays unknown/lookup; terminal is not replayed. Cancelled/rejected actions and actions with unmet model-acceptance dependency do not launch. Local Controller failure persists; recovery does not automatically retry Controller. Explicit Controller continuation uses existing user follow-up.
+
+C12R.4: ContextPort directory metadata includes the technical unavailable reason when known. A known reference whose payload has disappeared is distinct from an oversized but present artifact; retention, missing payload, ambiguity and budget remain distinct. A legacy ambiguous reference exposes neither competing record, including positional fetch. This does not introduce a semantic retrieval or freshness gate.
+
+### C20 — Indefinite invocation and recovery
+
+Status lookup may wait indefinitely when the provider does not reply; explicit user/shutdown cancellation races the existing lookup even if the provider ignores its signal. No independent recovery deadline, watchdog, automatic replay or new lifecycle owner. Persisted finite cumulative and concurrent limits cannot be enlarged by new defaults, even if a project preference narrows the new default. Explicit trusted user/launch reconfiguration retains the existing resume authority semantics. Existing unknown effects are not reclassified as none merely because the operator cancelled a lookup.
+
+## Controller invocation and correction lifecycle
+
+<a name="c16--последовательность-пользовательских-turns-и-восстановление-controller-decision"></a>
+### User-turn ordering and Controller Decision recovery (C16)
+
+Initial `Request.text` remains `Invocation.objective` for each Controller invocation. `operationHistory()` contains original user ContextItem and each `operation.continued` as separate original message with `ref`, `provenance.kind=user`, `sourceId`, `receivedSequence`. `host:invocation-context.value.userTurns` publishes only `initial` and `latest` refs (`ref`, `receivedSequence`); bodies not duplicated or turned by Host into synthetic active objective. `latest` means chronologically latest accepted record, not highest semantic priority. Context packing preserves literal user ContextItems as mandatory; optional history may be incomplete only with existing completeness markers and ContextPort access. Large original user messages alone do not establish actual provider window size.
+
+In `waiting:question` incoming `questionId` confirms correlation, not answer content. In `finished` and `waiting:technical` accepted new `operation.continued` appends message without replacing previous, changing `Request.userConstraints` or authority, or classifying intent. While operation `active`, C16 introduces no new delivery/steering mechanism.
+
+Every rejected Decision attempt is recorded as `controller.invalid_proposal` with `FieldError`, `attemptId` and optional technical parser category (`invalid_json`, `non_object`, `depth`), decoder (`schema_invalid`), admission (`admission_invalid`). No parsing/repair of natural model output or recording entire rejected body added. `host:decision-error` communicates immediate correction with technical path/expected, category and derived counts; `host:invocation-context.value.decisionRecovery.lastRejection` also shows latest historical reason after new input, explicitly `prior_user_turn`. Historical error is not new user-message error. `lastRejection.active` distinguishes active correction and historical refusal in same turn following accepted Decision. Active `host:decision-error` provides original correlated result ref, representation kind, saved completeness, separate inline availability and limited voluntary contextRequest capability (MCP adapter-dependent). Body remains original record; ref does not guarantee complete wire bytes. Correction metadata counts against technical budget; after explicitly requested refs and requested workMap page (including cursor 0), correlated record receives room before ordinary optional previews. Use actual bounded representation in existing shared budget, no new quota; explicitly requested map keeps priority; unrequested map reserves no rows and correction precedes ordinary previews. Budget selection differs from presentation: ordinary selected records retain journal revision/index order; requested pages/chunks preserve separate projection. If source already explicitly materialized, no duplicate reservation.
+
+`totalRejected` and `consecutiveIdentical` derive from sole Operation journal for period since last `operation.continued`. Error signature is category + `FieldError.code/path/expected`; same `attemptId` not counted twice. New category/error or `controller.responded` resets streak, not total. At fifth consecutive identical or tenth total rejection after durable rejection, existing `waiting(kind=technical)` transition occurs with `INVALID_PROPOSAL`, `resource=controller_decision_recovery` and Controller `attemptId===actionId`. Check again before new Controller reservation to close crash gap between rejection and waiting. Plain technical recovery does not reset; only new accepted user turn starts new period. Overall `maxInvocations` never replenished. Provider refusal, cancellation, transport errors and native tool calls are not rejected Decisions.
+
+Controller technical refusal neither cancels nor replays accepted independent Workers. `controllerFailureWaiting()`, lifecycle/late outcomes, authority, cancellation provenance, CAS and unknown-effect protection remain. No second scheduler, mandatory review, artificial workspace, Host Catalog gate for native tools/skills/subagents or Host semantic task-change detection.
+
+### C18 — Intent proposals are not durable admissions
+
+Only the selected completed Controller declaration may reach `controller.responded` after the original `attempt.outcome`; MCP submissions are invocation-local and discarded at close. An observed invalid replacement of a known proposal lineage cannot silently resurrect its earlier candidate. Unobserved client-side MCP failures are not guessed from provider text or reasoning. The selected proposal is separately attributed as a model claim, not as the final native text or a tool effect. Legacy C16 correction counters remain derived exclusively from durable **final** `controller.invalid_proposal` events (5 consecutive identical / 10 total per accepted user turn); invalid intermediate MCP submissions are not journal rejections. On cancellation/ambiguous result/resource loss no pending proposal is admitted and no unknown-effect provider call is blindly replayed. Exact crash-gap and cross-session safety remain subject to the C18 fault/restart acceptance matrix; a hashed `decisionId` alone is not receipt idempotency.
+
+### C18R — Correlated receipt and crash-gap correction
+
+`controller.responded` is idempotent only for the same durable Controller attempt, Decision identity and matching canonical bytes/data. Conflicting identity/content or an attempt mismatch is a technical `IDENTITY_CONFLICT`; an otherwise well-formed Decision is not labeled a model schema violation. Admission and Accepted Worker execution still derive from the **single** Operation journal. The tests distinguish lost acknowledgement before `controller.responded` (no assumed reprocessing), after an actually durable `controller.responded` (no second acceptance) and before Worker reservation/dispatch (existing restart path). A previously dispatched unknown-effect Worker remains unknown/recoverable, never blindly repeated.
+
+Incomplete native agent messages caused by aggregate ACP capture limit remain marked through their provenance and limit observation. A distinct complete MCP submission is a model claim, not proof of execution or a reconstruction of missing native events; it can survive the capture gap only after proven normal native completion. No additional durable pending log is added.
+
+### C22 — Correction and retrieval information
+
+A technical correction states the prior actual failure (including missing/conflicting proposal) and follows the current invocation's rendered delivery instructions. Ordinary native final text is not a submitted Intent or Assessment. No new result reference, capture, ranking or automatic reuse. The existing rejection journal may retain optional bounded allowedFields or an alternative-form hint; older v1 records without them remain valid. Recovery identity remains [category, code, path, expected], not optional diagnostic detail; thresholds, invocation counts and user-turn boundaries are unchanged.
+
+Historical context_fetch maxBytes limits a range response only with offset, and sourceOperationId remains subject to existing trusted sharing scope (another operation requires a string ref; positional refs remain valid with the explicit current operation ID). Current-invocation evidence_fetch maxBytes limits saved bytes and defaults to offset 0 when supplied alone. These are existing distinct contracts, clarified in own tool descriptions, not new fetch behavior.
+
+## Accepted user content and transcript
+
+### ACP user transcript (C15)
+
+User-facing `session/load` follows accepted `session.requests` order, not Operation order. Exact initial Request or `operation.continued` association and optional `responseEventId` identify the historical question/assessment/status; retry returns the original response without dispatch. Durable RO facts are projected from the existing journal with recovered attribution. Background facts outside the turn boundary are explicitly attributed to their Operation; ambiguous legacy boundaries are disclosed, not guessed. Native activity and transient delivery gaps are not reconstructed. This is a user view, not model context, Observation/evidence, or a second execution journal.
+
+
+C15R history fidelity: ordinary, late and conflicting outcome reports are classified against the actual prior Attempt using the existing snapshot validation ledger and shared reducer classification. This read-only pass uses historical generation/cancellation and no current limits, provider calls or intents; exact duplicates do not create a new durable report. Classification unavailable in invalid/incomplete history is disclosed with a neutral historical outcome report, not inferred from the latest terminal state. Session request order, responseEventId and stable own message IDs remain unchanged.
+
+<a name="c24--ordered-input-и-принятая-generation"></a>
+### Ordered input and accepted generation (C24)
+
+User settings are recorded at acceptance; repeated requestId does not accept new UI selection as new content, and explicitly changed payload/override conflicts with identity. Explicit continuation may choose new logical profile/settings; technical resume preserves accepted selection and checks mapping compatibility. Historical routes are not rewritten.
+
+Embedded user bytes are published in existing digest-addressed artifact Store with journal acceptance in single-writer commit; staged markers allow cleanup of uncommitted blobs after failure/reopen. Accepted bytes retained for replay independently of ordinary artifact retention. External URIs remain mutable refs, not immutability proof; Host does not dereference them. Historical turns project via existing C16 history selection in decoded input budget; latest required takes priority, omission/unavailability specifically reported rather than hidden. Worker receives only model-selected contextRefs. ACP adapter records actual native prompt indexes for delivered attachments in same `host:ordered-input` attribution as Controller turns; optional handoff metadata cannot displace mapping. No change to model-selected refs or native block order. ACP session/load reproduces user blocks from saved sequence.
+
+### Ordered user content and technical recovery (C24 corrective contract)
+
+Exact current-Operation user-content refs in existing `nextController.contextRequest.refs` select historical native delivery on the next Controller invocation. Selected attachments are not inferred from task text; optional automatic previews cannot consume the budget for an explicitly requested workMap page. The current explicitly selected Agent Skill is a mandatory technical fact, not an optional historical preview. Content identity and stored text ranges remain canonical; legacy adapters receive newline-separated text block projections without changing accepted input or native blocks. A known pre-dispatch Controller crash gap can retain the pending selection across technical recovery; a durable dispatch, an already recorded outcome before recovery, or an explicit continuation consumes/supersedes it. Historical native omissions are explicit and surviving blocks retain exact refs and order. Accepted embedded user payloads remain protected while the corresponding Operation exists, independently of ordinary artifact retention; this is not a bound on total Store size.
+
+### C24-R3 — literal input and unified selection boundary
+
+Literal accepted user text (including the latest continuation) remains mandatory independent of optional context bytes, without Host interpretation. Attachment/skill directory rows are not literal text and use the existing optional budget; explicitly requested workMap pages precede automatic historical previews. Model-facing text fallback joins text blocks with newline separators even on an ordered-capable adapter; only actual delivered native text replaces that fallback with an identity reference. Durable text ranges, ContextPort canonical text and byte-range offsets remain unchanged. The model-facing `host:invocation-context.value.userContentTextRanges` names the basis of preview `start`/`end`: UTF-16 code units in canonical concatenated text, not the newline-separated fallback or native block indexes. ContextPort byte ranges refer to stored bytes (UTF-8 for well-formed literal text). Explicit history requests never replace a mandatory complete literal user record with a partial representation. Same-ref whole-record requests are satisfied by the already delivered complete literal; distinct byte-range responses (including unavailable range markers with the requested ref/offset) remain separately optional. Original text stays in journal order and outside optional history bytes; non-user deduplication remains unchanged. The one accepted nextController Decision supplies both reasoning and history selections: reservation consumes them unless technical recovery proves the previous reservation never reached dispatch or terminal receipt before recovery; explicit continuation supersedes both. Older snapshots that consumed reasoning at reservation remain readable. No dispatch replay, new scheduler, or semantic priority.

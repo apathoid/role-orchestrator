@@ -1,15 +1,17 @@
 <a name="контракты-ядра-и-портов"></a>
 # Core and port contracts
 
+## Core records and ownership
+
 <a name="общие-правила"></a>
-## General rules
+### General rules
 
 All wire/persisted records have `schemaVersion: 1`. IDs are opaque and assigned by their owner; model text does not create trusted ID or authority. Time supports history/deadline; sequence establishes order. No model data is interpreted as Host command outside explicitly validated messages.
 
 Describe tagged/discriminated unions using JSDoc `@typedef`, check them with `checkJs`, use centralized runtime decoder on external boundaries and `accepted | rejected` with typed reason. Within core, do not reparse validated data at each layer. Do not substitute `any`, JSON stringification or unclassified exceptions for contracts.
 
 <a name="основные-записи"></a>
-## Principal records
+### Principal records
 
 | Record | Required fields / meaning |
 |---|---|
@@ -30,8 +32,58 @@ Handoff is a materialized part of Invocation: task, specialist assignment, appli
 
 `delegate` invokes an executor that uses its own tools. Registered external tool is invoked via bridge with toolId and typed arguments; it is optional for coding scenarios and does not replace native terminal/edit. Tool-result has the same attempt correlation, but capability/effect description belongs to specific tool, not inferred from its name.
 
+<a name="порты"></a>
+### Ports
+
+| Port | Minimal operations | Important properties |
+|---|---|---|
+| Orchestrator API | submit(Request), resume(operationId, userInput?), inspect(id), inspectFinding(id, ref), cancel(id, source) | requestId dedup; same CLI/ACP semantics |
+| ProviderPort | describe(), open(profile), invoke(Invocation), cancel(attemptId), close(session) | callback/AsyncIterable events + one logical outcome; concurrency explicitly declared |
+| StateStore | open(retention?), load(id), commit(id, expectedRevision, nextSnapshot), list(), close() | atomic snapshot, read unknown commit outcome by attemptId |
+| Catalog | list(), resolve(profile/role/skill/tool) | immutable versioned config snapshot at launch; explicit reassessment on resume |
+| External ToolPort | attempt-bound `bind`, `list()`, `call(toolId, input)` | schema validation, permission check, correlated receipt and bounded result |
+| ContextPort | invocation-bound list(cursor?), fetch(ref, sourceOperationId?) and captureArtifact(bytes) for trusted adapter | specialist selected refs, exact cross-operation exchange authority, bounded output, explicit unavailable |
+| PermissionPort | request(attemptId, providerRequestId, options, action?), cancel(requestId) | user decision correlated with live request; unknown option rejected |
+| DiagnosticPort | emit(event), flush() | best effort, bounded, not source of truth or semantic transitions |
+| Clock / IdFactory | now(), monotonic deadline support, newId() | testability without real waits and random races |
+
+Optional permission request `action` contains provider description with source `provider_reported`, title, action kind, locations and details when available. Client may display with response options. Authority derives from trusted grant and correlated request decision.
+
+<a name="outcome-и-ошибки"></a>
+### Outcome and errors
+
+`Outcome` contains attemptId, terminal=`completed | failed | cancelled | unknown`, `effect=none | possible | confirmed | unknown`, diagnostics, output refs and usage. Completed is executor completion, not user-task success. `confirmed` establishes observed effect existence, not correctness.
+
+| Code | Meaning | Continuation |
+|---|---|---|
+| INVALID_PROPOSAL / IDENTITY_CONFLICT | Ambiguous/invalid request | Error addressed to Controller; other actions preserved |
+| CAPABILITY_UNAVAILABLE | Specific request requires unavailable capability | Model chooses another route; unknown optional metadata does not block ordinary invocation |
+| PERMISSION_DENIED / REVOKED | Actual refusal by trusted party | Preserve refusal; no automatic replay without new basis |
+| RESOURCE_LIMIT | Insufficient known remaining resource or confirmed technical limit exceeded | Progress/partial result or wait for user decision; transport cause does not establish exhausted Operation budget |
+| PROVIDER_START_FAILED / PROTOCOL_ERROR | Specific adapter-boundary failure | Report dispatch stage and effect certainty, not generic task failed |
+| PROVIDER_DISCONNECTED / DEADLINE_EXCEEDED | No reliable terminal response | If dispatch possible preserve unknown; no hidden replay |
+| STORE_CONFLICT / STORE_UNAVAILABLE | Owned state not committed | Reread/recover commit without repeated external dispatch |
+| CANCELLED | Cancellation from client / user / shutdown / superseded / provider | Distinguish cancellation of one attempt from entire operation |
+
+Provider may report completion without nested tool details. This is a valid result with corresponding provenance; do not require unavailable full execution receipt for all progress. If user requires particular confirmation, model reports its absence as unresolved.
+
+<a name="жизненный-цикл-и-конкуренция"></a>
+### Lifecycle and concurrency
+
+Operation: `active | waiting | finished | cancelled`. Waiting always has specific reason and references; waiting for results is normal active work, not error. Finished includes model assessment `complete | partial | unresolved`, not automatic PASS. User can continue discussion of finished operation with new requestId and retained history; new execution is explicitly continuation, not revival of old attempts.
+
+Attempt: `reserved -> dispatched -> terminal`; crash in reserved does not establish no dispatch if process could send before next commit. `dispatchCertainty=not_sent | sent | unknown` is transport fact; late terminal outcome may refine unknown. Cancel requested does not establish effect termination.
+
+Generation concerns model decision/operation continuation, not workspace version. Stale callback can still append factual observation; it cannot cancel newer user instruction or launch actions from superseded generation. Resuming finished operation with new requestId creates new generation; terminal attempts from previous one do not reopen.
+
+Each operation processes incoming events sequentially, but provider attempts execute in parallel within limit. One writer does not mean one active agent. Controller has no two competing decisions in one generation: events accumulate, new decision starts after prior completion. Superseded result does not launch actions but factual observations remain.
+
+CAS conflict of owned state does not invoke provider again. Coordinator rereads snapshot, finds persisted attempt/event by ID and repeats only necessary local write. No source hashes to resolve such conflict.
+
+## Controller decisions, admission and correction
+
 <a name="decision-валидация-и-применение"></a>
-## Decision: validation and application
+### Decision: validation and application
 
 - `decisionId + actionId` are idempotent within operation. Same-content redelivery returns previous decision; different payload under same ID is `IDENTITY_CONFLICT` without repeated dispatch.
 - New dependencies refer to existing or added actions; cycles and missing references are rejected locally before dispatch. An action has no hidden dependency on mandatory review.
@@ -49,87 +101,49 @@ Controller `Invocation.objective` retains original `Request.text` as historical 
 
 Decision v1 is transport form, not user answer format. Model puts requested content in string `finalAssessment.answer`, including Markdown, Unicode and nested JSON as text; Host does not interpret or change that string. For Decision and ControllerIntent (MCP/text), model puts directly requested result with applicable content/format requirements here, not just a preparation report. If request concerns action or external artifact, answer contains corresponding result, artifact refs and material limitations. This is model instruction, not Host admission criterion. Text adapters accept one JSON object in final Controller message without fences; native structured output remains allowed under adapter contract. Ordinary tool results and files are not Decision submission. Model message is not submission on receipt: only declared result of completed Controller invocation reaches decoder/admission. Text adapter may select earlier message if no later text; `messageId`/item identity are not finality indicators. See [exact ACP/CLI boundaries](PROVIDERS_AND_CONFIGURATION.md#controller-text-result-acp-v1-and-codex-cli-jsonl-boundaries). Additions are proposals of Host-managed Actions; admission, reservation/dispatch and completion are distinct; accepted work may defer, dispatch does not prove success. Intermediate messages, tools and Worker result are not constrained by Controller Decision format. Each `finalAssessment.requirements[]` record requires its own `observationRefs` and `findingRefs` (empty arrays allowed); Assessment arrays do not substitute. Optional `reason` is nonempty string (at least one character after trim) or absent; null, empty and whitespace-only strings rejected. One model-facing shape description is delivered in Invocation.instructions; decoder/admission remain authoritative.
 
-<a name="outcome-и-ошибки"></a>
-## Outcome and errors
-
-`Outcome` contains attemptId, terminal=`completed | failed | cancelled | unknown`, `effect=none | possible | confirmed | unknown`, diagnostics, output refs and usage. Completed is executor completion, not user-task success. `confirmed` establishes observed effect existence, not correctness.
-
-| Code | Meaning | Continuation |
-|---|---|---|
-| INVALID_PROPOSAL / IDENTITY_CONFLICT | Ambiguous/invalid request | Error addressed to Controller; other actions preserved |
-| CAPABILITY_UNAVAILABLE | Specific request requires unavailable capability | Model chooses another route; unknown optional metadata does not block ordinary invocation |
-| PERMISSION_DENIED / REVOKED | Actual refusal by trusted party | Preserve refusal; no automatic replay without new basis |
-| RESOURCE_LIMIT | Insufficient known remaining resource or confirmed technical limit exceeded | Progress/partial result or wait for user decision; transport cause does not establish exhausted Operation budget |
-| PROVIDER_START_FAILED / PROTOCOL_ERROR | Specific adapter-boundary failure | Report dispatch stage and effect certainty, not generic task failed |
-| PROVIDER_DISCONNECTED / DEADLINE_EXCEEDED | No reliable terminal response | If dispatch possible preserve unknown; no hidden replay |
-| STORE_CONFLICT / STORE_UNAVAILABLE | Owned state not committed | Reread/recover commit without repeated external dispatch |
-| CANCELLED | Cancellation from client / user / shutdown / superseded / provider | Distinguish cancellation of one attempt from entire operation |
-
-Provider may report completion without nested tool details. This is a valid result with corresponding provenance; do not require unavailable full execution receipt for all progress. If user requires particular confirmation, model reports its absence as unresolved.
-
-<a name="порты"></a>
-## Ports
-
-| Port | Minimal operations | Important properties |
-|---|---|---|
-| Orchestrator API | submit(Request), resume(operationId, userInput?), inspect(id), inspectFinding(id, ref), cancel(id, source) | requestId dedup; same CLI/ACP semantics |
-| ProviderPort | describe(), open(profile), invoke(Invocation), cancel(attemptId), close(session) | callback/AsyncIterable events + one logical outcome; concurrency explicitly declared |
-| StateStore | open(retention?), load(id), commit(id, expectedRevision, nextSnapshot), list(), close() | atomic snapshot, read unknown commit outcome by attemptId |
-| Catalog | list(), resolve(profile/role/skill/tool) | immutable versioned config snapshot at launch; explicit reassessment on resume |
-| External ToolPort | attempt-bound `bind`, `list()`, `call(toolId, input)` | schema validation, permission check, correlated receipt and bounded result |
-| ContextPort | invocation-bound list(cursor?), fetch(ref, sourceOperationId?) and captureArtifact(bytes) for trusted adapter | specialist selected refs, exact cross-operation exchange authority, bounded output, explicit unavailable |
-| PermissionPort | request(attemptId, providerRequestId, options, action?), cancel(requestId) | user decision correlated with live request; unknown option rejected |
-| DiagnosticPort | emit(event), flush() | best effort, bounded, not source of truth or semantic transitions |
-| Clock / IdFactory | now(), monotonic deadline support, newId() | testability without real waits and random races |
-
-Optional permission request `action` contains provider description with source `provider_reported`, title, action kind, locations and details when available. Client may display with response options. Authority derives from trusted grant and correlated request decision.
-
-<a name="жизненный-цикл-и-конкуренция"></a>
-## Lifecycle and concurrency
-
-Operation: `active | waiting | finished | cancelled`. Waiting always has specific reason and references; waiting for results is normal active work, not error. Finished includes model assessment `complete | partial | unresolved`, not automatic PASS. User can continue discussion of finished operation with new requestId and retained history; new execution is explicitly continuation, not revival of old attempts.
-
-Attempt: `reserved -> dispatched -> terminal`; crash in reserved does not establish no dispatch if process could send before next commit. `dispatchCertainty=not_sent | sent | unknown` is transport fact; late terminal outcome may refine unknown. Cancel requested does not establish effect termination.
-
-Generation concerns model decision/operation continuation, not workspace version. Stale callback can still append factual observation; it cannot cancel newer user instruction or launch actions from superseded generation. Resuming finished operation with new requestId creates new generation; terminal attempts from previous one do not reopen.
-
-Each operation processes incoming events sequentially, but provider attempts execute in parallel within limit. One writer does not mean one active agent. Controller has no two competing decisions in one generation: events accumulate, new decision starts after prior completion. Superseded result does not launch actions but factual observations remain.
-
-CAS conflict of owned state does not invoke provider again. Coordinator rereads snapshot, finds persisted attempt/event by ID and repeats only necessary local write. No source hashes to resolve such conflict.
-
-<a name="ресурсы"></a>
-## Resources
-
-Reserve before dispatch. One ledger holds actual measurements and outstanding reservations; snapshots are derived, separate mutable counters prohibited. Invocation budget is integer and exact when configured. Optional invocation deadline (disabled by default under C20) includes provider wait; user-response wait suspends only explicitly declared active-time budget. Concurrency slot is released on actual termination or confirmed detachment of owned connection with unknown retained.
-
-Cost/token usage is accounted only when provider supplies measurement or declared upper bound. Do not claim hard monetary limit with unknown cost: it requires suitable adapter contract or is explicitly advisory. Available exact limits still apply. Profile change or retry does not reset usage.
-
-If insufficient limit even for next Controller, Host returns technical progress snapshot and RESOURCE_LIMIT with latest stored model assessment if any. It does not create new semantic assessment. Raising limit requires valid trusted config change/user decision, retains past usage and does not revive cancelled attempts.
-
-With an explicitly configured finite invocation deadline, Coordinator bounds opening and invocation wait even if adapter ignores abort. Without one C20 prohibits an additional startup, execution or idle watchdog deadline. After abort, Controller decision from that invocation is not executed. If dispatch possible, coordinator first records unknown outcome. While connection belongs to invocation, late valid outcome, observations and usage are retained with original attemptId and may refine ledger without another Controller turn. Confirmed detach ends session event receipt. Session arriving after aborted opening is passed to cleanup.
-
-Adapter owns native cancellation and session close. Cancel requests cancellation; close must be safe with outstanding invoke and cancel and confirms detachment of adapter-owned connection. Detachment alone does not establish external effects. On open failure adapter releases resources not yet handed to coordinator. Coordinator awaits cleanup confirmation within fixed technical grace 2000 ms after completion/cancellation, independently of hard deadline. This boundary does not limit active execution. Unconfirmed close retains live coordinator slot until confirmed detach. If such slots exhaust available concurrency, new requests receive RESOURCE_LIMIT.
-
 <a name="реализованное-расширение-reasoning-effort-native-пробы-отдельно"></a>
-## Implemented reasoning-effort extension (native probes separate)
+### Implemented reasoning-effort extension (native probes separate)
 
 [Full contract](REASONING_EFFORT.md) defines trusted reasoning templates and profile feature references, Action.reasoningLevel, Decision.nextController, resolved Invocation selection and extension of existing Attempt.route. Config stays v1; absent field in new config means native, absence in historical route means not recorded.
 
 nextController.continue allows independent turn without external event. Next effort choice is one-shot, bound to one new attempt; one Controller lifecycle and shared ledger remain. Unavailable own effort returns technical result to user without automatic fallback; Worker refusal addresses Controller. Setting observation is not new admission condition; idempotent replay accounts for effective native parameter.
 
-<a name="граница-автоматизированных-и-native-подтверждений"></a>
-## Automated versus native evidence
+### C18 — ControllerIntent transport and unchanged canonical Decision v1
 
-Synthetic ProviderPort fixture and actual subprocess/protocol fixtures establish only observed adapter events, not external model result. `dispatchCertainty: not_sent` after session open failure differs from `unknown` after possible dispatch; Host does not upgrade unknown effect to `none` or replay automatically. Accepted per-attempt reasoning selection is stored in immutable route with configurationRef and complete materialized request identity. Valid JSON or local ACP ACK does not establish correct application by specific LLM.
+C18 introduces an **opt-in model-owned** `ControllerIntent` without `schemaVersion`, `decisionId`, `operationId`, `contextCursor` or nested `author` fields. The decoder preserves all combinations and cross-field checks of the original Decision v1: additions (including dependencies/retries), cancellations, accepted Action IDs, wait targets, clarification, findings, Assessment, `nextController` and `contextRequest`. Unrecognized fields and explicit nulls are rejected with a precise path. The only omitted-field defaults are empty `additions/cancellations`, Action `contextRefs/dependsOn`, Finding `supports/uncertainties`, Assessment `requirements/observationRefs/findingRefs/unresolvedQuestions`, and each Requirement's `observationRefs/findingRefs`. No Host semantic statuses, evidence or strategy are invented.
 
+The trusted Controller attempt binds source `operationId`, attempted `contextCursor`, Controller profile `author` and stable attempt/content-based `decisionId`, then passes through the **existing** `decodeDecision`, finding/evidence checks, `planRound`, `controller.responded`, reservation and journal. A stable decision ID does not guarantee native-effect exactly-once or constitute an external receipt. `ProviderResult.controllerDeclaration` distinguishes final model intent, absent submission, known conflict and invalid structure; worker outputs and legacy Decision v1 remain unchanged. MCP receipts are model-declared proposal data, distinct from the native final text/agent exit/tool exits. Actual provider interruption and technical budget failures are distinct from final schema rejection. Real provider quality remains UNVERIFIED.
+
+### C18R — Distinct completed intent, incomplete capture and durable identity
+
+ACP's aggregate 1 MiB auxiliary event capture is **not** a ControllerIntent transport or native finality bound. A complete attempt-scoped `submit_decision` declared through MCP and confirmed by native `end_turn` may be admitted even if ordinary native tool/message observations are truncated; omitted final native text remains untrusted and is not duplicated as complete `output`. The existing bounded capture and source-labeled truncation evidence remain. Strict text/legacy Decisions require complete original message capture. Cancellation/refusal/invalid native completion still block proposal admission.
+
+A received JSON-RPC id conflict carrying a provably known explicit `replaces` can invalidate its selected pending proposal; unknown/absent/unparsed attempts cannot. An unresolved conflict of this kind yields a technical provider/protocol outcome rather than an invented `controller.invalid_proposal`; same-turn correction remains allowed.
+
+Durable `controller.responded` dedup requires matching `decisionId`, exact canonical content **and** original Controller `attemptId`; identity reuse with conflicting data/provenance is `IDENTITY_CONFLICT`. The Operation journal remains the only durable admission source. Failed commit acknowledgements must not trigger external-effect replay or duplicate Worker dispatch.
+
+### C22 — Optional technical diagnostic and receipt information
+
+Unknown-field `FieldError` may additionally carry `allowedFields`: a bounded complete local field-name set obtained from the actual decoder definition. Intent exposes only model-owned fields (not Host-bound author), while legacy Decision exposes its canonical fields. An object-branch error for a historical reference, cursor or context selection may carry a short optional bounded `hint` explaining the existing alternative forms; selected nested-field diagnostics remain unchanged. No new rejection condition; existing code/path/expected and first-error semantics remain. Omission conveys no list, not an empty admissible set. The four RO-owned retrieval tools preserve their already computed decoder reason as optional `diagnostic` within the existing unavailable/invalid_input response. This is not a rejected Controller invocation.
+
+`submit_decision` proposal receipts may carry `registered`: true means the proposalRef was known to the invocation-local registry at processing, false means an allocated ref was not registered. Neither registration nor a valid structural receipt guarantees admission or future replacement eligibility. Absence conveys no registration fact. Optional annotations are dropped when necessary to preserve the existing primary bounded wire receipt. Existing replacement, conflict, request correlation and native finality rules are unchanged. The tools/list description reuses the external ControllerIntent format; the existing permissive inputSchema is intentionally unchanged. At the existing tools/list wire envelope limit, only the new own description detail can be omitted (schema, aliases, page membership and external definitions remain unchanged); the Controller prompt retains the full format. Runtime decoder remains authoritative; client presentation/delivery is not guaranteed by a description. C27 keeps the same shared Intent structure description and permissive schema. The shape-only example is a bare object for final-text delivery, or the complete `{intent: ...}` arguments object for the actually advertised collision-free MCP tool. The example is not a task strategy or a new admission rule.
+
+### C22-R2 — Technical interface reliability and diagnostic accuracy
+
+A parsed, attributable control request whose fingerprint or existing registry byte accounting cannot be serialized still contributes the existing ordered observed-replacement fact, only when its explicit replaces refers to the selected lineage. Unresolved serialization_failed is a technical unavailable outcome, not a model-invalid declaration or request-ID conflict. No new proposalRef/digest is established by this failure; successful requests retain existing fingerprint equivalence. Unknown/no replacement and ordinary calls cannot affect the proposal registry. A later valid correction follows the existing lineage/finality rules. When an observed transport failure invalidates the selected lineage, the conflict of that selection is cleared just as on structural invalidation; no other candidate is implicitly selected. Both serialization_failed and request_id_conflict remain technical unavailable causes in the absence of a later selection. A later genuine conflict, cancellation or fatal budget condition keeps its existing precedence; no change to replacement eligibility or finality ordering.
+
+Preflight checks resolved Action.contextRefs against existing attachment identities as well as observations/findings; attachment selection does not make an attachment evidence. Generic shared admission errors retain path/expected without a fabricated availability classification. Explicit missing Action context refs and existing ambiguous aliases keep their accurate availability labels. Conflict receipts may carry selectedProposalRef (the existing selected ref at processing, not a recommendation or guarantee); optional annotations can be omitted at the existing wire bound.
+
+Historical context_fetch accepts a positional ref only for the current operation (including explicit current sourceOperationId); another operation requires a string ref and existing trusted sharing permission. The short and full descriptions retain this distinction without modifying schemas or scope.
+
+## Scoped context and invocation-local evidence
 
 <a name="c12r9--расширение-decision-без-отдельного-цикла"></a>
-## Context request in Decision (C12R.9)
+### Context request in Decision (C12R.9)
 
 Existing version 1 `Decision.nextController` supports optional `contextRequest` with `continue:true` (current exact refs/cursor/workCursor below). At least one unique ref or valid cursor suffices. `contextRequest` without `continue:true`, empty request and unknown fields are specifically rejected. Contract does not prescribe history request; Controller may finish directly. Accepted record is already in immutable journal and consumed by exactly next Controller invocation; Worker scope does not expand. Unknown/unauthorized ref does not become new authority, Worker replay or blind retry.
 
 `host:invocation-context.value.workMap` is derived technical projection with `total/represented/omitted`, lifecycle, attributed refs and original objective Decision ref. Body unavailability, missing retained artifact, budget and retention are not semantic result. Terminal effect uncertainty is distinct from in-flight uncertainty. Action rejections retain technical bounded preview; semantic relevance and final Assessment belong to model. Under C28 full map rows are delivered only on explicit workCursor; counts and current technical facts remain available.
-
 
 <a name="c12r9-review--точные-расширения-доступа"></a>
 ### Explicit access extensions (C12R.9 review)
@@ -157,46 +171,7 @@ History directory `ContextPort.list(cursor?)` / MCP `context_list` / `contextReq
 
 The directory has the existing count/serialization ceilings (32 items, 8192 JSON bytes including cursor). The returned `cursor` is the resolved start position; `nextCursor` advances by exactly the delivered count, even after both materialization and final Controller packing. `ContextList` unavailable reasons: `closed`, `invalid_cursor`, `budget`. Decision schema and MCP argument decoder reject malformed shapes (`INVALID_PROPOSAL` / `invalid_input` respectively); nonzero legacy numeric values remain decodable, not valid continuation positions. End is an available empty page or a delivered last page without `nextCursor`. `historyRequestCoverage.directory` preserves `{kind,end,reason?}` even if the optional page envelope is omitted: known invalid/closed and an empty terminal page are not relabeled budget. If a nonempty page cannot fit, `kind:unavailable,end:false,reason:budget` and no advancement. Scope is the invocation's operation and visible selected refs; a cursor is not a permission grant.
 
-## Model Activity (transient)
-
-Optional fourth argument of ProviderPort.invoke: `activity(item)`, where `item` has kind `reasoning | user_message | tool | plan | finding`, JSON payload, optional nativeId/nativeKind. Only actual declared provider activity is eligible; ambiguous result chunks and host lifecycle are not public messages or findings. The coordinator binds operationId, attemptId, profileId, providerId, source=provider_activity and per-attempt sequence (receipt order, not global causality). This is not durable Observation, Finding, Decision or Outcome; no automatic model context, evidence, diagnostic body or replay. Existing adapters need not implement it. Missing native IDs are legal. Activity after invocation completion/cancellation is ignored independently of late execution evidence.
-
-Trusted in-process `subscribeActivity({operationId, attemptId?}, listener)` returns unsubscribe; hosts must use existing session/operation authority. Enqueue is synchronous, listener delivery asynchronous and isolated. A finite per-subscriber queue (128 notices including delivery, 1 MiB serialized event data) drops on overflow and emits a gap with count/reason and per-attempt sequence range when known. No matching subscriber means no activity-owned payload copy/history. An optional trusted callback property `acceptsBorrowedPayload: true` explicitly permits a borrowed payload only when the callback synchronously copies or discards it without mutation/retention. The coordinator's callback satisfies this contract; ACP avoids a redundant adapter copy and other callbacks retain the defensive copy. Sequence and delivery isolation are unchanged. Activity does not spend model, tool or context budgets. Terminal state remains inspectable through existing execution APIs.
-
-## Native interaction (transient request/reply)
-
-Optional Invocation.interactions supports(kind)/request(input, requestSignal) is bound to the existing attempt, authority and hard invocation deadline. The minimal neutral input kind carries providerRequestId, nativeKind and opaque JSON payload. PendingInteraction adds host requestId, operationId, attemptId, profileId and deadlineAt; no new Decision or Outcome semantics. A trusted programmatic owner chooses onRequest + respondInteraction, or handleRequest (not both); pendingInteractions(operationId) is inspection, not permission to answer a handler-owned request. Reply must match operation/attempt/request/native identity; identical accepted manual reply is idempotent while its attempt remains live, conflicting/late/foreign reply is rejected. Timeout/cancel/unavailable/invalid/error are explicit technical results. `deadlineAt` is null for indefinite input. There is no independent interaction timeout: a finite invocation deadline is inherited from the owner, and its AbortSignal settles the pending request. No active-time accounting or additional scheduler. Pending state and reply receipts are ephemeral, cleared at attempt end, not replayed or durable evidence. Existing PermissionPort and Controller clarification retain their original independent contracts.
-
-## Live execution notice delivery
-
-`subscribeExecution({operationId,attemptId?}, listener)` scopes the existing diagnostic event stream; legacy `subscribe(listener)` remains available. These are delivery views, not authoritative journal replay. Both ActivityStream and Execution Events use per-subscriber FIFO (128 notices including one reserved gap slot and in-flight callback, 1 MiB retained data). Overflow drops new notices while a gap is pending; activity gap carries droppedCount and an attempt-local sequence range when contiguous. Execution delivery gap is a technical `DiagnosticEvent` (`component: delivery`, `eventName: delivery.gap`, `reasonCode: DELIVERY_OVERFLOW`, details.droppedCount). Its sequence is the last dropped diagnostic revision, not a new journal event. Gaps are never emitted to the diagnostic sink. Listener exceptions/slow callbacks do not block or fail execution. Unsubscribe/disconnect clears pending delivery, with no replay. Normal presentation finish may drain already queued notices for up to 250 ms per subscriber after execution completion; returns a count of unconfirmed notices (including callback failures), not a provider deadline or slot wait. Existing terminal result and pending interaction/permission paths are independent. The local control transport is described in [EXTENSIONS](EXTENSIONS.md#local-control-live-notices-and-interactions).
-
-### Client presentation (C14–C15)
-
-`--presentation compact|detailed|debug` is a Host-only option, not part of Decision/Outcome/Invocation. CLI machine stdout/exit code remain, stderr incremental best effort; human text stdout on actual TTY strips control sequences only. Native tool ID is presented with scope `[attemptId,nativeToolCallId]`, including ACP permission toolCallId and form reference, without altering authority/receipt. `PermissionAction.nativeToolCallId?` — optional provider-reported metadata only. CLI local control `payload.interactive` is optional `yes` on accepted work; pending CLI entries are tagged permission/input, reply payload is explicit `{kind: answered, payload}` or cancelled/unavailable. Existing work answerKey/token/request/operation/attempt/provider correlation remains required; observers do not answer. Handler ownership ends with the last owning work socket; original live work request + original answerKey may reconnect without redispatch or capability change. Settled requests never reopen; observer and input-disabled work receive no answerKey. Stale replies cannot settle another request. ACP ordinary permission and form response contracts unchanged. No replay, synthetic thinking, hidden reasoning extraction or finding inference.
-
-Scoped execution delivery can carry immutable committed model finding records as a second listener argument and a minimal committed route/action/attempt fact as a third; unscoped diagnostic subscribers/sinks do not receive bodies. The accepted journal is authoritative. Activity source may include bound actionId/invocationKind, never required native identity. C15 ACP defaults to attributed standard agent_message_chunk for actual RO facts; explicit --progress-display notices uses capability-gated standard notice and never duplicates inline. Existing native thought/tool/Controller plan and permission/form/final paths remain unchanged. User session/load recovers ordered session.requests with exact Request/operation.continued and responseEventId when recorded; durable facts projected from existing Operation journal, no transient activity replay or second journal. See [C15](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/C15_PRESENTATION_EXPERIENCE.md) and [corrective roadmap](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/C13R_C14R_INTERACTION_RELIABILITY.md).
-
-C14R.5R: CLI presentation delivery confirmation is a successful Writable write callback, not proof of human display/read. Callback error, synchronous failure, unavailable/closed output or stream error are unconfirmed; normal bounded finish also counts unfinished callbacks. No repeat or cancellation of already submitted transport writes. Local prompts/status/gap/summary reports are best effort and never recursively report to a failed stream; unavailable terminal input cannot create a fabricated permission or answer. Durable execution and final stdout remain independent.
-
-
-C15R: CLI compact uses bounded presentation-only correlation of delivered native tool identity and sparse display fields; detailed includes actual meaningful transitions, debug each delivered technical event. Native activity/evidence and ACP updates are unchanged; missing identity or gaps do not imply continuity or terminal status. Human CLI is append-only, source/Thinking/tool/finding blocks; on a shared human terminal the authoritative stdout response precedes the best-effort summary. Attempts, dispatch records and charged budget are distinct. ACP historical outcome classification uses the same pure classification as the reducer and the existing validated journal-prefix ledger; neutral historical report when unavailable, no execution replay or new journal.
-
-## C18 — ControllerIntent transport and unchanged canonical Decision v1
-
-C18 introduces an **opt-in model-owned** `ControllerIntent` without `schemaVersion`, `decisionId`, `operationId`, `contextCursor` or nested `author` fields. The decoder preserves all combinations and cross-field checks of the original Decision v1: additions (including dependencies/retries), cancellations, accepted Action IDs, wait targets, clarification, findings, Assessment, `nextController` and `contextRequest`. Unrecognized fields and explicit nulls are rejected with a precise path. The only omitted-field defaults are empty `additions/cancellations`, Action `contextRefs/dependsOn`, Finding `supports/uncertainties`, Assessment `requirements/observationRefs/findingRefs/unresolvedQuestions`, and each Requirement's `observationRefs/findingRefs`. No Host semantic statuses, evidence or strategy are invented.
-
-The trusted Controller attempt binds source `operationId`, attempted `contextCursor`, Controller profile `author` and stable attempt/content-based `decisionId`, then passes through the **existing** `decodeDecision`, finding/evidence checks, `planRound`, `controller.responded`, reservation and journal. A stable decision ID does not guarantee native-effect exactly-once or constitute an external receipt. `ProviderResult.controllerDeclaration` distinguishes final model intent, absent submission, known conflict and invalid structure; worker outputs and legacy Decision v1 remain unchanged. MCP receipts are model-declared proposal data, distinct from the native final text/agent exit/tool exits. Actual provider interruption and technical budget failures are distinct from final schema rejection. Real provider quality remains UNVERIFIED.
-
-### C18R — Distinct completed intent, incomplete capture and durable identity
-
-ACP's aggregate 1 MiB auxiliary event capture is **not** a ControllerIntent transport or native finality bound. A complete attempt-scoped `submit_decision` declared through MCP and confirmed by native `end_turn` may be admitted even if ordinary native tool/message observations are truncated; omitted final native text remains untrusted and is not duplicated as complete `output`. The existing bounded capture and source-labeled truncation evidence remain. Strict text/legacy Decisions require complete original message capture. Cancellation/refusal/invalid native completion still block proposal admission.
-
-A received JSON-RPC id conflict carrying a provably known explicit `replaces` can invalidate its selected pending proposal; unknown/absent/unparsed attempts cannot. An unresolved conflict of this kind yields a technical provider/protocol outcome rather than an invented `controller.invalid_proposal`; same-turn correction remains allowed.
-
-Durable `controller.responded` dedup requires matching `decisionId`, exact canonical content **and** original Controller `attemptId`; identity reuse with conflicting data/provenance is `IDENTITY_CONFLICT`. The Operation journal remains the only durable admission source. Failed commit acknowledgements must not trigger external-effect replay or duplicate Worker dispatch.
-
-## C18N — Invocation-local captured evidence and advisory Controller proposals
+### C18N — Invocation-local captured evidence and advisory Controller proposals
 
 `Invocation.evidenceAccess?: LiveEvidencePort` exposes only **accepted current-invocation observations** owned by Orchestrator's existing in-memory observation array, without an independent journal or extra persistence writer. `list(cursor=0)` advances by a monotonically increasing append-only numeric index and returns at most 12 metadata rows/24 KiB; `nextCursor` is present only if more accepted entries existed in the bounded snapshot. The numeric live cursor is **not** a historical `{revision,index}` cursor. C26 adds the invocation-local directory, exact scoped filter, positional fetch and value-first delivery described below. Neither route guarantees native capability enumeration, exhaustive capture or durability before `attempt.outcome` commit. Closed invocations expose neither route. LiveEvidencePort is a read-only boundary relative to the accepted array: directory and fetch metadata and exact JSON value results are detached per retrieval; consumers cannot rewrite accepted records through those results, including results retained after closure. Explicit byte ranges serialize the selected record without copying its entire payload. This is not a global immutable Application state contract.
 
@@ -218,11 +193,24 @@ For the registered External ToolPort, accepted ToolReceipt output is owned separ
 
 Preflight constructs historical technical reference sets once per invocation, extends an invocation-owned index only for newly accepted live observations, and checks only candidate-referenced identities in ephemeral sets. `admitFindings` may mutate only those temporary sets. No repeated full historical/live copy per correction, no extra journal, no semantic source classification and no authoritative veto. `submit_decision` registration, replacement, finalization and durable admission are unchanged.
 
-
 ### C19 — Optional native report metadata
 
 Typed AdapterObservation reports may supply optional native fields (`eventKind`, `nativeToolCallId`, `title`, `kind`, `status`) from the actual event. C21 permits same-call identification (`title`, `kind`) from existing adapter state with explicit `inheritedFields` attribution; current event kind, native ID and status are never inherited. This is still provider-reported metadata, not proof of what executed. Only accepted provider-tool/provider-report provenance carries them; legacy and model claims do not manufacture native metadata. The existing v1 observation decoder/writer preserve optional accepted snapshots; old records remain valid. See [context and recovery](CONTEXT_AND_RECOVERY.md#c19--native-observation-metadata) for capture/omission and projection boundaries. No capability requirement or semantic gate.
 
+## Resources and native transport boundaries
+
+<a name="ресурсы"></a>
+### Resources
+
+Reserve before dispatch. One ledger holds actual measurements and outstanding reservations; snapshots are derived, separate mutable counters prohibited. Invocation budget is integer and exact when configured. Optional invocation deadline (disabled by default under C20) includes provider wait; user-response wait suspends only explicitly declared active-time budget. Concurrency slot is released on actual termination or confirmed detachment of owned connection with unknown retained.
+
+Cost/token usage is accounted only when provider supplies measurement or declared upper bound. Do not claim hard monetary limit with unknown cost: it requires suitable adapter contract or is explicitly advisory. Available exact limits still apply. Profile change or retry does not reset usage.
+
+If insufficient limit even for next Controller, Host returns technical progress snapshot and RESOURCE_LIMIT with latest stored model assessment if any. It does not create new semantic assessment. Raising limit requires valid trusted config change/user decision, retains past usage and does not revive cancelled attempts.
+
+With an explicitly configured finite invocation deadline, Coordinator bounds opening and invocation wait even if adapter ignores abort. Without one C20 prohibits an additional startup, execution or idle watchdog deadline. After abort, Controller decision from that invocation is not executed. If dispatch possible, coordinator first records unknown outcome. While connection belongs to invocation, late valid outcome, observations and usage are retained with original attemptId and may refine ledger without another Controller turn. Confirmed detach ends session event receipt. Session arriving after aborted opening is passed to cleanup.
+
+Adapter owns native cancellation and session close. Cancel requests cancellation; close must be safe with outstanding invoke and cancel and confirms detachment of adapter-owned connection. Detachment alone does not establish external effects. On open failure adapter releases resources not yet handed to coordinator. Coordinator awaits cleanup confirmation within fixed technical grace 2000 ms after completion/cancellation, independently of hard deadline. This boundary does not limit active execution. Unconfirmed close retains live coordinator slot until confirmed detach. If such slots exhaust available concurrency, new requests receive RESOURCE_LIMIT.
 
 ### C20 — Nullable invocation resources
 
@@ -236,27 +224,40 @@ The existing adapter execution owns bounded history and current text independent
 
 Provider-facing ACP uses the pinned SDK receive default, independent of the C20-R history/current-result/tool-identity budgets and the C24 client-facing receive ceiling. The SDK's public typed `MessageTooLargeError` is an observed transport cause, not a provider-text heuristic or a numeric product invariant. `acp-receive-limit` is a bounded host_transport observation (reason incoming_message_limit, actual limitBytes, phase exchange/cleanup); a failed exchange uses RESOURCE_LIMIT unless the existing cancellation/deadline cause has precedence. Before dispatch not_sent/none and after possible dispatch unknown certainty/effect stay independent of cause. No pending Controller declaration is admitted after ambiguous failure. A later typed receive failure during native session.close does not revoke a trusted result. An observed failed process-group signal reports a distinct host_transport cleanup fact immediately; a known terminal result is available without waiting for physical process exit. ProviderPort.close continues to own actual cleanup and the existing coordinator cleanup-pending slot remains held while detachment is unconfirmed. At actual process/stdio close, one non-signalling group-presence check may confirm absence (ESRCH) after signal failure; a remaining or inaccessible group leaves close rejected. If that group disappears only after the single check and rejected close, no automatic re-confirmation occurs; the slot may remain held until runtime termination. No fictitious process result, repeat signal, polling or timer is introduced.
 
+## Native activity, interaction and user input
+
+### Model Activity (transient)
+
+Optional fourth argument of ProviderPort.invoke: `activity(item)`, where `item` has kind `reasoning | user_message | tool | plan | finding`, JSON payload, optional nativeId/nativeKind. Only actual declared provider activity is eligible; ambiguous result chunks and host lifecycle are not public messages or findings. The coordinator binds operationId, attemptId, profileId, providerId, source=provider_activity and per-attempt sequence (receipt order, not global causality). This is not durable Observation, Finding, Decision or Outcome; no automatic model context, evidence, diagnostic body or replay. Existing adapters need not implement it. Missing native IDs are legal. Activity after invocation completion/cancellation is ignored independently of late execution evidence.
+
+Trusted in-process `subscribeActivity({operationId, attemptId?}, listener)` returns unsubscribe; hosts must use existing session/operation authority. Enqueue is synchronous, listener delivery asynchronous and isolated. A finite per-subscriber queue (128 notices including delivery, 1 MiB serialized event data) drops on overflow and emits a gap with count/reason and per-attempt sequence range when known. No matching subscriber means no activity-owned payload copy/history. An optional trusted callback property `acceptsBorrowedPayload: true` explicitly permits a borrowed payload only when the callback synchronously copies or discards it without mutation/retention. The coordinator's callback satisfies this contract; ACP avoids a redundant adapter copy and other callbacks retain the defensive copy. Sequence and delivery isolation are unchanged. Activity does not spend model, tool or context budgets. Terminal state remains inspectable through existing execution APIs.
+
+### Native interaction (transient request/reply)
+
+Optional Invocation.interactions supports(kind)/request(input, requestSignal) is bound to the existing attempt, authority and hard invocation deadline. The minimal neutral input kind carries providerRequestId, nativeKind and opaque JSON payload. PendingInteraction adds host requestId, operationId, attemptId, profileId and deadlineAt; no new Decision or Outcome semantics. A trusted programmatic owner chooses onRequest + respondInteraction, or handleRequest (not both); pendingInteractions(operationId) is inspection, not permission to answer a handler-owned request. Reply must match operation/attempt/request/native identity; identical accepted manual reply is idempotent while its attempt remains live, conflicting/late/foreign reply is rejected. Timeout/cancel/unavailable/invalid/error are explicit technical results. `deadlineAt` is null for indefinite input. There is no independent interaction timeout: a finite invocation deadline is inherited from the owner, and its AbortSignal settles the pending request. No active-time accounting or additional scheduler. Pending state and reply receipts are ephemeral, cleared at attempt end, not replayed or durable evidence. Existing PermissionPort and Controller clarification retain their original independent contracts.
+
+### Live execution notice delivery
+
+`subscribeExecution({operationId,attemptId?}, listener)` scopes the existing diagnostic event stream; legacy `subscribe(listener)` remains available. These are delivery views, not authoritative journal replay. Both ActivityStream and Execution Events use per-subscriber FIFO (128 notices including one reserved gap slot and in-flight callback, 1 MiB retained data). Overflow drops new notices while a gap is pending; activity gap carries droppedCount and an attempt-local sequence range when contiguous. Execution delivery gap is a technical `DiagnosticEvent` (`component: delivery`, `eventName: delivery.gap`, `reasonCode: DELIVERY_OVERFLOW`, details.droppedCount). Its sequence is the last dropped diagnostic revision, not a new journal event. Gaps are never emitted to the diagnostic sink. Listener exceptions/slow callbacks do not block or fail execution. Unsubscribe/disconnect clears pending delivery, with no replay. Normal presentation finish may drain already queued notices for up to 250 ms per subscriber after execution completion; returns a count of unconfirmed notices (including callback failures), not a provider deadline or slot wait. Existing terminal result and pending interaction/permission paths are independent. The local control transport is described in [EXTENSIONS](EXTENSIONS.md#local-control-live-notices-and-interactions).
+
+### Client presentation (C14–C15)
+
+`--presentation compact|detailed|debug` is a Host-only option, not part of Decision/Outcome/Invocation. CLI machine stdout/exit code remain, stderr incremental best effort; human text stdout on actual TTY strips control sequences only. Native tool ID is presented with scope `[attemptId,nativeToolCallId]`, including ACP permission toolCallId and form reference, without altering authority/receipt. `PermissionAction.nativeToolCallId?` — optional provider-reported metadata only. CLI local control `payload.interactive` is optional `yes` on accepted work; pending CLI entries are tagged permission/input, reply payload is explicit `{kind: answered, payload}` or cancelled/unavailable. Existing work answerKey/token/request/operation/attempt/provider correlation remains required; observers do not answer. Handler ownership ends with the last owning work socket; original live work request + original answerKey may reconnect without redispatch or capability change. Settled requests never reopen; observer and input-disabled work receive no answerKey. Stale replies cannot settle another request. ACP ordinary permission and form response contracts unchanged. No replay, synthetic thinking, hidden reasoning extraction or finding inference.
+
+Scoped execution delivery can carry immutable committed model finding records as a second listener argument and a minimal committed route/action/attempt fact as a third; unscoped diagnostic subscribers/sinks do not receive bodies. The accepted journal is authoritative. Activity source may include bound actionId/invocationKind, never required native identity. C15 ACP defaults to attributed standard agent_message_chunk for actual RO facts; explicit --progress-display notices uses capability-gated standard notice and never duplicates inline. Existing native thought/tool/Controller plan and permission/form/final paths remain unchanged. User session/load recovers ordered session.requests with exact Request/operation.continued and responseEventId when recorded; durable facts projected from existing Operation journal, no transient activity replay or second journal. See [C15](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/C15_PRESENTATION_EXPERIENCE.md) and [corrective roadmap](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/C13R_C14R_INTERACTION_RELIABILITY.md).
+
+C14R.5R: CLI presentation delivery confirmation is a successful Writable write callback, not proof of human display/read. Callback error, synchronous failure, unavailable/closed output or stream error are unconfirmed; normal bounded finish also counts unfinished callbacks. No repeat or cancellation of already submitted transport writes. Local prompts/status/gap/summary reports are best effort and never recursively report to a failed stream; unavailable terminal input cannot create a fabricated permission or answer. Durable execution and final stdout remain independent.
+
+
+C15R: CLI compact uses bounded presentation-only correlation of delivered native tool identity and sparse display fields; detailed includes actual meaningful transitions, debug each delivered technical event. Native activity/evidence and ACP updates are unchanged; missing identity or gaps do not imply continuity or terminal status. Human CLI is append-only, source/Thinking/tool/finding blocks; on a shared human terminal the authoritative stdout response precedes the best-effort summary. Attempts, dispatch records and charged budget are distinct. ACP historical outcome classification uses the same pure classification as the reducer and the existing validated journal-prefix ledger; neutral historical report when unavailable, no execution replay or new journal.
+
 ### C25-R permission integrity and retained deliveries
 
 `PermissionAction.details` supports legacy strings and opaque readonly JSON records. ACP uses structured details (rawInput/content) through the existing broker and relay without embedding a JSON-encoded string in another JSON frame. Other string consumers remain supported. C25-R2 copies and freezes the broker-owned structured JSON record and computes the existing fingerprint iteratively, without a new recursion-depth constraint; undefined object fields retain optional semantics, invalid non-JSON values cannot reuse an approval, and nested accessors/toJSON are not invoked. At actual ACP relay and attached CLI pending wire boundaries, temporary ordinary JSON container copies avoid the observed lower native serializer depth on frozen arrays. Primitive strings are shared, SDK/local-control serialization remains the owner, and no string-in-JSON wire representation or completed payload cache is introduced. CLI initial preview remains bounded and explicitly partial; explicit `:details [N]` for structured permissions traverses arbitrary own JSON fields in page-sized text without a fixed-key, depth or total-page filter. It may enumerate a wide object and rescan the prefix on explicit request; no full rendered string or page cache is retained. Terminal-sensitive code points are escaped and surrogate boundaries preserved. Form and legacy string preview contracts remain unchanged; the original payload is never modified. An invocation's existing delivery map retains a type-tagged SHA-256 identity of valid typed records and the resolution, not completed large payloads; canonical sorted defined object keys, ordered arrays and exact UTF-16 code units preserve sameRecord semantics. Legacy values that cannot be fingerprinted retain the existing exact comparison path. Pending requests remain owned until resolution or cancellation. No request count, TTL, eviction, durable permission state, or authority change. Capture omission invalidates only superseded metadata in the existing native tool identity state; missing fields do not manufacture current values. Permission request fields themselves take precedence.
 
 Codex CLI JSONL retains its own frame limit. FRAME_LIMIT is a known host transport resource loss, not an accepted event or ordinary evidence omission: when it is the applicable failure cause, return RESOURCE_LIMIT with a bounded codex-frame-limit observation (reason, limitBytes, count, firstLine). Known cancellation, disconnect/turn failure and distinct protocol errors retain their precedence; the resource observation remains available. A later terminal event and valid-looking Decision do not restore the missing frame or authorize admission. Capture, authority, result, recovery and budget contracts are otherwise unchanged.
 
-## C22 — Optional technical diagnostic and receipt information
-
-Unknown-field `FieldError` may additionally carry `allowedFields`: a bounded complete local field-name set obtained from the actual decoder definition. Intent exposes only model-owned fields (not Host-bound author), while legacy Decision exposes its canonical fields. An object-branch error for a historical reference, cursor or context selection may carry a short optional bounded `hint` explaining the existing alternative forms; selected nested-field diagnostics remain unchanged. No new rejection condition; existing code/path/expected and first-error semantics remain. Omission conveys no list, not an empty admissible set. The four RO-owned retrieval tools preserve their already computed decoder reason as optional `diagnostic` within the existing unavailable/invalid_input response. This is not a rejected Controller invocation.
-
-`submit_decision` proposal receipts may carry `registered`: true means the proposalRef was known to the invocation-local registry at processing, false means an allocated ref was not registered. Neither registration nor a valid structural receipt guarantees admission or future replacement eligibility. Absence conveys no registration fact. Optional annotations are dropped when necessary to preserve the existing primary bounded wire receipt. Existing replacement, conflict, request correlation and native finality rules are unchanged. The tools/list description reuses the external ControllerIntent format; the existing permissive inputSchema is intentionally unchanged. At the existing tools/list wire envelope limit, only the new own description detail can be omitted (schema, aliases, page membership and external definitions remain unchanged); the Controller prompt retains the full format. Runtime decoder remains authoritative; client presentation/delivery is not guaranteed by a description. C27 keeps the same shared Intent structure description and permissive schema. The shape-only example is a bare object for final-text delivery, or the complete `{intent: ...}` arguments object for the actually advertised collision-free MCP tool. The example is not a task strategy or a new admission rule.
-
-### C22-R2 — Technical interface reliability and diagnostic accuracy
-
-A parsed, attributable control request whose fingerprint or existing registry byte accounting cannot be serialized still contributes the existing ordered observed-replacement fact, only when its explicit replaces refers to the selected lineage. Unresolved serialization_failed is a technical unavailable outcome, not a model-invalid declaration or request-ID conflict. No new proposalRef/digest is established by this failure; successful requests retain existing fingerprint equivalence. Unknown/no replacement and ordinary calls cannot affect the proposal registry. A later valid correction follows the existing lineage/finality rules. When an observed transport failure invalidates the selected lineage, the conflict of that selection is cleared just as on structural invalidation; no other candidate is implicitly selected. Both serialization_failed and request_id_conflict remain technical unavailable causes in the absence of a later selection. A later genuine conflict, cancellation or fatal budget condition keeps its existing precedence; no change to replacement eligibility or finality ordering.
-
-Preflight checks resolved Action.contextRefs against existing attachment identities as well as observations/findings; attachment selection does not make an attachment evidence. Generic shared admission errors retain path/expected without a fabricated availability classification. Explicit missing Action context refs and existing ambiguous aliases keep their accurate availability labels. Conflict receipts may carry selectedProposalRef (the existing selected ref at processing, not a recommendation or guarantee); optional annotations can be omitted at the existing wire bound.
-
-Historical context_fetch accepts a positional ref only for the current operation (including explicit current sourceOperationId); another operation requires a string ref and existing trusted sharing permission. The short and full descriptions retain this distinction without modifying schemas or scope.
-
-## C24 — User input and client settings
+### C24 — User input and client settings
 
 Request/explicit continuation additionally accepts optional controllerProfile, userSettings (logical IDs reasoningEffort/collaborationMode/approvalMode), agentSkill (name/path/source) and alternative ordered content. At API ingress ordered content replaces legacy text/attachments:
 
@@ -278,3 +279,10 @@ Accepted Request/follow-up text ranges describe the stored concatenated text, no
 ### C24-R3 — redelivery identity and typed content
 
 A trusted current configurationRef is still required on submit. Within the same authority, an exact already accepted user Request can return its existing Operation after trusted configuration contents change; compare user fields independently of the current configurationRef, preserve the original stored Request and accepted settings, and do not launch or recover. An already accepted payload may be compared above a reduced new-input limit up to the supported maximum only for an existing request identity; changed input still conflicts and new input is subject to the current ceiling. Explicit continuation redelivery follows the same content rule. Transport receive limits remain independent: external ACP uses the former maximum receive-frame ceiling regardless of current decoded admission size. Redelivery is read-only only for a request that reaches the identity check (frames beyond the independent wire ceiling are not guaranteed deliverable). ACP session request fingerprint and historical response boundary remain unchanged. Incoming ACP image URI is normalized into the typed field without altering existing ACP session fingerprints. The shared typed image/audio renderer preserves a supplied URI (including legacy metadata), but pinned ACP SDK v2.4.0 v1 `AudioContent` has no top-level URI; only its supported fields and opaque `_meta` round-trip through that transport. No SDK bypass or invented URI mapping. Historical C24 metadata URI is a compatibility fallback when a typed URI is absent; typed URI takes precedence. Raw metadata and byte ranges of accepted records are not rewritten.
+
+## Verification and evidence scope
+
+<a name="граница-автоматизированных-и-native-подтверждений"></a>
+### Automated versus native evidence
+
+Synthetic ProviderPort fixture and actual subprocess/protocol fixtures establish only observed adapter events, not external model result. `dispatchCertainty: not_sent` after session open failure differs from `unknown` after possible dispatch; Host does not upgrade unknown effect to `none` or replay automatically. Accepted per-attempt reasoning selection is stored in immutable route with configurationRef and complete materialized request identity. Valid JSON or local ACP ACK does not establish correct application by specific LLM.

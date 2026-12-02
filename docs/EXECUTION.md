@@ -1,15 +1,46 @@
 <a name="модельное-исполнение"></a>
 # Model execution
 
+## Controller strategy and evidence
+
 <a name="контекст-controller"></a>
-## Controller context
+### Controller context
 
 The Controller receives the literal request, available attachments, current user constraints, available catalog of profiles/roles/tools/skills, remaining resources, recent results and history references. Instructions explain that it may answer directly, delegate only when useful, independently inspect relevant properties of the environment, treat previous conclusions as potentially stale, and change strategy in light of new information.
 
 The Host does not demand a mandatory `investigate/review/change` classification. Such words may appear in tasks and instructions. Complexity is a model judgment for allocating resources, not a mandatory numeric field or workflow selector.
 
+<a name="адаптивный-reasoning-effort-реализовано-в-host-и-adapters"></a>
+### Adaptive reasoning effort (implemented in Host and adapters)
+
+The [selection and continuation contract](REASONING_EFFORT.md) adds specialist profile + unified level selection and one-time selection of the Controller's next effort. The Controller may make another independent turn with existing data, without delegation or a mandatory external event. This is an explicit model decision in the same loop, not automatic polling.
+
+The Host imposes no special restrictions on alternating levels; ordinary resources, cancellation and recovery remain applicable. Unsupported effort for the Controller's own next invocation is shown to the user without silently changing the level. Lack of provider confirmation does not mean lack of support. Contracts and simulated integrations are implemented and checked in CI; native verification of independent behavior of specific models and Zed remains UNVERIFIED.
+
+<a name="c12r9--controller-после-многих-выполненных-поручений"></a>
+### C12R.9 — Controller after many completed assignments
+
+The Controller retains one ordinary cycle; the model may finish immediately, create independent Actions or select `nextController.continue` with an optional targeted `contextRequest`. The Host does not replay a Worker or create a separate `history-worker`. A derived work map describes previous Action/Attempt/outcome references even when complete reports are absent from the inline prompt; reading selected earlier records in the next Controller invocation uses the existing ContextPort with authority checks. Delivered data does not authorize new effects. Provider-native facilities remain available independently of Catalog skills.
+
+Technical composition is bounded by trusted budgets, but guarantees for fitting user input, Host instructions/catalog and the internal native prompt are independent of the optional context budget; absence of a complete result is made explicit rather than masked by a semantic Host summary. Recovery, cancellation, late results and uncertain effects preserve existing invariants.
+
+### C18N — Choosing evidence in the current Controller turn
+
+A Controller that has received provider-native observations can optionally inspect their canonical refs with the negotiated MCP `evidence_list` and retrieve exact saved values (or bounded byte ranges) with `evidence_fetch`. This is a view of what the adapter and Orchestrator accepted, not a Host verdict about whether a tool succeeded or a task is complete. The model decides whether retrieval, further native calls, a Worker, a direct answer or no citations are appropriate. `observationRefs: []` remains valid.
+
+A `proposal_pending` receipt may include provisional `preflight` reference issues. It is not the final admission verdict or native turn completion. MCP `finalAssessment.answer` is the exact user-facing answer; repeating it in the native final message is unnecessary (ordinary text or empty is supported). Text Intent and legacy Decision still use a final JSON object. For a pending MCP proposal, the model may continue native tools, discoveries and corrections, including a same-lineage `replaces` using a **proposalRef issued by this invocation**. Results from older Controller invocations remain historical evidence, not valid current `replaces` references. Unrelated native tools, skills, scripts and subagents cannot be suppressed by the receipt.
+
+C18N-R discovery supplies `resumeCursor` after **every** `evidence_list` page, including empty or exhausted snapshots. A later model-selected read from that cursor sees observations appended since the page was read; optional `nextCursor` only signals an already available next page. Oversized optional metadata is explicitly marked, and an unrepresentable entry may appear as an indexed unavailable gap rather than blocking later entries. This changes neither the historic context cursor nor the model's choice to skip discovery.
+
+<a name="локальная-техническая-остановка-controller"></a>
+### Local technical Controller stop
+
+A failure of a specific Controller invocation stops further Controller calls until explicit continuation but does not cancel already accepted independent Workers. In `waiting`, only previously accepted authorized actions may run for a local cause, with valid dependencies, authority, cancellation and budgets. Global limits and waiting for a question do not permit new reservations. FIFO applies to technically ready reservation requests, not semantic strategy, and does not interrupt a running invocation. Resources are not released until confirmed detach.
+
+## Execution scenarios
+
 <a name="основные-сценарии"></a>
-## Principal scenarios
+### Principal scenarios
 
 <a name="прямой-ответ"></a>
 ### Direct answer
@@ -75,7 +106,13 @@ The Host does not demand a mandatory `investigate/review/change` classification.
 3. If the adapter actually supports status lookup by attempt ID, a fact may be obtained without repeating the operation.
 4. The Controller receives explicit unknown status and chooses an authorized continuation. Automatic replay of an unknown effectful invocation is prohibited.
 
-## Acceptance
+## Native user controls and acceptance
+
+### C24 — Native user controls
+
+User selects Controller profile/settings before acceptance; no extra Controller turn is introduced. Collaboration remains native Controller-only, approval maps to Workers only where explicitly declared. Model still owns profile/role/reasoning choice for delegates, strategy, tools and contextRefs; historical attachments are not automatically fan-out to Workers. Ordinary text and profiles without templates retain existing admission and recovery lifecycle.
+
+### Acceptance
 
 The Controller assesses each material requirement as fulfilled, partial, unconfirmed or infeasible under available conditions. The Host validates references and shape, not semantic completeness. Technical transport completion is not user acceptance.
 
@@ -83,39 +120,7 @@ The literal request and user constraints, including explicitly requested verific
 
 A check need not be repeated solely because evidence is old. But a claim that a check passed after a change requires corresponding observation and ordering. If unavailable, the model reports the lack of confirmation. Synthetic PASS or a mandatory number of reviewing agents must not fill that gap.
 
-<a name="адаптивный-reasoning-effort-реализовано-в-host-и-adapters"></a>
-## Adaptive reasoning effort (implemented in Host and adapters)
-
-The [selection and continuation contract](REASONING_EFFORT.md) adds specialist profile + unified level selection and one-time selection of the Controller's next effort. The Controller may make another independent turn with existing data, without delegation or a mandatory external event. This is an explicit model decision in the same loop, not automatic polling.
-
-The Host imposes no special restrictions on alternating levels; ordinary resources, cancellation and recovery remain applicable. Unsupported effort for the Controller's own next invocation is shown to the user without silently changing the level. Lack of provider confirmation does not mean lack of support. Contracts and simulated integrations are implemented and checked in CI; native verification of independent behavior of specific models and Zed remains UNVERIFIED.
-
 <a name="область-интеграционной-приёмки"></a>
-## Integration acceptance scope
+### Integration acceptance scope
 
 Public APIs, CLI and the external ACP host may run the same end-to-end synthetic scenario, including direct answer, delegation, tool refusal, cancellation and recovery. Such a PASS confirms Host/adapter lifecycle for that fixture; separate native tests must cover actual versions of two independent executors, Zed session/new/load/resume, permissions and work outside Git. Missing native access is UNVERIFIED, not replaced with fake tool logs.
-
-<a name="локальная-техническая-остановка-controller"></a>
-### Local technical Controller stop
-
-A failure of a specific Controller invocation stops further Controller calls until explicit continuation but does not cancel already accepted independent Workers. In `waiting`, only previously accepted authorized actions may run for a local cause, with valid dependencies, authority, cancellation and budgets. Global limits and waiting for a question do not permit new reservations. FIFO applies to technically ready reservation requests, not semantic strategy, and does not interrupt a running invocation. Resources are not released until confirmed detach.
-
-
-<a name="c12r9--controller-после-многих-выполненных-поручений"></a>
-## C12R.9 — Controller after many completed assignments
-
-The Controller retains one ordinary cycle; the model may finish immediately, create independent Actions or select `nextController.continue` with an optional targeted `contextRequest`. The Host does not replay a Worker or create a separate `history-worker`. A derived work map describes previous Action/Attempt/outcome references even when complete reports are absent from the inline prompt; reading selected earlier records in the next Controller invocation uses the existing ContextPort with authority checks. Delivered data does not authorize new effects. Provider-native facilities remain available independently of Catalog skills.
-
-Technical composition is bounded by trusted budgets, but guarantees for fitting user input, Host instructions/catalog and the internal native prompt are independent of the optional context budget; absence of a complete result is made explicit rather than masked by a semantic Host summary. Recovery, cancellation, late results and uncertain effects preserve existing invariants.
-
-## C18N — Choosing evidence in the current Controller turn
-
-A Controller that has received provider-native observations can optionally inspect their canonical refs with the negotiated MCP `evidence_list` and retrieve exact saved values (or bounded byte ranges) with `evidence_fetch`. This is a view of what the adapter and Orchestrator accepted, not a Host verdict about whether a tool succeeded or a task is complete. The model decides whether retrieval, further native calls, a Worker, a direct answer or no citations are appropriate. `observationRefs: []` remains valid.
-
-A `proposal_pending` receipt may include provisional `preflight` reference issues. It is not the final admission verdict or native turn completion. MCP `finalAssessment.answer` is the exact user-facing answer; repeating it in the native final message is unnecessary (ordinary text or empty is supported). Text Intent and legacy Decision still use a final JSON object. For a pending MCP proposal, the model may continue native tools, discoveries and corrections, including a same-lineage `replaces` using a **proposalRef issued by this invocation**. Results from older Controller invocations remain historical evidence, not valid current `replaces` references. Unrelated native tools, skills, scripts and subagents cannot be suppressed by the receipt.
-
-C18N-R discovery supplies `resumeCursor` after **every** `evidence_list` page, including empty or exhausted snapshots. A later model-selected read from that cursor sees observations appended since the page was read; optional `nextCursor` only signals an already available next page. Oversized optional metadata is explicitly marked, and an unrepresentable entry may appear as an indexed unavailable gap rather than blocking later entries. This changes neither the historic context cursor nor the model's choice to skip discovery.
-
-## C24 — Native user controls
-
-User selects Controller profile/settings before acceptance; no extra Controller turn is introduced. Collaboration remains native Controller-only, approval maps to Workers only where explicitly declared. Model still owns profile/role/reasoning choice for delegates, strategy, tools and contextRefs; historical attachments are not automatically fan-out to Workers. Ordinary text and profiles without templates retain existing admission and recovery lifecycle.
