@@ -1,5 +1,35 @@
 # Changelog
 
+## C28-R3 — Final Controller correction identity verification (implemented; FULL CI PASS; native UNVERIFIED)
+
+- Preserve correction reference to existing complete synthetic Controller output when the text adapter attests direct derivation and no whole native observation exists. No unrelated-output fallback; original native and incomplete sources retained.
+- Reproduce fragmented ACP intent_text schema/admission rejection via actual SDK, verify correction/recovery and generic independent-declaration negatives.
+- Clarify that ordinary observation fetch does not promise full derived receipt attribution. No retrieval or packing change; see C28 §18 and STATUS.
+
+## C28-R2 — Final knowledge delivery and result identity correction (implemented; FULL CI PASS; native UNVERIFIED)
+
+- Classify current ordinary results by accepted result receipt revision as well as original body position, without changing original chronology.
+- Keep optional report attribution from displacing selected result bodies within existing packing priorities; truthful bounded report metadata.
+- Require independently proven correction identity for separate Controller declarations; text adapters reuse existing explicit native pointer and parsing attestation.
+- Compact default status lookup output-reference projection while preserving the original report, retrieval and recovery contract.
+- Verify actual late Worker/live Controller/Store reopen, multiple accepted receipts and selected handoff, declaration recovery and negotiated status lookup. Preserve C27/C28/C28-R comparisons; see §17 and STATUS.
+
+## C28-R — Knowledge exchange correction (implemented; FULL CI PASS; native UNVERIFIED)
+
+- Classify recent technical facts by linked committed Controller dispatch, not Decision acceptance.
+- Deliver bounded own Host unknown-effect and cleanup receipts; reserve current knowledge before older persistent facts.
+- Preserve Action/profile/report attribution for correlated ordinary results and separate received report facts from authoritative merged outcome.
+- Retain exact truncated source, including rejected-result correction; verify late report identity/reopen, conflicting receipts and scoped handoff.
+- Extend existing C27/C28/C28-R comparator and integration coverage. No new durable subsystem, mandatory retrieval/finding or native-history fallback. See C28 §16 and STATUS.
+
+## C28 — Model-owned Knowledge Exchange (implemented; engineering CI PASS; native UNVERIFIED)
+
+- Select model-owned findings, summaries, ordinary results, Decisions and required current technical state before default context packing; intermediate captured native history remains explicitly accessible.
+- Build full WorkMap only for explicit workCursor requests; retain existing relations and stable paging, expose policy-exclusion counts separately from budget omission.
+- Persist an optional checked ordinary-result reference on existing attempt outcome receipts, distinct from correction; preserve exact identity, source completeness and older snapshot readability.
+- Preserve existing selection/range semantics, current report delivery, optional findings and voluntary continuation without changing provider lifecycle, authority, resource/context budgets or adding a knowledge subsystem.
+- Same-snapshot C27/C28 comparator and regression evidence in roadmap STATUS; native comparative quality UNVERIFIED.
+
 ## C27 — Model-facing Interface & Context Efficiency (feature branch; verification incomplete)
 
 - Present the same ControllerIntent structure with a transport-specific example: bare final-text object or MCP arguments including the actual negotiated tool name. Remove the repeated requirement-reason sentence only in the Intent reference; retain the normal shared MCP description and bounded fallback.

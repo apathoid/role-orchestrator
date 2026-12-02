@@ -18,8 +18,10 @@ import { createCatalog } from '../../src/application/configuration/catalog.js';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
 import { request } from '../fixtures/core.js';
 import { decodeDecision } from '../../src/core/contracts.js';
+import { decodeSnapshot, encodeSnapshot } from '../../src/core/snapshot.js';
 import { providerContract } from '../fixtures/provider-contract.js';
 import { withOwnedRun } from '../../scripts/owned-run.mjs';
+import {fragmentedCorrection,assertCorrectionIdentity} from '../fixtures/c28-r3.js';
 
 const linux = { skip: process.platform !== 'linux', timeout: 12_000 };
 const profile = { providerId: 'acp', profileId: 'primary', model: 'fixture' };
@@ -850,8 +852,13 @@ test('C18.4 ACP MCP tool finality, correction and continuing native tools in one
       assert.ok(!state.events.some(x=>x.kind==='action.admitted'));
       assert.equal(state.events.filter(x=>x.kind==='controller.invalid_proposal').length,0);
       const observations=state.events.flatMap(x=>x.observations??[]);
-      assert.ok(observations.some(x=>x.value==='Ordinary native final text is not a JSON Decision'));
-      assert.ok(observations.some(x=>x.value?.finalAssessment?.answer==='new candidate'));
+      const ordinary=observations.find(x=>x.value==='Ordinary native final text is not a JSON Decision');
+      const declaration=observations.find(x=>x.value?.finalAssessment?.answer==='new candidate');
+      assert.ok(ordinary);assert.ok(declaration);
+      const receipt=state.events.find(x=>x.kind==='attempt.outcome');
+      assert.equal(receipt.resultRef,ordinary.ref);
+      assert.notEqual(receipt.resultRef,declaration.ref);
+      assert.equal(decodeSnapshot(encodeSnapshot(state)).kind,'accepted');
     }finally{await api.close();}
   }));
 
@@ -1685,4 +1692,17 @@ test('C25-R2 OJ01–04 actual SDK direct / previous RO / current RO opaque JSON 
       assert.equal(row.current?.received,true,JSON.stringify(row));
     }
     assert.ok(rows.some(r=>r.decoder==='RangeError'&&r.current?.received),'exercise the former failing decoder boundary');
+  }));
+
+for(const mode of ['single','schema','admission','valid','invalid-json','overflow','truncated']){
+  test('C28-R3 ACP intent_text exact correction identity: '+mode,{...linux,timeout:20000},()=>
+    withOwnedRun('C28R3-'+mode,async cwd=>{
+      const f=await fragmentedCorrection({createAcpProvider,createLocalStateStore,setup},cwd,{mode});
+      assertCorrectionIdentity(f,mode);
+    }));
+}
+test('C28-R3 ACP synthetic correction survives failed reservation and actual Store reopen',{...linux,timeout:20000},()=>
+  withOwnedRun('C28R3-reopen',async cwd=>{
+    const f=await fragmentedCorrection({createAcpProvider,createLocalStateStore,setup},cwd,{mode:'schema',reopen:true});
+    assertCorrectionIdentity(f,'schema');
   }));

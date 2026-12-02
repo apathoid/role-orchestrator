@@ -2,7 +2,7 @@ import { admitFindings, eventFindings, evidenceRefs, findingRef, findings, recor
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, pendingControllerDecision } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validModelResult, pendingControllerDecision } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, Operation} from './operation.js' */
@@ -89,7 +89,7 @@ const event = tagged('kind', {
   }),
   'attempt.outcome': record({
     ...eventFields, kind: oneOf('attempt.outcome'), outcome, dispatchCertainty: certainty,
-    observations: optional(arrayOf(contextItem)), findings: optional(findings), late: optional((input, path) => input === true ? /** @type {const} */ (true) : invalid(path, 'true')),
+    observations: optional(arrayOf(contextItem)), findings: optional(findings), resultRef: optional(id), late: optional((input, path) => input === true ? /** @type {const} */ (true) : invalid(path, 'true')),
   }),
   'controller.responded': record({
     ...eventFields, kind: oneOf('controller.responded'), decision, attemptId: optional(id), admissions: optional(arrayOf(admission)),
@@ -193,6 +193,7 @@ function validateSnapshot(value,path,onOutcome) {
     if (events.has(item.eventId)) invalid(at + '.eventId', 'a unique event id');
     events.add(item.eventId);
     if (item.kind === 'attempt.outcome') {
+      if (!validModelResult(value.events,item,index)) invalid(at+'.resultRef','a correlated model result in this attempt');
       for (const [index, pointer] of item.outcome.outputRefs.entries()) {
         register(pointer.ref, at + '.outcome.outputRefs[' + index + '].ref', item.outcome.attemptId);
       }

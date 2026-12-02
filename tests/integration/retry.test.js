@@ -42,8 +42,18 @@ async function scenario({ supportsIdempotency, approveRetry, basis, originalEffe
       }
 
       const context = invocation.context[1].value;
-      const prior = context.outcomes.find(item => item.actionId === 'original');
-      if (!prior) return propose(invocation, task('original', objective));
+      if(invocation.context.some(item=>item.ref==='continue') &&
+        context.outcomes.some(item=>item.actionId==='read'))return final(invocation);
+      const prior = context.outcomes.find(item => item.actionId === 'original') ??
+        context.workMap.entries.find(item => item.actionId === 'original');
+      if (!prior) {
+        const admitted=invocation.context.some(item=>item.ref.startsWith('decision:') &&
+          item.value?.additions?.some(action=>action.actionId==='original'));
+        if(!admitted)return propose(invocation, task('original', objective));
+        // A settled historical outcome need not appear in the current preview.
+        // Model-selected WorkMap supplies its original attempt identity.
+        return final(invocation,{finalAssessment:undefined,nextController:{continue:true,contextRequest:{workCursor:0}}});
+      }
       if (!invocation.context.some(item => item.ref === 'continue')) {
         return final(invocation, { finalAssessment: undefined, clarification: { question: 'Continue?' } });
       }

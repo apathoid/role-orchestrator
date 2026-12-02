@@ -1,5 +1,66 @@
 # Активный план реализации и приёмки
 
+## C28-R3 — Final Controller Correction Identity Verification (FULL CI PASS; final review/native UNVERIFIED)
+
+Same feature branch; review baseline `f20d102a91e2b9a8667d5bca1c16fbbf09daa151`, code checkpoint `78ee502bab79052f193f4a39b1dc8b1fe4404e9e`. [Correction record](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md#18-c28-r3--final-controller-correction-identity-verification); exact engineering evidence in STATUS. Existing A165–A179 only, directly A170/A176/A178.
+
+| Stage | Disposition |
+|---|---|
+| C28-R3.0 | REPRODUCED actual SDK fragmented output, schema/admission rejection; pinned C28-R reference vs C28-R2 unknown |
+| C28-R3.1 | Minimal optional direct derivation attestation, reuse existing complete synthetic result; independent and invalid pointer cases remain unknown |
+| C28-R3.2 | Targeted actual SDK and generic regression suite, durable correction and previous contracts; exact CI status in STATUS |
+| R3-P3.1 | INFORMATIONAL / NO CHANGE to production; document existing attribution retrieval boundary |
+
+No new persisted state, required provider field, retrieval, workflow or native parser in Host. C28-R/R2 architecture retained. No C29/C30 work. No merge without user authorization.
+
+## C28-R2 — Final Knowledge Delivery & Result Identity Correction (FULL CI PASS; repeat review/native UNVERIFIED)
+
+Same feature branch, review baseline `2c0fe4fcdbf740149e4d37472a25d20858b1266a`, code checkpoint `edf54a24091f15bc81eb74aaae1344ef4ec818a5`. [Correction record](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md#17-c28-r2--final-correction-record); exact-SHA evidence in STATUS. Existing A165–A179 only; no C29/C30 scope.
+
+| Stage | Disposition |
+|---|---|
+| C28-R2.0 | All four review findings reproduced in existing comparator/accepted fixtures |
+| C28-R2.1 | Latest receipt revision informs current result priority; real late Worker/live Controller/Store reopen and later receipt under tight budget |
+| C28-R2.2 | Conditional change justified by 97 accepted receipts causing body loss; bounded optional metadata in existing packer; both selection orders and source completeness |
+| C28-R2.3 | Separate declaration identity, existing explicit native pointer and parsed-text attestation; missing proof means no correction ref, valid admission unchanged |
+| C28-R2.4 | Conditional change justified by actual large negotiated status lookup; compact default preview, exact original access and existing recovery |
+| C28-R2.5 | FULL CI PASS; existing C27/C28/C28-R comparisons retained; repeat independent review and A179 pending |
+
+No new persisted state, new packer, quota, workflow, provider capability, mandatory report/retrieval, or recovery mechanism. Historical C28 and C28-R evidence follows. No merge without user authorization.
+
+## C28-R — Correction after independent C28 review (FULL CI PASS; repeat review/native UNVERIFIED)
+
+Same feature branch and reviewed HEAD `5296dc766bee57fd59bf17435d2eb8baf537f345`; [correction record](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md#16-c28-r--correction-record). Code checkpoint `63b2fe32476ff2d851a69d6c6cc0c5c18efae327`; exact engineering status in STATUS. Existing A165–A179, no additional requirements IDs.
+
+| Stage | Disposition |
+|---|---|
+| C28-R.0 | Baseline investigated; pinned RED/GREEN reproduction P1.1/P1.2/P2.1/P2.2, P2.3 supported by actual runtime fixture, P2.4 verified via late/reopen and discrepancy |
+| C28-R.1 | Implemented trusted dispatch boundary; controlled parallel legacy/Intent cases PASS |
+| C28-R.2 | Implemented bounded Host-owned unknown-effect and cleanup facts; actual tool and detach fixtures PASS |
+| C28-R.3 | Implemented receipt attribution and source completeness; structured/falsy/empty, correction and scoped support fixtures PASS |
+| C28-R.4 | Actual late capture/reopen, resumed context, separate conflicting valid core report and duplicate/invalid refs exercised; no new recovery mechanism |
+| C28-R.5 | Extended existing three-build comparator PASS; P3.1 NO CHANGE, P3.2 native turn-cost question retained |
+| C28-R.6 | FULL CI PASS; repeat independent review and A179 pending, scoped residual verification in §16 |
+
+Preserve model-first/provider-first, optional retrieval/continuation/findings, original refs/capture/access, explicit WorkMap and existing limits. No merge without user authorization. Prior C28 section remains historical.
+
+## C28 — Model-owned Knowledge Exchange (IMPLEMENTED; ENGINEERING CI PASS at b93eeadc; independent review and native UNVERIFIED)
+
+[Agreed detailed executor plan](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md), A165–A179 in the [single matrix](../../tests/ACCEPTANCE_MATRIX.md). Branch `feature/model-owned-knowledge-exchange` from master `4c04f6799cf41bd752a82a603d890d2dbbef2c1e` (C27 merged, PR #10). User approved plan preparation after architectural review. Planning HEAD in handoff; implementation checkpoints and exact-SHA engineering results tracked in STATUS.
+
+| Stage | Required engineering result |
+|---|---|
+| C28.0 | Research completed in inspected paths; durable identity gap fixed; benchmark and residual coverage documented |
+| C28.1 | NO CHANGE to findings contract; native ordinary results and optional custom findings; invalid findings regression |
+| C28.2 | NO CHANGE to C26 ports and scope; existing evidence, ranges and authority regressions PASS |
+| C28.3 | Implemented pre-packing selection, exact result links, whole/range distinction, current knowledge reservation; regressions PASS |
+| C28.4 | Implemented explicit-only construction, stable cursors, counts, current lifecycle and additive resultRefs; regressions PASS |
+| C28.5 | Existing scoped MCP/non-MCP access and selected handoff exercised; no new filter/tool; additive result links in existing map |
+| C28.6 | Full exact-code-SHA CI PASS; executor audit; independent review pending |
+| C28.7 | 24 same-snapshot comparison configurations PASS; broader comparison coverage partial; A179 native UNVERIFIED |
+
+Core delivery changes are mandatory; research outcomes may be NO CHANGE on concrete evidence. No mandatory reporting/retrieval or fallback when findings absent, no model consumption tracking, new knowledge store, semantic filtering, context engine, budgets or provider session change. Preserve scope, evidence, raw capture, original refs, lifecycle and provider-native work. C27 A159 historical delivery evidence preserved; only default WorkMap presentation intentionally changes. Native UNVERIFIED is not native PASS; engineering can finish separately. C27 and older sections are historical checkpoint records, not current authorization. No merge without separate approval.
+
 ## C27 — Model-facing Interface & Context Efficiency (IMPLEMENTATION COMPLETE; engineering VERIFIED; architecture APPROVED; native UNVERIFIED; merge pending)
 
 [Reviewed detailed plan](C27_MODEL_FACING_CONTEXT_EFFICIENCY.md), A155–A164 in the [single matrix](../../tests/ACCEPTANCE_MATRIX.md). Branch `feature/model-facing-context-efficiency` from master `0d93e06c59e120b9fbd9c27f165094e178e3ad92` (C26 merged, PR #9). Planning HEAD `1b2454dd632cf938f92a52e6d94959d5836a1726`. Review baseline `c79ead6f937d266e0e803745490565b4e3d87260`. C27-R1 corrects the ACP normalization expectation, removes unsupported restoration, investigates explicit aliases and extends the existing comparator. Full engineering verification at `cad9dab18ffdb6943deb643087de3f60c26d4ef5` / [CI #46491584124](https://github.com/apathoid/role-orchestrator/actions/runs/46491584124) SUCCESS; repeat independent architectural review APPROVED. All P2 findings closed; final P3 clarifications are documentation-only. See [STATUS](STATUS.md) and C27 engineering record for scope, quantitative evidence and known limitations. Final documentation SHA is checked separately and recorded in the delivery report, without a self-referential STATUS commit. Native C27.9 UNVERIFIED; PR #10 not merged; no new implementation cluster authorized.

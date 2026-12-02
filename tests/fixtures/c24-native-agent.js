@@ -57,7 +57,7 @@ agent()
       decision.nextController={continue:true,contextRequest:{refs:[ref]}};
     }else if(variant==='history-boundary'&&latest==='retrieve boundary image'&&!context.some(item=>item.ref.startsWith('decision:')&&item.value?.nextController?.contextRequest)){
       decision.nextController={continue:true,contextRequest:{refs:[host.attachments.find(item=>item.mediaType==='image/png').ref]}};
-    }else if(variant==='approval-recovery'&&!host.workMap.entries.some(item=>item.actionId==='c24-approval-worker')){
+    }else if(variant==='approval-recovery'&&!context.some(item=>item.ref.startsWith('decision:')&&item.value?.additions?.some(action=>action.actionId==='c24-approval-worker'))){
       decision.additions=[{kind:'delegate',actionId:'c24-approval-worker',profileId:'worker',objective:'Do accepted work',expectedResult:'Result',contextRefs:[],dependsOn:[]}];
       decision.waitPolicy={kind:'all_requested',targets:[{kind:'action',id:'c24-approval-worker'}]};
     }else if(delegate){

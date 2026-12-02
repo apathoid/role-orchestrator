@@ -103,7 +103,13 @@ test('C12R.9.3: work ledger is a derived map and records completed effect uncert
   const map=operationWorkMap(state,raw);
   assert.equal(map[0].outputRefs[0].ref,'report');
   assert.equal(map[0].outputRefs[0].availability,'inline_captured');
-  const ctx=controllerContext(state,[],undefined,undefined,8192);
+  const ordinary=controllerContext(state,[],undefined,undefined,8192);
+  assert.equal(ordinary[1].value.workMap.total,1);
+  assert.equal(ordinary[1].value.workMap.excludedByDefault,1);
+  assert.deepEqual(ordinary[1].value.workMap.entries,[]);
+  assert.equal(ordinary[1].value.workMap.nextCursor,undefined);
+  assert.equal(ordinary[1].value.workMap.unavailableReason,undefined);
+  const ctx=controllerContext(state,[],undefined,undefined,8192,undefined,[],0);
   assert.equal(ctx[1].value.workMap.total,1);
   assert.equal(ctx[1].value.workMap.entries[0].actionId,'task-one');
   assert.deepEqual(ctx[1].value.unresolvedAttempts,[]);
@@ -184,7 +190,7 @@ test('C12R.9 review P1: exhausted technical map advertises exact uncertainty and
   state.attempts.push({attemptId:unknownId,actionId:'old-work',generation:0,
     reservedAt:1,endedAt:2,dispatchCertainty:'unknown',status:'terminal',
     outcome:outcome(unknownId,{terminal:'unknown',effect:'unknown'})});
-  const ctx=controllerContext(state,[],undefined,undefined,4096);
+  const ctx=controllerContext(state,[],undefined,undefined,4096,undefined,[],0);
   const host=ctx[1].value;
   assert.equal(host.technicalCoverage.effectUncertainties.total,200);
   assert.equal(host.technicalCoverage.cancellations.total,200);
@@ -300,7 +306,7 @@ test('C12R.9 review: workCursor order is based on immutable reservations, not ra
   state.events.push({kind:'attempt.outcome',eventId:'end-left',receivedAt:4,
     operationId:'stable-work',dispatchCertainty:'sent',outcome:outcome('run-left')});
   assert.deepEqual(order(),['work-right','work-left']);
-  assert.equal(controllerContext(state,[],undefined,undefined,4096)[1].value.workMap.entries[0].actionId,'work-right');
+  assert.equal(controllerContext(state,[],undefined,undefined,4096,undefined,[],0)[1].value.workMap.entries[0].actionId,'work-right');
 });
 
 test('C12R.9 P1: stale workCursor never silently resets to page zero',()=>{
@@ -346,7 +352,7 @@ test('C12R.9 review P2: workMap ends without phantom cursors and reports budget 
     state.events.push({kind:'attempt.reserved',attemptId:'run-'+id,
       actionId:'work-'+id,eventId:'reserve-'+id,operationId:state.operationId,receivedAt:i});
   }
-  const full=controllerContext(state,[],undefined,undefined,65536)[1].value.workMap;
+  const full=controllerContext(state,[],undefined,undefined,65536,undefined,[],0)[1].value.workMap;
   assert.equal(full.represented,3);
   assert.equal(full.nextCursor,undefined,'last page has no next page');
   assert.equal(full.unavailableReason,undefined);
@@ -354,7 +360,7 @@ test('C12R.9 review P2: workMap ends without phantom cursors and reports budget 
   assert.equal(atEnd.represented,0);
   assert.equal(atEnd.nextCursor,undefined);
   assert.equal(atEnd.unavailableReason,undefined);
-  const stalled=controllerContext(state,[],undefined,undefined,1)[1].value.workMap;
+  const stalled=controllerContext(state,[],undefined,undefined,1,undefined,[],0)[1].value.workMap;
   assert.equal(stalled.represented,0);
   assert.equal(stalled.nextCursor,undefined);
   assert.equal(stalled.unavailableReason,'budget');
@@ -372,7 +378,12 @@ test('C12R.9: real Controller continuation traverses a growing workMap without d
     respond(invocation) {
       controllers++;
       const map=invocation.context.find(item=>item.ref==='host:invocation-context').value.workMap;
-      if(controllers<=12) return final(invocation,{finalAssessment:undefined,nextController:{continue:true}});
+      if(controllers<=12) {
+        assert.deepEqual(map.entries,[]);
+        assert.equal(map.excludedByDefault,map.total);
+        return final(invocation,{finalAssessment:undefined,nextController:{continue:true,
+          ...(controllers===12&&{contextRequest:{workCursor:0}})}});
+      }
       if(controllers===13) {
         initialTotal=map.total;
         assert.ok(map.nextCursor,'fixture must force paging');
@@ -473,7 +484,7 @@ test('C12R.9: journal-prefix pages keep accepted rows in place across reservatio
   f.admit(['a','b','c']);
   f.admit(['newer']);
   const revision=f.state.revision;
-  const initial=controllerContext(f.state,[],undefined,undefined,65536)[1].value.workMap;
+  const initial=controllerContext(f.state,[],undefined,undefined,65536,undefined,[],0)[1].value.workMap;
   assert.deepEqual(initial.entries.map(row=>row.actionId),['newer','a','b','c']);
   f.reserve('b');
   f.apply({kind:'attempt.dispatched',attemptId:'run-b'});
@@ -494,7 +505,7 @@ test('C12R.9: journal-prefix pages keep accepted rows in place across reservatio
   assert.equal(page.entries[1].effect,'confirmed');
   assert.equal(page.entries[2].status,'cancelled');
   assert.equal(page.nextCursor,undefined);
-  assert.equal(controllerContext(f.state,[],undefined,undefined,65536)[1].value.workMap.entries[0].actionId,'later');
+  assert.equal(controllerContext(f.state,[],undefined,undefined,65536,undefined,[],0)[1].value.workMap.entries[0].actionId,'later');
 });
 
 test('C12R.9: cancelled accepted-only row remains truthful even without cancellations preview',()=>{
@@ -506,7 +517,7 @@ test('C12R.9: cancelled accepted-only row remains truthful even without cancella
   // of mandatory metadata; the map must not depend on the separate preview.
   let matching;
   for(let budget=1000;budget<4096;budget+=1) {
-    const host=controllerContext(f.state,[],undefined,undefined,budget)[1].value;
+    const host=controllerContext(f.state,[],undefined,undefined,budget,undefined,[],0)[1].value;
     if(host.workMap.entries[0]?.actionId==='cancelled' && host.cancellations.length===0) {
       matching=host;
       break;
@@ -538,7 +549,8 @@ test('C12R.9: one-row Controller pages survive new retry Worker and growing jour
         const map=host.workMap;
         if(controllers===1) return final(invocation,{finalAssessment:undefined,additions:[original],
           waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:original.actionId}]}});
-        if(controllers<6) return final(invocation,{finalAssessment:undefined,nextController:{continue:true}});
+        if(controllers<6) return final(invocation,{finalAssessment:undefined,nextController:{continue:true,
+          ...(controllers===5&&{contextRequest:{workCursor:0}})}});
         if(calibrate) {
           expected=map.entries.map(row=>row.attemptId);
           // Calibrate against the actual invocation's persisted state and
@@ -546,7 +558,7 @@ test('C12R.9: one-row Controller pages survive new retry Worker and growing jour
           const state=await api.inspect(invocation.operationId);
           const candidates=[];
           for(let bytes=1000;bytes<8192;bytes+=8) {
-            const probe=controllerContext(state,host.catalog,undefined,undefined,bytes,host.preferences)[1].value.workMap;
+            const probe=controllerContext(state,host.catalog,undefined,undefined,bytes,host.preferences,[],0)[1].value.workMap;
             if(probe.entries.length===1 && probe.nextCursor) candidates.push(bytes);
           }
           assert.ok(candidates.length>8,'fixture needs a one-row byte interval');
@@ -614,7 +626,7 @@ test('C12R.9: accepted workMap cursor survives file-store restart and real Contr
     await append({kind:'attempt.reserved',attemptId:'current',actionId:'current'});
     await append({kind:'attempt.dispatched',attemptId:'current'});
     const revision=state.revision;
-    const before=controllerContext(state,[],undefined,undefined,65536)[1].value.workMap;
+    const before=controllerContext(state,[],undefined,undefined,65536,undefined,[],0)[1].value.workMap;
     assert.deepEqual(before.entries.map(row=>row.attemptId),['newest','middle','oldest']);
     await append({kind:'attempt.outcome',dispatchCertainty:'sent',outcome:outcome('current')});
     const workCursor={revision,index:1};

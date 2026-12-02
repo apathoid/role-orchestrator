@@ -5,7 +5,7 @@ import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
 import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
@@ -681,6 +681,8 @@ export function createOrchestrator(deps) {
     const conflictingReports = new Set();
     /** @type {import('../core/operation.js').RejectedResultReference | undefined} */
     let declaredResult;
+    /** @type {string | undefined} */
+    let resultRef;
     /** @param {Observation} item */
     // Optional directory metadata is a first-accepted snapshot; its later
     // availability cannot turn a previously equivalent payload into a conflict.
@@ -719,10 +721,13 @@ export function createOrchestrator(deps) {
       const receipt = {
         kind: /** @type {const} */ ('attempt.outcome'),
         outcome: reply ? bindOutcomeEvidence(current.operationId, reply.outcome, known) : attempt.outcome,
-        dispatchCertainty: reply?.dispatchCertainty ?? attempt.dispatchCertainty, observations,
+        dispatchCertainty: reply?.dispatchCertainty ?? attempt.dispatchCertainty, observations, late: /** @type {const} */ (true),
+        resultRef: reply && resultRef && !current.events.some(event=>event.kind==='attempt.outcome' &&
+          event.outcome.attemptId===attemptId && event.resultRef===resultRef) ? resultRef : undefined,
       };
+      if (!validModelResult(current.events,receipt)) receipt.resultRef=undefined;
       return transition(current, {
-        ...receipt, late: true, findings: handoff && receiveWorkerFindings(current, receipt, reply?.findings),
+        ...receipt, findings: handoff && receiveWorkerFindings(current, receipt, reply?.findings),
       });
     }
 
@@ -760,58 +765,88 @@ export function createOrchestrator(deps) {
         if (result.output !== undefined) {
           const output = decode(jsonValue, result.output);
           // Adapter-proven final message identity: a published observation
-          // from this attempt with the same exact string value is already recorded.
+          // from this attempt with the same exact decoded value is already recorded.
           // A parallel model claim or equal-text independent report is NOT an
           // identity proof. Keep the legacy synthetic output when unmatched.
-          const original = reply.outputObservationRef && observations.find(item =>
-            item.ref === reply.outputObservationRef &&
-            item.source === 'model_claim' && item.provenance?.kind === 'model' &&
-            item.completeness === 'complete' &&
-            parsed.value.outputRefs.some(pointer => pointer.ref === item.ref || pointer.ref === item.providerRef));
+          const reported = reply.outputObservationRef && (observations.find(item=>item.ref===reply.outputObservationRef) ??
+            lateObservations.find(item=>item.ref===reply.outputObservationRef) ??
+            [...providerReports.values()].find(item=>item.ref===reply.outputObservationRef));
+          const original = reported && reported.source==='model_claim' && reported.provenance?.kind==='model' &&
+            reported.completeness!=='unavailable' &&
+            parsed.value.outputRefs.some(pointer=>pointer.ref===reported.ref || pointer.ref===reported.providerRef)
+            ? reported : undefined;
           const alreadyRecorded = output.kind === 'accepted' && original &&
-            typeof original.value === 'string' && typeof output.value === 'string' &&
-            original.value === output.value;
+            sameRecord(original.value, output.value);
           const addressable = !handoff && !signal.aborted &&
             parsed.value.terminal === 'completed' && result.dispatchCertainty !== 'not_sent' &&
             output.kind === 'accepted';
-          const originalPointers = addressable && original ? parsed.value.outputRefs.filter(pointer =>
+          const originalPointers = original ? parsed.value.outputRefs.filter(pointer =>
             pointer.ref === original.ref ||
             (pointer.ref === original.providerRef && !reservedEvidenceRef(original.providerRef ?? ''))) : [];
-          const originalProven = addressable && original && original.providerRef &&
+          const resultOriginalProven = output.kind==='accepted' && original && original.providerRef &&
             !conflictingReports.has(original.providerRef) && original.value !== undefined &&
             !original.summary && originalPointers.length === 1 &&
             originalPointers[0].source === 'model_claim' && originalPointers[0].kind === 'output' &&
             (typeof original.value === 'string'
-              ? (alreadyRecorded || (reply.outputObservationParsed === true &&
+              ? (alreadyRecorded || (!handoff && original.completeness==='complete' && reply.outputObservationParsed === true &&
                 (result.decisionTextError === 'non_object' ||
                  (!result.decisionTextError && typeof result.output !== 'string'))))
               : sameRecord(original.value, output.value));
+          const originalProven = addressable && resultOriginalProven && original?.completeness==='complete';
           const canonicalRef = (handoff ? 'attempt-output:' : 'controller-output:') + attemptId;
-          if (!alreadyRecorded || (addressable && !originalProven)) receive(observation({
+          const exactIncomplete=resultOriginalProven&&original?.completeness==='truncated';
+          if (!exactIncomplete && (!alreadyRecorded || !resultOriginalProven || (addressable && !originalProven))) receive(observation({
             ref: canonicalRef,
             completeness: output.kind === 'accepted' ? 'complete' : 'unavailable',
             value: output.kind === 'accepted' ? output.value : undefined,
           }, { kind: 'model', sourceId: attemptId, receivedAt: clock.now() }));
+          if (result.dispatchCertainty!=='not_sent' && output.kind==='accepted') {
+            resultRef = resultOriginalProven && original ? original.ref : canonicalRef;
+          }
           if (addressable) {
-            declaredResult = originalProven ? {
+            // The correction may address the original incomplete report.
+            // Completeness belongs to the stored observation, not its pointer.
+            declaredResult = (originalProven || exactIncomplete) && original ? {
               ref: original.ref, representation: typeof original.value === 'string' ? 'reported_text' : 'declared_value',
             } : {ref: canonicalRef, representation: 'declared_value'};
           }
         }
-        // The MCP submission is its own model-declared observation, never
-        // the text of the native final message. Require an exact current
-        // attempt pointer and complete source provenance for correction refs.
-        if (!handoff && result.controllerDeclaration) {
+        // A separate declaration owns its correction reference. A text
+        // adapter can explicitly name the exact parsed final message; an
+        // independent submission can name its own declared value. Neither
+        // value equality nor an attestation about ordinary output alone
+        // proves the identity of a separate declaration. A separate direct
+        // derivation attestation can identify the existing synthetic value
+        // when there is no whole native message pointer.
+        if (!handoff && result.controllerDeclaration && !result.decisionTextError) {
           const declared = result.controllerDeclaration;
-          if (declared.kind !== 'intent') declaredResult = undefined;
-          else if (declared.observationRef) {
+          const ordinaryReference=declaredResult;
+          declaredResult=undefined;
+          if (declared.kind==='intent' && declared.observationRef) {
             const receipt = observations.find(item =>
-              item.ref === declared.observationRef && item.source === 'model_claim' &&
-              item.provenance?.kind === 'model' && item.completeness === 'complete' &&
+              item.ref === declared.observationRef && item.providerRef && item.source === 'model_claim' &&
+              !item.summary && item.provenance?.kind === 'model' && item.completeness === 'complete' &&
+              !conflictingReports.has(item.providerRef??'') &&
               parsed.value.outputRefs.some(pointer => pointer.ref === item.ref &&
                 pointer.source === 'model_claim' && pointer.kind === 'output'));
-            declaredResult = receipt && sameRecord(receipt.value, declared.value)
-              ? {ref:receipt.ref,representation: /** @type {const} */ ('declared_value')} : undefined;
+            if(receipt && sameRecord(receipt.value,declared.value)){
+              declaredResult={ref:receipt.ref,representation:typeof receipt.value==='string'?'reported_text':'declared_value'};
+            }else if(receipt && ordinaryReference?.ref===receipt.ref &&
+                ordinaryReference.representation==='reported_text' &&
+                reply.outputObservationParsed===true && sameRecord(result.output,declared.value)){
+              declaredResult=ordinaryReference;
+            }
+          } else if (declared.kind==='intent' && declared.observationRef===undefined &&
+              declared.derivedFromOutput===true && reply.outputObservationRef===undefined &&
+              ordinaryReference?.ref==='controller-output:'+attemptId &&
+              ordinaryReference.representation==='declared_value' &&
+              resultRef===ordinaryReference.ref &&
+              observations.some(item=>item.ref===ordinaryReference.ref &&
+                item.completeness==='complete' && sameRecord(item.value,declared.value))) {
+            // The adapter explicitly attests direct derivation; equality
+            // merely verifies the accepted synthetic body. No parsing or
+            // fallback from an invalid native reference takes place here.
+            declaredResult=ordinaryReference;
           }
         }
         if (signal.aborted) {
@@ -1069,7 +1104,7 @@ export function createOrchestrator(deps) {
           operationId: state.operationId, actionId: attemptId, kind: /** @type {const} */ ('controller'),
           objective: userTextProjection(state.request), instructions: controllerInstructions, profile,
           workspaceContext: workspaceContextFor(state), userConstraints: state.request.userConstraints,
-          context: controllerContext(dispatched, entries, correction, lookups, controllerMaxBytes, catalog.preferences,[],undefined,true), authorityRef: state.authorityRef,
+          context: controllerContext(dispatched, entries, correction, lookups, controllerMaxBytes, catalog.preferences,[],undefined,true,undetached), authorityRef: state.authorityRef,
         };
         if (handoff && action) traceHandoff(dispatched, attemptId, action, context.context);
         const selected = action ? new Set(action.contextRefs) : undefined;
@@ -1113,7 +1148,7 @@ export function createOrchestrator(deps) {
             signal.throwIfAborted();
             requireAuthority();
             context.context = controllerContext(dispatched, entries, correction, lookups,
-              controllerMaxBytes, catalog.preferences, records, requested.workCursor,true);
+              controllerMaxBytes, catalog.preferences, records, requested.workCursor,true,undetached);
             const unavailable = records.filter(item => item.completeness === 'unavailable').length;
             trace(dispatched, 'context.history_requested', 'DELIVERY_OBSERVED', attemptId, {
               details: { requestedRefs: requested.refs?.length ?? 0,
@@ -1199,7 +1234,7 @@ export function createOrchestrator(deps) {
                 return ref;
               }
               if (sameRecord(reportContent(prior), reportContent(item))) return ref;
-              if (!handoff) conflictingReports.add(providerRef);
+              conflictingReports.add(providerRef);
             }
           }
           trace(dispatched, 'attempt.observation_invalid', 'PROTOCOL_ERROR', attemptId);
@@ -1227,7 +1262,8 @@ export function createOrchestrator(deps) {
         if (declaredResult && !validRejectedResult({outcome, observations, dispatchCertainty: certainty}, declaredResult)) {
           // Do not substitute an arbitrary historical ref when validation fails.
           const fallback = {ref: 'controller-output:' + attemptId, representation: /** @type {const} */ ('declared_value')};
-          declaredResult = validRejectedResult({outcome, observations, dispatchCertainty: certainty}, fallback) ? fallback : undefined;
+          declaredResult = !reply.controllerDeclaration &&
+            validRejectedResult({outcome, observations, dispatchCertainty: certainty}, fallback) ? fallback : undefined;
         }
         if(!handoff&&reply.contentUnavailable)contentFailure={profileId:selectedProfile.profileId,resource:'user_content:'+reply.contentUnavailable.cause};
         if(!handoff&&reply.settingUnavailable){
@@ -1298,6 +1334,7 @@ export function createOrchestrator(deps) {
     return {
       outcome, certainty, output, contextCursor, recordLate, reportedFindings, decisionTextError, controllerDeclaration,
       reasoningFailure,featureFailure,contentFailure,
+      resultRef: validModelResult(state.events,{outcome,observations,dispatchCertainty:certainty,resultRef}) ? resultRef : undefined,
       declaredResult: outcome.terminal === 'completed' ? declaredResult : undefined,
       observations: certainty === 'not_sent' ? observations.filter(item => !item.summary) : observations,
     };
@@ -1442,7 +1479,7 @@ export function createOrchestrator(deps) {
         const current = await inspect(state.operationId);
         const receipt = {
           kind: /** @type {const} */ ('attempt.outcome'),
-          outcome: response.outcome, dispatchCertainty: response.certainty, observations: response.observations,
+          outcome: response.outcome, dispatchCertainty: response.certainty, observations: response.observations, resultRef: response.resultRef,
         };
         return response.recordLate(await transition(current, {
           ...receipt, findings: receiveWorkerFindings(current, receipt, response.reportedFindings),
@@ -1557,7 +1594,7 @@ export function createOrchestrator(deps) {
         });
       const next = await serialize(async () => {
         let state = await transition(await inspect(operationId), {
-          kind: 'attempt.outcome', outcome: response.outcome, dispatchCertainty: response.certainty, observations: response.observations,
+          kind: 'attempt.outcome', outcome: response.outcome, dispatchCertainty: response.certainty, observations: response.observations, resultRef: response.resultRef,
         });
         if (state.status === 'active' && response.outcome.terminal !== 'completed') {
           state = await technicalWait(state, {

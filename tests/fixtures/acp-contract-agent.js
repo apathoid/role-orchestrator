@@ -139,6 +139,35 @@ agent()
     const message = (messageId, text) => client.notify(c.session.update, { sessionId, update: {
       sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text },
     } });
+    if (scenario.startsWith('c28r3-')) {
+      assert.equal(kind,'controller');
+      const mode=scenario.slice('c28r3-'.length);
+      // The next actual native prompt contains the technical correction,
+      // including when the identity is unknown. No host mutation of the reply.
+      if(context.some(item=>item.ref==='host:decision-error')){
+        await message('corrected',JSON.stringify({finalAssessment:{overall:'complete',answer:'Corrected native declaration'}}));
+        return {stopReason:'end_turn'};
+      }
+      const intent=mode==='admission'
+        ? {acceptedActionIds:['nonexistent-action'],finalAssessment:{overall:'complete',answer:'Admission draft'}}
+        : {finalAssessment:{overall:'complete',answer:mode==='schema'?'🧪'+'x'.repeat(12000):'Native declaration',
+          ...(['schema','single','overflow'].includes(mode)&&{extra:true})}};
+      const text=mode==='invalid-json'?'not JSON after tool update':JSON.stringify(intent);
+      const notify=update=>client.notify(c.session.update,{sessionId,update});
+      await notify({sessionUpdate:'tool_call',toolCallId:'native-inspect',title:'Inspect',kind:'read',status:'pending'});
+      if(mode==='overflow'){
+        for(let i=0;i<170;i++)await notify({sessionUpdate:'tool_call_update',toolCallId:'native-inspect',
+          title:'native '+i+' '+'.'.repeat(8000),status:'in_progress'});
+      }
+      if(mode==='single')await message('fragmented-result',text);
+      else {
+        const middle=Math.floor(text.length/2);
+        await message('fragmented-result',text.slice(0,middle));
+        await notify({sessionUpdate:'tool_call_update',toolCallId:'native-inspect',status:'completed'});
+        await message('fragmented-result',mode==='truncated'?'x'.repeat(1024*1024):text.slice(middle));
+      }
+      return {stopReason:'end_turn'};
+    }
     if (scenario === 'c15r-transcript') {
       if(objective==='hold'){await writeFile('c15r-hold-ready','');await stop.promise;return {stopReason:'cancelled'};}
       const host=context.find(item=>item.ref==='host:invocation-context').value;

@@ -65,18 +65,23 @@ test('Codex Controller delegates to a real child Worker and uses separate model,
       })));
     } else {
       const tool = invocation.context.find(item => item.provenance?.exit?.kind === 'tool_exit');
-      assert.equal(tool.provenance.exit.code, 9);
       assert.equal(invocation.context.filter(item => item.value === 'Build failed' && item.source === 'model_claim').length, 1);
       assert.ok(!invocation.context.some(item => item.ref.startsWith('attempt-output:')));
-      message(JSON.stringify(decision({finalAssessment: assessment({answer: 'The check failed', observationRefs: [tool.ref]})})));
+      if(tool){
+        assert.equal(tool.provenance.exit.code,9);
+        message(JSON.stringify(decision({finalAssessment: assessment({answer:'The check failed',observationRefs:[tool.ref]})})));
+      }else{
+        const pointer=host.workMap.entries.find(item=>item.actionId==='worker')?.outputRefs.find(item=>item.kind==='tool_exit');
+        message(JSON.stringify(decision({nextController:{continue:true,contextRequest:pointer?{refs:[pointer.ref]}:{workCursor:0}}})));
+      }
     }
     complete();
-  `, {extraCatalog:[{kind:'skill',value:{id:'checks',version:'v1',instructions:'Selected CLI skill'}}]});
+  `, {maxInvocations:5,extraCatalog:[{kind:'skill',value:{id:'checks',version:'v1',instructions:'Selected CLI skill'}}]});
   const state = await (await api.submit(request({ text: task, userConstraints: ['Keep the original task'] }))).completion;
   assert.equal(state.status, 'finished');
   assert.equal(state.assessment.overall, 'partial');
   assert.equal(state.assessment.answer, 'The check failed');
-  assert.equal(state.attempts.length, 3);
+  assert.equal(state.attempts.length, 5);
   const worker = state.events.find(event => event.kind === 'attempt.outcome' &&
     state.attempts.find(attempt => attempt.attemptId === event.outcome.attemptId)?.actionId === 'worker');
   assert.equal(worker.outcome.terminal, 'completed');

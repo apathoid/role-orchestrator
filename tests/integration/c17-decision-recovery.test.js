@@ -46,20 +46,21 @@ for (const kind of ['malformed', 'parsed', 'structured', 'bad-ref', 'conflict', 
       const state = await (await api.submit(request())).completion;
       assert.equal(state.status,'finished',respondErrors.map(String).join('\n'));
       const event = state.events.find(item=>item.kind==='controller.invalid_proposal');
-      const original = ['malformed','parsed','non_object','depth','admission','large'].includes(kind);
+      const original = ['malformed','parsed','non_object','depth','admission','large','truncated'].includes(kind);
       assert.deepEqual(event.result,{ref:original ? declaredRef : 'controller-output:'+event.attemptId,
         representation:original?'reported_text':'declared_value'});
       const error = errorOf(invocations[1]);
       assert.equal(error.result.ref,event.result.ref);
-      assert.equal(error.result.storedCompleteness,'complete');
+      assert.equal(error.result.storedCompleteness,kind==='truncated'?'truncated':'complete');
       assert.equal(error.result.retrieval,'bounded_context_request');
       if(kind==='tiny-budget') assert.equal(error.result.inline,'omitted');
       else if(kind==='large') assert.equal(error.result.inline,'excerpt');
-      else assert.equal(error.result.inline,'complete');
+      else assert.equal(error.result.inline,kind==='truncated'?'truncated':'complete');
       assert.equal(fetched.kind,'available');
       if(original) {
         assert.notEqual(event.result.ref,independentRef);
         assert.equal(fetched.item.value,raw);
+        assert.equal(fetched.item.completeness,kind==='truncated'?'truncated':'complete');
         assert.equal(invocations[1].context.filter(item=>item.ref===declaredRef).length,1);
       }
       assert.equal(event.category, kind==='admission'?'admission_invalid':kind==='non_object'||kind==='depth'?kind:
@@ -108,14 +109,16 @@ test('C17R recovery reserve precedes default work previews and chronological pro
     assert.ok(source);
     const all=controllerContext(prefix,[],rejection.reason,undefined,65536);
     const chronological=all.filter(i=>[rejectedRef,'later-a','later-b'].includes(i.ref)).map(i=>i.ref);
-    assert.deepEqual(chronological,[rejectedRef,'later-a','later-b']);
-    // Find a budget where mandatory facts and an excerpt fit but the default map is crowded.
+    assert.deepEqual(chronological,[rejectedRef]);
+    assert.deepEqual(history.filter(i=>[rejectedRef,'later-a','later-b'].includes(i.ref)).map(i=>i.ref),[rejectedRef,'later-a','later-b']);
+    // Default workMap is not requested; correction precedes ordinary previews.
     const small=controllerContext(prefix,[],rejection.reason,undefined,6500);
     const recovered=small.find(i=>i.ref===rejectedRef);
     assert.ok(recovered?.excerpt||recovered?.value,'recovery should precede previews');
     const host=small.find(i=>i.ref==='host:invocation-context').value;
-    assert.ok(host.workMap.omitted>0);
-    assert.ok(host.workMap.represented>0,'recovery excerpt and minimal work identity can coexist');
+    assert.equal(host.workMap.excludedByDefault,host.workMap.total);
+    assert.equal(host.workMap.represented,0);
+    assert.deepEqual(host.workMap.entries,[]);
     const requested=history.find(i=>i.ref==='later-a');
     const selected=controllerContext(prefix,[],rejection.reason,undefined,6500,undefined,[requested]);
     assert.ok(selected.some(i=>i.ref==='later-a'));
