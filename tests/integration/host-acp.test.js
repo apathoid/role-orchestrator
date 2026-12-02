@@ -903,7 +903,7 @@ test('C17R external ACP never forwards private configured Controller capture',{t
 }));
 
 
-test('C30 A180/A186 two ACP processes and one CLI share a Store; restart retains independent session and other owners',
+test('C30 A180/A186/A189 two ACP processes and one CLI share a Store; restart and crash preserve independent session and other owners',
   { timeout: 30_000, skip: process.env.C10_SOCKET_UNAVAILABLE === '1' }, () =>
   withOwnedRun('C23-acp-concurrent', async (cwd,sync) => {
     const config=await fixture(cwd,{storage:undefined});
@@ -958,6 +958,7 @@ test('C30 A180/A186 two ACP processes and one CLI share a Store; restart retains
       const [opA,opB,opC]=await Promise.all([active(storeA,'hold ACP A'),active(shared,'hold ACP B'),active(storeC,'hold CLI C')]);
       assert.equal(opA.acceptedSettings.profileId,'primary');
       assert.equal(opB.acceptedSettings.profileId,'secondary');
+      await first.agent.request(a.session.setConfigOption,{sessionId:history,configId:'controllerProfile',value:'secondary'});
       await first.agent.request(a.session.setConfigOption,{sessionId:history,configId:'controllerProfile',value:'primary'});
       assert.equal((await readDescriptor(operationDirectory(shared,opA.operationId))).pid,first.child.pid);
       assert.equal((await readDescriptor(operationDirectory(shared,opB.operationId))).pid,second.child.pid);
@@ -986,7 +987,22 @@ test('C30 A180/A186 two ACP processes and one CLI share a Store; restart retains
       await reopened.agent.request(a.session.setConfigOption,{sessionId:history,configId:'controllerProfile',value:'secondary'});
       assert.equal((await prompt(reopened.agent,history,'settings')).stopReason,'end_turn');
       assert.equal(JSON.parse(reopened.messages.filter(message=>message.sessionId===history&&message.update.sessionUpdate==='agent_message_chunk').at(-1).update.content.text)[0],'secondary');
-      await reopened.close(); reopenedClosed=true;
+      // Actual process death must release only the crashed Operation's native
+      // lock, not establish that the dispatched external effect stopped.
+      const {sessionId:crashed}=await reopened.agent.request(a.session.new,{cwd,mcpServers:[]});
+      const crashTurn=prompt(reopened.agent,crashed,'hold ACP crash');
+      crashTurn.catch(()=>{});turns.push(crashTurn);
+      const crashOperation=await active(shared,'hold ACP crash');
+      const crashClosed=once(reopened.child,'close');
+      reopened.child.kill('SIGKILL');
+      const [crashCode,crashSignal]=await crashClosed;
+      reopenedClosed=true;
+      assert.equal(crashCode,null);assert.equal(crashSignal,'SIGKILL');
+      const beforeOffline=result(['inspect',crashOperation.operationId,'--state-dir',shared]);
+      assert.equal(beforeOffline.status,'active');
+      assert.ok(beforeOffline.attempts.some(attempt=>attempt.status==='dispatched'));
+      assert.equal(result(['cancel',crashOperation.operationId,'--state-dir',shared]).status,'no_live_execution');
+      assert.deepEqual(result(['inspect',crashOperation.operationId,'--state-dir',shared]),beforeOffline);
       assert.equal((await active(shared,'hold ACP B')).operationId,opB.operationId);
       assert.equal((await active(storeC,'hold CLI C')).operationId,opC.operationId);
       await second.agent.notify(a.session.cancel,{sessionId:two});
