@@ -1,11 +1,11 @@
 # Current engineering status
 
-## C29-R — Repository Preservation & Verification Corrections
+## C29-R2 — Final Regression Coverage Corrections
 
 - Branch: `feature/repository-organization`; implementation baseline `e207a4fc9a417c12a49007e8c2b0d2db0faf6ecd`; planning HEAD `da2814cde1780d27014b3e2cec499f955c3f5abd`.
 - [Approved plan](C29_REPOSITORY_ORGANIZATION_AND_CI_ARCHITECTURE.md), engineering-only C29-E01–E24. No runtime change or merge authorization.
 - C29 reviewed baseline `0da53cb983d4d57e1599b5ceec7d2a6edbc80603`: all 14 jobs SUCCESS, 925/925 root, 15/15 PTY. Corrective implementation checkpoint `aaa0e27226d13c47e191fa1720cb481860e3dd4d`: all 14 jobs SUCCESS, 938/938 root, 15/15 PTY; [static](https://github.com/apathoid/role-orchestrator/actions/runs/46820765342), [regression](https://github.com/apathoid/role-orchestrator/actions/runs/46820765326), [comparative](https://github.com/apathoid/role-orchestrator/actions/runs/46820765334), [resources](https://github.com/apathoid/role-orchestrator/actions/runs/46820765446), [distribution](https://github.com/apathoid/role-orchestrator/actions/runs/46820765369). See [implementation record](C29_IMPLEMENTATION_RECORD.md).
-- Implementation: C29-R corrections complete for executor review. Engineering verification: PASS on the corrective implementation checkpoint above; this evidence/navigation follow-up has its own Actions results on its exact SHA. Independent review: C29 architecture APPROVED, original implementation CHANGES REQUESTED, repeat review pending. Native acceptance: UNVERIFIED.
+- Independent repeat review of C29-R HEAD `8776b9b050ad3f3ca5929595d5703a83f7aceec2`: architecture, documentation and CI architecture APPROVED; implementation MINOR CHANGES REQUESTED. All 14 jobs SUCCESS, 938/938 root, 15/15 PTY. C29-R2 addresses only alias budget-pressure coverage and preservation of mandatory suites. Engineering verification of the new SHA and focused review remain separate. Native acceptance: UNVERIFIED.
 - Required-check transition: repository rulesets listing returned an empty array, but master branch-protection details were inaccessible (HTTP 403). Required-check configuration remains UNVERIFIED; do not infer absence, weaken protection or merge.
 
 ## Open obligations
@@ -13,7 +13,7 @@
 - Native acceptance remains separate and open. No fixture, package build, synthetic comparison or prior engineering PASS closes a real-provider/client scenario. See [current native acceptance](NATIVE_ACCEPTANCE.md), the [sole product acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md), and original [native procedures and gaps](NATIVE_ACCEPTANCE_HISTORY.md).
 - C28-R3 final independent review and A179/N1–N12 remain UNVERIFIED. Exact earlier code checkpoint `78ee502bab79052f193f4a39b1dc8b1fe4404e9e`, [CI #46700827553](https://github.com/apathoid/role-orchestrator/actions/runs/46700827553), root 925/925 and PTY 15/15, recorded at that revision only; see [historical status](STATUS_HISTORY.md) and [C28 correction record](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md#18-c28-r3--final-controller-correction-identity-verification).
 - Prior native obligations (including F4, A61, A66, independent real providers, Zed, NixOS and model-quality/resource comparisons) remain as recorded unless supported by explicit later evidence. No closure inferred from a subsequent cluster. No private native logs in Git.
-- **Next agreed action:** check the evidence-only follow-up on its own SHA, obtain repeat independent review and confirm required-check transition. No master merge without separate authorization.
+- **Next agreed action:** verify the C29-R2 corrections on their exact SHA, obtain focused independent review and confirm required-check transition. No master merge without separate authorization.
 
 ## History and normative sources
 

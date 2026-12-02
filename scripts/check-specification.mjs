@@ -3,7 +3,7 @@ import { readdir, readFile, access } from 'node:fs/promises';
 import { resolve, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkDocumentLinks } from './check-document-links.mjs';
-import { checkRegressionSuites } from './check-ci-suites.mjs';
+import { checkRegressionSuites, mandatoryRegressionSuites } from './check-ci-suites.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 await access(resolve(root, 'development')).then(() => { throw new Error('Legacy development/ must not exist'); }, error => { if (error.code !== 'ENOENT') throw error; });
@@ -78,7 +78,7 @@ assert.deepEqual(scenarios, Array.from({length: 179}, (_, i) => 'A' + String(i +
 assert.equal(scenarios.length, new Set(scenarios).size, 'Duplicate acceptance identifiers');
 const migration = [...matrix.matchAll(/^\| (M\d+) \|/gm)].map(m => m[1]);
 assert.deepEqual(migration, ['M01','M02','M03','M04']);
-for (const suite of ['foundation','core','contracts','integration','acceptance']) {
+for (const suite of mandatoryRegressionSuites) {
   const tests = (await readdir(resolve(root,'tests',suite))).filter(x=>/\.test\.(?:js|mjs)$/.test(x));
   assert.ok(tests.length > 0, 'Missing mandatory suite ' + suite);
 }

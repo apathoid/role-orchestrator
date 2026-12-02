@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { parse } from 'yaml';
 
+export const mandatoryRegressionSuites = Object.freeze(['foundation','core','contracts','integration','acceptance']);
+
 const direct = /^nix develop --no-update-lock-file --command npm run (test:[a-z-]+)$/;
 
 // Deliberately recognize only the actual unconditional shell forms used here:
@@ -53,5 +55,8 @@ export function checkRegressionSuites(aggregate, workflowText) {
   }
   assert.equal(new Set(ci).size, ci.length, 'Duplicate suite in regression CI');
   assert.deepEqual(ci.sort(), local.sort(), 'Root test and CI suite coverage differ');
+  for (const suite of mandatoryRegressionSuites) {
+    assert.ok(ci.includes('test:' + suite), 'Missing mandatory regression suite: ' + suite);
+  }
   return ci;
 }
