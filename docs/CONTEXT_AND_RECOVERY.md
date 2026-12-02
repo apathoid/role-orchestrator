@@ -39,7 +39,7 @@ An optional `native` record on a provider-attributed Observation snapshots field
 <a name="доставка-контекста"></a>
 ### Context delivery
 
-Context is bounded by actual provider window and configuration. Mandatory handoff minimum: objective, constraints, active unknown effects, subtask-related results and explicit unavailable portions. Recent events/unresolved requirements have structural priority; semantic selection of relevant findings belongs to Controller.
+The provider owns its actual context window; RO bounds its own delivery using trusted configuration, not a guarantee of fitting the full native prompt. Mandatory handoff minimum: objective, constraints, active unknown effects, subtask-related results and explicit unavailable portions. Default delivery follows the current C28 candidate/priority policy below; semantic selection of relevant findings belongs to Controller.
 
 Trusted settings bound UTF-8 JSON of optional history records per invocation. Controller default is 262144 bytes; Worker handoff, fetch, capture, skill instructions and external tool output each have independent default 65536-byte limits (C12R.9; see [configuration](PROVIDERS_AND_CONFIGURATION.md#independent-context-boundaries-c12r9)). Legacy `context.maxBytes` aliases Controller budget only. Controller default history candidates follow C28 selection below; specialist receives history by `Action.contextRefs` in Controller-selected order. Technical context is prepared for the recipient before dispatch. Objective, literal user input and constraints, invocation configuration and technical cancellation/unknown-effect information are delivered beyond optional history budget. Full window also depends on adapter format/capabilities.
 
@@ -118,7 +118,7 @@ History omission does not prevent delivery of an independently complete ACP curr
 
 ### C27 — Explicit history aliases
 
-When canonical and journal-position whole-record requests produce a self-referencing inline duplicate marker, the final Controller representation omits that marker only if the direct saved value of the same record is actually delivered with identical remaining metadata (including journal position and attribution). The existing packing, coverage accounting and byte budgets are unchanged; both selections remain addressable. An excerpted/omitted target or a different metadata projection retains baseline representation. Independent records and byte-range selections are unaffected. No post-packing value restoration, repacking, new retrieval contract or persisted state is introduced.
+C28 changes default history selection, not this explicit-request contract. When canonical and journal-position whole-record requests produce a self-referencing inline duplicate marker, the final Controller representation omits that marker only if the direct saved value of the same record is actually delivered with identical remaining metadata (including journal position and attribution). The existing packing, coverage accounting and byte budgets are unchanged; both selections remain addressable. An excerpted/omitted target or a different metadata projection retains baseline representation. Independent records and byte-range selections are unaffected. No post-packing value restoration, repacking, new retrieval contract or persisted state is introduced.
 
 ### C28 — Model-owned knowledge exchange
 

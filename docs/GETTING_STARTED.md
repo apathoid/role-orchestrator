@@ -42,6 +42,6 @@ For an interactive ACP client, register the executable with arguments `acp --con
 
 ## Continue and inspect
 
-The CLI provides an Operation ID when work is accepted. Use [CLI operation management](CLI.md) to inspect, resume, cancel or export diagnostics. Keep the same configuration/State Store when accessing prior work. Avoid blind retries after unknown external effects.
+Use [the CLI guide to obtain the full Operation ID](CLI.md#operation-id-and-scripted-use): debug presentation can show it at acceptance, whereas compact/detailed show a short display prefix and JSON reports it when the command returns an Operation view. Use [CLI operation management](CLI.md) to inspect, resume, cancel or export diagnostics. Keep the same configuration/State Store when accessing prior work. Avoid blind retries after unknown external effects.
 
 Native model, client and NixOS verification is separate from Linux CI; see [capabilities](CAPABILITIES.md).

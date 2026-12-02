@@ -1,10 +1,13 @@
 # Changelog
 
+Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
+
 ## Unreleased — C29 repository organization
 
 - Present English public usage and engineering navigation; preserve original historical records and existing product contracts.
 - Split mandatory CI into static, regression, comparative, resource and distribution workflows. Keep locked toolchain, historical probes and local aggregate; remove duplicated execution of its constituent suites.
 - Ship the new user guides and license in the explicit npm/Nix distribution boundary. Track exact-SHA verification and open acceptance obligations in the engineering roadmap.
+- C29-R: clarify current knowledge/Intent/resource contracts and full Operation ID usage; validate declared CI suites and installed documentation with targeted positive/negative fixtures; retain current explicit-history regressions independently of the historical C27 experiment.
 
 
 ## C28-R3 — Final Controller correction identity verification (implemented; FULL CI PASS; native UNVERIFIED)
@@ -135,7 +138,7 @@
 
 - Default concurrency 5, cumulative invocation limit and hard invocation deadline disabled (`null`). Preserve finite trusted limits and optional single owner timer; no independent adapter, interaction or recovery execution timers. Cancellation during ACP setup and post-stop cleanup retain actual resource ownership.
 
-Публичные изменения и основные продуктовые вехи (не журнал всех коммитов). Текущий operational status и доказательства исполнения — [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md).
+Публичные изменения и основные продуктовые вехи (не журнал всех коммитов). Исторический operational status и доказательства исполнения на planning HEAD C29 — [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md).
 
 ## Unreleased — C12–C18 integration and delivery
 

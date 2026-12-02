@@ -29,6 +29,17 @@ Presentation modes compact, detailed and debug only change rendering. Interactiv
 
 An attached CLI input peer answers only its own pending requests; disconnect does not cancel independent operations. A lost reply is not automatically replayed.
 
+### Operation ID and scripted use
+
+Use the full Operation ID for administrative commands. With active presentation, the acceptance header is best-effort stderr: compact and detailed show the first eight characters for display only; debug shows the full ID. When presentation is inactive, no acceptance header is emitted. A short display prefix is not resolved to the full ID by the Store or administrative API.
+
+```sh
+role-orchestrator run --presentation debug "Review the changes"
+role-orchestrator run --presentation debug --format json "Review the changes" > result.json
+```
+
+With the second command, progress (including the full ID in the debug acceptance header) goes to stderr; when the command returns an Operation view, stdout contains JSON with the full top-level `operationId`. This includes a returned waiting state, not only a completed assessment. A command that fails before returning an Operation view need not produce that JSON. For scripts, parse `operationId` from the structured result, for example `jq -r '.operationId' result.json` if jq is installed; do not treat the best-effort human header as a guaranteed machine event.
+
 ## Manage a durable operation
 
 ```sh

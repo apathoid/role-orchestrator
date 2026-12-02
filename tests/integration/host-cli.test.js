@@ -29,7 +29,12 @@ test('CLI validates arguments, accepts Unicode stdin outside Git and isolates JS
     for (const mode of ['compact','detailed','debug']) {
       const presented = call(['run','Привет, мир 🌍','--config',config,'--format','json','--presentation',mode]);
       assert.equal(presented.status,0,presented.stderr);
-      assert.equal(JSON.parse(presented.stdout).assessment.answer,assessment.answer);
+      const view = JSON.parse(presented.stdout);
+      assert.equal(view.assessment.answer, assessment.answer);
+      assert.ok(view.operationId && view.operationId.length > 8);
+      const displayed = mode === 'debug' ? 'Operation ' + view.operationId : view.operationId.slice(0,8);
+      assert.ok(presented.stderr.includes('Role Orchestrator · ' + mode + ' · ' + displayed));
+      if (mode !== 'debug') assert.ok(!presented.stderr.includes('Role Orchestrator · ' + mode + ' · ' + view.operationId));
       assert.match(presented.stderr,/✓ Operation complete\n  1 Controller attempt · 0 Worker attempts · 0 recorded findings/);
     }
     const raw = '\x1b[2JПривет 🌍\nLine\x1b]52;c;SECRET\x07\x9b31m!';
@@ -41,6 +46,8 @@ test('CLI validates arguments, accepts Unicode stdin outside Git and isolates JS
     assert.equal(question.stdout,raw+'\n');
     const inspect = call(['inspect', operationId, '--config', config, '--format', 'json']);
     assert.equal(JSON.parse(inspect.stdout).status, 'finished');
+    assert.notEqual(call(['inspect', operationId.slice(0,8), '--config', config, '--format', 'json']).status, 0,
+      'the presentation prefix is not an administrative Operation ID');
     const trace = call(['trace', operationId, '--config', config, '--format', 'json']);
     assert.equal(JSON.parse(trace.stdout).redacted, true);
     assert.doesNotMatch(trace.stdout, /Привет/);

@@ -171,3 +171,117 @@ test('C28: selected historical range does not replace an ordinary whole result',
     assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');assert.equal(turn,3);
   }finally{await fx.api.close();}
 });
+
+// C27's old default-inline equality is intentionally amended by C28.
+// Explicit requests, including aliases and ranges, still use the real
+// admitted Controller continuation and the original scoped history.
+for (const mode of ['canonical-first', 'position-first', 'ranges', 'fetch-excerpt']) {
+  test('C29-R: current C27 explicit history preservation ' + mode, async () => {
+    const partial = mode === 'fetch-excerpt';
+    const value = 'Exact stored bytes 🧪 / '.repeat(partial ? 1000 : 8);
+    let ref, other, raw, position, requested;
+    const fx = setup({
+      maxInvocations: 3,
+      context: {controllerMaxBytes: 65536, fetchMaxBytes: partial ? 1024 : 65536, captureMaxBytes: 65536},
+      async respond(invocation, index, observe) {
+        assert.equal(invocation.kind, 'controller');
+        if (index === 1) {
+          const report = {ref:'same-source', kind:'provider_report', sourceId:'fixture', completeness:'complete', value};
+          ref = observe(report);
+          assert.equal(observe({...report}), ref);
+          assert.equal(observe({...report, value:'conflicting body'}), undefined);
+          other = observe({...report, ref:'independent-equal-source'});
+          assert.ok(ref && other && ref !== other);
+          return {...final(invocation, {finalAssessment:undefined, nextController:{continue:true}}),
+            outcome:outcome(invocation.attemptId, {outputRefs:[
+              {ref:'same-source',source:'provider_reported',kind:'output'},
+              {ref:'independent-equal-source',source:'provider_reported',kind:'output'},
+            ]})};
+        }
+        if (index === 2) {
+          const history = operationHistory(await fx.api.inspect(invocation.operationId));
+          raw = history.find(item => item.ref === ref);
+          assert.equal(raw.value, value);
+          assert.equal(raw.completeness, 'complete');
+          assert.equal(history.filter(item => item.providerRef === 'same-source').length, 1);
+          assert.equal(history.find(item => item.ref === other).value, value);
+          position = raw.receivedSequence;
+          assert.ok(position);
+          assert.equal(invocation.context.some(item => item.ref === ref || item.ref === other), false,
+            'C28 does not automatically deliver intermediate provider reports');
+          const canonical = await invocation.contextAccess.fetch(ref);
+          const positional = await invocation.contextAccess.fetch(position);
+          for (const result of [canonical, positional]) {
+            assert.equal(result.kind, 'available');
+            assert.deepEqual(result.item.receivedSequence, position);
+            assert.deepEqual(result.item.provenance, raw.provenance);
+            if (partial) {
+              assert.equal(result.item.completeness, 'truncated');
+              assert.ok(result.item.excerpt && value.startsWith(result.item.excerpt));
+            } else {
+              assert.equal(result.item.value, value);
+              assert.equal(result.item.completeness, raw.completeness);
+            }
+          }
+          requested = mode === 'position-first' ? [position, ref, other] : [ref, position, other];
+          if (mode === 'ranges') requested.push({ref:position,offset:0},{ref,offset:7});
+          return final(invocation,{finalAssessment:undefined,nextController:{continue:true,
+            contextRequest:{refs:requested}}});
+        }
+        const rows = invocation.context.filter(item => !item.ref.startsWith('host:history-chunk:') &&
+          item.receivedSequence?.revision === position.revision && item.receivedSequence?.index === position.index);
+        if (partial) {
+          // A partial projection must not masquerade as a whole value or lose
+          // the independent requested aliases merely because their source agrees.
+          assert.equal(rows.length, 2);
+          for (const row of rows) {
+            assert.equal(row.completeness, 'truncated');
+            assert.equal(row.value, undefined);
+            assert.ok(row.excerpt && value.startsWith(row.excerpt));
+            assert.deepEqual(row.provenance, raw.provenance);
+          }
+          assert.ok(invocation.context.some(item => item.ref === other && item.completeness === 'truncated'));
+        } else {
+          assert.equal(rows.length, 1, 'only a redundant complete self alias may disappear');
+          assert.equal(rows[0].value, value);
+          assert.equal(rows[0].completeness, raw.completeness);
+          assert.deepEqual(rows[0].provenance, raw.provenance);
+          assert.equal(invocation.context.find(item => item.ref === other)?.value, value);
+        }
+        if (mode === 'ranges') {
+          const chunks = invocation.context.filter(item => item.ref.startsWith('host:history-chunk:'));
+          assert.deepEqual(chunks.map(item => item.value.offset).sort((a,b)=>a-b), [0,7]);
+          for (const item of chunks) {
+            assert.equal(item.value.requestedRef, ref);
+            assert.deepEqual(item.provenance, raw.provenance);
+            assert.equal(item.value.sourceCompleteness, raw.completeness);
+            const bytes = Buffer.from(item.value.base64, 'base64');
+            assert.deepEqual(bytes, Buffer.from(value).subarray(item.value.offset,item.value.offset+bytes.length));
+          }
+        }
+        const host = invocation.context.find(item=>item.ref==='host:invocation-context').value;
+        const coverage = host.historyRequestCoverage;
+        assert.equal(coverage.requestedRefs, requested.length);
+        assert.equal(coverage.materializedRefs, requested.length);
+        assert.equal(coverage.presentedRecords, requested.length);
+        assert.equal(coverage.omittedDuringPresentation, 0);
+        const optional = invocation.context.filter(item=>item.provenance?.kind!=='user'||item.attemptId);
+        assert.equal(host.technicalBudget.mandatoryOverflow, false);
+        assert.ok(Buffer.byteLength(JSON.stringify(optional)) <= 65536);
+        return final(invocation);
+      },
+    });
+    try {
+      const state = await (await fx.api.submit(request())).completion;
+      assert.deepEqual(fx.respondErrors, []);
+      assert.equal(state.status, 'finished');
+      assert.equal(fx.invocations.length, 3);
+      assert.equal(fx.invocations.some(item=>item.kind==='delegate'), false);
+      const decoded = decodeSnapshot(encodeSnapshot(state));
+      assert.equal(decoded.kind, 'accepted');
+      const history = operationHistory(decoded.value);
+      assert.deepEqual(history.find(item=>item.ref===ref), raw);
+      assert.equal(history.find(item=>item.ref===other).value, value);
+    } finally { await fx.api.close(); }
+  });
+}
