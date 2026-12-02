@@ -1,0 +1,92 @@
+name: Distribution
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ro-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  npm-distribution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          kvm: false
+          diagnostic-endpoint: ""
+      - name: Node 24 version
+        run: nix develop --no-update-lock-file --command node --version
+      - name: Root locked npm installation
+        run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: Package and clean installation
+        run: |
+          nix develop --no-update-lock-file --command npm run check:package
+          nix develop --no-update-lock-file --command npm run check:removal
+      - name: Check package contents and public import
+        run: |
+          nix develop --no-update-lock-file --command npm pack --dry-run --ignore-scripts --json
+          nix develop --no-update-lock-file --command node --input-type=module -e "import('role-orchestrator')"
+      - name: Prepare reproducible release archive and checksum
+        run: nix develop --no-update-lock-file --command node scripts/prepare-release.mjs release-artifacts
+      - name: Upload npm archive integrity evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-release-evidence-${{ github.sha }}
+          path: release-artifacts/
+          if-no-files-found: error
+      - name: Verify committed lock files unchanged
+        if: always()
+        run: git diff --exit-code -- flake.lock package-lock.json
+  nix-distribution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@c5a866b6ab867e88becbed4467b93592bce69f8a # v21
+        with:
+          determinate: false
+          kvm: false
+          diagnostic-endpoint: ""
+      - name: Node 24 version
+        run: nix develop --no-update-lock-file --command node --version
+      - name: Root locked npm installation
+        run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: Nix flake and locked package
+        run: nix flake check --no-update-lock-file --print-build-logs
+      - name: Install and exercise Nix package outside checkout
+        run: nix develop --no-update-lock-file --command bash scripts/check-nix-install.sh
+      - name: Evaluate NixOS systemPackages integration
+        run: nix develop --no-update-lock-file --command bash scripts/check-nixos-evaluation.sh
+      - name: Capture Nix store archive metadata
+        run: |
+          mkdir -p release-artifacts
+          printf '%s\n' "$GITHUB_SHA" > release-artifacts/tested-revision.txt
+          nix path-info --json --json-format 1 .#role-orchestrator > release-artifacts/nix-path-info.json
+      - name: Upload Nix store evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nix-release-evidence-${{ github.sha }}
+          path: release-artifacts/
+          if-no-files-found: error
+      - name: Verify committed lock files unchanged
+        if: always()
+        run: git diff --exit-code -- flake.lock package-lock.json

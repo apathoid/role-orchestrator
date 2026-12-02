@@ -1,7 +1,7 @@
-# Инженерные качества разработчика
+# Engineering guidance
 
-Этот набор применяется coding-агентом при реализации проекта. `kernel.md` — общие принципы; `decision-process.md` — порядок проверки значимых решений; остальные файлы — краткие напоминания и review-критерии.
+This guidance applies to coding agents developing the repository. kernel.md contains general principles, decision-process.md covers significant engineering decisions, and the other documents are concise reminders and review criteria.
 
-Слова planning, implementation, review и final validation обозначают способы проверки разработчиком собственной работы. Они не требуют отдельных моделей и не определяют runtime workflow. Проектный AGENTS и текущие требования пользователя имеют приоритет. Существующие абстракции означают только уже реализованные части нового checkout.
+Planning, implementation, review and final validation describe ways to check the developer's work. They do not require distinct models or define a runtime workflow. The project [AGENTS contract](../../AGENTS.md) and current user requirements take precedence. Existing abstractions are those in the actual checkout.
 
-Техническую архитектуру определяют самостоятельные документы продукта. Не переносить эти инструкции в runtime автоматически. Не использовать checkpoints как основание для новых host gates.
+Product architecture is defined by the normative subject documents. Do not automatically transfer these instructions into runtime or use checkpoints as grounds for new Host gates.

@@ -1,24 +1,76 @@
-# Архитектура и владение
+<a name="архитектура-и-владение"></a>
+# Architecture and ownership
 
-## Принципы владения и provider-first
+## Ownership and source boundaries
 
-C28: модель владеет передаваемыми знаниями и отчётами; Host доставляет их и необходимое техническое состояние в существующих бюджетах, а не реконструирует всю нативную историю по умолчанию. Исходные наблюдения и технические связи остаются адресуемыми по существующим scope/WorkMap/ContextPort. Отсутствие finding не требует отчёта, retrieval или автоматического восстановления истории.
+<a name="принципы-владения-и-provider-first"></a>
+### Ownership principles and provider-first
 
-- **Model-first:** модель владеет семантикой задачи, стратегией, выбором инструментов и исполнителей, делегированием и оценкой результата.
-- **Provider-first:** клиент и провайдер остаются владельцами своих нативных возможностей; RO прежде всего соединяет их поддерживаемые контракты и добавляет только собственно оркестрационные обязанности.
-- **Provider-agnostic:** различия нативных API и протоколов остаются за портами, не превращаются в специальные ветви Core и не требуют искусственного выравнивания возможностей исполнителей.
+The model owns communicated knowledge and reports (C28); the Host delivers them and necessary technical state within existing budgets, rather than reconstructing all native history by default. Original observations and technical relationships remain addressable through existing scope/WorkMap/ContextPort. Absence of a finding does not require reporting, retrieval or automatic history reconstruction.
 
-При проектировании новой возможности сначала определить, есть ли подходящий нативный контракт клиента или провайдера. Если есть, использовать минимальный технический мост: сохранить существенные данные, порядок, авторство и привязку к запросу/попытке в пределах применимого контракта. Пользовательские действия клиента (например, выбор файла, clipboard или контекст редактора) не требуют собственного аналога в RO; модель и провайдер определяют, как использовать полученные данные. Работа с реальным окружением, нативными инструментами и режимами не требует регистрации их семантики в Host.
+- **Model-first:** the model owns task semantics, strategy, choice of tools and executors, delegation and result assessment.
+- **Provider-first:** client and provider remain the owners of their native capabilities; RO primarily connects their supported contracts and adds only its own orchestration responsibilities.
+- **Provider-agnostic:** native API and protocol differences remain behind ports, do not become special branches in Core, and do not require artificial equalization of executor capabilities.
 
-Если прямой нативный контракт недостаточен для обязанностей RO, расширять существующие порты и жизненный цикл минимально, с конкретным обоснованием. Не создавать общий feature engine, дополнительный scheduler, обязательный discovery/reconciliation, эмуляцию нативных функций или универсальный слой надёжности провайдеров лишь ради унификации. Нативный контракт одного исполнителя может быть доступен независимо от поддержки у других.
+When designing a capability, first establish whether a suitable native client/provider contract exists. If so, use the minimal technical bridge: preserve material data, order, authorship and request/attempt association within the applicable contract. Client user actions (such as file selection, clipboard or editor context) need no RO equivalent; the model and provider determine how to use the received data. Working with the real environment, native tools and modes does not require registration of their semantics in the Host.
 
-Provider-first не является слепым passthrough: действующие authority, permission, resource, request identity, correlation, persistence, cancellation и unknown-effect/recovery contracts остаются обязательными. Собственные ошибки RO устраняются; внешние отказы и неподтверждённые возможности отражаются достоверно, без скрытой подмены настроек или обещаний чужих гарантий. Ограничение должно защищать конкретный технический инвариант или следовать фактическому контракту транспорта/исполнителя, а не компенсировать предполагаемые недостатки модели. Не требуется поддерживать все возможные расширения протокола заранее.
+If a direct native contract is insufficient for RO responsibilities, extend existing ports and lifecycle minimally, with a specific justification. Do not create a general feature engine, additional scheduler, mandatory discovery/reconciliation, native feature emulation or universal provider reliability layer merely for uniformity. A native contract of one executor may be available independently of support by others.
 
-При инженерной проверке сопоставлять затронутые пользовательские сценарии напрямую через провайдера и через RO там, где это применимо и доступно. Цель — установить, не теряется ли функциональность именно из-за RO, а не требовать идентичного модельного поведения, времени выполнения или полного соответствия всем нативным функциям. Проверять сохранение собственного execution lifecycle и обычного пути без новых обязательных действий. Незапущенные native checks остаются UNVERIFIED. Это критерии разработки, не runtime stages или gates.
+Provider-first is not blind passthrough: existing authority, permission, resource, request identity, correlation, persistence, cancellation and unknown-effect/recovery contracts remain mandatory. RO's own errors are corrected; external failures and unconfirmed capabilities are represented truthfully, without hidden substitution of settings or promises of others' guarantees. A restriction must protect a concrete technical invariant or follow the actual transport/executor contract, not compensate for presumed model deficiencies. Not all possible protocol extensions need to be supported in advance.
 
-## Исполнение
+In engineering verification, compare affected user scenarios directly through the provider and through RO where applicable and available. The goal is to determine whether functionality is lost specifically due to RO, not to require identical model behavior, execution time or complete correspondence to every native feature. Verify preservation of RO's execution lifecycle and ordinary path without new required actions. Unexecuted native checks remain UNVERIFIED. These are development criteria, not runtime stages or gates.
 
-Один экземпляр runtime владеет coordinator, provider sessions и выбранным state store; независимые экземпляры могут работать в разных Stores, в том числе в одном процессе API. Controller — назначенный модельный профиль, вызываемый через тот же ProviderPort, что специалисты. «Одна модель» означает один профиль и отсутствие обязательных специалистов; последующие ходы этого же профиля допустимы. Вызов Controller может использовать нативные инструменты, если это разрешено его реальным профилем.
+<a name="границы-исходников-новой-реализации"></a>
+### Source boundaries
+
+| Layer | Location | Owns | Does not know |
+|---|---|---|---|
+| Core | `src/core/` | operation/attempt contracts, technical dispatch decisions, resources, dependencies, cancel | Node fs/process, ACP wire, Git, model-specific SDK |
+| Application | `src/application/` | submit/resume/inspect/cancel use cases, catalog, context assembly, configuration, port binding | semantic task-solving strategy |
+| Adapters | `src/adapters/` | provider protocols, local state, diagnostics, configured tool bridge | compulsory review/change product stages |
+| Hosts | `src/hosts/` | CLI and ACP client-facing transport, permission and result presentation | rules for semantic conclusion validity |
+| Composition | `src/main/` | instance creation, process resources, shutdown | a second scheduler of its own |
+
+JavaScript (.js), ESM and Node.js 24 are the implementation baseline. Contracts use JSDoc and TypeScript checker in allowJs, checkJs, strict, noEmit mode; this is development tooling, not the source language or a mandatory execution stage. No transpilation to dist/ is required. Core uses portable structures/Promise/AbortSignal through declared ports; UUID, time, storage and process execution are injected. Node 24 support is recorded in engines; exact dependency versions and SDK compatibility are checked against the actual toolchain. The user-provided ACP dependency versions are preserved in package.json; do not substitute them without justification. One product package; no monorepo/microservices/DI framework is required.
+
+<a name="владение-состоянием"></a>
+### State ownership
+
+| Data/resource | Owner / writer | Termination/recovery |
+|---|---|---|
+| Operation snapshot | Coordinator through StateStore, one writer per state directory | atomic revision commit; recovery by ID |
+| Attempts and resource reservations | Same operation snapshot | one reservation per attempt; late outcome updates accounting without dispatch |
+| Pending model proposals | Coordinator, associated with decisionId | ID dedup; replan only unstarted work; started work is cancelled explicitly |
+| Observations and findings | Append-only logical records in snapshot/artifacts | model assessment added separately; raw data not rewritten |
+| Provider process/session | Specific adapter | cancel, close, terminate owned process; do not kill unrelated processes |
+| Client ACP session | Host session registry | disconnect is not operation completion; disconnect policy is explicit |
+| Diagnostic buffers | Diagnostic adapter | bounded flush/drop; failure does not alter task-state semantics |
+
+StateStore revision protects writes of its own data. There is no connection with Git revision or source-file contents. One writer per physical Store (including path aliases) is retained; a second incompatible runtime receives specific STATE_STORE_IN_USE. A compatible CLI peer contacts the active owner. Other workspaces/operations and external editors are not locked. Scalable distributed coordination is outside the current implementation.
+
+CLI commands to a live owner (cancel, inspect, new run/resume) use a minimal local control endpoint: Unix-domain socket on supported POSIX platforms, an appropriate local adapter on another declared platform. The endpoint is served by the owning Host process, not a second coordinator/Store writer. Without a live owner, new run/resume may acquire the Store and become owner; cancel reports no live execution while retaining unknown attempts for recovery. An ordinary CLI process does not start a hidden permanent daemon.
+
+Run/resume to a live owner use its trusted configuration and launch preferences. Compatibility accounts for original config bytes and the normalized logical configurationDirectory; the historical configurationRef in state is unchanged. Explicit incompatible launch overrides yield a specific rejection. Cancel/inspect/trace/export-diagnostics address the selected Store and Operation, not the client configuration fingerprint; explicit --state-dir requires no valid config. Without an endpoint or with connection unavailable before request dispatch, inspect/trace/export read an atomically published validated snapshot without writer lock/runtime/maintenance, including while a writer is active; this is not a promise of the newest revision. Only offline cancel checks an existing snapshot and then observes writer ownership; busy or indeterminate state is not absence of a live writer. Authorization refusal, protocol/command error or lost response do not authorize offline fallback. Observed writer absence relates to the moment of checking, not a reservation. Internal pending/answer/reconnect/subscribe and identity/token checks retain their original restrictions.
+
+Local-control v1 is retained; mixed old/new execution peers do not guarantee attach (compatibility-ref mismatch rejects), and an old owner may reject an administrative request by a new client without the configurationRef required by the old version. Do not promise inter-version compatibility or make automatic fallback/replay; to use the new semantics, shut down the old owner normally and start the current version. CLI owner publishes the endpoint after acquiring the writer lock, before initializing providers. A request to a starting owner waits for readiness within 30 seconds from the beginning of its startup. During shutdown new run/resume are rejected, while inspect, cancel and redelivery of an already accepted request remain available until accepted operations complete. External ACP Host accepts inspect, trace, export and cancel through the local endpoint. Starting and continuing its operations requires the corresponding ACP session.
+
+Local-control contract: version, requestId, action, operationId when present, payload; response contains the same requestId and outcome/error. Endpoint descriptor is kept only in the owned state directory and includes random session token and process identity; access is restricted by ordinary user directory permissions. Token is not logged. Incompatible token/version is rejected. This protects the control channel against accidental/foreign access, not a sandbox or guarantee against a malicious process of the same user. Client attach/loss does not repeat a request without requestId dedup. Owner lives while there is active work or a served Host session; shutdown removes only its own endpoint/descriptor and releases the Store.
+
+<a name="workspace-и-полномочия"></a>
+### Workspace and authority
+
+Workspace descriptor contains the working directory and descriptive label if provided. Directory is not normalized to the Git root. Adapter's cwd existence check relates to starting a particular process; lost cwd does not mean loss of all history. The model receives an error and may choose another authorized context.
+
+Do not monitor background file changes for task admission. VCS/change data obtained by the model is valid as observations. Changes to directory contents do not automatically revoke authority. Explicit access to a new resource outside the current policy goes through the existing permission mechanism; it is not determined by the project fingerprint.
+
+Host guarantees limits only where it controls dispatch, a registered tool endpoint or permission response. Instructions such as "do not modify source files" are conveyed to the model and provider; they do not become proven filesystem confinement. The user sets the native permission profile. Do not enable/weaken it through hidden task classification.
+
+## Model-owned execution
+
+<a name="исполнение"></a>
+### Execution
+
+One runtime instance owns its coordinator, provider sessions and selected State Store; independent instances can operate in different Stores, including within one API process. The Controller is an assigned model profile invoked through the same ProviderPort as specialists. "One model" means one profile and no mandatory specialists; subsequent turns of that profile are allowed. A Controller invocation may use native tools if permitted by its actual profile.
 
 ```mermaid
 flowchart TD
@@ -32,80 +84,49 @@ flowchart TD
   A --> D["Diagnostic sinks"]
 ```
 
-Стрелки обозначают вызовы; реализации портов внедряются composition root. Core не импортирует инфраструктурные реализации.
+Arrows denote calls; port implementations are injected by the composition root. Core does not import infrastructure implementations.
 
-## Границы исходников новой реализации
+<a name="минимальный-цикл"></a>
+### Minimal coordination loop
 
-| Слой | Предлагаемое размещение | Владеет | Не знает |
-|---|---|---|---|
-| Core | `src/core/` | operation/attempt contracts, решение о техническом dispatch, ресурсы, зависимости, cancel | Node fs/process, ACP wire, Git, SDK конкретной модели |
-| Application | `src/application/` | use cases submit/resume/inspect/cancel, каталог, сбор контекста, конфигурация, связывание портов | содержательная стратегия решения задачи |
-| Adapters | `src/adapters/` | provider protocols, local state, diagnostics, configured tool bridge | обязательные продуктовые стадии review/change |
-| Hosts | `src/hosts/` | CLI и ACP client-facing транспорт, представление разрешений и результатов | правила достоверности семантических выводов |
-| Composition | `src/main/` | создание экземпляров, ресурсы процесса, shutdown | собственный второй scheduler |
+1. Host accepts user request/event and persists the operation.
+2. Context builder assembles model context and available catalog.
+3. Controller proposes actions, final result or clarification.
+4. Coordinator checks form, IDs, dependencies, available profile, trusted configuration, cancel and resources. It does not evaluate plan quality.
+5. For allowed dispatch, persist attempt/reservation, call adapter and receive events/outcome.
+6. Deliver available results to Controller according to the selected wait policy. The loop continues until final answer, actual waiting for user/resource or cancellation.
 
-JavaScript (`.js`), ESM и Node.js 24 — выбранная база реализации. Контракты описываются JSDoc и проверяются TypeScript checker в режиме `allowJs`, `checkJs`, `strict`, `noEmit`; это инструмент разработки, а не язык исходников и не обязательная стадия запуска. Транспиляция в `dist/` не требуется. Core использует переносимые структуры/Promise/AbortSignal через объявленные порты; UUID, время, storage и процессное исполнение инъецируются. Поддержка Node 24 фиксируется `engines`; точные версии зависимостей и совместимость SDK проверяются при bootstrap. Исходный `package.json` пользователя сохранён с указанными версиями ACP dependencies; не подменять их без обоснования. Один продуктовый пакет; monorepo/microservices/DI framework не требуются.
+Checking one proposal does not block all actions: rejection and reason return to the model; independent already authorized actions continue. Atomic groups are allowed only if required by a demonstrated specific contract, not by default.
 
-## Владение состоянием
+### C18 — One Controller Decision lifecycle across transports
 
-| Данные/ресурс | Владелец / запись | Завершение/восстановление |
-|---|---|---|
-| Operation snapshot | Coordinator через StateStore, один writer на state directory | atomic revision commit; восстановление по id |
-| Attempts и reservation ресурсов | В той же operation snapshot | один reservation на attempt; late outcome изменяет учёт, не создаёт dispatch |
-| Pending model proposals | Coordinator, привязка к decisionId | dedup id; replan только незапущенного; запущенное отменяется явно |
-| Наблюдения и findings | Append-only logical records в snapshot/артефактах | модельная оценка добавляется отдельно; raw не переписывается |
-| Provider process/session | Конкретный adapter | cancel, close, завершение owned process; без убийства чужих процессов |
-| Клиентская ACP сессия | Host session registry | disconnect не равен завершению operation; политика disconnect задана явно |
-| Diagnostic buffers | Diagnostic adapter | bounded flush/drop; сбой не изменяет смысл task state |
+The provider adapter chooses delivery before prompt based on configured/negotiated capability. `ControllerIntent` is model-authored; technical binding fills only trusted correlation, observed revision, and profile attribution, then invokes the existing canonical Decision v1 decoder and unchanged application admission. MCP `submit_decision` is a local proposal mailbox with a native-completion barrier, **not** a new scheduler, persistent source of truth, Host plan or early dispatch mechanism. The ordinary provider-native tool surface continues for the entire native turn. The Operation journal, independent Workers, authority and resource bounds are unchanged.
 
-StateStore revision защищает запись собственных данных. Никакой связи с Git revision или содержимым source files нет. Один writer на физический Store (включая алиасы пути) сохраняется; второй несовместимый runtime получает адресный `STATE_STORE_IN_USE`. Совместимый CLI peer обращается к действующему владельцу. Другие рабочие каталоги/операции и внешние редакторы не блокируются. Масштабируемая распределённая координация не входит в начальную реализацию.
+## Native sessions and live delivery
 
-Для CLI команды к живому владельцу (`cancel`, `inspect`, новый `run`/`resume`) идут через минимальный локальный control endpoint: Unix-domain socket на поддерживаемых POSIX платформах, соответствующий локальный adapter на иной заявленной платформе. Endpoint обслуживается владеющим Host-процессом, не вторым coordinator/store writer. При отсутствии живого владельца новый `run`/`resume` может приобрести store и стать владельцем; `cancel` сообщает, что живого исполнения нет, сохраняя неизвестные attempts для recovery. Обычный CLI процесс не запускает скрытый постоянный daemon. Run/resume к живому владельцу используют его доверенную конфигурацию и launch preferences. Совместимость учитывает исходные байты config и нормализованный логический configurationDirectory; исторический configurationRef в состоянии не меняется. Явные несовместимые launch overrides дают адресный отказ. Cancel/inspect/trace/export-diagnostics адресуются выбранному Store и Operation, не fingerprint конфигурации клиента; при явном --state-dir валидный config не нужен. При отсутствии endpoint или недоступности соединения до отправки запроса inspect/trace/export читают атомарно опубликованный validated snapshot без writer lock/runtime/maintenance, в том числе при активном writer; это не обещание newest revision. Только offline cancel проверяет существующий snapshot, затем наблюдает writer ownership; busy или неопределённое состояние не считается отсутствием живого writer. Отказ авторизации, protocol/command error или потерянный ответ не разрешают offline fallback. Наблюдение отсутствия writer относится к моменту проверки, не является reservation. Internal pending/answer/reconnect/subscribe и identity/token checks сохраняют исходные ограничения. Local-control v1 сохранён; смешанные старые/новые execution peers не гарантируют attach (несовпадение compatibility ref даёт отказ), а старый owner может отклонить административный запрос нового клиента без обязательного для старой версии configurationRef. Не обещать межверсионную совместимость и не делать автоматический fallback/replay; для новой семантики завершить старого владельца штатно и запустить текущую версию. CLI-владелец публикует endpoint после получения writer lock, до инициализации провайдеров. Запрос к запускающемуся владельцу ждёт готовности в пределах 30 секунд от начала его startup. При shutdown новые run/resume отклоняются, а inspect, cancel и повторная доставка уже принятого запроса доступны до завершения принятых операций. Внешний ACP Host принимает через локальный endpoint inspect, trace, export и cancel. Для запуска и продолжения его операций нужна соответствующая ACP-сессия.
+<a name="внешняя-acp-сессия"></a>
+### External ACP session
 
-Контракт local control: version, requestId, action, operationId при наличии, payload; response содержит тот же requestId и outcome/error. Descriptor endpoint хранится только в собственном state directory, включает случайный session token и process identity; доступ ограничивается обычными пользовательскими правами каталога. Token не попадает в логи. Неподходящий token/version отклоняется. Это защита control channel от случайного/чужого обращения, не sandbox и не гарантия против злонамеренного процесса того же пользователя. Подключение/потеря клиента не повторяет запрос без requestId dedup. Владелец живёт, пока есть активная работа или обслуживаемая Host-сессия; shutdown удаляет только свой endpoint/descriptor и освобождает store.
+ACP v1 runs through role-orchestrator acp --config FILE [--state-dir DIR] and reserves stdout for protocol. Sessions persist in the state directory. session/load replays stored conversation and accepts a new absolute cwd without Git discovery or source comparison. Ordered text/image/audio/resource/link blocks are supported; delivery depends on negotiated native capabilities. Standard configOptions and available Agent Skill shortcuts are exposed without a separate native discovery session. Session selection does not modify the accepted generation. Client MCP servers are not accepted. Files and terminal are relayed through nested ACP only with explicit --relay-client-tools and corresponding client capabilities.
 
-## Минимальный цикл
+The client session retains its operation binding for permission and client tools after returning a clarification. Every call checks connection and attempt activity. Transport loss ends delivery of events and permission requests to that client. An accepted operation may complete within existing limits. Explicit session/cancel addresses the active operation of that session. On restart, load restores history without dispatch.
 
-1. Host принимает запрос/событие пользователя и сохраняет operation.
-2. Context builder формирует модельный контекст и доступный каталог.
-3. Controller предлагает действия либо итог/уточнение.
-4. Coordinator проверяет форму, id, зависимости, доступный профиль, доверенную конфигурацию, cancel и ресурсы. Он не оценивает качество плана.
-5. Для допустимого dispatch сохраняет attempt/reservation, вызывает adapter, принимает события и исход.
-6. Доступные результаты передаются Controller согласно выбранной политике ожидания. Цикл продолжается до итогового ответа, реального ожидания пользователя/ресурса или отмены.
+An ordinary prompt continues the latest finished or waiting operation. The client can set in _meta.roleOrchestrator a stable requestId for redelivery, continueOperationId to continue the named operation, newOperation: true for a separate task, or supersedeOperationId to replace the named active operation of its session. Continuation with another cwd preserves previously recorded context and history.
 
-Проверка одной proposal не блокирует все actions: отказ и его причина возвращаются модели, независимые уже разрешённые actions продолжаются. Атомарные группы допускаются только если потребность доказана конкретным контрактом, не по умолчанию.
-
-## Workspace и полномочия
-
-Workspace descriptor содержит рабочую директорию и описательный label, если они предоставлены. Директория не нормализуется до Git root. Проверка существования cwd адаптером относится к запуску конкретного процесса; потерянный cwd не означает потерю всей истории. Модель получает ошибку и может выбрать другой разрешённый контекст.
-
-Не наблюдать фоновые файловые изменения ради допуска задач. Данные о VCS или изменениях, полученные моделью, допустимы как observations. Смена содержимого директории не отзывает authority автоматически. Явный доступ к новому ресурсу за пределами действующей политики проходит существующий механизм permission; он не определяется fingerprint проекта.
-
-Host гарантирует ограничения только там, где контролирует dispatch, зарегистрированный tool endpoint или permission response. Инструкции «не исправлять исходники» передаются модели и провайдеру; они не превращаются в доказанное файловое confinement. Нативный permissions profile задаёт пользователь. Не включать/ослаблять его по скрытой классификации задачи.
-
-## Внешняя ACP сессия
-
-ACP v1 работает через `role-orchestrator acp --config FILE [--state-dir DIR]` и резервирует stdout для протокола. Сессии сохраняются в state directory. `session/load` воспроизводит сохранённый диалог и принимает новый абсолютный cwd без поиска Git или сверки исходников. Поддерживаются ordered text/image/audio/resource/link блоки; delivery зависит от negotiated native capabilities. Стандартные configOptions и доступные Agent Skills shortcuts предоставляются без отдельного native discovery session. Session selection не изменяет accepted generation. Клиентские MCP серверы не принимаются. Файлы и terminal передаются через вложенный ACP только с явным флагом `--relay-client-tools` и соответствующими client capabilities.
-
-Клиентская сессия сохраняет привязку операции для permission и client tools после возврата уточняющего вопроса. Каждый вызов проверяет соединение и активность попытки. Потеря транспорта прекращает доставку событий и запросов разрешения этому клиенту. Принятая операция может завершиться в рамках действующих лимитов. Явный `session/cancel` адресуется активной операции этой сессии. При следующем запуске load восстанавливает историю без dispatch.
-
-Обычный prompt продолжает последнюю завершённую или ожидающую операцию. Клиент может задать в `_meta.roleOrchestrator` стабильный `requestId` для повторной доставки, `continueOperationId` для продолжения указанной операции, `newOperation: true` для отдельной задачи или `supersedeOperationId` для замены указанной активной операции своей сессии. Продолжение с другим cwd сохраняет ранее записанный контекст и историю.
-
-## Поставка и инженерная инфраструктура
-
-Граница установленного приложения определяется направлением импортов и разрешённым списком файлов npm/Nix, не физическим размещением исходных тестов. `src/` не импортирует `tests/`, `scripts/`, `.agents/` и документы coding-агента. JavaScript ESM исполняется напрямую, JSDoc/checkJs участвует только в разработке. Перенос инженерных каталогов в C12.0 не изменяет Controller, ProviderPort, authority, состояние или lifecycle пользовательской операции.
-
-## Live activity and interaction boundary (C13)
+### Live activity and interaction boundary (C13)
 
 The existing Coordinator binds optional ProviderPort activity and native input interaction to the admitted Attempt. Activity is a bounded ephemeral view, not observation, finding or model context; execution notices are a separately bounded delivery view over existing diagnostic facts. Neither owns operation scheduling or model semantics. An interaction broker correlates a live native request to the configured trusted answer owner and existing invocation deadline; permission and Controller clarification remain independent. Local control v1 and ACP hosts consume these APIs using the same single owner and session/operation bindings. ACP capability declaration, negotiated route and trusted authority are separate. No workspace/VCS identity check, filesystem/process isolation, second state writer, durable stream, model reporting call, time-budget change or mandatory retrieval is introduced. Native support remains per transport; absent native events stay absent.
 
 ### C14 — presentation consumers
 
-CLI и ACP читают C13 ActivityStream/Execution Events и authoritative operation snapshot. Renderer не участвует в orchestration, context, evidence, model selection, scheduling или outcome. Один terminal input owner на foreground work request; attached peer использует существующий local-control binding и pending delivery registry, не новый execution lifecycle. Prompt-scoped ACP subscription не меняет operation lifetime/route: background permission/form остаются возможны, если существующий route/client поддерживает их. Не объявлять отсутствующий native channel доступным.
+CLI and ACP consume C13 ActivityStream/Execution Events and authoritative operation snapshot. Renderer does not participate in orchestration, context, evidence, model selection, scheduling or outcome. One terminal input owner per foreground work request; attached peer uses existing local-control binding and pending delivery registry, not a new execution lifecycle. Prompt-scoped ACP subscription does not alter operation lifetime/route: background permission/form remain possible if the existing route/client supports them. Do not declare an absent native channel available.
 
 ### C13R/C14R — corrective presentation boundary
-Normal consumer finish is a bounded transport drain after execution, not coordinator work. Committed finding records can flow to scoped subscribers directly from existing journal commit, without a separate state/index or diagnostic sink body. Native activity source metadata and interaction identity use the existing attempt/operation correlation; standard ACP notices are capability-gated presentation, not history or model context. C15 defaults instead to attributed standard agent_message_chunk; the user transcript is recovered from ordered session.requests and exact journal boundaries, not a second execution store. No dispatch/publication reorder; the accepted callback and committed-event projection feed scoped consumers. Native widgets and actionable routes remain independent. See [corrective roadmap](roadmap/C13R_C14R_INTERACTION_RELIABILITY.md).
+Normal consumer finish is a bounded transport drain after execution, not coordinator work. Committed finding records can flow to scoped subscribers directly from existing journal commit, without a separate state/index or diagnostic sink body. Native activity source metadata and interaction identity use the existing attempt/operation correlation; standard ACP notices are capability-gated presentation, not history or model context. C15 defaults instead to attributed standard agent_message_chunk; the user transcript is recovered from ordered session.requests and exact journal boundaries, not a second execution store. No dispatch/publication reorder; the accepted callback and committed-event projection feed scoped consumers. Native widgets and actionable routes remain independent. See [corrective roadmap](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/C13R_C14R_INTERACTION_RELIABILITY.md).
 
-## C18 — One Controller Decision lifecycle across transports
+## Distribution and engineering
 
-The provider adapter chooses delivery before prompt based on configured/negotiated capability. `ControllerIntent` is model-authored; technical binding fills only trusted correlation, observed revision, and profile attribution, then invokes the existing canonical Decision v1 decoder and unchanged application admission. MCP `submit_decision` is a local proposal mailbox with a native-completion barrier, **not** a new scheduler, persistent source of truth, Host plan or early dispatch mechanism. The ordinary provider-native tool surface continues for the entire native turn. The Operation journal, independent Workers, authority and resource bounds are unchanged.
+<a name="поставка-и-инженерная-инфраструктура"></a>
+### Distribution and engineering infrastructure
+
+The boundary of the installed application is defined by import direction and npm/Nix file allowlists, not physical placement of source tests. src/ does not import tests/, scripts/, .agents/ or coding-agent documentation. JavaScript ESM runs directly; JSDoc/checkJs participate only in development. Engineering-directory reorganization does not change Controller, ProviderPort, authority, state or the lifecycle of the user's operation.

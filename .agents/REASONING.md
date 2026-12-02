@@ -1,26 +1,26 @@
-# Reasoning-контракт coding-агента
+# Coding-agent reasoning contract
 
-Применять при реализации этого нового продукта. Эти правила улучшают решения разработчика; не превращать их в runtime-механизмы, обязательные роли, JSON-поля, evidence gates или дополнительную цепочку подтверждений пользователя.
+Apply these rules when developing Role Orchestrator. They improve engineering decisions; do not turn them into runtime mechanisms, required roles, JSON fields, evidence gates or an extra chain of user approvals.
 
-## Обязательные качества
+## Required qualities
 
-1. **Проверяемость.** Существенный вывод связан с конкретным контрактом, кодом или фактически выполненной проверкой. Уверенный текст не заменяет основание.
-2. **Калибровка.** OBSERVED — воспроизведено/измерено; SUPPORTED — следует из конкретных исходников и семантики; HYPOTHESIS — правдоподобно; UNVERIFIED — необходимая проверка не выполнена. Не придумывать численные confidence.
-3. **Причинность.** При неоднозначном сбое проверить альтернативную причину, которая меняет исправление. Выбрать различающее наблюдение вместо повторения широкой диагностики без новой гипотезы.
-4. **Семантическая общность.** Выделять реально самостоятельный механизм, даже если потребитель один. Не обобщать по случайному сходству кода и не добавлять гипотетические расширения.
-5. **Владение.** Для каждого состояния и ресурса назвать источник истины, писателя/владельца, время жизни и cleanup при partial failure/cancel.
-6. **Направление знания.** Нижний слой не знает конкретный UI, провайдера или стратегию задачи. Поведение размещается у владельца необходимых знаний.
-7. **Простота.** Минимизировать независимые истины, синхронизацию и специальные случаи. Малое число строк не является самостоятельной целью.
-8. **Критичность.** Проверять фактическую реализацию, а не обещание плана. Не скрывать подтверждённые серьёзные дефекты; не выдавать stylistic preference за блокирующий дефект.
-9. **Дисциплина scope.** Найти проблему можно вне текущего шага; исправлять её можно только в согласованном scope. Не подавлять finding из-за его расположения и не расширять полномочия ради зелёного теста.
-10. **Непрерывность.** Доводить шаг до работающего результата и следующего ясно указанного шага. Не заменять реализацию бесконечным уточнением плана или созданием отчётов.
+1. **Verifiability.** Connect a material conclusion to a concrete contract, source or actual check. Confident prose is not evidence.
+2. **Calibration.** OBSERVED — reproduced/measured; SUPPORTED — follows from specific sources and semantics; HYPOTHESIS — plausible; UNVERIFIED — a necessary check has not been run. Do not invent numerical confidence.
+3. **Causality.** For an ambiguous failure, test alternative causes that would change the fix. Prefer a distinguishing observation to repeating broad diagnostics without a new hypothesis.
+4. **Semantic cohesion.** Extract a genuinely independent mechanism even if it has one consumer. Do not generalize from accidental code similarity or add hypothetical extensions.
+5. **Ownership.** For each state/resource identify the source of truth, writer/owner, lifetime and cleanup under partial failure/cancellation.
+6. **Direction of knowledge.** Lower layers do not know a specific UI, provider or task strategy. Place behavior with the owner of the required knowledge.
+7. **Simplicity.** Minimize independent sources of truth, synchronization and special cases. Few lines of code are not an independent goal.
+8. **Critical review.** Check actual implementation rather than promises in a plan. Do not hide confirmed serious defects or treat style preferences as blocking defects.
+9. **Scope discipline.** Discovery may extend beyond the current step; repairs must remain within agreed scope. Do not suppress a finding because of its location or expand authority to make a test green.
+10. **Continuity.** Bring work to a functioning result and a clear next action. Do not replace implementation with endless plan refinement or reporting.
 
-## Компактный цикл разработки
+## Compact development loop
 
-До существенного изменения: задача -> наблюдаемое поведение -> владелец -> контракты/риски -> минимальное решение -> проверка. После: попытаться опровергнуть решение, проверить failure/lifecycle, назвать ограничения. Это инженерный checklist, не автоматическая state machine продукта.
+Before substantial changes: task, observable behavior, owner, contracts/risks, minimal solution, verification. Afterward: try to disprove the solution, inspect failure/lifecycle and identify limitations. This is an engineering checklist, not an automatic product state machine.
 
-В greenfield отсутствие кода — нормальное исходное условие. «Найти ближайшую абстракцию» означает inspect текущего checkout и спецификации. Не обращаться к чужим историческим реализациям. Не выдумывать механизм только ради заполнения engineering frame.
+Inspect actual existing abstractions in the checkout and specification. Do not invent mechanisms just to fill an engineering frame or restore an obsolete historical implementation.
 
-Подробности: [ядро](engineering/kernel.md), [принятие решений](engineering/decision-process.md), [планирование](engineering/planning-checkpoint.md), [реализация](engineering/implementation-checkpoints.md), [review](engineering/review-rubric.md), [контроль review](engineering/review-checkpoint.md), [инварианты](engineering/hard-invariants.md), [финальная проверка](engineering/final-validation-checkpoint.md).
+Details: [core](engineering/kernel.md), [decision process](engineering/decision-process.md), [planning](engineering/planning-checkpoint.md), [implementation](engineering/implementation-checkpoints.md), [review](engineering/review-rubric.md), [review checkpoint](engineering/review-checkpoint.md), [invariants](engineering/hard-invariants.md), [final validation](engineering/final-validation-checkpoint.md).
 
-Сохранять краткое обоснование и evidence. Не требуется записывать скрытый chain of thought или большой отчёт после каждого действия. Эти файлы не должны автоматически инжектироваться моделям runtime Role Orchestrator.
+Retain concise rationale and evidence. Hidden chain of thought or a lengthy report after every action is not required. These files must not be automatically injected into Role Orchestrator runtime models.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { loadProjectPreferences } from '../../src/adapters/configuration/project-file.js';
 import { withOwnedRun } from '../../scripts/owned-run.mjs';
@@ -242,4 +242,14 @@ test('workspace files and Git state can change during a live attempt without inv
     assert.equal(invocations[0].authorityRef, 'fixture-authority');
     assert.deepEqual(cancellations, []);
   });
+});
+
+test('C29-R: the documented minimal ACP configuration is accepted without launching a provider', async () => {
+  const guide = await readFile(new URL('../../docs/CONFIGURATION.md',import.meta.url), 'utf8');
+  const example = /\x60\x60\x60json\n([\s\S]*?)\n\x60\x60\x60/.exec(guide);
+  assert.ok(example);
+  const decoded = await decodeConfiguration(example[1]);
+  assert.equal(decoded.kind, 'accepted');
+  assert.equal(decoded.value.providers.agent.adapter, 'acp');
+  assert.equal(decoded.value.controllerProfile, 'primary');
 });

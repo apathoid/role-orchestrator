@@ -1,5 +1,15 @@
 # Changelog
 
+Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
+
+## Unreleased — C29 repository organization
+
+- Present English public usage and engineering navigation; preserve original historical records and existing product contracts.
+- Split mandatory CI into static, regression, comparative, resource and distribution workflows. Keep locked toolchain, historical probes and local aggregate; remove duplicated execution of its constituent suites.
+- Ship the new user guides and license in the explicit npm/Nix distribution boundary. Track exact-SHA verification and open acceptance obligations in the engineering roadmap.
+- C29-R: clarify current knowledge/Intent/resource contracts and full Operation ID usage; validate declared CI suites and installed documentation with targeted positive/negative fixtures; retain current explicit-history regressions independently of the historical C27 experiment.
+
+
 ## C28-R3 — Final Controller correction identity verification (implemented; FULL CI PASS; native UNVERIFIED)
 
 - Preserve correction reference to existing complete synthetic Controller output when the text adapter attests direct derivation and no whole native observation exists. No unrelated-output fallback; original native and incomplete sources retained.
@@ -128,7 +138,7 @@
 
 - Default concurrency 5, cumulative invocation limit and hard invocation deadline disabled (`null`). Preserve finite trusted limits and optional single owner timer; no independent adapter, interaction or recovery execution timers. Cancellation during ACP setup and post-stop cleanup retain actual resource ownership.
 
-Публичные изменения и основные продуктовые вехи (не журнал всех коммитов). Текущий operational status и доказательства исполнения — [roadmap STATUS](docs/roadmap/STATUS.md).
+Публичные изменения и основные продуктовые вехи (не журнал всех коммитов). Исторический operational status и доказательства исполнения на planning HEAD C29 — [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md).
 
 ## Unreleased — C12–C18 integration and delivery
 
@@ -178,63 +188,63 @@
 - Sectioned, literal Controller text prompt with one Decision reference, bounded history and separately identified active correction. Decision v1 parser/schema/admission and Worker transport unchanged.
 - Receipt-bound rejected-result reference and distinct wire/declared representations support optional addressable recovery without forced retry/reuse or additional body storage. Passive payload/transport/usage observations and bounded private opt-in capture.
 - Generic native optional text field affordance with explicit :skip; schema and broker-owned response remain unchanged. Compact CLI summary removes only equivalent terminal decorations and preserves cancellation progress and late/unknown outcomes.
-- Baseline comparator and focused regressions; [engineering evidence and limits](docs/roadmap/STATUS.md), [native comparative procedure](docs/roadmap/NATIVE_ACCEPTANCE.md). No native speed/quality claim.
+- Baseline comparator and focused regressions; [engineering evidence and limits](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md), [native comparative procedure](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/NATIVE_ACCEPTANCE.md). No native speed/quality claim.
 
 ### C16 — Controller Reliability & Decision Recovery (native quality UNVERIFIED)
 - Controller Invocation now identifies original and latest accepted user turns by immutable journal ContextItem references and positions. Initial `objective` and literal user messages retain their original text and provenance; Controller decides whether a new message is an answer, clarification, extra context or changed task.
 - Rejected Decisions retain the actual parser/decoder/admission category and bounded technical diagnostics. Controller retry automatically enters existing local technical waiting on the fifth identical consecutive or tenth total invalid Decision during the accepted user turn, including crash-gap recovery without extra invocation allowance. Independent accepted Workers, native tools/skills and unknown-effect safeguards are unchanged.
-- Model-facing Decision v1 transport reference shortened to one valid shape-only example; no runtime schema relaxation, synthetic planning, user intent classifier, forced workflow, provider-specific rules or active-operation steering. Synthetic tests and engineering CI status are in [STATUS](docs/roadmap/STATUS.md); real provider quality comparison and Zed are UNVERIFIED.
+- Model-facing Decision v1 transport reference shortened to one valid shape-only example; no runtime schema relaxation, synthetic planning, user intent classifier, forced workflow, provider-specific rules or active-operation steering. Synthetic tests and engineering CI status are in [STATUS](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md); real provider quality comparison and Zed are UNVERIFIED.
 
 ### C15R-GUI-R2F — preserve model partial/unresolved status in compact
 - Compact `operation.finished` now omits a redundant notice only for a model-recorded `overall=complete` with nonempty answer. It still displays `partial/unresolved` as a model assessment even with a final response, and preserves known status alongside missing/unconfirmed final text.
 - No change to detailed/debug, original `Assessment.answer`/Markdown, native ACP plan/Thinking/tool streams, unknown attempt effect, history journal, provider execution or permissions. Additional ACP updates only when significant model status needs to remain visible.
-- Exact RED/GREEN SDK/session-history regressions and mandatory CI are recorded in [STATUS](docs/roadmap/STATUS.md); real Zed visual verification remains UNVERIFIED.
+- Exact RED/GREEN SDK/session-history regressions and mandatory CI are recorded in [STATUS](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md); real Zed visual verification remains UNVERIFIED.
 
 ### C15R-GUI-R2 — compact graphical ACP transcript
 - Avoid the UUID-heavy initial accepted line and routine completed/confirmed or no-effect attempts in compact; show source/role/profile and attempt retry identity on genuine dispatch. Preserve unknown effects, failed/unknown terminals, late/conflicting outcomes, waiting, cancellation, errors, gaps and committed model findings.
 - Do not precede the original model final with `Model assessment recorded` for `overall=complete` when its nonempty text is present; significant model `partial/unresolved` remains visible (R2F). Missing/empty/unconfirmed answers remain explicitly distinguishable; detailed/debug retain their technical facts without a full diagnostics dump.
 - Same policy for inline/negotiated notices and `session/load`. No changes to native plans/Thinking/tools/permissions, answer bytes, model strategy, core/Coordinator, bounded transport, provider adapters, CLI or permanent operation journal.
-- ACP SDK/history regressions and exact-R1-baseline deterministic throughput comparison added to mandatory CI. Engineering and native limitations are tracked in [STATUS](docs/roadmap/STATUS.md).
+- ACP SDK/history regressions and exact-R1-baseline deterministic throughput comparison added to mandatory CI. Engineering and native limitations are tracked in [STATUS](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md).
 
 ### C15R-GUI-R1 — ACP presentation corrective fidelity (real Zed UNVERIFIED)
 - Debug external ACP transcript now uses the same typed lifecycle selection as compact/detailed; additional IDs/reasons do not replay unfiltered diagnostics into user conversation.
 - ACP v1 notices preserve literal punctuation as bounded plain text; RO own inline messages retain separate Markdown-safe escaping. Multiline finding values are visibly nested beneath fixed trusted labels, without inspecting model text semantics.
 - Dispatch route labels distinguish a requested model selector/reasoning level from provider-confirmed actual values. No changes to native model output/plans/tools/permissions, core/Coordinator/CLI/transport or saved journal.
-- Added RED/GREEN regression and mandatory planning-SHA deterministic bounded transport comparison. Exact CI and remaining real Zed/native verification are tracked in [STATUS](docs/roadmap/STATUS.md).
+- Added RED/GREEN regression and mandatory planning-SHA deterministic bounded transport comparison. Exact CI and remaining real Zed/native verification are tracked in [STATUS](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md).
 
 ### C15R-GUI — graphical standard ACP presentation (real Zed UNVERIFIED)
 - Forward only actual typed Controller native ACP v1 `plan` in compact/detailed/debug; no synthetic planning or Worker-plan merging.
 - RO-owned compact progress now projects journal-backed dispatch/attempt outcomes, errors, waiting and model assessments with true scope. Registered findings retain model authorship, uncertainties and evidence references without inferred severity or verification.
 - Preserve original model messages/Markdown, typed Thinking/tools/forms/permissions, bounded ACP delivery, session/load history, CLI and execution. Deliberately **no Markdown builder/parser**; only fixed RO message/notice escaping.
-- Protocol and deterministic SDK tests plus exact CI results recorded in [STATUS](docs/roadmap/STATUS.md). Actual Zed client, second client and comparative latency/loss measurement UNVERIFIED.
+- Protocol and deterministic SDK tests plus exact CI results recorded in [STATUS](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md). Actual Zed client, second client and comparative latency/loss measurement UNVERIFIED.
 
 ### C15R-UX-P1 — interactive terminal transcript outer spacing (real native UNVERIFIED)
 - Add consistent decorative left margin to interactive CLI progress, native form/permission displays, streaming Thinking, controller/worker blocks, findings/summary and human TTY authoritative final output. Keep existing internal indentation, colors and readline input behavior; adapt margin for 120/80/40/24-column terminals.
 - Do not rewrite model Markdown, apply artificial wrapping, promise a fixed right margin, or modify redirected stdout, JSON, ACP, persisted answers, provider tools or execution semantics.
-- Full Node 24/Nix integration, 14 actual Linux PTY and exact implementation CI evidence in [STATUS](docs/roadmap/STATUS.md). Real authenticated provider and Zed remain UNVERIFIED.
+- Full Node 24/Nix integration, 14 actual Linux PTY and exact implementation CI evidence in [STATUS](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md). Real authenticated provider and Zed remain UNVERIFIED.
 
 ### C15R-UX-R2F — confirmed native choice display before numeric selection (native UNVERIFIED)
 - Initial native permission/form choices, field transitions, `:back`, and paginated `:choices N` can be selected numerically only after successful Writable delivery; stale callbacks do not authorize another request or re-entered field.
 - Native option IDs, typed replies, explicit `id:<optionId>`, grants, provider authority, ACP output and execution lifecycle remain unchanged. Historical CLI input regression fixtures now wait for displayed options before selecting them.
-- Deterministic delayed Writable tests and full engineering CI are recorded in [STATUS](docs/roadmap/STATUS.md). Installed authenticated provider and Zed remain UNVERIFIED.
+- Deterministic delayed Writable tests and full engineering CI are recorded in [STATUS](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md). Installed authenticated provider and Zed remain UNVERIFIED.
 
 ### C15R-UX-R2 — bounded native choice selection and technical preview (native UNVERIFIED)
 - Numeric permission/form choices accept only displayed positions belonging to the same live request/field. Recently shown pages are remembered with a bounded UI-only cache; exact `id:<optionId>` remains an explicit selection of the original native ID and provider broker/authority is unchanged.
 - Existing `PERMISSION_UNAVAILABLE` is displayed accurately in compact/detailed, keeping source correlation at trusted attempt scope, not inventing an ACK.
 - `:details` avoids unbounded object-key enumeration on extremely wide native metadata. The recognized-key projection is explicitly partial with original provider data untouched; accessors are not invoked. Display clipping preserves emoji/surrogate pairs and combining boundary.
-- Node24 resource benchmark, RED→GREEN integration, actual Linux PTY and exact mandatory Nix CI are recorded in [STATUS](docs/roadmap/STATUS.md). Real authenticated provider/Zed acceptance remains UNVERIFIED.
+- Node24 resource benchmark, RED→GREEN integration, actual Linux PTY and exact mandatory Nix CI are recorded in [STATUS](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md). Real authenticated provider/Zed acceptance remains UNVERIFIED.
 
 ### C15R-UX-R1 — truthful native input and tool outcomes (corrective; native UNVERIFIED)
 - Visible compact/detailed broker interaction/permission outcomes including timeout, unavailable, denied, invalid and cancellation; attempt attribution only, no invented native request IDs or provider acknowledgement.
 - Native `completed` tool status now neutral rather than a green success claim. First generic pending remains visible with native identity-scoped dedup.
 - Structured source/question/field/options/meta segments from the original ACP schema; bounded preview of current field/permission metadata with explicit omissions, emoji-safe pages and large permission option pagination; unchanged typed replies, permissions authority, ACP and machine output.
-- RED regression, SDK/integration/actual Linux PTY and exact CI results tracked in [STATUS](docs/roadmap/STATUS.md). Installed native and graphical Zed comparison remain UNVERIFIED.
+- RED regression, SDK/integration/actual Linux PTY and exact CI results tracked in [STATUS](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md). Installed native and graphical Zed comparison remain UNVERIFIED.
 
 ### C15R-UX — CLI visual fidelity and Markdown presentation (engineering, native UNVERIFIED)
 - Fixed Controller source accent, deterministic predefined palette for arbitrary Worker roleIds, no role-name heuristics; trusted per-segment ANSI after untrusted sanitization, terminal 24-bit/256/16 and plain fallbacks.
 - Compact native tools now show even the only generic pending report; duplicate transitions remain identity-scoped. Native source switching, actual streamed Thinking, recorded finding accent and debug-only redundant lifecycle notices are presentation-only.
 - Human TTY authoritative Assessment.answer renders a bounded safe Markdown subset; malformed/excessive markup and unsupported terminal environments fall back to complete sanitized plain output without potentially quadratic parsing. Ordinary identifiers/arithmetic with `_`/`*` stay literal and unsupported `~~` is not misrepresented as bold. Non-TTY/stdout JSON/ACP/state and original assessment remain unchanged. Forms/permissions can reveal actual current request data via `:details [page]` without altering answers, authority, or ACK.
-- Added integration and actual Linux PTY regression. Exact CI status and UNVERIFIED native/Zed acceptance are tracked in [STATUS](docs/roadmap/STATUS.md).
+- Added integration and actual Linux PTY regression. Exact CI status and UNVERIFIED native/Zed acceptance are tracked in [STATUS](https://github.com/apathoid/role-orchestrator/blob/da2814cde1780d27014b3e2cec499f955c3f5abd/docs/roadmap/STATUS.md).
 
 
 ### C15R.6R-Final — Native form cancellation while validating

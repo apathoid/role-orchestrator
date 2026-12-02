@@ -26,7 +26,13 @@
     "docs/EXTENSIONS.md",
     "docs/CAPABILITIES.md",
     "README.md",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "LICENSE",
+    "docs/README.md",
+    "docs/GETTING_STARTED.md",
+    "docs/CONFIGURATION.md",
+    "docs/CLI.md",
+    "docs/ACP.md"
   ],
   "dependencies": {
     "@agentclientprotocol/codex-acp": "2.5.0",

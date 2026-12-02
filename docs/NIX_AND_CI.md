@@ -1,49 +1,53 @@
-# JavaScript, Nix и CI
+<a name="javascript-nix-и-ci"></a>
+# JavaScript, Nix and CI
 
-**Текущее состояние после C12.0:** корневые npm/checkJs/CI suites и Nix package работают независимо от удалённого `development/`; конкретный результат CI и native gaps ведутся в roadmap STATUS. Native acceptance не подтверждена.
+Root npm/checkJs/regression suites and Nix packaging are independent of the historical development/ tree. Actual check results and native gaps are recorded in operational STATUS. Native acceptance remains separate.
 
-## Язык и manifest
+<a name="язык-и-manifest"></a>
+## Language and manifest
 
-Production-код пишется на JavaScript `.js` с ESM (`type: module`), Node.js 24. Для типов портов использовать JSDoc `@typedef`, `@template`, `import(...)` и `checkJs`, `strict`, `noEmit`. TypeScript compiler здесь — только инструмент статической проверки; runtime не требует TypeScript/tsx или генерации `dist/`. Внешние JSON/протоколы по-прежнему требуют runtime validation: JSDoc не валидирует поступившие данные.
+Production source uses JavaScript .js with ESM (type: module), Node.js 24. Use JSDoc @typedef, @template, import(...) and checkJs, strict, noEmit for port types. TypeScript compiler is static-check tooling only; runtime requires neither TypeScript/tsx nor generation of dist/. External JSON/protocols still require runtime validation: JSDoc does not validate received data.
 
-В `package.json` сохранены версии, предоставленные пользователем: `@agentclientprotocol/codex-acp` 2.5.0 и `@agentclientprotocol/sdk` 2.4.0. Их наличие не делает Codex обязательным исполнителем или допустимой зависимостью core. Конкретные imports и нативные особенности остаются в adapters. `package-lock.json` фиксирует действительное дерево npm dependencies.
+package.json retains the user-provided @agentclientprotocol/codex-acp 2.5.0 and @agentclientprotocol/sdk 2.4.0 versions. Their presence does not make Codex a required executor or an allowed core dependency. Specific imports and native distinctions remain in adapters. package-lock.json fixes the actual dependency tree.
 
-Стартовый manifest содержит ESM, Node engines, metadata и allowlist поставляемых файлов. `private: true` защищает от случайной npm-публикации на стадии разработки; это не запрет локальной/Nix-установки. Manifest экспортирует реализованные контракты JavaScript через `src/main/index.js`. Исполняемый entrypoint `role-orchestrator` указан в `bin`. Для импорта и исполнения JavaScript не нужна компиляция.
+The manifest contains ESM, Node engines, metadata and distribution allowlist. private: true prevents accidental npm publication during development, not local/Nix installation. It exports the implemented JavaScript contracts through src/main/index.js. The role-orchestrator executable entrypoint is declared in bin. JavaScript import and execution need no compilation.
 
-## Flake и устанавливаемый продукт
+<a name="flake-и-устанавливаемый-продукт"></a>
+## Flake and installed product
 
-В корне находятся `flake.nix` и `flake.lock`, полученный настоящим Nix на CI-раннере. Nixpkgs input указывает точную upstream revision; lock хранит результат её разрешения с настоящим narHash. Lock-файлы не составляются из придуманных hashes. При изменении dependency обновить lock явно и проверить воспроизводимость.
+The root contains flake.nix and flake.lock resolved by actual Nix on a CI runner. Nixpkgs input is pinned to an exact upstream revision; lock records its resolution with an actual narHash. Do not fabricate lock hashes. When changing a dependency, update the lock explicitly and verify reproducibility.
 
-Flake предоставляет Node 24 devShell, package, apps, проверку metadata и CLI smoke. Объявлены x86_64/aarch64 Linux и Darwin; наличие output не является заявлением о native проверке каждой платформы. CI первоначально выполняет Linux-проверку.
+The flake provides Node 24 devShell, package, apps, metadata and CLI smoke checks. Linux and Darwin x86_64/aarch64 outputs are declared; this is not a claim of native verification on each platform. CI verifies Linux.
 
-Команды для стартовой инфраструктуры после установки Nix с включёнными `nix-command` и `flakes`:
+Commands after installing Nix with nix-command and flakes enabled:
 
 ```sh
 nix develop
 nix flake check --no-update-lock-file
 ```
 
-Обычный CI использует committed lock без обновления. Для осознанного обновления Nixpkgs изменить pinned input, разрешить его настоящим Nix, сохранить новый flake.lock и выполнить проверки. CI сам не обновляет зависимости.
+Ordinary CI uses the committed lock without updating it. For an intentional Nixpkgs upgrade, change the pinned input, resolve with actual Nix, commit the new flake.lock and run checks. CI does not update dependencies.
 
-Flake публикует следующие outputs.
+Flake outputs:
 
-| Output | Назначение |
+| Output | Purpose |
 |---|---|
-| `packages.<system>.role-orchestrator` | Воспроизводимый устанавливаемый продукт |
-| `packages.<system>.default` | Тот же derivation |
-| `apps.<system>.role-orchestrator` и `.default` | Настоящий CLI из package, не wrapper-заглушка |
-| `devShells.<system>.default` | Инструменты разработки |
-| `checks.<system>` | Metadata и package/CLI smoke; корневые regression suites и CI checks обновляются в C12.0 |
+| `packages.<system>.role-orchestrator` | Reproducible installable product |
+| `packages.<system>.default` | Same derivation |
+| `apps.<system>.role-orchestrator` and `.default` | Actual package CLI, not a placeholder wrapper |
+| `devShells.<system>.default` | Development tooling |
+| `checks.<system>` | Metadata and package/CLI smoke; root regression suites and CI are separate engineering checks |
 
-Пакет собирается через `buildNpmPackage` с Node 24, реальным `package-lock.json` и вычисленным `npmDepsHash`. Для прямого JS использовать `dontNpmBuild = true`, если настоящая сборка ресурсов не требуется. Manifest указывает `bin`, derivation задаёт `meta.mainProgram`. CLI smoke проверяет запуск wrapper.
+Package uses buildNpmPackage with Node 24, actual package-lock.json and computed npmDepsHash. Direct JS uses dontNpmBuild = true unless actual asset building is required. Manifest declares bin and derivation sets meta.mainProgram. CLI smoke exercises the wrapper.
 
-Source closure продукта MUST исключать тесты, инженерные scripts, coding instructions, node_modules рабочего checkout, runs и CI evidence (в исходном дереве они находятся в tests/scripts/.agents). Runtime dependencies не заимствуются из development harness. Проверить platform-specific transitive binaries, install scripts и dynamic linking на NixOS. Если конкретный провайдер требует отдельного бинарника, оформлять это через adapter/явную конфигурацию; не скачивать его скрыто при запуске и не требовать Codex для обычного core.
+Product source closure MUST exclude tests, engineering scripts, coding instructions, checkout node_modules, runs and CI evidence (in the source tree these are in tests/scripts/.agents). Runtime dependencies are not borrowed from the development harness. Verify platform-specific transitive binaries, install scripts and dynamic linking on NixOS. If a provider requires a separate binary, use the adapter/explicit configuration; do not download it secretly at runtime or require Codex for ordinary core use.
 
-State, логи, secrets и конфигурация пользователя MUST располагаться вне read-only Nix store. Рабочий каталог остаётся выбранным пользователем, не каталогом установки. Wrapper не сбрасывает cwd и не уничтожает доступ к инструментам окружения. Никакого требования `.git` в каталоге пользователя.
+State, logs, secrets and user configuration MUST reside outside the read-only Nix store. Working directory remains the user's chosen directory, not the installation directory. The wrapper does not reset cwd or remove access to environment tools. No .git requirement in the user's directory.
 
-## Установка
+<a name="установка"></a>
+## Installation
 
-Из checkout выполните следующие команды.
+From a checkout:
 
 ```sh
 nix build .#role-orchestrator
@@ -51,24 +55,40 @@ nix run .#role-orchestrator -- --help
 nix profile add .#role-orchestrator
 ```
 
-Для NixOS добавить flake проекта во входы системной конфигурации и включить `inputs.role-orchestrator.packages.${pkgs.stdenv.hostPlatform.system}.role-orchestrator` в `environment.systemPackages`. Для Home Manager тот же package добавляется в `home.packages`. Отдельный NixOS service/module не требуется: продукт запускается пользовательским процессом. Для приватного репозитория доступ настраивает пользователь обычными средствами Nix; токены не фиксируются в flake/lock/log.
+For NixOS, add the project flake to system configuration inputs and include `inputs.role-orchestrator.packages.${pkgs.stdenv.hostPlatform.system}.role-orchestrator` in environment.systemPackages. For Home Manager add the same package to home.packages. No separate NixOS service/module is required: the product runs as a user process. For private repositories configure access through ordinary Nix mechanisms; do not put tokens in flake/lock/log.
 
-Nix-сборка и immutable store не меняют архитектурный запрет Host isolation. Orchestrator не создаёт Nix окружение для каждой задачи и не запускает модели через `nix develop` автоматически. Пользователь может запускать установленный продукт в выбранном окружении. Git transport для получения flake не является runtime-зависимостью ядра от VCS пользовательского проекта.
+Nix build and immutable store do not change the architectural prohibition on Host isolation. The Orchestrator does not create a Nix environment for every task or automatically launch models via nix develop. The user may run the installed product in their chosen environment. Git transport for obtaining the flake is not a runtime core dependency on the user's project VCS.
 
 ## GitHub CI
 
-Постоянный entrypoint — `.github/workflows/ci.yml`; permissions `contents: read`, Actions закреплены полными commit SHA. Проверки CI запускаются из корня без conditional skip: обязательные `npm ci`, `npm run check` (спецификация/ссылки, checkJs и границы импортов), foundation/core/contracts/integration, `npm test`, package/clean install, `nix flake check`, Nix install вне checkout и lock verification. При отсутствии обязательного test suite checker/runner завершает шаг ошибкой. Acceptance/native suite без реализованных тестов не объявляется PASS и остаётся отдельным обязательством. Последний фактически подтверждённый run и границы применимости — в roadmap STATUS.
+Five independent workflows under .github/workflows run on push, pull_request and workflow_dispatch without path filters or cross-category dependencies. Permissions remain contents: read; actions are pinned to full commit SHAs. Every job uses the pinned Nix devShell, npm ci --ignore-scripts --no-audit --no-fund, checkout persist-credentials:false, full history, and checks committed lock immutability.
 
-Native model/Zed tests отдельно opt-in с явным доступом и бюджетом; отсутствие credentials не должно выдавать PASS и не должно раскрывать secrets в PR из внешнего источника. CI не делает auto-merge, auto-publish или изменения пользовательского проекта.
+| Workflow | Mandatory scope |
+|---|---|
+| static.yml | npm run check (specification/links/identifiers, checkJs and import boundaries) |
+| regression.yml | foundation, core, provider contracts, integration, acceptance and actual Linux PTY |
+| comparative.yml | Controller context, presentation, transport and interaction; fixed historical revisions and all baseline argument variants |
+| resources.yml | MCP retention/retrieval, operation scale, ACP capture/permissions; GC and diagnostic timer inventory |
+| distribution.yml | npm package/removal, public import, repeatable archive and checksum; Nix flake, installed package, NixOS evaluation and store metadata |
 
-## Первичные справочники
+The local npm test remains the sequential composition of all five required regression suites. CI runs those same components independently, without a second duplicate aggregate run. The static specification checker verifies correspondence. Required suites must be present and nonempty. Integration preserves its exit status and exact test-failure diagnostics. Comparative/resource commands preserve original arguments and assertion/measurement semantics. See [engineering commands](https://github.com/apathoid/role-orchestrator/blob/master/scripts/README.md).
 
-- [TypeScript checkJs](https://www.typescriptlang.org/tsconfig/checkJs.html) и [JSDoc reference](https://www.typescriptlang.org/docs/handbook/jsdoc-supported-types.html).
-- [Nix flakes](https://nix.dev/concepts/flakes) и [nix profile add](https://nix.dev/manual/nix/2.30/command-ref/new-cli/nix3-profile-add.html).
+The previous combined release-evidence-<commit> artifact is split into npm-release-evidence-<commit> (archive/manifest) and nix-release-evidence-<commit> (store path-info and tested revision). These represent different evidence scopes, not a signed release, native certification or proof that a separately built npm archive was the installed artifact. No auto-publication.
+
+Full engineering PASS requires all mandatory jobs successful on the same explicitly identified tested revision. PASS/FAIL/RUNNING/CANCELLED/SKIPPED/MISSING/UNVERIFIED are distinct; skipped, absent or cancelled checks do not count as PASS. A PR synthetic merge SHA and head SHA are not interchangeable. Use native GitHub Actions/checks and applicable branch rules; stable job names permit targeted reruns. If required-check settings are inaccessible, do not infer absence or weaken protection.
+
+Native model/Zed tests are separately opt-in with explicit access and budget; lack of credentials must not become PASS or disclose secrets in an external PR. CI does not auto-merge, auto-publish or modify the user's project. CI timeouts are engineering constraints, not product invocation deadlines.
+
+<a name="первичные-справочники"></a>
+## Primary references
+
+- [TypeScript checkJs](https://www.typescriptlang.org/tsconfig/checkJs.html) and [JSDoc reference](https://www.typescriptlang.org/docs/handbook/jsdoc-supported-types.html).
+- [Nix flakes](https://nix.dev/concepts/flakes) and [nix profile add](https://nix.dev/manual/nix/2.30/command-ref/new-cli/nix3-profile-add.html).
 - [Nixpkgs buildNpmPackage](https://github.com/NixOS/nixpkgs/blob/master/doc/languages-frameworks/javascript.section.md).
 
-Точные SDK/API детали проверяются при реализации адаптера; наличие стартового npm dependency не подтверждает работоспособность провайдера.
+Exact SDK/API details are checked in adapter implementation; existence of an npm dependency does not establish provider availability.
 
-## C12.9 — граница NixOS-проверки
+<a name="c129--граница-nixos-проверки"></a>
+## C12.9 — NixOS verification boundary
 
-Команда `bash scripts/check-nixos-evaluation.sh` через настоящий pinned nixpkgs `lib.nixosSystem` проверяет, что NixOS module `environment.systemPackages` принимает `packages.x86_64-linux.role-orchestrator`. CI также выполняет `nix flake check`, `nix build`, `nix run`, `nix profile add` и контролируемый CLI сценарий вне Git по `scripts/check-nix-install.sh`. Это проверяет Linux Nix build, evaluation и установленный artifact, но **не** загрузку настоящей NixOS системы, драйверы/динамическую линковку на пользовательской машине или реальный ACP/CLI LLM. NixOS native эксплуатация остаётся **UNVERIFIED** до запуска на подходящем NixOS хосте.
+bash scripts/check-nixos-evaluation.sh uses actual pinned nixpkgs lib.nixosSystem to verify that NixOS environment.systemPackages accepts packages.x86_64-linux.role-orchestrator. CI also executes nix flake check, nix build, nix run, nix profile add and a controlled CLI scenario outside Git through scripts/check-nix-install.sh. This verifies Linux Nix build, evaluation and installed artifact, but **not** actual NixOS system boot, driver/dynamic linking on a user's machine or a real ACP/CLI LLM. Native NixOS operation remains **UNVERIFIED** until run on an appropriate NixOS host.

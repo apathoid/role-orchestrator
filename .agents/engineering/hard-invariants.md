@@ -1,4 +1,4 @@
-> Development guidance only. Apply to the new product and the code already built in this checkout. No historical implementation is required. These are reasoning checkpoints, not mandatory runtime stages, extra approval gates, or instructions to add schema fields.
+> Development guidance only. Apply to the current product, normative contracts and actual checkout. Historical implementations are not alternative active specifications. These are reasoning checkpoints, not mandatory runtime stages, extra approval gates, or instructions to add schema fields.
 
 # Engineering Hard Invariants
 
