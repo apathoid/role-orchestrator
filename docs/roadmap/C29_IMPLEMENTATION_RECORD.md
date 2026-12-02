@@ -154,4 +154,35 @@ User guides reviewed against CLI parseCli grammar, ACP options and config v1: `r
 
 Managed GitHub connection lacks administration read access; prior master metadata protected:false and rulesets listing empty, detailed branch protection HTTP 403. No new permissions or user evidence since review; do not repeat inaccessible admin queries or infer inherited rules/merge queue absent. Owner must verify Settings > Branches and Rules > Rulesets, applicable inherited/merge-queue rules; if old required specification-and-nix exists, replace with applicable mandatory job checks without weakening policy. If none, no new policy required. UNVERIFIED, not an engineering runtime failure. No protection changes or merge.
 
-Local Git DNS unavailable and local Node is 22, not project Node 24; full locked test/Nix commands run in CI only. Independent review baseline APPROVED architecture / CHANGES REQUESTED implementation; corrective repeat review pending. No new native evidence. Exact corrected checkpoint verification to follow; evidence here is scoped to identified revisions.
+Local Git DNS unavailable and local Node is 22, not project Node 24; full locked test/Nix commands run in CI only. Independent review baseline APPROVED architecture / CHANGES REQUESTED implementation; corrective repeat review pending. No new native evidence. Evidence here is scoped to identified revisions; the corrected checkpoint results follow.
+
+
+### Corrected engineering verification
+
+At `aaa0e27226d13c47e191fa1720cb481860e3dd4d`, all 14 jobs in the five mandatory workflows succeeded on one SHA. Actual test logs:
+
+| Suite | Tests | Result |
+|---|---:|---|
+| Foundation | 12 | PASS (8 new checker tests) |
+| Core | 31 | PASS |
+| Provider contracts | 134 | PASS |
+| Integration | 757 | PASS (4 current C27/C28 cases and 1 documented-config test added; existing CLI fixture strengthened) |
+| Acceptance | 4 | PASS |
+| Total root constituent suites | 938 | PASS |
+| Linux PTY | 15 | PASS |
+
+| Workflow | Exact run | Result |
+|---|---|---|
+| Static | [46820765342](https://github.com/apathoid/role-orchestrator/actions/runs/46820765342) | SUCCESS; 218 local links/anchors, original identifiers |
+| Regression | [46820765326](https://github.com/apathoid/role-orchestrator/actions/runs/46820765326) | SUCCESS; all constituent suites and PTY |
+| Comparative | [46820765334](https://github.com/apathoid/role-orchestrator/actions/runs/46820765334) | SUCCESS; current and historical assertions |
+| Resources | [46820765446](https://github.com/apathoid/role-orchestrator/actions/runs/46820765446) | SUCCESS |
+| Distribution | [46820765369](https://github.com/apathoid/role-orchestrator/actions/runs/46820765369) | SUCCESS; both installed packages 19 Markdown files, 88 local links |
+
+First creation 05:56:09 UTC to last workflow completion 05:58:31 UTC: 142 s, 817 s unrounded sum of runner durations. Original C29 reviewed baseline 127 s / 788 s runner time; different runner/cache/queue conditions and small sample preclude a performance claim. Foundation 38 s including setup and integration 85 s at corrected checkpoint; no evidence of a disproportionate regression attributable to new checks. No threshold introduced.
+
+C27 explicit history fixtures now pass all assertions, including full persisted JSON after snapshot codec. The first failing checkpoint is retained in history rather than relabelled PASS. No production defect identified by the new fixtures. The new checker cases prove the original false PASS and corrected rejection; the Markdown fixtures demonstrate missing targets, anchors and installed-package exclusions. Exact real provider quality remains UNVERIFIED.
+
+Final Git tree comparison at this checkpoint, including mode and blob SHA: 20 changed paths from reviewed C29 baseline (documentation, engineering scripts and tests only), 62 from original implementation baseline; zero changes to src/, historical comparative scripts, lock files or product acceptance matrix from either. No changes to any workflow, package manifest, flake or dependency from reviewed C29. All three archived roadmap blobs equal their planning-HEAD originals. Five independent workflows retained.
+
+Executor disposition: P1.1 and P2.1–P2.5 corrections implemented and engineering verified, P3.1 justified NO CHANGE, P3.2 corrected. E20 repeat independent review and E13 required-check configuration remain open; E07/E22 preservation evidence is supplied for review rather than declared independently certified. Native acceptance remains separate and UNVERIFIED. This final documentation follow-up records the tested implementation SHA instead of attempting a self-referential hash; its own exact-SHA engineering verification is available in GitHub Actions. No master merge.

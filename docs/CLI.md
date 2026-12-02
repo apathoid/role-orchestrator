@@ -13,7 +13,7 @@ role-orchestrator resume OPERATION_ID "Investigate the remaining issue"
 
 Plain resume is technical recovery, not a new user turn. Explicit continuation may carry new accepted settings; a question response can identify its question with `--question ID`. Use the same State Store. The Controller determines whether work requires delegation or additional context.
 
-Run and explicit continuation support logical profile/settings selection: `--profile ID`, `--reasoning-effort ID`, `--collaboration-mode ID`, `--approval-mode ID`, `--agent-skill NAME_OR_ABSOLUTE_PATH`, and repeatable `--attachment PATH`. The latter passes a file URI, not a copied/read file; native support is provider-dependent. Registered `--skill ID` and Agent Skill shortcuts are distinct. See [configuration](CONFIGURATION.md).
+Run and explicit continuation support logical profile/settings selection: `--profile ID`, `--reasoning-effort ID`, `--collaboration-mode ID`, `--approval-mode ID`, `--agent-skill NAME_OR_ABSOLUTE_PATH`, and repeatable `--attachment PATH`. The latter passes a file URI, not a copied/read file; native support is provider-dependent. Registered `--skill ID` (run only) and Agent Skill shortcuts are distinct. See [configuration](CONFIGURATION.md).
 
 ```sh
 role-orchestrator settings --config /path/to/config.json --format json
