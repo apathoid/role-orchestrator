@@ -90,8 +90,8 @@ console.log('C20_SCALE '+JSON.stringify({node:process.version,scope:'real local-
      const capture=Buffer.from('x'.repeat(4096));
      const fixture=setup({store:{...store,async commit(id,revision,next,payloads){
        const start=performance.now();try{return await store.commit(id,revision,next,payloads);}finally{commits++;commitMs+=performance.now()-start;}
-     }},idPrefix:'c30-probe-',now:()=>100,async respond(invocation){
-       if(invocation.objective==='retrieve'){
+     }},idPrefix:'c30-probe-',now:()=>100,async respond(invocation,call){
+       if(call===17){
          const start=performance.now();retrieved=await invocation.contextAccess.fetch(ref);readMs+=performance.now()-start;
        }else{
          const start=performance.now();ref=await invocation.contextAccess.captureArtifact(capture);captureMs+=performance.now()-start;
