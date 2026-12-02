@@ -1,5 +1,12 @@
 # Current engineering status
 
+## C30 — Operation-scoped Persistence & Independent Runtimes (PLANNED)
+
+- Branch: `feature/operation-scoped-persistence`; implementation baseline `d9b745e04f3eafbfb519e22fd27176b9f129b971`; planning HEAD in handoff.
+- [Approved detailed plan](C30_OPERATION_SCOPED_PERSISTENCE.md), A180–A194. User approved Operation-local artifact maxBytes, scoped continuation IDs with initial redelivery, historical data read-only with resume deferred, and explicit keep-it-simple constraint.
+- Next authorized action: implement the minimum coherent C30 change; reproduce second-chat failure, preserve model/native behavior, verify ownership and representative independent runtime scenarios. No implementation or C30 test results yet; engineering/native UNVERIFIED. No merge authorization.
+- Previous C29 evidence and unresolved review/required-check obligations below are historical and remain open where not explicitly verified. They do not prevent authorized C30 work on its branch.
+
 ## C29-R2 — Final Regression Coverage Corrections
 
 - Branch: `feature/repository-organization`; implementation baseline `e207a4fc9a417c12a49007e8c2b0d2db0faf6ecd`; planning HEAD `da2814cde1780d27014b3e2cec499f955c3f5abd`.
@@ -14,7 +21,7 @@
 - Native acceptance remains separate and open. No fixture, package build, synthetic comparison or prior engineering PASS closes a real-provider/client scenario. See [current native acceptance](NATIVE_ACCEPTANCE.md), the [sole product acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md), and original [native procedures and gaps](NATIVE_ACCEPTANCE_HISTORY.md).
 - C28-R3 final independent review and A179/N1–N12 remain UNVERIFIED. Exact earlier code checkpoint `78ee502bab79052f193f4a39b1dc8b1fe4404e9e`, [CI #46700827553](https://github.com/apathoid/role-orchestrator/actions/runs/46700827553), root 925/925 and PTY 15/15, recorded at that revision only; see [historical status](STATUS_HISTORY.md) and [C28 correction record](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md#18-c28-r3--final-controller-correction-identity-verification).
 - Prior native obligations (including F4, A61, A66, independent real providers, Zed, NixOS and model-quality/resource comparisons) remain as recorded unless supported by explicit later evidence. No closure inferred from a subsequent cluster. No private native logs in Git.
-- **Next agreed action:** check this documentation follow-up on its own SHA, obtain focused independent review of C29-R2 and confirm required-check transition. No master merge without separate authorization.
+- **Prior C29 outstanding action:** focused independent review of C29-R2, exact-SHA evidence for its documentation follow-up and required-check transition remain to be confirmed; no master merge without separate authorization.
 
 ## History and normative sources
 
