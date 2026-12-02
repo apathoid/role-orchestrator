@@ -2,9 +2,12 @@
 
 Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
 
-## Unreleased — C30 (partial checkpoint)
+## Unreleased — C30 — Operation-scoped persistence and independent runtimes
 
-- Give each default diagnostic sink its own rotating NDJSON stream. Earlier logs remain intact; file and archive limits are per stream, not aggregate. This is a preparatory change only and does not yet enable independent runtimes sharing a Store. See STATUS for verification and remaining C30 scope.
+- Give each default diagnostic sink its own rotating NDJSON stream. Earlier logs remain intact; file and archive limits are per stream, not aggregate.
+- Allow independent ACP/CLI/API runtimes to share one configuration-scoped Store. Use Operation-local snapshots, artifacts, retention, writer locks and addressed control descriptors; retain exact initial redelivery and scope continuation IDs to their Operation.
+- Isolate ACP session journals and settings; reject concurrent writable load of the same session. Preserve read-only historical state, artifacts and session history without automatic migration; historical execution resume is deferred. Stop old writers before upgrade.
+- No new global coordination, workspace lock, model-facing obligation or execution timeout. See STATUS for exact-SHA engineering verification and native limitations.
 
 ## Unreleased — C29 repository organization
 

@@ -11,7 +11,7 @@ role-orchestrator resume OPERATION_ID
 role-orchestrator resume OPERATION_ID "Investigate the remaining issue"
 ```
 
-Plain resume is technical recovery, not a new user turn. Explicit continuation may carry new accepted settings; a question response can identify its question with `--question ID`. Use the same State Store. The Controller determines whether work requires delegation or additional context.
+Each new run starts independently, even while ACP/CLI runtimes use the same Store. Repeating an initial request ID addresses the original accepted work, not a new task; an incomplete address or incompatible live owner is rejected rather than replayed. A continuation ID belongs to its Operation. Plain resume is technical recovery, not a new user turn. Explicit continuation may carry new accepted settings; a question response can identify its question with `--question ID`. Use the same State Store. Historical-layout operations can be inspected but cannot be resumed or continued. The Controller determines whether work requires delegation or additional context.
 
 Run and explicit continuation support logical profile/settings selection: `--profile ID`, `--reasoning-effort ID`, `--collaboration-mode ID`, `--approval-mode ID`, `--agent-skill NAME_OR_ABSOLUTE_PATH`, and repeatable `--attachment PATH`. The latter passes a file URI, not a copied/read file; native support is provider-dependent. Registered `--skill ID` (run only) and Agent Skill shortcuts are distinct. See [configuration](CONFIGURATION.md).
 
