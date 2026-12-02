@@ -371,18 +371,20 @@ test('C13R.1 polling failure is explicit and detaches pending input',async()=>{
   assert.match(notices.join(' '),/polling stopped.*pending reply state unknown/);
 });
 
-test('C13R.2 original binding reconnects future input without granting a duplicate observer ownership', {timeout:10000,skip:localSocketCheck},()=>withOwnedRun('C13R-reconnect',async directory=>{
+for(const scoped of [false,true])test('C13R.2 original binding reconnects future input without granting a duplicate observer ownership'+(scoped?' (C30 scoped)':''), {timeout:10000,skip:localSocketCheck},()=>withOwnedRun('C13R-reconnect',async directory=>{
   const gate=Promise.withResolvers(), ready=Promise.withResolvers(), detached=Promise.withResolvers();
   const cli=cliOwner(createCliInput(new PassThrough(),new PassThrough(),false,()=>{}));
   let calls=0, registrations=0;
+  const opDir=join(directory,'op');await mkdir(opDir);
   const server=await openControl(directory,'config',async(_command,accepted)=>{calls++;accepted('op');await gate.promise;return {done:true};},undefined,{
     subscribe:()=>()=>{},pending:cli.pending,respond:cli.respond,
     ownerAccepted:(id,requestId,interactive)=>{registrations++;return cli.accept(id,requestId,true,interactive);},
     ownerDetached:(id,requestId)=>{cli.detach(id,requestId);detached.resolve();}
-  });
+  },scoped?{directoryForOperation:()=>opDir,initialOperation:async()=> 'op'}:undefined);
   const firstStop=new AbortController();
   try {
-    const descriptor=await readDescriptor(directory), command={action:'run',requestId:'work',text:'task'};
+    if(scoped)await server.bindOperation('op');
+    const descriptor=await readDescriptor(scoped?opDir:directory), command={action:'run',requestId:'work',text:'task'};
     const first=callControl(descriptor,'config',command,(id,key)=>ready.resolve({id,key}),undefined,{interactive:true,signal:firstStop.signal});
     const lost=assert.rejects(first,{code:'CONTROL_RESPONSE_LOST'});
     const {key}=await ready.promise;assert.ok(key);assert.equal(cli.available('op'),true);
@@ -404,7 +406,7 @@ test('C13R.2 original binding reconnects future input without granting a duplica
     assert.equal((await reply).kind,'answered');
     assert.equal((await callControl(descriptor,'config',{...answer,requestId:'old-answer',reply:{...answer.reply,requestId:'old',providerRequestId:'old-native'}})).kind,'rejected');
     gate.resolve();await Promise.all([observer,reconnect]);assert.equal(calls,1);
-  }finally{firstStop.abort();gate.resolve();await server.close();}
+  }finally{firstStop.abort();gate.resolve();if(scoped)await server.unbindOperation('op');await server.close();}
 }));
 
 test('C14R.4 measured representative full snapshot transport cost versus committed finding facts', {timeout:15000,skip:localSocketCheck},()=>withOwnedRun('C14R-snapshot-cost',async directory=>{
@@ -522,3 +524,31 @@ test('C25-R2 deep structured permission survives actual attached CLI pending wir
       gate.resolve();assert.deepEqual(await work,{done:true});
     }finally{bound.close();stop.abort();gate.resolve();await work?.catch(()=>{});await server.close();}
   }));
+
+test('C30-R T34/T35/T39 stale token on the same live endpoint cannot address a new ownership', {timeout:5000,skip:localSocketCheck},()=>withOwnedRun('C30R-control-token',async directory=>{
+  const opDir=join(directory,'op');await mkdir(opDir);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  let executions=0;
+  const server=await openControl(directory,'config',async(command,_accepted,stillOwned)=>{
+    if(command.requestId==='delayed'){entered.resolve();await release.promise;}
+    if(!stillOwned())throw Object.assign(new Error('stale writer'),{code:'STORE_UNAVAILABLE'});
+    executions++;return {done:true};
+  },undefined,undefined,{directoryForOperation:()=>opDir,initialOperation:async()=> 'op'});
+  try{
+    await server.bindOperation('op');
+    const old=await readDescriptor(opDir);
+    const command={action:'resume',operationId:'op',requestId:'delayed',text:'follow'};
+    const pending=callControl(old,'config',command);pending.catch(()=>{});
+    await entered.promise;
+    await server.unbindOperation('op');await server.bindOperation('op');
+    const current=await readDescriptor(opDir);
+    assert.equal(old.path,current.path);assert.notEqual(old.token,current.token);
+    await assert.rejects(callControl(old,'config',{...command,requestId:'stale'}),{code:'CONTROL_OPERATION_NOT_OWNED'});
+    release.resolve();
+    await assert.rejects(pending,{code:'STORE_UNAVAILABLE'});
+    assert.equal(executions,0);
+    assert.deepEqual(await callControl(current,'config',command),{done:true});
+    assert.equal(executions,1);
+    assert.equal((await readDescriptor(opDir)).token,current.token);
+  }finally{release.resolve();await server.unbindOperation('op');await server.close();}
+}));

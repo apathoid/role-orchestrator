@@ -146,9 +146,207 @@ test('C30 A181 injected Operation ID collision cannot overwrite an accepted snap
     const one=await(await first.api.submit(request({requestId:'one'}))).completion;
     const files=await snapshotFiles(directory);
     const prior=await Promise.all(files.map(name=>readFile(join(directory,name))));
+    // Same durable ID in another namespace plus injected Operation ID collision
+    // must not bind that namespace to the already accepted snapshot.
+    await assert.rejects(second.api.submit(request({requestId:'one'}),undefined,'other-session'),{code:'STATE_STORE_IN_USE'});
+    assert.equal(await readInitialOperationId(directory,'one','other-session'),undefined);
     await assert.rejects(second.api.submit(request({requestId:'two'})),{code:'STATE_STORE_IN_USE'});
+    assert.equal(await readInitialOperationId(directory,'two'),undefined);
     assert.equal(second.invocations.length,0);
     assert.deepEqual(await Promise.all(files.map(name=>readFile(join(directory,name)))),prior);
     assert.equal((await first.api.inspect(one.operationId)).revision,one.revision);
   }finally{await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([a.close(),b.close()]);}
+}));
+
+test('C30-R T07/T08/T10/T12 exact redelivery and terminal recovery do not run maintenance',()=>withOwnedRun('C30R-redelivery',async directory=>{
+  const before=createOperationStateStore(directory);
+  await before.open();
+  const original=setup({store:before,idPrefix:'before-',async respond(invocation){
+    await invocation.contextAccess.captureArtifact(Buffer.from('retained bytes'));
+    return final(invocation);
+  }});
+  const input=request({requestId:'initial'});
+  const follow={requestId:'follow',text:'continue'};
+  const one=await(await original.api.submit(input)).completion;
+  const saved=await(await original.api.resume(one.operationId,follow)).completion;
+  await original.api.close();await before.close();
+  const path=operationDirectory(directory,one.operationId);
+  const names=await readdir(path);
+  const blob=names.find(name=>name.startsWith('artifact-')&&name.endsWith('.blob'));
+  assert.ok(blob);
+  const marker='artifact-'+'0'.repeat(64)+'.user-pending';
+  await writeFile(join(path,marker),'');
+  const snapshot=(await snapshotFiles(directory))[0];
+  const bytes=await readFile(join(directory,snapshot));
+  const captured=await readFile(join(path,blob));
+  let publications=0;
+  const reopened=createOperationStateStore(directory,{acquired:async()=>{publications++;}});
+  await reopened.open({maxAgeMs:0});
+  const peer=setup({store:reopened,idPrefix:'after-'});
+  try{
+    for(const result of [
+      await peer.api.submit(input),await peer.api.resume(one.operationId,follow),await peer.api.resume(one.operationId)
+    ]) assert.equal((await result.completion).revision,saved.revision);
+    await assert.rejects(peer.api.resume(one.operationId,{...follow,text:'changed'}),{code:'IDENTITY_CONFLICT'});
+    assert.equal(peer.invocations.length,0);
+    assert.equal(publications,0);
+    assert.deepEqual(await readFile(join(directory,snapshot)),bytes);
+    assert.deepEqual(await readFile(join(path,blob)),captured);
+    assert.equal(await readFile(join(path,marker),'utf8'),'');
+    // Actual continuation does perform the agreed local retention/cleanup.
+    await(await peer.api.resume(one.operationId,{requestId:'new',text:'new work'})).completion;
+    assert.equal(publications,1);
+    await assert.rejects(readFile(join(path,blob)),{code:'ENOENT'});
+    await assert.rejects(readFile(join(path,marker)),{code:'ENOENT'});
+  }finally{await peer.api.close();await reopened.close();}
+}));
+
+test('C30-R T11 concurrent continuation accepted between read and ownership stays read-only',()=>withOwnedRun('C30R-race',async directory=>{
+  const a=createOperationStateStore(directory),b=createOperationStateStore(directory);
+  await Promise.all([a.open(),b.open({maxAgeMs:0})]);
+  const first=setup({store:a,idPrefix:'race-first-'});
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  let preparations=0;
+  const second=setup({store:{...b,async acquireOperation(...args){entered.resolve();await release.promise;return b.acquireOperation(...args);},
+    async prepareOperation(id){preparations++;return b.prepareOperation(id);}},idPrefix:'race-second-'});
+  try{
+    const initial=await(await first.api.submit(request({requestId:'initial'}))).completion;
+    const input={requestId:'follow',text:'continue'};
+    const pending=second.api.resume(initial.operationId,input);pending.catch(()=>{});
+    await entered.promise;
+    const accepted=await(await first.api.resume(initial.operationId,input)).completion;
+    release.resolve();
+    const duplicate=await(await pending).completion;
+    assert.equal(duplicate.revision,accepted.revision);
+    assert.equal(second.invocations.length,0);
+    assert.equal(preparations,0);
+    assert.equal(b.ownsOperation(initial.operationId),false);
+  }finally{release.resolve();await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([a.close(),b.close()]);}
+}));
+
+test('C30-R T14-T18 artifact scope preserves historical and foreign sources without digest fallback',()=>withOwnedRun('C30R-artifacts',async directory=>{
+  const bytes=Buffer.from('same historical and new bytes');
+  const old=createLocalStateStore(directory);
+  await old.open();
+  let legacyRef;
+  const legacy=setup({store:old,idPrefix:'legacy-artifact-',async respond(invocation){
+    legacyRef=await invocation.contextAccess.captureArtifact(bytes);return final(invocation);
+  }});
+  const prior=await(await legacy.api.submit(request({requestId:'historical'}))).completion;
+  const artifactOf=(state,ref)=>state.events.flatMap(event=>event.observations??[]).find(item=>item.ref===ref).artifact;
+  const artifact=artifactOf(prior,legacyRef);
+  await legacy.api.close();await old.close();
+  const a=createOperationStateStore(directory),b=createOperationStateStore(directory);
+  await Promise.all([a.open({maxAgeMs:0}),b.open()]);
+  let currentRef;
+  const first=setup({store:a,idPrefix:'artifact-a-',async respond(invocation){
+    currentRef=await invocation.contextAccess.captureArtifact(bytes);return final(invocation);
+  }});
+  let allowed=false,foreign;
+  const second=setup({store:b,idPrefix:'artifact-b-',allowContextShare:()=>allowed,async respond(invocation){
+    foreign=await invocation.contextAccess.fetch(legacyRef,prior.operationId,{offset:0});
+    return final(invocation);
+  }});
+  try{
+    const one=await(await first.api.submit(request({requestId:'new'}))).completion;
+    assert.deepEqual(artifactOf(one,currentRef),artifact);
+    assert.deepEqual(Buffer.from((await b.readArtifact(artifact,artifact.size,prior.operationId)).bytes),bytes);
+    assert.deepEqual(Buffer.from((await b.readArtifact(artifact,artifact.size,one.operationId)).bytes),bytes);
+    assert.equal((await b.readArtifact(artifact,artifact.size,'unknown')).kind,'unavailable');
+    assert.equal((await b.readArtifactSlice(artifact,0,2,'unknown')).kind,'unavailable');
+    assert.equal(await b.artifactPresence(artifact,'unknown'),'missing');
+    await a.acquireOperation(one.operationId);await a.releaseOperation(one.operationId);
+    assert.equal((await b.readArtifact(artifact,artifact.size,one.operationId)).reason,'retention');
+    assert.equal(await b.artifactPresence(artifact,prior.operationId),'present');
+    await(await second.api.submit(request({requestId:'denied'}))).completion;
+    assert.equal(foreign.kind,'unavailable');
+    assert.equal(foreign.reason,'denied');
+    allowed=true;
+    await(await second.api.submit(request({requestId:'allowed'}))).completion;
+    assert.equal(foreign.kind,'chunk');
+    assert.deepEqual(Buffer.from(foreign.base64,'base64'),bytes);
+    assert.equal(foreign.item.ref,legacyRef);
+    assert.equal(foreign.item.provenance.sourceOperationId,undefined); // original attempt provenance, not fabricated
+    assert.deepEqual(foreign.item.provenance,prior.events.flatMap(e=>e.observations??[]).find(o=>o.ref===legacyRef).provenance);
+  }finally{await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([a.close(),b.close()]);}
+}));
+
+test('C30-R T24 rejected close with fenced observations does not pin the Operation writer',()=>withOwnedRun('C30R-rejected-close',async directory=>{
+  const a=createOperationStateStore(directory),b=createOperationStateStore(directory);
+  await Promise.all([a.open(),b.open()]);
+  const first=setup({store:a,idPrefix:'close-a-',close(){throw new Error('fixture close rejected');}});
+  try{
+    const saved=await(await first.api.submit(request())).completion;
+    assert.equal(saved.status,'finished');
+    assert.ok(saved.events.flatMap(e=>e.observations??[]).some(o=>o.value?.reason==='close_failed'));
+    assert.equal(a.ownsOperation(saved.operationId),false);
+    await b.acquireOperation(saved.operationId);await b.releaseOperation(saved.operationId);
+  }finally{await first.api.close();await Promise.all([a.close(),b.close()]);}
+}));
+
+test('C30-R T25/T26 late provider callback cannot mutate a new owner after runtime shutdown', {timeout:5000},()=>withOwnedRun('C30R-fenced-late',async directory=>{
+  const a=createOperationStateStore(directory),b=createOperationStateStore(directory);
+  await Promise.all([a.open(),b.open()]);
+  const entered=Promise.withResolvers(),closing=Promise.withResolvers(),detached=Promise.withResolvers(),reply=Promise.withResolvers();
+  let expire,observeLate;
+  const first=setup({store:a,idPrefix:'fence-a-',invocationTimeoutMs:null,
+    schedule(ms,callback){assert.equal(ms,2000);expire=callback;return()=>{};},
+    respond(invocation,_count,observe){observeLate=()=>observe({ref:'late',kind:'provider_tool',sourceId:'late',completeness:'complete',value:'stale'});entered.resolve(invocation);return reply.promise;},
+    close(){closing.resolve();return detached.promise;}
+  });
+  const second=setup({store:b,idPrefix:'fence-b-'});
+  try{
+    const work=await first.api.submit(request());
+    const invocation=await entered.promise;
+    const id=work.operation.operationId;
+    await first.api.cancel(id);await closing.promise;expire();await work.completion;
+    await assert.rejects(b.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
+    await first.api.close();await a.close();
+    const saved=await(await second.api.resume(id,{requestId:'new',text:'new owner'})).completion;
+    observeLate();reply.resolve(final(invocation));detached.resolve();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(await second.api.inspect(id),saved);
+  }finally{detached.resolve();reply.resolve(undefined);await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([a.close(),b.close()]);}
+}));
+
+test('C30-R T29-T33 stale foreground cancellation cannot cancel a later request or reacquire a foreign Operation', {timeout:5000},()=>withOwnedRun('C30R-stale-cancel',async directory=>{
+  const a=createOperationStateStore(directory),b=createOperationStateStore(directory);
+  await Promise.all([a.open(),b.open()]);
+  const first=setup({store:a,idPrefix:'cancel-a-'});
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  const second=setup({store:b,idPrefix:'cancel-b-',async respond(invocation){entered.resolve();await release.promise;return final(invocation);}});
+  try{
+    const state=await(await first.api.submit(request({requestId:'old'}))).completion;
+    await assert.rejects(first.api.cancel(state.operationId,'client',true,'old'),{code:'STORE_UNAVAILABLE'});
+    assert.equal((await first.api.inspect(state.operationId)).revision,state.revision);
+    const follow=await second.api.resume(state.operationId,{requestId:'new',text:'new work'});
+    await entered.promise;
+    const revision=(await second.api.inspect(state.operationId)).revision;
+    await assert.rejects(first.api.cancel(state.operationId,'client',true,'old'),{code:'STORE_UNAVAILABLE'});
+    await assert.rejects(second.api.cancel(state.operationId,'client',true,'old'),{code:'STORE_UNAVAILABLE'});
+    assert.equal((await second.api.inspect(state.operationId)).revision,revision);
+    await second.api.cancel(state.operationId,'client',true,'new');
+    release.resolve();
+    assert.equal((await follow.completion).status,'cancelled');
+  }finally{release.resolve();await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([a.close(),b.close()]);}
+}));
+
+test('C30-R T40-T43 legacy filename identity filters unrelated corrupt snapshots conservatively',()=>withOwnedRun('C30R-legacy-digest',async directory=>{
+  const old=createLocalStateStore(directory);await old.open();
+  const original=setup({store:old,idPrefix:'legacy-filter-'});
+  await(await original.api.submit(request({requestId:'historical'}))).completion;
+  await original.api.close();await old.close();
+  const [name]=await snapshotFiles(directory);
+  const contents=await readFile(join(directory,name));
+  const store=createOperationStateStore(directory);await store.open();
+  const next=setup({store,idPrefix:'legacy-new-'});
+  try{
+    await writeFile(join(directory,name),'{');
+    await assert.rejects(next.api.submit(request({requestId:'historical'})),{code:'STORE_UNAVAILABLE'});
+    assert.equal((await(await next.api.submit(request({requestId:'unrelated'}))).completion).status,'finished');
+    await writeFile(join(directory,name),contents);
+    assert.equal((await(await next.api.submit(request({requestId:'historical'}))).completion).request.requestId,'historical');
+    await writeFile(join(directory,'f'.repeat(64)+'.json'),'{');
+    await assert.rejects(next.api.submit(request({requestId:'ambiguous'})),{code:'STORE_UNAVAILABLE'});
+  }finally{await next.api.close();await store.close();}
 }));

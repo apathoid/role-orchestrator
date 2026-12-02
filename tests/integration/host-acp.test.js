@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { getEventListeners, once } from 'node:events';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readDescriptor } from '../../src/hosts/local-control.js';
@@ -1665,3 +1665,62 @@ test('C25-R2 CP01–02 actual external ACP permission omits unknown metadata aft
       assert.ok(!updates.some(u=>u.sessionUpdate==='tool_call_update'&&u.locations?.some(l=>l.path==='/new')));
     }finally{await host.close();}
   }));
+
+test('C30-R T01-T05 exact ACP initial and continuation membership recovery uses session namespace', {timeout:20000},()=>withOwnedRun('C30R-acp-recover',async(cwd,sync)=>{
+  const config=await fixture(cwd),directory=join(cwd,'state');
+  let sessionId,initialId;
+  const meta=id=>({roleOrchestrator:{requestId:id}});
+  const first=launch(cwd,config);
+  try{
+    await initialize(first.agent);
+    ({sessionId}=await first.agent.request(a.session.new,{cwd,mcpServers:[]}));
+    assert.equal((await prompt(first.agent,sessionId,'initial ACP',meta('initial'))).stopReason,'end_turn');
+  }finally{await first.close();}
+  const path=join(directory,'sessions-v2',sessionId,'journal.json');
+  const journal=JSON.parse(await readFile(path,'utf8'));
+  initialId=journal.operations[0];
+  assert.equal(journal.requests[0].targetOperationId,null);
+  // Exact persisted state at the acceptance-before-membership crash boundary.
+  journal.operations=[];delete journal.requests[0].operationId;delete journal.requests[0].responseEventId;
+  await writeFile(path,JSON.stringify(journal));
+  const decoy=sync(process.execPath,[entry,'run','CLI decoy','--request-id','acp:'+sessionId+':initial','--config',config,'--format','json'],{cwd});
+  assert.equal(decoy.status,0,decoy.stderr);
+  assert.notEqual(JSON.parse(decoy.stdout).operationId,initialId);
+  const snapshotNames=await snapshotFiles(directory);
+  const before=await Promise.all(snapshotNames.map(name=>readFile(join(directory,name))));
+  const second=launch(cwd,config);
+  try{
+    await initialize(second.agent);
+    await second.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    const recovered=JSON.parse(await readFile(path,'utf8'));
+    assert.deepEqual(recovered.operations,[initialId]);
+    assert.equal(recovered.requests[0].operationId,initialId);
+    assert.ok(second.messages.some(message=>message.update.content?.text==='initial ACP'));
+    assert.deepEqual(await Promise.all(snapshotNames.map(name=>readFile(join(directory,name)))),before);
+    assert.equal((await prompt(second.agent,sessionId,'initial ACP',meta('initial'))).stopReason,'end_turn');
+    assert.deepEqual(await snapshotFiles(directory),snapshotNames);
+    await prompt(second.agent,sessionId,'follow ACP',meta('follow'));
+  }finally{await second.close();}
+  const continued=JSON.parse(await readFile(path,'utf8'));
+  assert.equal(continued.requests[1].targetOperationId,initialId);
+  delete continued.requests[1].operationId;
+  await writeFile(path,JSON.stringify(continued));
+  const third=launch(cwd,config);
+  try{
+    await initialize(third.agent);
+    await third.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    assert.equal(JSON.parse(await readFile(path,'utf8')).requests[1].operationId,initialId);
+  }finally{await third.close();}
+  const broken=JSON.parse(await readFile(path,'utf8'));
+  broken.requests=broken.requests.slice(0,1);broken.operations=[];
+  delete broken.requests[0].operationId;
+  await writeFile(path,JSON.stringify(broken));
+  await rm(operationDirectory(directory,initialId),{recursive:true,force:true});
+  const remaining=await snapshotFiles(directory);
+  const fourth=launch(cwd,config);
+  try{
+    await initialize(fourth.agent);
+    await assert.rejects(fourth.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]}));
+    assert.deepEqual(await snapshotFiles(directory),remaining);
+  }finally{await fourth.close();}
+}));

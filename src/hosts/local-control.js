@@ -348,7 +348,7 @@ export function callControl(descriptor, configurationRef, command, accepted, lau
         payload: { text: work.text, cwd: work.cwd, questionId: work.questionId,controllerProfile:work.controllerProfile,userSettings:work.userSettings,agentSkill:work.agentSkill,agentSkillSelection:work.agentSkillSelection,attachmentPaths:work.attachmentPaths, configurationRef, cancellationSource: work.cancellationSource, launch,
           stream: live?.notice && action !== 'subscribe' ? 'live' : undefined,
           interactive: live?.interactive ? 'yes' : undefined, reconnectKey: live?.reconnectKey,
-          ownerRequestId: answer?.ownerRequestId, answerKey: answer?.answerKey, reply: answer?.reply } });
+          ownerRequestId: answer?.ownerRequestId??work.ownerRequestId, answerKey: answer?.answerKey, reply: answer?.reply } });
     });
     socket.once('error', error => {
       if (terminalReceived) return;
