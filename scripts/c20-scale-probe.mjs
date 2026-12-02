@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { createAuthorityGrant, createOrchestrator, resourceSnapshot } from '../src/main/index.js';
 import { encodeSnapshot } from '../src/core/snapshot.js';
 import { createLocalStateStore } from '../src/adapters/state/local-store.js';
-import { final } from '../tests/fixtures/application.js';
+import { final, setup } from '../tests/fixtures/application.js';
+import { createOperationStateStore } from '../src/adapters/state/operation-store.js';
+import { readdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { request } from '../tests/fixtures/core.js';
 import { withOwnedRun } from './owned-run.mjs';
 
@@ -70,3 +73,56 @@ for(const count of [45,90,120]){
   });
 }
 console.log('C20_SCALE '+JSON.stringify({node:process.version,scope:'real local-store commits/reopen, deterministic ProviderPort, no model/transport latency; heap includes retained final state, serialized snapshot and probe references; not a constant-memory guarantee',results}));
+
+ // C30: compare the same deterministic workload with the old and new storage
+ // mechanisms. This is not a native-provider or whole historical-binary benchmark.
+ const scopedResults=[];
+ let reference;
+ for(const [layout,createStore] of [['legacy',createLocalStateStore],['operation',createOperationStateStore]]){
+   await withOwnedRun('C30-scale-'+layout,async directory=>{
+     const fd=()=>readdir('/proc/self/fd').then(entries=>entries.length,()=>null);
+     global.gc();
+     const before=process.memoryUsage().heapUsed,fdBefore=await fd();
+     let openMs=0,admissionMs=0,commitMs=0,commits=0,captureMs=0,closeMs=0,readMs=0;
+     const open=async()=>{const store=createStore(directory),start=performance.now();await store.open();openMs+=performance.now()-start;return store;};
+     const close=async store=>{const start=performance.now();await store.close();closeMs+=performance.now()-start;};
+     let store=await open(), ref, retrieved;
+     const capture=Buffer.from('x'.repeat(4096));
+     const fixture=setup({store:{...store,async commit(id,revision,next,payloads){
+       const start=performance.now();try{return await store.commit(id,revision,next,payloads);}finally{commits++;commitMs+=performance.now()-start;}
+     }},idPrefix:'c30-probe-',now:()=>100,async respond(invocation){
+       if(invocation.objective==='retrieve'){
+         const start=performance.now();retrieved=await invocation.contextAccess.fetch(ref);readMs+=performance.now()-start;
+       }else{
+         const start=performance.now();ref=await invocation.contextAccess.captureArtifact(capture);captureMs+=performance.now()-start;
+       }
+       return final(invocation);
+     }});
+     let state;
+     try{
+       for(let i=0;i<16;i++){
+         const start=performance.now();
+         const submission=await fixture.api.submit(request({requestId:'sample-'+i,text:'capture'}));
+         admissionMs+=performance.now()-start;state=await submission.completion;
+         assert.equal(state.status,'finished');
+       }
+       state=await(await fixture.api.resume(state.operationId,{requestId:'follow',text:'retrieve'})).completion;
+       assert.equal(state.status,'finished');
+       assert.ok(retrieved&&retrieved.kind!=='unavailable');
+       const comparison={contexts:fixture.invocations.map(item=>item.context),snapshot:encodeSnapshot(state),retrieved};
+       if(reference)assert.deepEqual(comparison,reference,'storage layout must not alter model-facing context or exact retrieval');
+       else reference=comparison;
+       const fdActive=await fd();
+       await fixture.api.close();await close(store);
+       for(let i=0;i<3;i++){store=await open();assert.equal(encodeSnapshot(await store.load(state.operationId)),comparison.snapshot);await close(store);}
+       const fdAfter=await fd();
+       global.gc();
+       const entries=await readdir(directory,{recursive:true});
+       const sizes=await Promise.all(entries.map(path=>stat(join(directory,path))));
+       scopedResults.push({layout,operations:16,invocations:fixture.invocations.length,commits,openMs,admissionMs,commitMs,captureMs,readMs,closeMs,
+         fdBefore,fdActive,fdAfter,heapDeltaBytes:process.memoryUsage().heapUsed-before,files:sizes.filter(item=>item.isFile()).length,
+         fileBytes:sizes.filter(item=>item.isFile()).reduce((sum,item)=>sum+item.size,0)});
+     }finally{await fixture.api.close();await store.close();}
+   });
+ }
+ console.log('C30_SCOPE '+JSON.stringify({node:process.version,scope:'same deterministic workload; 16 saved Operations, one follow-up, exact context/retrieval/snapshot comparison; 4 open/close cycles; retained fixture objects and comparison included in heap; file bytes not physical allocation; no native inference',results:scopedResults}));

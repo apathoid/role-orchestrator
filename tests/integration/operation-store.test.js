@@ -108,3 +108,47 @@ test('C30 A192 historical data read-only and initial redelivery preserves identi
     assert.equal((await(await next.api.submit(request({requestId:'new-request'}))).completion).status,'finished');
   }finally{await next.api.close();await store.close();}
 }));
+
+test('C30 A182 late provider detach holds only its Operation until final callback commit', {timeout:5000},()=>withOwnedRun('C30-late-owner',async directory=>{
+  const a=createOperationStateStore(directory),b=createOperationStateStore(directory);
+  await Promise.all([a.open(),b.open()]);
+  const entered=Promise.withResolvers(),closing=Promise.withResolvers(),detached=Promise.withResolvers();
+  let expire;
+  const first=setup({store:a,idPrefix:'late-a-',maxInvocations:null,invocationTimeoutMs:null,
+    schedule(ms,callback){assert.equal(ms,2000);expire=callback;return()=>{};},
+    respond(){entered.resolve();return new Promise(()=>{});},
+    close(){closing.resolve();return detached.promise;}
+  });
+  const second=setup({store:b,idPrefix:'late-b-'});
+  try{
+    const running=await first.api.submit(request({requestId:'late'}));
+    await entered.promise;
+    const id=running.operation.operationId;
+    await first.api.cancel(id);await closing.promise;expire();
+    const cancelled=await running.completion;
+    assert.equal(cancelled.status,'cancelled');
+    await assert.rejects(b.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
+    assert.equal((await(await second.api.submit(request({requestId:'unrelated'}))).completion).status,'finished');
+    detached.resolve();
+    for(let i=0;i<100&&a.ownsOperation(id);i++)await new Promise(resolve=>setTimeout(resolve,10));
+    assert.equal(a.ownsOperation(id),false);
+    const after=await second.api.inspect(id);
+    assert.equal(after.events.flatMap(e=>e.observations??[]).filter(o=>o.value?.status==='detached').length,1);
+    await b.acquireOperation(id);await b.releaseOperation(id);
+  }finally{detached.resolve();await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([a.close(),b.close()]);}
+}));
+
+test('C30 A181 injected Operation ID collision cannot overwrite an accepted snapshot',()=>withOwnedRun('C30-id-collision',async directory=>{
+  const a=createOperationStateStore(directory),b=createOperationStateStore(directory);
+  await Promise.all([a.open(),b.open()]);
+  const first=setup({store:a,idPrefix:'collision-'}),second=setup({store:b,idPrefix:'collision-'});
+  try{
+    const one=await(await first.api.submit(request({requestId:'one'}))).completion;
+    const files=await snapshotFiles(directory);
+    const prior=await Promise.all(files.map(name=>readFile(join(directory,name))));
+    await assert.rejects(second.api.submit(request({requestId:'two'})),{code:'STATE_STORE_IN_USE'});
+    assert.equal(second.invocations.length,0);
+    assert.deepEqual(await Promise.all(files.map(name=>readFile(join(directory,name)))),prior);
+    assert.equal((await first.api.inspect(one.operationId)).revision,one.revision);
+  }finally{await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([a.close(),b.close()]);}
+}));
