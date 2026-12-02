@@ -92,8 +92,9 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   /** @param {string} sessionId @param {Session['requests'][number]} request @param {Session} session */
   async function storedTurn(sessionId,request,session){
     const id=operationRequestId(sessionId,request.requestId);
-    const target=request.operationId??request.targetOperationId;
-    if(target!==undefined)return api.findRequest(id,true,target,sessionId);
+    // null is an explicit new-format initial target, not missing metadata.
+    if(request.operationId!==undefined)return api.findRequest(id,true,request.operationId,sessionId);
+    if(request.targetOperationId!==undefined)return api.findRequest(id,true,request.targetOperationId,sessionId);
     // Historical, incomplete membership is never guessed from an arbitrary
     // Operation. Search only known members and the old initial identity.
     const matches=await Promise.all([...session.operations.map(op=>api.findRequest(id,true,op)),api.findRequest(id,true,null)]);
@@ -264,7 +265,10 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         for (const request of session.requests) {
           if (request.operationId) continue;
           const operation = await storedTurn(sessionId,request,session);
-          if (operation&&turnRange(operation,operationRequestId(sessionId,request.requestId))) attach(session, request, operation.operationId);
+          if(operation){
+            if(!turnRange(operation,operationRequestId(sessionId,request.requestId)))throw invalid('Stored turn has no accepted input');
+            attach(session, request, operation.operationId);
+          }
         }
         session.cwd = cwd;
         let view=await settingsView(session);
@@ -394,6 +398,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           await save(session);
         }
         let operation = await storedTurn(sessionId,request,session);
+        if(operation&&!turnRange(operation,durableRequestId))throw invalid('Stored turn has no accepted input');
         const duplicate=operation!==undefined;
         if (!operation) {
           const target=request.targetOperationId;

@@ -356,7 +356,7 @@ export function createOrchestrator(deps) {
   /** @template T @param {string} operationId @param {()=>Promise<T>} task @param {boolean} [ownedOnly] */
   async function withOperation(operationId,task,ownedOnly=false){
     if(ownedOnly&&store.ownsOperation&&!store.ownsOperation(operationId))throw new OrchestrationError('STORE_UNAVAILABLE','Operation is no longer owned by this runtime');
-    await store.acquireOperation?.(operationId);
+    await store.acquireOperation?.(operationId,false,false);
     try{return await task();}finally{await releaseIfIdle(operationId);}
   }
 
@@ -444,7 +444,11 @@ export function createOrchestrator(deps) {
       const execution = await resolveExecution(request.workspaceContext, request.controllerProfile, {explicit:request.userSettings});
       requireRunning();
       const state = createOperation(ids.newId(), request, authority.reference, execution.limits, clock.now(), execution.settings);
-      if(store.bindInitialRequest && !await store.bindInitialRequest(requestId,state.operationId,namespace)){
+      // Reserve the unique Operation slot before publishing its address.
+      // A UUID collision must never bind another namespace to that snapshot.
+      await store.acquireOperation?.(state.operationId,true,false);
+      try {
+        if(store.bindInitialRequest && !await store.bindInitialRequest(requestId,state.operationId,namespace)){
           // Another runtime published the address before us. Only the exact
           // authoritative snapshot can establish acceptance, never the binding.
           const prior=await findRequest(requestId,true,null,namespace);
@@ -452,9 +456,8 @@ export function createOrchestrator(deps) {
           authorizeRedelivery(prior);
           if(!sameRecord({...prior.request,configurationRef},request))throw new OrchestrationError('IDENTITY_CONFLICT','Request id reused');
           return activeSubmission(prior);
-      }
-      await store.acquireOperation?.(state.operationId,true);
-      try {
+        }
+        await store.prepareOperation?.(state.operationId);
         const failure = await commit(state, null,undefined,prepared.payloads);
         if (failure) throw failure.error;
         trace(state, 'operation.accepted', 'ACCEPTED');
@@ -469,15 +472,23 @@ export function createOrchestrator(deps) {
     if (input === undefined) {
       return serialize(async () => {
         requireRunning();
+        /** @param {Operation} state */
+        const readOnly=state=>running.has(operationId)||(state.status!=='active'&&
+          !(controllerFailureWaiting(state)&&hasRecoverableWorkers(state)));
+        const observed=await inspect(operationId);
+        if(readOnly(observed)){
+          authorizeRedelivery(observed);
+          return activeSubmission(observed);
+        }
         return withOperation(operationId,async()=>{
-        const state = await inspect(operationId);
-        if (running.has(operationId) || (state.status !== 'active' &&
-            !(controllerFailureWaiting(state) && hasRecoverableWorkers(state)))) return activeSubmission(state);
-        const execution = await resolveExecution(workspaceContextFor(state), controllerProfileFor(state), {recovery:acceptedSettingsFor(state)});
-        requireRunning();
-        const next = await transition(state, { kind: 'operation.recovered', trusted: trusted(execution, state) });
-        notifyAccepted(accepted, operationId);
-        return launch(next, execution, true);
+          const state=await inspect(operationId);
+          if(readOnly(state)){authorizeRedelivery(state);return activeSubmission(state);}
+          const execution = await resolveExecution(workspaceContextFor(state), controllerProfileFor(state), {recovery:acceptedSettingsFor(state)});
+          requireRunning();
+          await store.prepareOperation?.(operationId);
+          const next = await transition(state, { kind: 'operation.recovered', trusted: trusted(execution, state) });
+          notifyAccepted(accepted, operationId);
+          return launch(next, execution, true);
         },ownedOnly);
       });
     }
@@ -487,8 +498,8 @@ export function createOrchestrator(deps) {
     if(decoded?.kind==='rejected')throw new OrchestrationError(decoded.reason.code,decoded.reason.expected,decoded.reason.path);
     return serialize(async () => {
       requireRunning();
-      return withOperation(operationId,async()=>{
-      const state = await inspect(operationId);
+      /** @param {Operation} state */
+      async function checkInput(state){
       const all = store.acquireOperation?[state]:(await store.list()).filter(isAvailable);
       const raw=input&&typeof input==='object'&&'requestId' in input&&typeof input.requestId==='string'?input.requestId:undefined;
       const previous=state.events.find(event=>event.kind==='operation.continued'&&event.input.requestId===raw);
@@ -503,7 +514,7 @@ export function createOrchestrator(deps) {
         const event = operation.events.find(item => item.kind === 'operation.continued' && item.input.requestId === follow.requestId);
         if (event?.kind === 'operation.continued') {
           if (operation.operationId === operationId && sameRecord(event.input, follow)){
-            authorizeRedelivery(state);return activeSubmission(state);
+            authorizeRedelivery(state);return {duplicate:true,prepared,follow};
           }
           throw new OrchestrationError('IDENTITY_CONFLICT', 'Request id reused');
         }
@@ -511,6 +522,17 @@ export function createOrchestrator(deps) {
       if (reservedEvidenceRef(follow.requestId) || evidenceRefs(state.request.requestId, state.events).observations.has(follow.requestId)) {
         throw new OrchestrationError('INVALID_PROPOSAL', 'Request id collides with a context reference', '$.requestId');
       }
+      return {duplicate:false,prepared,follow};
+      }
+      const observed=await inspect(operationId);
+      const checked=await checkInput(observed);
+      if(checked.duplicate)return activeSubmission(observed);
+      return withOperation(operationId,async()=>{
+      const state=await inspect(operationId);
+      // The first read is advisory; another owner may have accepted the same
+      // continuation before acquisition. No maintenance until checked again.
+      const {duplicate,prepared,follow}=store.acquireOperation?await checkInput(state):checked;
+      if(duplicate)return activeSubmission(state);
       const question = state.waiting?.kind === 'question' ? state.waiting : undefined;
       if (follow.questionId !== question?.questionId) {
         throw new OrchestrationError('INVALID_PROPOSAL', 'Question is missing, closed or belongs to another operation', '$.questionId');
@@ -519,6 +541,7 @@ export function createOrchestrator(deps) {
         explicit:follow.userSettings, inherited:follow.replaceSettings ? undefined : acceptedSettingsFor(state)?.overrides,
       });
       requireRunning();
+      await store.prepareOperation?.(operationId);
       const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },prepared.payloads);
       notifyAccepted(accepted, operationId);
       return launch(next, execution, true);
@@ -662,6 +685,7 @@ export function createOrchestrator(deps) {
     return serialize(()=>withOperation(operationId,async()=>{
       const state = await inspect(operationId);
       if (source === 'shutdown' && state.status === 'finished') return state;
+      await store.prepareOperation?.(operationId);
       const next = await transition(state, { kind: 'operation.cancelled', source }).finally(() => {
         if (source === 'shutdown') stopOperation(operationId, source);
       });

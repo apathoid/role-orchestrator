@@ -54,12 +54,14 @@ export async function probeScopedOperation(directory,operationId){
  * single snapshot/artifact implementation and a read-only legacy reader.
  * @param {string} directory
  * @param {{acquired?:(id:string)=>Promise<void>,released?:(id:string)=>Promise<void>}} [ownership]
- * @returns {StateStore & ArtifactStore & Required<Pick<StateStore,'acquireOperation'|'releaseOperation'|'ownsOperation'|'assertOperationIdle'|'bindInitialRequest'>>}
+ * @returns {StateStore & ArtifactStore & Required<Pick<StateStore,'acquireOperation'|'prepareOperation'|'releaseOperation'|'ownsOperation'|'assertOperationIdle'|'bindInitialRequest'>>}
  */
 export function createOperationStateStore(directory,ownership={}){
   const root=resolve(directory), operations=join(root,'operations-v2'), initial=initialDirectory(root);
   /** @type {Map<string,ReturnType<typeof createLocalStateStore>>} */
   const owned=new Map();
+  /** @type {Set<string>} */
+  const prepared=new Set();
   let opened=false;
   /** @type {ArtifactRetention|undefined} */
   let policy;
@@ -77,20 +79,32 @@ export function createOperationStateStore(directory,ownership={}){
     await reader.open();
     try{return await read(reader);}finally{await reader.close();}
   }
-  /** @template T @param {string|undefined} id @param {(reader:ReturnType<typeof createLocalStateStore>)=>Promise<T>} read */
-  async function source(id,read){
+  /** @template T @param {string|undefined} id @param {(reader:ReturnType<typeof createLocalStateStore>)=>Promise<T>} read @param {T} unavailable */
+  async function source(id,read,unavailable){
     requireOpen();
-    if(id===undefined)throw new LocalStoreError('io');
+    if(id===undefined)return unavailable;
     const local=owned.get(id);
     if(local)return read(local);
     const path=operationDirectory(root,id);
-    return readOnly(await exists(path)?path:root,read);
+    const sourcePath=await exists(path)?path:root;
+    // The absence of a new-format directory is not proof of a historical
+    // Operation. Never use an unrelated historical blob by digest alone.
+    if(!await readLocalOperation(sourcePath,id))return unavailable;
+    return readOnly(sourcePath,read);
+  }
+  /** @param {string} id */
+  async function prepare(id){
+    if(prepared.has(id))return;
+    const local=writer(id);
+    await local.maintain(policy);
+    await ownership.acquired?.(id);
+    prepared.add(id);
   }
   /** @param {string} id */
   async function release(id){
     const local=owned.get(id);
     if(!local)return;
-    try{await ownership.released?.(id);}finally{
+    try{if(prepared.delete(id))await ownership.released?.(id);}finally{
       try{await local.close();}finally{owned.delete(id);}
     }
   }
@@ -108,10 +122,11 @@ export function createOperationStateStore(directory,ownership={}){
       policy=retention;
       opened=true;
     },
-    async acquireOperation(id,create=false){
+    async acquireOperation(id,create=false,prepareNow=true){
       requireOpen();
       if(owned.has(id)){
         if(create)throw new LocalStoreError('in_use');
+        if(prepareNow)await prepare(id);
         return;
       }
       const path=operationDirectory(root,id);
@@ -125,13 +140,14 @@ export function createOperationStateStore(directory,ownership={}){
         if(await readLocalOperation(root,id))throw Object.assign(new Error('Historical Operation is read-only; resume is not supported'),{code:'STORE_UNAVAILABLE'});
         throw Object.assign(new Error('Unknown Operation'),{code:'INVALID_PROPOSAL',path:'$.operationId'});
       }
-      const local=createLocalStateStore(path);
-      await local.open(policy);
+      const local=createLocalStateStore(path,fs,false,true);
+      await local.open();
       try{
         owned.set(id,local);
-        await ownership.acquired?.(id);
-      }catch(error){owned.delete(id);await local.close();throw error;}
+        if(prepareNow)await prepare(id);
+      }catch(error){await release(id);throw error;}
     },
+    prepareOperation:prepare,
     releaseOperation:release,
     ownsOperation:id=>owned.has(id),
     async assertOperationIdle(id){
@@ -194,9 +210,9 @@ export function createOperationStateStore(directory,ownership={}){
       catch{return {kind:'unavailable'};}
     },
     writeArtifact:(bytes,max,id)=>writer(id).writeArtifact(bytes,max),
-    readArtifact:(ref,max,id)=>source(id,reader=>reader.readArtifact(ref,max)),
-    readArtifactSlice:(ref,offset,length,id)=>source(id,reader=>reader.readArtifactSlice?.(ref,offset,length)??Promise.resolve({kind:'unavailable'})),
-    artifactPresence:(ref,id)=>source(id,reader=>reader.artifactPresence(ref)),
+    readArtifact:(ref,max,id)=>source(id,reader=>reader.readArtifact(ref,max),{kind:'unavailable'}),
+    readArtifactSlice:(ref,offset,length,id)=>source(id,reader=>reader.readArtifactSlice?.(ref,offset,length)??Promise.resolve({kind:'unavailable'}),{kind:'unavailable'}),
+    artifactPresence:(ref,id)=>source(id,reader=>reader.artifactPresence(ref),'missing'),
     async close(){
       opened=false;
       const settled=await Promise.allSettled([...owned.keys()].map(release));
