@@ -368,7 +368,7 @@ test('CLI can inspect and cancel live ACP work while new prompts stay with ACP',
         assert.equal(inspected.status, 0, inspected.stderr);
         assert.equal(JSON.parse(inspected.stdout).status, 'active');
         assert.equal(cli('run', 'new').status,0);
-        assert.match(cli('resume',id).stderr, /CONTROL_ACP_SESSION_REQUIRED/);
+        assert.match(cli('resume',operationId).stderr, /CONTROL_ACP_SESSION_REQUIRED/);
         const cancelled = cli('cancel', operationId);
         assert.equal(cancelled.status, 0, cancelled.stderr);
         assert.equal(JSON.parse(cancelled.stdout).status, 'cancelled');
@@ -903,10 +903,11 @@ test('C17R external ACP never forwards private configured Controller capture',{t
 }));
 
 
-test('C23 A127/A130 two ACP processes and one CLI overlap; restart changed config retains session and other owners',
+test('C30 A180/A186 two ACP processes and one CLI share a Store; restart retains independent session and other owners',
   { timeout: 30_000, skip: process.env.C10_SOCKET_UNAVAILABLE === '1' }, () =>
   withOwnedRun('C23-acp-concurrent', async (cwd,sync) => {
     const config=await fixture(cwd,{storage:undefined});
+    const configured=JSON.parse(await readFile(config,'utf8'));configured.profiles.secondary={provider:'test',model:'fixture'};await writeFile(config,JSON.stringify(configured));
     const other=join(cwd,'other.json'), cliConfig=join(cwd,'cli.json');
     const original=await readFile(config,'utf8');
     await writeFile(other,original); await writeFile(cliConfig,original);
@@ -945,6 +946,7 @@ test('C23 A127/A130 two ACP processes and one CLI overlap; restart changed confi
       await assert.rejects(second.agent.request(a.session.load,{sessionId:history,cwd,mcpServers:[]}));
       const {sessionId:one}=await first.agent.request(a.session.new,{cwd,mcpServers:[]});
       const {sessionId:two}=await second.agent.request(a.session.new,{cwd,mcpServers:[]});
+      await second.agent.request(a.session.setConfigOption,{sessionId:two,configId:'controllerProfile',value:'secondary'});
       const heldA=prompt(first.agent,one,'hold ACP A');
       const heldB=prompt(second.agent,two,'hold ACP B');
       for (const turn of [heldA,heldB]) {turn.catch(()=>{});turns.push(turn);}
@@ -954,6 +956,9 @@ test('C23 A127/A130 two ACP processes and one CLI overlap; restart changed confi
       cli.stdout.on('data',bytes=>{stdout+=bytes;}); cli.stderr.on('data',bytes=>{stderr+=bytes;});
       cliClosed=once(cli,'close').then(([code])=>({code,stdout,stderr}));
       const [opA,opB,opC]=await Promise.all([active(storeA,'hold ACP A'),active(shared,'hold ACP B'),active(storeC,'hold CLI C')]);
+      assert.equal(opA.acceptedSettings.profileId,'primary');
+      assert.equal(opB.acceptedSettings.profileId,'secondary');
+      await first.agent.request(a.session.setConfigOption,{sessionId:history,configId:'controllerProfile',value:'primary'});
       assert.equal((await readDescriptor(operationDirectory(shared,opA.operationId))).pid,first.child.pid);
       assert.equal((await readDescriptor(operationDirectory(shared,opB.operationId))).pid,second.child.pid);
       assert.equal((await readDescriptor(operationDirectory(shared,opC.operationId))).pid,cli.pid);
@@ -977,7 +982,10 @@ test('C23 A127/A130 two ACP processes and one CLI overlap; restart changed confi
       assert.ok(reopened.messages.some(message=>message.sessionId===history&&message.update.content?.text==='settings'));
       assert.equal((await prompt(reopened.agent,history,'settings')).stopReason,'end_turn');
       const answer=reopened.messages.filter(message=>message.sessionId===history&&message.update.sessionUpdate==='agent_message_chunk').at(-1);
-      assert.equal(JSON.parse(answer.update.content.text)[0],'secondary');
+      assert.equal(JSON.parse(answer.update.content.text)[0],'primary');
+      await reopened.agent.request(a.session.setConfigOption,{sessionId:history,configId:'controllerProfile',value:'secondary'});
+      assert.equal((await prompt(reopened.agent,history,'settings')).stopReason,'end_turn');
+      assert.equal(JSON.parse(reopened.messages.filter(message=>message.sessionId===history&&message.update.sessionUpdate==='agent_message_chunk').at(-1).update.content.text)[0],'secondary');
       await reopened.close(); reopenedClosed=true;
       assert.equal((await active(shared,'hold ACP B')).operationId,opB.operationId);
       assert.equal((await active(storeC,'hold CLI C')).operationId,opC.operationId);
