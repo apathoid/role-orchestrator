@@ -45,6 +45,9 @@ await withOwnedRun(removal ? 'C00-removal' : 'C00-package', async (directory, ru
   const installed = join(consumer, 'node_modules', pkg.name);
   await mkdir(installed, { recursive: true });
   checked('tar', ['-xf', join(directory, packed.filename), '--strip-components=1', '-C', installed], consumer);
+  for (const required of ['LICENSE', 'docs/README.md', 'docs/GETTING_STARTED.md', 'docs/CONFIGURATION.md', 'docs/CLI.md', 'docs/ACP.md']) {
+    await access(join(installed, required));
+  }
   checked(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { registerHooks } from 'node:module';

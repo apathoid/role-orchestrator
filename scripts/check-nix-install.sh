@@ -10,7 +10,13 @@ mkdir -p "$temporary/work" "$temporary/bin" "$XDG_CONFIG_HOME/role-orchestrator"
 
 nix build --no-update-lock-file --no-link "$checkout#role-orchestrator"
 package=$(nix path-info "$checkout#role-orchestrator")
-test ! -e "$package/lib/node_modules/role-orchestrator/development"
+product="$package/lib/node_modules/role-orchestrator"
+for excluded in development tests scripts .agents AGENTS.md docs/roadmap; do
+  test ! -e "$product/$excluded"
+done
+for required in LICENSE docs/README.md docs/GETTING_STARTED.md docs/CONFIGURATION.md docs/CLI.md docs/ACP.md; do
+  test -f "$product/$required"
+done
 node "$package/lib/node_modules/role-orchestrator/node_modules/@openai/codex/bin/codex.js" --version | grep "codex-cli"
 nix profile add --profile "$temporary/profile" "$checkout#role-orchestrator"
 

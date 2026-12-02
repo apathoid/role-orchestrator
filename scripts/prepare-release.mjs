@@ -31,7 +31,7 @@ try {
   assert.deepEqual({ filename: primary.filename, bytes: primary.bytes, sha256: primary.sha256,
     contents: primary.contents }, repeat, 'Package must be byte reproducible within this toolchain');
   for (const required of ['package.json', 'README.md', 'CHANGELOG.md', 'src/main/index.js',
-    'src/main/cli.js', 'docs/PRODUCT.md']) {
+    'src/main/cli.js', 'docs/PRODUCT.md', 'LICENSE', 'docs/README.md', 'docs/GETTING_STARTED.md', 'docs/CONFIGURATION.md', 'docs/CLI.md', 'docs/ACP.md']) {
     assert.ok(primary.contents.includes(required), 'Missing release file: ' + required);
   }
   assert.ok(!primary.contents.some(path => /(^|\/)(development|tests|scripts|\.agents|roadmap|node_modules)(\/|$)/.test(path)));
