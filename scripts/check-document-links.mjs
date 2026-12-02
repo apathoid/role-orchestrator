@@ -36,7 +36,7 @@ function anchors(body) {
 // Ignore Markdown-looking examples in inline code. Keep code span contents
 // out of link matching, while allowing a code span in an actual link label.
 function withoutInlineCode(line) {
-  return line.replace(/(\x60+)([^\n]*?)\1(?!\x60)/g, span => ' '.repeat(span.length));
+  return line.replace(/(?<!\x60)(\x60+)(?!\x60)([^\n]*?)(?<!\x60)\1(?!\x60)/g, span => ' '.repeat(span.length));
 }
 export async function checkDocumentLinks(root, paths) {
   const cache = new Map();
@@ -44,7 +44,9 @@ export async function checkDocumentLinks(root, paths) {
   for (const path of paths) {
     for (const line of outsideFences(await readFile(resolve(root, path), 'utf8'))) {
       for (const match of withoutInlineCode(line).matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
-        const [target, fragment] = match[1].split('#');
+        const hash = match[1].indexOf('#');
+        const target = hash === -1 ? match[1] : match[1].slice(0, hash);
+        const fragment = hash === -1 ? undefined : match[1].slice(hash + 1);
         if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
         const actual = target ? resolve(root, dirname(path), decodeURIComponent(target)) : resolve(root, path);
         const inside = relative(root, actual);

@@ -27,13 +27,14 @@ test('C29-R: actual Markdown subset resolves local, same-document, legacy, encod
     '[duplicate](docs/guide.md#repeat-2)', '[next duplicate](docs/guide.md#repeat-3)',
     '[\x60API\x60](docs/guide.md#api-and-settings)',
     '[external](https://example.invalid/no-file)',
-    '\x60[example](absent.md)\x60', '\x60\x60\x60md', '[example](absent.md)', '\x60\x60\x60',
+    '\x60[example](absent.md)\x60', '\x60\x60[example](absent.md) with a \x60 tick\x60\x60', '\x60\x60\x60md', '[example](absent.md)', '\x60\x60\x60',
   ].join('\n'));
   assert.equal(await checkDocumentLinks(root, ['README.md']), 10);
 }));
 test('C29-R: broken local files, fragments, encoded paths and root escapes are refused', () => fixture(async (root, write) => {
   for (const [href, reason] of [
     ['absent.md', /Broken link/], ['docs/guide.md#absent', /Broken anchor/],
+    ['docs/guide.md#repeat#absent', /Broken anchor/],
     ['docs/guide.md#repeat-4', /Broken anchor/], ['../outside.md', /Link escapes root/],
     ['%2e%2e/outside.md', /Link escapes root/], ['docs/%ZZ.md', URIError],
   ]) {

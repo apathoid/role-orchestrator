@@ -280,7 +280,10 @@ for (const mode of ['canonical-first', 'position-first', 'ranges', 'fetch-excerp
       const decoded = decodeSnapshot(encodeSnapshot(state));
       assert.equal(decoded.kind, 'accepted');
       const history = operationHistory(decoded.value);
-      assert.deepEqual(history.find(item=>item.ref===ref), raw);
+      // Snapshot v1 decoding may materialize absent optional properties as
+      // undefined. Compare the full persisted JSON value, not JS object shape.
+      const saved = history.find(item=>item.ref===ref);
+      assert.deepEqual(JSON.parse(JSON.stringify(saved)), JSON.parse(JSON.stringify(raw)));
       assert.equal(history.find(item=>item.ref===other).value, value);
     } finally { await fx.api.close(); }
   });

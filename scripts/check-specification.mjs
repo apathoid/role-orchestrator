@@ -35,11 +35,21 @@ const paths = [
   ...await markdownFiles(resolve(root, '.agents')),
   resolve(root, 'scripts/README.md'),
 ];
+const activePaths = [
+  ...pkg.files.filter(path => path.endsWith('.md')),
+  'AGENTS.md', 'CONTRIBUTING.md', '.agents/REASONING.md',
+  'docs/roadmap/README.md', 'docs/roadmap/STATUS.md',
+  'docs/roadmap/IMPLEMENTATION_PLAN.md', 'docs/roadmap/NATIVE_ACCEPTANCE.md',
+  'docs/roadmap/HISTORY.md', 'scripts/README.md',
+];
+const activeSet = new Set(activePaths.map(path => resolve(root, path)));
 let linkCount = 0;
 for (const path of paths) {
   const body = await readFile(path, 'utf8');
   assert.equal((body.match(/^\x60\x60\x60/gm) ?? []).length % 2, 0, 'Unclosed fence: ' + path);
-  for (const match of body.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
+  // Active documents use the installed-document subset checker below. Keep
+  // the existing broad existence check for historical/other records intact.
+  if (!activeSet.has(path)) for (const match of body.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)) {
     const target = match[1].split('#')[0];
     if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
     const actual = resolve(dirname(path), target);
@@ -48,13 +58,7 @@ for (const path of paths) {
   }
   for (const match of body.matchAll(/\x60\x60\x60json\n([\s\S]*?)\n\x60\x60\x60/g)) JSON.parse(match[1]);
 }
-const activeLinks = await checkDocumentLinks(root, [
-  ...pkg.files.filter(path => path.endsWith('.md')),
-  'AGENTS.md', 'CONTRIBUTING.md', '.agents/REASONING.md',
-  'docs/roadmap/README.md', 'docs/roadmap/STATUS.md',
-  'docs/roadmap/IMPLEMENTATION_PLAN.md', 'docs/roadmap/NATIVE_ACCEPTANCE.md',
-  'docs/roadmap/HISTORY.md', 'scripts/README.md',
-]);
+const activeLinks = await checkDocumentLinks(root, activePaths);
 console.log('PASS active documentation: ' + activeLinks + ' local links and anchors');
 const cluster = await read('docs/roadmap/C12_ACCEPTANCE_DELIVERY.md');
 const subtasks = [...cluster.matchAll(/^### C12\.0\.(\d+) —/gm)].map(x => Number(x[1]));
@@ -82,6 +86,6 @@ for (const suite of ['foundation','core','contracts','integration','acceptance']
 // CI executes those commands independently; adding an aggregate suite must also
 // update regression.yml. Keep this check about engineering coverage, not runtime.
 checkRegressionSuites(pkg.scripts.test, await read('.github/workflows/regression.yml'));
-console.log(JSON.stringify({markdownFiles:paths.length,localLinks:linkCount,
+console.log(JSON.stringify({markdownFiles:paths.length,localLinks:linkCount+activeLinks,
   requirements:requirements.length,acceptanceScenarios:scenarios.length,migrationCriteria:migration.length,
   runtimeTests:'NOT RUN: specification validation only'},null,2));
