@@ -484,13 +484,10 @@ export function createOrchestrator(deps) {
         const readOnly=state=>running.has(operationId)||(state.status!=='active'&&
           !(controllerFailureWaiting(state)&&hasRecoverableWorkers(state)));
         const observed=await inspect(operationId);
-        if(readOnly(observed)){
-          authorizeRedelivery(observed);
-          return activeSubmission(observed);
-        }
+        if(readOnly(observed))return activeSubmission(observed);
         return withOperation(operationId,async()=>{
           const state=await inspect(operationId);
-          if(readOnly(state)){authorizeRedelivery(state);return activeSubmission(state);}
+          if(readOnly(state))return activeSubmission(state);
           const execution = await resolveExecution(workspaceContextFor(state), controllerProfileFor(state), {recovery:acceptedSettingsFor(state)});
           requireRunning();
           await store.prepareOperation?.(operationId);

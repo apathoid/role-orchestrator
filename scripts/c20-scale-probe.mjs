@@ -5,6 +5,7 @@ import { createLocalStateStore } from '../src/adapters/state/local-store.js';
 import { final, setup } from '../tests/fixtures/application.js';
 import { createOperationStateStore } from '../src/adapters/state/operation-store.js';
 import { readdir, stat } from 'node:fs/promises';
+import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
 import { request } from '../tests/fixtures/core.js';
 import { withOwnedRun } from './owned-run.mjs';
@@ -83,7 +84,7 @@ console.log('C20_SCALE '+JSON.stringify({node:process.version,scope:'real local-
      const fd=()=>readdir('/proc/self/fd').then(entries=>entries.length,()=>null);
      global.gc();
      const before=process.memoryUsage().heapUsed,fdBefore=await fd();
-     let openMs=0,admissionMs=0,commitMs=0,commits=0,captureMs=0,closeMs=0,readMs=0;
+     let openMs=0,admissionMs=0,continuationAdmissionMs=0,commitMs=0,commits=0,captureMs=0,closeMs=0,readMs=0;
      const open=async()=>{const store=createStore(directory),start=performance.now();await store.open();openMs+=performance.now()-start;return store;};
      const close=async store=>{const start=performance.now();await store.close();closeMs+=performance.now()-start;};
      let store=await open(), ref, retrieved;
@@ -106,7 +107,10 @@ console.log('C20_SCALE '+JSON.stringify({node:process.version,scope:'real local-
          admissionMs+=performance.now()-start;state=await submission.completion;
          assert.equal(state.status,'finished');
        }
-       state=await(await fixture.api.resume(state.operationId,{requestId:'follow',text:'retrieve'})).completion;
+       const continuationStart=performance.now();
+       const continuation=await fixture.api.resume(state.operationId,{requestId:'follow',text:'retrieve'});
+       continuationAdmissionMs=performance.now()-continuationStart;
+       state=await continuation.completion;
        assert.equal(state.status,'finished');
        assert.ok(retrieved&&retrieved.kind!=='unavailable');
        const comparison={contexts:fixture.invocations.map(item=>item.context),snapshot:encodeSnapshot(state),retrieved};
@@ -119,9 +123,26 @@ console.log('C20_SCALE '+JSON.stringify({node:process.version,scope:'real local-
        global.gc();
        const entries=await readdir(directory,{recursive:true});
        const sizes=await Promise.all(entries.map(path=>stat(join(directory,path))));
-       scopedResults.push({layout,operations:16,invocations:fixture.invocations.length,commits,openMs,admissionMs,commitMs,captureMs,readMs,closeMs,
+       scopedResults.push({layout,operations:16,invocations:fixture.invocations.length,commits,openMs,admissionMs,continuationAdmissionMs,commitMs,captureMs,readMs,closeMs,
          fdBefore,fdActive,fdAfter,heapDeltaBytes:process.memoryUsage().heapUsed-before,files:sizes.filter(item=>item.isFile()).length,
          fileBytes:sizes.filter(item=>item.isFile()).reduce((sum,item)=>sum+item.size,0)});
+       if(layout==='legacy'){
+         let reads=0,bytes=0;
+         const reader=createLocalStateStore(directory,{...fs,async readFile(...args){const result=await fs.readFile(...args);reads++;bytes+=result.byteLength;return result;}},true);
+         await reader.open();
+         try{
+           const measures=[];
+           for(const [kind,id] of [['full',undefined],['matched','sample-15'],['absent','not-accepted']]){
+             reads=0;bytes=0;const start=performance.now();
+             const found=await reader.list(id);
+             measures.push({kind,reads,bytes,ms:performance.now()-start,entries:found.length});
+             if(kind==='full')assert.equal(found.length,16);
+             if(kind==='matched')assert.deepEqual(found,[state]);
+             if(kind==='absent')assert.deepEqual(found,[]);
+           }
+           console.log('C30R_LEGACY_LOOKUP '+JSON.stringify({operations:16,measures,scope:'same legacy snapshots; actual readFile calls and bytes; filename filtering only, no timing threshold'}));
+         }finally{await reader.close();}
+       }
      }finally{await fixture.api.close();await store.close();}
    });
  }

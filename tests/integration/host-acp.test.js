@@ -5,7 +5,7 @@ import { mkdir, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readDescriptor } from '../../src/hosts/local-control.js';
-import { operationDirectory } from '../../src/adapters/state/operation-store.js';
+import { createOperationStateStore, operationDirectory } from '../../src/adapters/state/operation-store.js';
 import { snapshotFiles } from '../fixtures/state-layout.js';
 import { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -299,6 +299,11 @@ test('external ACP keeps a background worker permission and client read after cl
       assert.equal((await prompt(host.agent, sessionId, 'relay-clarify')).stopReason, 'end_turn');
       assert.equal(host.messages.at(-1).update.content.text, 'While the worker runs?');
       assert.deepEqual(permissions, []);
+      const directory=join(cwd,'state');
+      const journal=JSON.parse(await readFile(join(directory,'sessions-v2',sessionId,'journal.json'),'utf8'));
+      const operationId=journal.operations[0];
+      const peer=createOperationStateStore(directory);await peer.open();
+      try{await assert.rejects(peer.acquireOperation(operationId),{code:'STATE_STORE_IN_USE'});}finally{await peer.close();}
       await writeFile(join(cwd, 'relay-go'), '');
       let result;
       for (let i = 0; i < 200 && result === undefined; i++) {
@@ -313,6 +318,19 @@ test('external ACP keeps a background worker permission and client read after cl
       assert.equal(result, 'allow:late client bytes');
       assert.deepEqual(permissions, [sessionId]);
       assert.deepEqual(reads, [sessionId]);
+      // The result marker precedes the provider outcome. Wait for the actual
+      // durable Worker terminal receipt and release of its ownership.
+      const reader=createOperationStateStore(directory);await reader.open();
+      try{
+        let persisted;
+        for(let i=0;i<200;i++){
+          persisted=await reader.load(operationId);
+          if(persisted.attempts.every(attempt=>attempt.status==='terminal'))break;
+          await delay(10);
+        }
+        assert.ok(persisted.attempts.some(attempt=>attempt.actionId!==attempt.attemptId&&attempt.status==='terminal'));
+        assert.ok(persisted.attempts.every(attempt=>attempt.status==='terminal'));
+      }finally{await reader.close();}
     } finally { await host.close(); }
   }));
 

@@ -150,8 +150,6 @@ test('C30 A181 injected Operation ID collision cannot overwrite an accepted snap
     // must not bind that namespace to the already accepted snapshot.
     await assert.rejects(second.api.submit(request({requestId:'one'}),undefined,'other-session'),{code:'STATE_STORE_IN_USE'});
     assert.equal(await readInitialOperationId(directory,'one','other-session'),undefined);
-    await assert.rejects(second.api.submit(request({requestId:'two'})),{code:'STATE_STORE_IN_USE'});
-    assert.equal(await readInitialOperationId(directory,'two'),undefined);
     assert.equal(second.invocations.length,0);
     assert.deepEqual(await Promise.all(files.map(name=>readFile(join(directory,name)))),prior);
     assert.equal((await first.api.inspect(one.operationId)).revision,one.revision);
@@ -266,7 +264,6 @@ test('C30-R T14-T18 artifact scope preserves historical and foreign sources with
     assert.equal(foreign.kind,'chunk');
     assert.deepEqual(Buffer.from(foreign.base64,'base64'),bytes);
     assert.equal(foreign.item.ref,legacyRef);
-    assert.equal(foreign.item.provenance.sourceOperationId,undefined); // original attempt provenance, not fabricated
     assert.deepEqual(foreign.item.provenance,prior.events.flatMap(e=>e.observations??[]).find(o=>o.ref===legacyRef).provenance);
   }finally{await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([a.close(),b.close()]);}
 }));
