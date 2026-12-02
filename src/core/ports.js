@@ -87,6 +87,11 @@
  *   open: (retention?: ArtifactRetention) => Promise<void>,
  *   load: (operationId: string) => Promise<Operation | undefined>,
  *   supportsUserPayloadCommit?:true,
+ *   acquireOperation?: (operationId: string, create?: boolean) => Promise<void>,
+ *   releaseOperation?: (operationId: string) => Promise<void>,
+ *   ownsOperation?: (operationId: string) => boolean,
+ *   assertOperationIdle?: (operationId: string) => Promise<void>,
+ *   bindInitialRequest?: (requestId: string, operationId: string) => Promise<boolean>,
  *   commit: (operationId: string, expectedRevision: number | null, next: Operation, payloads?:readonly UserPayload[]) => Promise<CommitResult>,
  *   list: (requestId?: string) => Promise<readonly StateListEntry[]>,
  *   close: () => Promise<void>,
@@ -99,10 +104,10 @@
  * @typedef {'present' | 'missing' | 'retention'} ArtifactPresence
  * @typedef {{kind: 'available', bytes: Uint8Array} | {kind: 'unavailable', reason?: 'retention'} | {kind: 'integrity_error'}} ArtifactRead
  * @typedef {{
- *   writeArtifact: (bytes: Uint8Array, maxBytes: number) => Promise<ArtifactReference>,
- *   readArtifact: (reference: ArtifactReference, maxBytes: number) => Promise<ArtifactRead>,
- *   readArtifactSlice?: (reference: ArtifactReference, offset: number, length: number) => Promise<ArtifactRead>,
- *   artifactPresence: (reference: ArtifactReference) => Promise<ArtifactPresence>
+ *   writeArtifact: (bytes: Uint8Array, maxBytes: number, operationId?: string) => Promise<ArtifactReference>,
+ *   readArtifact: (reference: ArtifactReference, maxBytes: number, operationId?: string) => Promise<ArtifactRead>,
+ *   readArtifactSlice?: (reference: ArtifactReference, offset: number, length: number, operationId?: string) => Promise<ArtifactRead>,
+ *   artifactPresence: (reference: ArtifactReference, operationId?: string) => Promise<ArtifactPresence>
  * }} ArtifactStore
  *
  * @typedef {{id: string, version?: string, description?: string, resources?: readonly string[], unavailable?: string,
@@ -131,6 +136,7 @@
  * @typedef {{list: () => ToolMetadata[], call: (id: string, input: unknown) => Promise<ToolResult>}} AttemptTools
  * @typedef {{bind: (scope: {attemptId: string, operationId: string, signal: AbortSignal, isActive: () => boolean,
  *   permissions?: Pick<AttemptPermissions, 'request'>, newId: () => string, maxBytes: number,
+ *   retainWrite?: () => () => void,
  *   receive: (toolId: string, receipt: ToolReceipt) => string}) => AttemptTools}} ToolPort
  * @typedef {'closed' | 'invalid_cursor' | 'invalid_ref' | 'invalid_offset' | 'missing' | 'payload' | 'budget' | 'native_identity_scope'} LiveEvidenceUnavailableReason
  * @typedef {Pick<import('./observation.js').Observation, 'ref' | 'source' | 'completeness' | 'providerRef' | 'provenance' | 'reportedContext' | 'artifact' | 'summary' | 'native'> & {omittedMetadataFields?: string[], hasCapturedValue?: boolean}} LiveEvidenceItem

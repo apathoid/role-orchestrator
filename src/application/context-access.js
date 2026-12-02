@@ -180,8 +180,8 @@ export function bindContextAccess(scope) {
         if (item.artifact) {
           try {
             const read = store.readArtifactSlice
-              ? await store.readArtifactSlice(item.artifact, range.offset, wanted)
-              : await store.readArtifact?.(item.artifact, item.artifact.size);
+              ? await store.readArtifactSlice(item.artifact, range.offset, wanted, source.operationId)
+              : await store.readArtifact?.(item.artifact, item.artifact.size, source.operationId);
             if (!isActive()) return unavailable('closed');
             if (!allowed()) return unavailable('denied');
             if (read?.kind !== 'available') {
@@ -212,12 +212,12 @@ export function bindContextAccess(scope) {
       if (item.artifact) {
         try {
           if (item.artifact.size > maxBytes) {
-            const presence = await store.artifactPresence?.(item.artifact);
+            const presence = await store.artifactPresence?.(item.artifact, source.operationId);
             if (!isActive()) return unavailable('closed');
             if (!allowed()) return unavailable('denied');
             return unavailable(presence === 'retention' ? 'retention' : presence === 'missing' ? 'payload' : 'budget');
           }
-          const result = await store.readArtifact?.(item.artifact, item.artifact.size);
+          const result = await store.readArtifact?.(item.artifact, item.artifact.size, source.operationId);
           if (!isActive()) return unavailable('closed');
           if (!allowed()) return unavailable('denied');
           if (result?.kind !== 'available') {
@@ -252,7 +252,7 @@ export function bindContextAccess(scope) {
     async captureArtifact(bytes) {
       if (!isActive() || !(bytes instanceof Uint8Array) || !store.writeArtifact) return undefined;
       try {
-        const artifact = await store.writeArtifact(bytes, Math.min(captureMaxBytes, bytes.byteLength));
+        const artifact = await store.writeArtifact(bytes, Math.min(captureMaxBytes, bytes.byteLength), state.operationId);
         if (!isActive()) return undefined;
         const ref = 'artifact:' + scope.newId();
         scope.receive(observation({ ref, artifact, completeness: artifact.truncated ? 'truncated' : 'complete' },

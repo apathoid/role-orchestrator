@@ -167,12 +167,14 @@ export async function probeLocalStore(directory) {
 
 /**
  * The caller provisions a directory on a filesystem with atomic replacement
- * and directory sync. The adapter acquires writer ownership on open.
+ * and directory sync. The adapter acquires writer ownership on open unless
+ * explicitly opened as a read-only view. Read-only views never maintain files.
  * @param {string} directory
  * @param {Pick<typeof fs, 'open' | 'readFile' | 'readdir' | 'rename' | 'unlink'>} [io]
+ * @param {boolean} [readOnly]
  * @returns {StateStore & ArtifactStore}
  */
-export function createLocalStateStore(directory, io = fs) {
+export function createLocalStateStore(directory, io = fs, readOnly = false) {
   const root = resolve(directory);
   /** @type {import('node:fs/promises').FileHandle | undefined} */
   let directoryHandle;
@@ -363,6 +365,7 @@ export function createLocalStateStore(directory, io = fs) {
         let lock;
         try {
           handle = await io.open(root, constants.O_RDONLY | constants.O_DIRECTORY);
+          if (readOnly) { directoryHandle = handle; return; }
           // SQLite owns the interprocess lock. This connection never writes
           // an operation or removes the shared lock file.
           lock = acquireWriter(root);
@@ -422,6 +425,7 @@ export function createLocalStateStore(directory, io = fs) {
         const unavailable = { kind: 'unavailable' };
         try {
           const handle = requireOpen();
+          if (readOnly) return unavailable;
           const slot = key(operationId);
           const existing = await locate(slot);
           const previous = existing ? await read(existing) : undefined;
@@ -457,13 +461,14 @@ export function createLocalStateStore(directory, io = fs) {
           for(const {reference} of payloads){const hash=reference.ref.slice(7);if(pendingUserHashes.has(hash))await io.unlink(join(root,'artifact-'+hash+'.user-pending')).then(()=>{pendingUserHashes.delete(hash);return handle.sync();}).catch(()=>{});}
           return { kind: 'committed' };
         } catch {
-          if(payloads.length&&directoryHandle)await cleanPendingUserPayloads(directoryHandle,await io.readdir(root).catch(()=>[])).catch(()=>{});
+          if(!readOnly&&payloads.length&&directoryHandle)await cleanPendingUserPayloads(directoryHandle,await io.readdir(root).catch(()=>[])).catch(()=>{});
           return unavailable;
         }
       });
     },
 
     async writeArtifact(bytes, maxBytes) {
+      if (readOnly) throw new LocalStoreError('io');
       checkBound(maxBytes);
       const originalSize = bytes.byteLength;
       const data = Buffer.from(bytes.subarray(0, maxBytes));

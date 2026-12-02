@@ -189,15 +189,19 @@ export function createOrchestrator(deps) {
     return state;
   }
 
-  /** @param {string} requestId @param {boolean} [strict] */
-  async function findRequest(requestId,strict=true) {
-    const entries = await store.list();
-    const operation = entries.filter(isAvailable).find(item => item.request.requestId === requestId ||
-      item.events.some(event => event.kind === 'operation.continued' && event.input.requestId === requestId));
-    if (!operation && strict && entries.some(item => !isAvailable(item))) {
+  /** @param {string} requestId @param {boolean} [strict] @param {string|null} [operationId] */
+  async function findRequest(requestId,strict=true,operationId) {
+    // null explicitly selects the initial-request namespace. An omitted
+    // scope is a compatibility/history query, never an admission path.
+    const entries = typeof operationId === 'string' ? [await store.load(operationId)].filter(item=>item!==undefined) :
+      await store.list(operationId===null?requestId:undefined);
+    const matches = entries.filter(isAvailable).filter(item => item.request.requestId === requestId ||
+      (operationId!==null&&item.events.some(event => event.kind === 'operation.continued' && event.input.requestId === requestId)));
+    if (matches.length>1) throw new OrchestrationError('IDENTITY_CONFLICT','Ambiguous request identity; specify an Operation');
+    if (!matches.length && strict && entries.some(item => !isAvailable(item))) {
       throw new OrchestrationError('STORE_UNAVAILABLE', 'Cannot confirm request identity in an unreadable snapshot');
     }
-    return operation;
+    return matches[0];
   }
 
   /** @param {string} operationId @param {string} findingRef */
@@ -314,9 +318,44 @@ export function createOrchestrator(deps) {
       resource: 'controller_decision_recovery' };
   }
 
-  /** @param {Operation} state @returns {Submission} */
-  function activeSubmission(state) {
-    return { operation: state, completion: running.get(state.operationId)?.completion ?? Promise.resolve(state) };
+  /** @param {Operation} state @returns {Promise<Submission>} */
+  async function activeSubmission(state) {
+    const current=running.get(state.operationId);
+    if(current)return {operation:state,completion:current.completion};
+    if(store.assertOperationIdle&&!store.ownsOperation?.(state.operationId)){
+      await store.assertOperationIdle(state.operationId);
+      if(state.status==='active')throw new OrchestrationError('STORE_UNAVAILABLE','Accepted Operation has no local execution; explicitly resume it');
+    }
+    return { operation: state, completion: Promise.resolve(state) };
+  }
+
+  // Count only actual asynchronous paths that can still publish a late
+  // receipt. This is not a second execution state machine.
+  /** @type {Map<string,number>} */
+  const lateWriters=new Map();
+  /** @param {string} operationId */
+  async function releaseIfIdle(operationId){
+    if(!running.has(operationId)&&!workers.get(operationId)?.size&&!lateWriters.has(operationId)){
+      await store.releaseOperation?.(operationId);
+    }
+  }
+  /** @param {string} operationId */
+  function retainWrite(operationId){
+    if(!store.releaseOperation)return ()=>{};
+    lateWriters.set(operationId,(lateWriters.get(operationId)??0)+1);
+    let released=false;
+    return ()=>{
+      if(released)return;
+      released=true;
+      const count=lateWriters.get(operationId)??0;
+      if(count<=1)lateWriters.delete(operationId);else lateWriters.set(operationId,count-1);
+      void serialize(()=>releaseIfIdle(operationId)).catch(()=>{});
+    };
+  }
+  /** @template T @param {string} operationId @param {()=>Promise<T>} task */
+  async function withOperation(operationId,task){
+    await store.acquireOperation?.(operationId);
+    try{return await task();}finally{await releaseIfIdle(operationId);}
   }
 
   /** @param {Operation} state @param {Execution} execution @param {boolean} [recover] @returns {Submission} */
@@ -331,13 +370,15 @@ export function createOrchestrator(deps) {
         await runRecoveredWorkers(restored, pending, execution, lookups);
       }
       return drive(state.operationId, signal.signal, pending, execution, lookups);
-    })().finally(() => {
+    })().finally(async () => {
       if (running.get(state.operationId)?.signal === signal) running.delete(state.operationId);
-      void Promise.allSettled([...pending.values()].map(worker => worker.completion)).then(() => {
+      if(store.releaseOperation)await serialize(()=>releaseIfIdle(state.operationId));
+      void Promise.allSettled([...pending.values()].map(worker => worker.completion)).then(() => serialize(async()=>{
         if (!pending.size && !running.has(state.operationId) && workers.get(state.operationId) === pending) {
           workers.delete(state.operationId);
         }
-      });
+        await releaseIfIdle(state.operationId);
+      })).catch(()=>{});
     });
     running.set(state.operationId, { signal, completion });
     void completion.catch(() => {});
@@ -392,7 +433,7 @@ export function createOrchestrator(deps) {
       if (reservedEvidenceRef(request.requestId)) {
         throw new OrchestrationError('INVALID_PROPOSAL', 'Reserved context reference prefix', '$.requestId');
       }
-      if (all.some(item => item.transcriptRefs.includes(request.requestId))) {
+      if (!store.bindInitialRequest && all.some(item => item.transcriptRefs.includes(request.requestId))) {
         throw new OrchestrationError('IDENTITY_CONFLICT', 'Request id reused');
       }
       if (entries.some(item => 'kind' in item && item.requestMatch === 'unknown')) {
@@ -401,11 +442,23 @@ export function createOrchestrator(deps) {
       const execution = await resolveExecution(request.workspaceContext, request.controllerProfile, {explicit:request.userSettings});
       requireRunning();
       const state = createOperation(ids.newId(), request, authority.reference, execution.limits, clock.now(), execution.settings);
-      const failure = await commit(state, null,undefined,prepared.payloads);
-      if (failure) throw failure.error;
-      trace(state, 'operation.accepted', 'ACCEPTED');
-      notifyAccepted(accepted, state.operationId);
-      return launch(state, execution);
+      await store.acquireOperation?.(state.operationId,true);
+      try {
+        if(store.bindInitialRequest && !await store.bindInitialRequest(requestId,state.operationId)){
+          // Another runtime published the address before us. Only the exact
+          // authoritative snapshot can establish acceptance, never the binding.
+          const prior=await findRequest(requestId,true,null);
+          if(!prior)throw new OrchestrationError('STORE_UNAVAILABLE','Initial request binding exists without confirmed acceptance');
+          authorizeRedelivery(prior);
+          if(!sameRecord({...prior.request,configurationRef},request))throw new OrchestrationError('IDENTITY_CONFLICT','Request id reused');
+          return activeSubmission(prior);
+        }
+        const failure = await commit(state, null,undefined,prepared.payloads);
+        if (failure) throw failure.error;
+        trace(state, 'operation.accepted', 'ACCEPTED');
+        notifyAccepted(accepted, state.operationId);
+        return launch(state, execution);
+      }finally{await releaseIfIdle(state.operationId);}
     });
   }
 
@@ -414,6 +467,7 @@ export function createOrchestrator(deps) {
     if (input === undefined) {
       return serialize(async () => {
         requireRunning();
+        return withOperation(operationId,async()=>{
         const state = await inspect(operationId);
         if (running.has(operationId) || (state.status !== 'active' &&
             !(controllerFailureWaiting(state) && hasRecoverableWorkers(state)))) return activeSubmission(state);
@@ -422,6 +476,7 @@ export function createOrchestrator(deps) {
         const next = await transition(state, { kind: 'operation.recovered', trusted: trusted(execution, state) });
         notifyAccepted(accepted, operationId);
         return launch(next, execution, true);
+        });
       });
     }
     const initial=prepareUserContent(input,userContentMaxBytes);
@@ -430,8 +485,9 @@ export function createOrchestrator(deps) {
     if(decoded?.kind==='rejected')throw new OrchestrationError(decoded.reason.code,decoded.reason.expected,decoded.reason.path);
     return serialize(async () => {
       requireRunning();
-      const all = (await store.list()).filter(isAvailable);
+      return withOperation(operationId,async()=>{
       const state = await inspect(operationId);
+      const all = store.acquireOperation?[state]:(await store.list()).filter(isAvailable);
       const raw=input&&typeof input==='object'&&'requestId' in input&&typeof input.requestId==='string'?input.requestId:undefined;
       const previous=state.events.find(event=>event.kind==='operation.continued'&&event.input.requestId===raw);
       if(previous)authorizeRedelivery(state);
@@ -464,6 +520,7 @@ export function createOrchestrator(deps) {
       const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },prepared.payloads);
       notifyAccepted(accepted, operationId);
       return launch(next, execution, true);
+      });
     });
   }
 
@@ -600,7 +657,7 @@ export function createOrchestrator(deps) {
 
   /** @param {string} operationId @param {CancellationSource} [source] */
   async function cancel(operationId, source = 'user') {
-    return serialize(async () => {
+    return serialize(()=>withOperation(operationId,async()=>{
       const state = await inspect(operationId);
       if (source === 'shutdown' && state.status === 'finished') return state;
       const next = await transition(state, { kind: 'operation.cancelled', source }).finally(() => {
@@ -608,7 +665,7 @@ export function createOrchestrator(deps) {
       });
       if (source !== 'shutdown') stopOperation(operationId, source);
       return settleOrphans(next);
-    });
+    }));
   }
 
   /** @param {string} operationId @param {CancellationSource} source */
@@ -1131,6 +1188,7 @@ export function createOrchestrator(deps) {
           }) : undefined;
         const externalTools = tools?.bind({
           attemptId, operationId: dispatched.operationId, isActive, signal: AbortSignal.any([signal, toolStop.signal]),
+          retainWrite:()=>retainWrite(state.operationId),
           permissions: boundPermissions, newId: () => ids.newId(), maxBytes: toolOutputMaxBytes,
           receive(toolId, receipt) {
             const ref = (receipt.late ? 'host:tool-late:' : 'host:tool:') + receipt.callId;
@@ -1195,7 +1253,7 @@ export function createOrchestrator(deps) {
             if(!isActive())return;
             const item=attachments.find(item=>item.ref===ref);
             if(!item||!('payload' in item)||!item.payload)return;
-            const read=await store.readArtifact?.(item.payload,item.payload.size);
+            const read=await store.readArtifact?.(item.payload,item.payload.size,state.operationId);
             return isActive()&&read?.kind==='available'?read.bytes:undefined;
           }}), isActive, contextAccess, evidenceAccess, preflightIntent, externalTools, idempotencyKey, attachments:invocationAttachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
           permissions: boundPermissions ? { request: boundPermissions.request } : undefined,
@@ -1303,6 +1361,7 @@ export function createOrchestrator(deps) {
         let closed = false;
         let cleanupFailed = false;
         // A late open still transfers a session to this cleanup path.
+        const releaseDetached=retainWrite(state.operationId);
         const detached = opening.then(owned => executor.close(owned), () => {}).then(() => {
           closed = true;
           acceptingObservations = false;
@@ -1311,6 +1370,7 @@ export function createOrchestrator(deps) {
               value:{status:'detached'}},{kind:'host_transport',sourceId:attemptId,receivedAt:clock.now()}),true);
             releaseSlot();
           }
+          releaseDetached();
         }).catch(() => { cleanupFailed=true; trace(state, 'provider.cleanup', 'PROTOCOL_ERROR', attemptId); });
         /** @type {{promise: Promise<void>, resolve: () => void}} */
         const cleanupDeadline = Promise.withResolvers();

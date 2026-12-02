@@ -1,0 +1,203 @@
+import { createHash, randomUUID } from 'node:crypto';
+import * as fs from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { createLocalStateStore, LocalStoreError, probeLocalStore, readLocalOperation } from './local-store.js';
+
+/** @import {ArtifactStore, ArtifactRetention, StateStore, StateListEntry} from '../../core/ports.js' */
+
+/** @param {string} value */
+const key=value=>createHash('sha256').update(value,'utf16le').digest('hex');
+const digest=/^[a-f0-9]{64}$/u;
+/** @param {string} directory @param {string} operationId */
+export const operationDirectory=(directory,operationId)=>join(resolve(directory),'operations-v2',key(operationId));
+/** @param {string} directory */
+const initialDirectory=directory=>join(resolve(directory),'initial-requests-v2');
+/** @param {unknown} error */
+const missing=error=>error instanceof Error&&'code' in error&&error.code==='ENOENT';
+
+/** @param {string} path */
+async function exists(path){
+  try{const entry=await fs.stat(path);if(!entry.isDirectory())throw new LocalStoreError('io');return true;}
+  catch(error){if(missing(error))return false;throw error;}
+}
+/** @param {string} path */
+async function syncDirectory(path){
+  const handle=await fs.open(path,'r');
+  try{await handle.sync();}finally{await handle.close();}
+}
+
+/** Read the address, not proof of acceptance. Never fall back after finding
+ * a damaged binding. @param {string} directory @param {string} requestId */
+export async function readInitialOperationId(directory,requestId){
+  try{
+    const raw=JSON.parse(await fs.readFile(join(initialDirectory(directory),key(requestId)),'utf8'));
+    if(raw?.requestId!==requestId||typeof raw.operationId!=='string'||!raw.operationId)throw new LocalStoreError('corrupt_snapshot');
+    return /** @type {string} */ (raw.operationId);
+  }catch(error){if(missing(error))return undefined;throw new LocalStoreError('io',error);}
+}
+
+/** @param {string} directory @param {string} operationId */
+export async function readScopedOperation(directory,operationId){
+  const path=operationDirectory(directory,operationId);
+  if(await exists(path))return readLocalOperation(path,operationId);
+  return readLocalOperation(directory,operationId);
+}
+/** @param {string} directory @param {string} operationId */
+export async function probeScopedOperation(directory,operationId){
+  const path=operationDirectory(directory,operationId);
+  return probeLocalStore(await exists(path)?path:directory);
+}
+
+/** Operation-scoped writer facade. The original LocalStore remains the
+ * single snapshot/artifact implementation and a read-only legacy reader.
+ * @param {string} directory
+ * @param {{acquired?:(id:string)=>Promise<void>,released?:(id:string)=>Promise<void>}} [ownership]
+ * @returns {StateStore & ArtifactStore & Required<Pick<StateStore,'acquireOperation'|'releaseOperation'|'ownsOperation'|'assertOperationIdle'|'bindInitialRequest'>>}
+ */
+export function createOperationStateStore(directory,ownership={}){
+  const root=resolve(directory), operations=join(root,'operations-v2'), initial=initialDirectory(root);
+  /** @type {Map<string,ReturnType<typeof createLocalStateStore>>} */
+  const owned=new Map();
+  let opened=false;
+  /** @type {ArtifactRetention|undefined} */
+  let policy;
+  function requireOpen(){if(!opened)throw new LocalStoreError('closed');}
+  /** @param {string|undefined} id */
+  function writer(id){
+    requireOpen();
+    const result=id===undefined?undefined:owned.get(id);
+    if(!result)throw new LocalStoreError('in_use');
+    return result;
+  }
+  /** @template T @param {string} path @param {(reader:ReturnType<typeof createLocalStateStore>)=>Promise<T>} read */
+  async function readOnly(path,read){
+    const reader=createLocalStateStore(path,fs,true);
+    await reader.open();
+    try{return await read(reader);}finally{await reader.close();}
+  }
+  /** @template T @param {string|undefined} id @param {(reader:ReturnType<typeof createLocalStateStore>)=>Promise<T>} read */
+  async function source(id,read){
+    requireOpen();
+    if(id===undefined)throw new LocalStoreError('io');
+    const local=owned.get(id);
+    if(local)return read(local);
+    const path=operationDirectory(root,id);
+    return readOnly(await exists(path)?path:root,read);
+  }
+  /** @param {string} id */
+  async function release(id){
+    const local=owned.get(id);
+    if(!local)return;
+    try{await ownership.released?.(id);}finally{
+      try{await local.close();}finally{owned.delete(id);}
+    }
+  }
+
+  return {
+    supportsUserPayloadCommit:true,
+    async open(retention){
+      if(opened)return;
+      if(retention&&(retention.maxAgeMs===undefined&&retention.maxBytes===undefined||
+        [retention.maxAgeMs,retention.maxBytes].some(value=>value!==undefined&&(!Number.isSafeInteger(value)||value<0))))throw new RangeError('Invalid artifact retention policy');
+      await fs.mkdir(root,{recursive:true,mode:0o700});
+      await fs.mkdir(operations,{recursive:true,mode:0o700});
+      await fs.mkdir(initial,{recursive:true,mode:0o700});
+      await syncDirectory(root);
+      policy=retention;
+      opened=true;
+    },
+    async acquireOperation(id,create=false){
+      requireOpen();
+      if(owned.has(id)){
+        if(create)throw new LocalStoreError('in_use');
+        return;
+      }
+      const path=operationDirectory(root,id);
+      if(create){
+        // No overwrite, including collision with another runtime's
+        // uncommitted allocation. A bound identity is never reassigned.
+        await fs.mkdir(path,{mode:0o700});
+        await syncDirectory(operations);
+      }else if(!await exists(path)){
+        if(await readLocalOperation(root,id))throw Object.assign(new Error('Historical Operation is read-only; resume is not supported'),{code:'STORE_UNAVAILABLE'});
+        throw Object.assign(new Error('Unknown Operation'),{code:'INVALID_PROPOSAL',path:'$.operationId'});
+      }
+      const local=createLocalStateStore(path);
+      await local.open(policy);
+      try{
+        await ownership.acquired?.(id);
+        owned.set(id,local);
+      }catch(error){await local.close();throw error;}
+    },
+    releaseOperation:release,
+    ownsOperation:id=>owned.has(id),
+    async assertOperationIdle(id){
+      requireOpen();
+      if(!owned.has(id))await probeScopedOperation(root,id);
+    },
+    async bindInitialRequest(requestId,id){
+      writer(id);
+      // A linked, fsynced complete record is the smallest durable
+      // no-overwrite address. A failed or interrupted bind is not evidence
+      // that a dispatch happened or that it is safe to retry.
+      const target=join(initial,key(requestId)), temporary=join(initial,'.'+randomUUID()+'.tmp');
+      const handle=await fs.open(temporary,'wx',0o600);
+      try{
+        try{await handle.writeFile(JSON.stringify({requestId,operationId:id}));await handle.sync();}
+        finally{await handle.close();}
+        try{await fs.link(temporary,target);}
+        catch(error){if(error instanceof Error&&'code' in error&&error.code==='EEXIST')return false;throw error;}
+        await syncDirectory(initial);
+        return true;
+      }finally{await fs.unlink(temporary).catch(()=>{});}
+    },
+    async load(id){
+      requireOpen();
+      const local=owned.get(id);
+      return local?local.load(id):readScopedOperation(root,id);
+    },
+    async list(requestId){
+      requireOpen();
+      if(requestId!==undefined){
+        const id=await readInitialOperationId(root,requestId);
+        if(id!==undefined){
+          // A binding is address metadata only. Incomplete publication is
+          // deliberately unavailable rather than a new execution.
+          const snapshot=await readLocalOperation(operationDirectory(root,id),id).catch(()=>undefined);
+          if(!snapshot||snapshot.request.requestId!==requestId)return [{kind:'unavailable',ref:'state:'+key(id),reason:'corrupt_snapshot',requestMatch:true}];
+          return [snapshot];
+        }
+        // Historical lookup only, on demand. New-format Operations are never
+        // enumerated on initial admission.
+        return readOnly(root,async reader=>(await reader.list(requestId)).filter(item=>
+          'kind' in item?item.requestMatch!==undefined:item.request.requestId===requestId));
+      }
+      /** @type {StateListEntry[]} */
+      const result=[...await readOnly(root,reader=>reader.list())];
+      for(const slot of await fs.readdir(operations)){
+        if(!digest.test(slot))continue;
+        try{
+          const entries=await readOnly(join(operations,slot),reader=>reader.list());
+          if(entries.length!==1||('operationId' in entries[0]&&key(entries[0].operationId)!==slot))
+            result.push({kind:'unavailable',ref:'state:'+slot,reason:'corrupt_snapshot'});
+          else result.push(entries[0]);
+        }catch{result.push({kind:'unavailable',ref:'state:'+slot,reason:'io'});}
+      }
+      return result;
+    },
+    async commit(id,revision,next,payloads){
+      try{return await writer(id).commit(id,revision,next,payloads);}
+      catch{return {kind:'unavailable'};}
+    },
+    writeArtifact:(bytes,max,id)=>writer(id).writeArtifact(bytes,max),
+    readArtifact:(ref,max,id)=>source(id,reader=>reader.readArtifact(ref,max)),
+    readArtifactSlice:(ref,offset,length,id)=>source(id,reader=>reader.readArtifactSlice?.(ref,offset,length)??Promise.resolve({kind:'unavailable'})),
+    artifactPresence:(ref,id)=>source(id,reader=>reader.artifactPresence(ref)),
+    async close(){
+      opened=false;
+      const settled=await Promise.allSettled([...owned.keys()].map(release));
+      const failure=settled.find(item=>item.status==='rejected');
+      if(failure?.status==='rejected')throw failure.reason;
+    },
+  };
+}
