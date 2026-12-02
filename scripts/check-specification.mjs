@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile, access } from 'node:fs/promises';
 import { resolve, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkDocumentLinks } from './check-document-links.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 await access(resolve(root, 'development')).then(() => { throw new Error('Legacy development/ must not exist'); }, error => { if (error.code !== 'ENOENT') throw error; });
@@ -46,6 +47,14 @@ for (const path of paths) {
   }
   for (const match of body.matchAll(/\x60\x60\x60json\n([\s\S]*?)\n\x60\x60\x60/g)) JSON.parse(match[1]);
 }
+const activeLinks = await checkDocumentLinks(root, [
+  ...pkg.files.filter(path => path.endsWith('.md')),
+  'AGENTS.md', 'CONTRIBUTING.md', '.agents/REASONING.md',
+  'docs/roadmap/README.md', 'docs/roadmap/STATUS.md',
+  'docs/roadmap/IMPLEMENTATION_PLAN.md', 'docs/roadmap/NATIVE_ACCEPTANCE.md',
+  'docs/roadmap/HISTORY.md', 'scripts/README.md',
+]);
+console.log('PASS active documentation: ' + activeLinks + ' local links and anchors');
 const cluster = await read('docs/roadmap/C12_ACCEPTANCE_DELIVERY.md');
 const subtasks = [...cluster.matchAll(/^### C12\.0\.(\d+) —/gm)].map(x => Number(x[1]));
 const stages = [...cluster.matchAll(/^## C12\.(\d+) —/gm)].map(x => Number(x[1]));
@@ -69,8 +78,8 @@ for (const suite of ['foundation','core','contracts','integration','acceptance']
   assert.ok(tests.length > 0, 'Missing mandatory suite ' + suite);
 }
 // The root aggregate is a sequential composition of the same suite commands.
- // CI executes those commands independently; adding an aggregate suite must also
- // update regression.yml. Keep this check about engineering coverage, not runtime.
+// CI executes those commands independently; adding an aggregate suite must also
+// update regression.yml. Keep this check about engineering coverage, not runtime.
 const aggregateSuites = pkg.scripts.test.split(' && ').map(command => {
   const match = /^npm run (test:[a-z-]+)$/.exec(command);
   assert.ok(match, 'Review CI equivalence for aggregate command: ' + command);

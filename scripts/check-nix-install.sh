@@ -17,6 +17,7 @@ done
 for required in LICENSE docs/README.md docs/GETTING_STARTED.md docs/CONFIGURATION.md docs/CLI.md docs/ACP.md; do
   test -f "$product/$required"
 done
+node "$checkout/scripts/check-document-links.mjs" "$product"
 node "$package/lib/node_modules/role-orchestrator/node_modules/@openai/codex/bin/codex.js" --version | grep "codex-cli"
 nix profile add --profile "$temporary/profile" "$checkout#role-orchestrator"
 

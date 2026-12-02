@@ -59,10 +59,10 @@ The existing delegate Action accepts optional `reasoningLevel`:
   "kind": "delegate",
   "profileId": "specialist",
   "reasoningLevel": "xhigh",
-  "objective": "Проверь корректность конкурентного восстановления",
+  "objective": "Verify correctness of concurrent recovery",
   "contextRefs": [],
   "dependsOn": [],
-  "expectedResult": "Выводы, основания и оставшиеся неопределённости"
+  "expectedResult": "Conclusions, supporting grounds and remaining uncertainties"
 }
 ```
 
@@ -186,4 +186,4 @@ Automated A44–A54 scenarios verify configuration, selection, journal, idempote
 <a name="c24--пользовательский-default"></a>
 ## C24 — User default
 
-User settings specify initial Controller reasoning default and default after one-shot model selection finishes. They do not alter Worker defaults or constrain model selection. Accepted logical/native choices, binding identity and source are recorded for the generation; incompatible changes to accepted mapping during recovery are not replaced by current default. Explicit continuation may accept new settings. Native sentinel sends no override. See [common settings](PROVIDERS_AND_CONFIGURATION.md#c24--общие-настройки-пользователя).
+User settings specify initial Controller reasoning default and default after one-shot model selection finishes. They do not alter Worker defaults or constrain model selection. Accepted logical/native choices, binding identity and source are recorded for the generation; incompatible changes to accepted mapping during recovery are not replaced by current default. Explicit continuation may accept new settings. Native sentinel sends no override. See [common settings](PROVIDERS_AND_CONFIGURATION.md#c24--shared-user-settings).
