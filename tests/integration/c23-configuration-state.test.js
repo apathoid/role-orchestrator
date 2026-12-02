@@ -305,7 +305,7 @@ test('C23 A129 offline known-value masking is optional, explicit about missing/h
     }
     const absent=join(cwd,'absent');
     failed(cwd,sync,['inspect',operation.operationId,'--state-dir',absent],'STORE_UNAVAILABLE');
-    assert.deepEqual(invoke(cwd,sync,['cancel',operation.operationId,'--state-dir',absent]),{operationId:operation.operationId,status:'no_live_execution'});
+    failed(cwd,sync,['cancel',operation.operationId,'--state-dir',absent],'STORE_UNAVAILABLE');
     await assert.rejects(readdir(absent),{code:'ENOENT'});
   }));
 

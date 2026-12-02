@@ -68,4 +68,5 @@ nix run --no-update-lock-file "$checkout#role-orchestrator" -- --help | grep 'Us
 nix run --no-update-lock-file "$checkout" -- --help | grep 'Usage: role-orchestrator'
 "$temporary/profile/bin/role-orchestrator" acp --help | grep 'acp'
 test "$("$temporary/profile/bin/role-orchestrator" run fixture)" = "$(pwd -P)"
-test -f "$XDG_STATE_HOME/role-orchestrator/.writer.sqlite"
+test ! -e "$XDG_STATE_HOME/role-orchestrator/.writer.sqlite"
+test "$(find "$XDG_STATE_HOME/role-orchestrator/operations-v2" -mindepth 2 -maxdepth 2 -name .writer.sqlite -type f | wc -l)" -eq 1
