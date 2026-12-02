@@ -18,7 +18,7 @@ import { createBoundedDelivery } from '../application/delivery.js';
 /** @import {Session} from './acp-history.js' */
 /** @import {HostApi} from './commands.js' */
 /** @typedef {HostApi & {settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
-/** @typedef {{operationId?: string, cancelled: boolean, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
+/** @typedef {{operationId?: string, requestId:string, cancelled: boolean, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
 
 const a = methods.agent;
 const c = methods.client;
@@ -183,8 +183,8 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     if (!turn) return;
     turn.cancelled = true;
     turn.stopDisplay?.();
-    if (turn.operationId) await api.cancel(turn.operationId, source).catch(error => {
-      if (hostError(error).code !== 'INVALID_PROPOSAL') throw error;
+    if (turn.operationId) await api.cancel(turn.operationId, source,true,turn.requestId).catch(error => {
+      if (!['INVALID_PROPOSAL','STORE_UNAVAILABLE'].includes(hostError(error).code)) throw error;
     });
   }
 
@@ -365,7 +365,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       }
       const settled = Promise.withResolvers();
       /** @type {Turn} */
-      const turn = { cancelled: false, settled: settled.promise };
+      const turn = { cancelled: false, settled: settled.promise,requestId:durableRequestId };
       turns.set(sessionId, turn);
       /** @type {(() => void) & {finish?:()=>Promise<number>}} */
       let unsubscribe = () => {};

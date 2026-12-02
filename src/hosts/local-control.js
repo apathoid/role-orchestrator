@@ -12,7 +12,7 @@ import { HostError, hostError, isAdministrativeAction } from './commands.js';
 /** @import {Socket} from 'node:net' */
 /** @typedef {{path: string, token: string, pid: number}} Descriptor */
 /** @typedef {{controllerProfile?: string, preferredSkills?: string[]}} LaunchOverrides */
-/** @typedef {(command: Command, accepted: (operationId: string) => void) => Promise<unknown>} Execute */
+/** @typedef {(command: Command, accepted: (operationId: string) => void, stillOwned?:()=>boolean) => Promise<unknown>} Execute */
 /** @typedef {{channel: 'activity', event: import('../core/ports.js').ActivityNotice} | {channel: 'execution', event: import('../core/diagnostics.js').DiagnosticEvent, findings?:readonly import('../core/finding.js').Finding[],fact?:import('../application/execution-facts.js').ExecutionFact} | {channel: 'gap', droppedCount: number, reason: 'overflow' | 'finish_unconfirmed'}} ControlNotice */
 /** @typedef {{subscribe: (operationId: string, listener: (notice: ControlNotice) => Promise<void>) => (() => void) & {finish?:()=>Promise<number>},
  * pending: (operationId: string) => unknown,
@@ -57,14 +57,14 @@ export async function openControl(directory, configurationRef, execute, launch, 
   const descriptor = { path: join(parent, 's'), token: randomUUID(), pid: process.pid };
   const location = join(directory, descriptorName);
   const staging = location + '.' + descriptor.token;
-  /** @type {Set<string>} */
-  const ownedOperations=new Set();
-  /** @param {string|undefined} operationId @param {string} requestId */
-  const requestKey=(operationId,requestId)=>scope?JSON.stringify([operationId,requestId]):requestId;
-  /** @param {string} target */
-  async function publishDescriptor(target){
-    const temporary=target+'.'+descriptor.token;
-    try{await writeFile(temporary,JSON.stringify(descriptor),{mode:0o600,flag:'wx'});await rename(temporary,target);}
+  /** @type {Map<string,Descriptor>} */
+  const ownedOperations=new Map();
+  /** @param {string|undefined} operationId @param {string} requestId @param {string} token */
+  const requestKey=(operationId,requestId,token)=>scope?JSON.stringify([operationId,token,requestId]):requestId;
+  /** @param {string} target @param {Descriptor} [address] */
+  async function publishDescriptor(target,address=descriptor){
+    const temporary=target+'.'+address.token;
+    try{await writeFile(temporary,JSON.stringify(address),{mode:0o600,flag:'wx'});await rename(temporary,target);}
     finally{await rm(temporary,{force:true});}
   }
   /** @type {Set<Socket>} */
@@ -120,11 +120,11 @@ export async function openControl(directory, configurationRef, execute, launch, 
   });
   server.on('error', () => {});
 
-  /** @param {Socket} socket @param {string} requestId @param {string} operationId */
-  function subscribe(socket, requestId, operationId) {
+  /** @param {Socket} socket @param {string} requestId @param {string} operationId @param {string} token */
+  function subscribe(socket, requestId, operationId,token) {
     if (!streams || socket.destroyed) return () => {};
     const unsubscribe = streams.subscribe(operationId, notice => new Promise(resolve => {
-      if (socket.destroyed || !socket.writable) { resolve(); return; }
+      if (socket.destroyed || !socket.writable || (scope&&ownedOperations.has(operationId)&&ownedOperations.get(operationId)?.token!==token)) { resolve(); return; }
       // Each source waits for its write callback. A slow socket cannot build
       // an unbounded writable backlog, and the execution path never awaits it.
       const done = () => { socket.removeListener('close', done); resolve(); };
@@ -143,11 +143,12 @@ export async function openControl(directory, configurationRef, execute, launch, 
     const decoded = decode(shape, raw);
     if (decoded.kind === 'rejected') throw new HostError('CONTROL_INVALID', 'Invalid control request: ' + decoded.reason.path);
     const { requestId, action, operationId, payload, token } = decoded.value;
-    if (token !== descriptor.token) throw new HostError('CONTROL_UNAUTHORIZED', 'Invalid control session token');
+    if (!scope&&token!==descriptor.token) throw new HostError('CONTROL_UNAUTHORIZED', 'Invalid control session token');
     const target=scope&&action==='run'?await scope.initialOperation(requestId):operationId;
-    if(scope&&(!target||!ownedOperations.has(target)||(operationId!==undefined&&target!==operationId)))
-      throw new HostError('CONTROL_OPERATION_NOT_OWNED','The addressed Operation is not owned by this runtime');
-    const key=requestKey(target,requestId);
+    const stillOwned=()=>!scope||!!target&&ownedOperations.get(target)?.token===token;
+    if(scope&&(!stillOwned()||(operationId!==undefined&&target!==operationId)))
+      throw new HostError('CONTROL_OPERATION_NOT_OWNED','The addressed Operation ownership has ended or changed');
+    const key=requestKey(target,requestId,token);
     const administrative = isAdministrativeAction(action);
     if (!administrative && payload.configurationRef !== configurationRef) {
       throw new HostError('CONTROL_CONFIGURATION_MISMATCH', 'Live owner uses a different configuration');
@@ -158,7 +159,7 @@ export async function openControl(directory, configurationRef, execute, launch, 
     if (action === 'subscribe') {
       if (closing || !streams || !operationId) throw new HostError('CONTROL_STREAM_UNAVAILABLE', 'Live subscription unavailable');
       observers.add(socket);
-      const unsubscribe = subscribe(socket, requestId, operationId);
+      const unsubscribe = subscribe(socket, requestId, operationId,token);
       send(socket, { requestId, accepted: operationId });
       try { await new Promise(resolve => socket.once('close', resolve)); }
       finally { observers.delete(socket); unsubscribe(); }
@@ -193,8 +194,14 @@ export async function openControl(directory, configurationRef, execute, launch, 
       const interactive = payload.interactive === 'yes';
       const answerKey = interactive && (action === 'run' || action === 'resume') ? randomUUID() : undefined;
       const result = Promise.resolve().then(() => {
+        if(!stillOwned())throw new HostError('CONTROL_OPERATION_NOT_OWNED','The addressed Operation ownership has ended');
+        if(action==='cancel'&&payload.ownerRequestId){
+          const owner=requests.get(requestKey(target,payload.ownerRequestId,token));
+          if(!owner||owner.settled||owner.operationId!==operationId)
+            throw new HostError('CONTROL_OPERATION_NOT_OWNED','The addressed work request has ended');
+        }
         if (action === 'answer') {
-          const owner = payload.ownerRequestId && requests.get(requestKey(target,payload.ownerRequestId));
+          const owner = payload.ownerRequestId && requests.get(requestKey(target,payload.ownerRequestId,token));
           if (!streams || !owner || !owner.answerKey || owner.answerKey !== payload.answerKey ||
               owner.settled || !owner.ownerBound || owner.ownerClients.size === 0 || owner.operationId !== operationId || !payload.reply || payload.reply.operationId !== operationId) {
             throw new HostError('CONTROL_INTERACTION_OWNER_REQUIRED', 'Interaction answer requires the owning work request');
@@ -205,13 +212,13 @@ export async function openControl(directory, configurationRef, execute, launch, 
         const current = requests.get(key);
         if (current) {
           current.operationId = id;
-          current.ownerBound = ownerClients.size > 0 && (streams?.ownerAccepted?.(id,requestId,interactive) ?? true);
+          current.ownerBound = stillOwned() && ownerClients.size > 0 && (streams?.ownerAccepted?.(id,requestId,interactive) ?? true);
         }
         for (const client of clients) {
           send(client, { requestId, accepted: id, answerKey: current?.ownerBound && ownerClients.has(client) ? answerKey : undefined });
-          if (views.has(client)) subscribe(client, requestId, id);
+          if (views.has(client)) subscribe(client, requestId, id,token);
         }
-      }); });
+      },scope?stillOwned:undefined); });
       const tracked = { fingerprint, result, clients, ownerClients, views, interactive, ownerBound: false, settled: false, answerKey, action };
       entry = tracked;
       requests.set(key, tracked);
@@ -229,7 +236,7 @@ export async function openControl(directory, configurationRef, execute, launch, 
       }
       if (entry.operationId) {
         send(socket, { requestId, accepted: entry.operationId, answerKey: reconnect && entry.ownerBound ? entry.answerKey : undefined });
-        if (payload.stream === 'live' && !entry.settled) subscribe(socket, requestId, entry.operationId);
+        if (payload.stream === 'live' && !entry.settled) subscribe(socket, requestId, entry.operationId,token);
       }
     }
     const clients = entry.clients;
@@ -238,7 +245,7 @@ export async function openControl(directory, configurationRef, execute, launch, 
       entry.views.delete(socket);
       if (entry.ownerClients.delete(socket) && entry.ownerClients.size === 0 && entry.operationId && entry.ownerBound) {
         entry.ownerBound = false;
-        streams?.ownerDetached?.(entry.operationId,requestId);
+        if(stillOwned()||!ownedOperations.has(entry.operationId))streams?.ownerDetached?.(entry.operationId,requestId);
       }
     };
     socket.once('close', detach);
@@ -264,16 +271,20 @@ export async function openControl(directory, configurationRef, execute, launch, 
     /** @param {string} id */
     async bindOperation(id){
       if(!scope)return;
-      ownedOperations.add(id);
-      try{await publishDescriptor(join(scope.directoryForOperation(id),descriptorName));}
+      // Same socket, fresh address token for each actual writer acquisition.
+      const address={...descriptor,token:randomUUID()};
+      ownedOperations.set(id,address);
+      try{await publishDescriptor(join(scope.directoryForOperation(id),descriptorName),address);}
       catch(error){ownedOperations.delete(id);throw error;}
     },
     /** Called under the Operation writer lock. @param {string} id */
     async unbindOperation(id){
-      if(!scope||!ownedOperations.delete(id))return;
+      const address=ownedOperations.get(id);
+      if(!scope||!address)return;
+      ownedOperations.delete(id);
       const directory=scope.directoryForOperation(id);
       const current=await readDescriptor(directory);
-      if(current?.token===descriptor.token)await rm(join(directory,descriptorName),{force:true});
+      if(current?.token===address.token)await rm(join(directory,descriptorName),{force:true});
     },
     close() {
       return shutdown ??= (async () => {

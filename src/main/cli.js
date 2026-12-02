@@ -124,7 +124,7 @@ process.exitCode = process.argv[2] === 'acp' ? await (await import('./acp.js')).
         });
         if (descriptor) {
           const cancel = onAccepted(id => callControl(descriptor, configurationRef, {
-            action: 'cancel', operationId: id, requestId: randomUUID(), cancellationSource: 'client',
+            action: 'cancel', operationId: id, requestId: randomUUID(), cancellationSource: 'client',ownerRequestId:invocation.command.requestId,
           }));
           /** @type {string | undefined} */
           let reconnectKey;
@@ -201,7 +201,7 @@ process.exitCode = process.argv[2] === 'acp' ? await (await import('./acp.js')).
               released:async id=>{try{await owner?.unbindOperation(id);}catch{/* stale address is not ownership */}},
             },
           });
-          if(startsWork)owner=await openControl(stateDirectory,configurationRef,(command,accepted)=>dispatchCommand(/** @type {NonNullable<typeof runtime>} */ (runtime).api,command,accepted,true),
+          if(startsWork)owner=await openControl(stateDirectory,configurationRef,(command,accepted,stillOwned)=>dispatchCommand(/** @type {NonNullable<typeof runtime>} */ (runtime).api,command,accepted,stillOwned??true),
             invocation.launch,{...controlStreams(()=>runtime?.api),pending:clients.pending,respond:clients.respond,
               ownerAccepted:(id,requestId,enabled)=>clients.accept(id,requestId,true,enabled),ownerDetached:clients.detach},
             {directoryForOperation:id=>operationDirectory(stateDirectory,id),initialOperation:id=>readInitialOperationId(stateDirectory,id)}).catch(error=>{
@@ -209,7 +209,7 @@ process.exitCode = process.argv[2] === 'acp' ? await (await import('./acp.js')).
               process.stderr.write('CONTROL_UNAVAILABLE: local socket transport unavailable\n');return undefined;
             });
           const api = runtime.api;
-          const cancel = onAccepted(id => api.cancel(id, 'client'));
+          const cancel = onAccepted(id => api.cancel(id, 'client',true,invocation.command.requestId));
           let detach = () => {};
           /** @type {(()=>void) & {finish?:()=>Promise<number>}} */
           let subscription = ()=>{};

@@ -49,7 +49,7 @@ import { decodeSummaryReport, observation, receiveProviderObservation } from '..
  *   schedule?: (timeoutMs: number, expire: () => void) => () => void
  * } & (Execution & {resolveExecution?: undefined} | {resolveExecution: ResolveExecution})} Dependencies
  * @typedef {{operation: Operation, completion: Promise<Operation>}} Submission
- * @typedef {{signal: AbortController, completion: Promise<Operation>}} Running
+ * @typedef {{signal: AbortController, completion: Promise<Operation>,requestId:string}} Running
  */
 
 /** @template T @typedef {T extends Event ? Omit<T, 'operationId' | 'eventId' | 'receivedAt'> : never} EventData */
@@ -162,6 +162,7 @@ export function createOrchestrator(deps) {
   /** @type {Promise<void> | undefined} */
   let closing;
   const shuttingDown = new AbortController();
+  let lateWritesClosed=false;
 
   function requireRunning() {
     if (closing) throw new OrchestrationError('CANCELLED', 'Orchestrator is closing');
@@ -353,15 +354,21 @@ export function createOrchestrator(deps) {
       void serialize(()=>releaseIfIdle(operationId)).catch(()=>{});
     };
   }
-  /** @template T @param {string} operationId @param {()=>Promise<T>} task @param {boolean} [ownedOnly] */
+  /** @param {string} operationId @param {boolean|(()=>boolean)} ownedOnly */
+  function assertOwner(operationId,ownedOnly){
+    if((typeof ownedOnly==='function'&&!ownedOnly())||
+       (ownedOnly&&store.ownsOperation&&!store.ownsOperation(operationId)))
+      throw new OrchestrationError('STORE_UNAVAILABLE','Operation is no longer owned by the addressed execution');
+  }
+  /** @template T @param {string} operationId @param {()=>Promise<T>} task @param {boolean|(()=>boolean)} [ownedOnly] */
   async function withOperation(operationId,task,ownedOnly=false){
-    if(ownedOnly&&store.ownsOperation&&!store.ownsOperation(operationId))throw new OrchestrationError('STORE_UNAVAILABLE','Operation is no longer owned by this runtime');
+    assertOwner(operationId,ownedOnly);
     await store.acquireOperation?.(operationId,false,false);
     try{return await task();}finally{await releaseIfIdle(operationId);}
   }
 
-  /** @param {Operation} state @param {Execution} execution @param {boolean} [recover] @returns {Submission} */
-  function launch(state, execution, recover = false) {
+  /** @param {Operation} state @param {Execution} execution @param {boolean} [recover] @param {string} [workRequestId] @returns {Submission} */
+  function launch(state, execution, recover = false,workRequestId=state.request.requestId) {
     const signal = new AbortController();
     const pending = workers.get(state.operationId) ?? new Map();
     workers.set(state.operationId, pending);
@@ -382,7 +389,7 @@ export function createOrchestrator(deps) {
         await releaseIfIdle(state.operationId);
       })).catch(()=>{});
     });
-    running.set(state.operationId, { signal, completion });
+    running.set(state.operationId, { signal, completion,requestId:workRequestId });
     void completion.catch(() => {});
     return { operation: state, completion };
   }
@@ -467,11 +474,12 @@ export function createOrchestrator(deps) {
     });
   }
 
-  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @param {boolean} [ownedOnly] @returns {Promise<Submission>} */
-  async function resume(operationId, input, accepted,ownedOnly=false) {
+  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] @returns {Promise<Submission>} */
+  async function resume(operationId, input, accepted,ownedOnly=false,workRequestId) {
     if (input === undefined) {
       return serialize(async () => {
         requireRunning();
+        assertOwner(operationId,ownedOnly);
         /** @param {Operation} state */
         const readOnly=state=>running.has(operationId)||(state.status!=='active'&&
           !(controllerFailureWaiting(state)&&hasRecoverableWorkers(state)));
@@ -488,7 +496,7 @@ export function createOrchestrator(deps) {
           await store.prepareOperation?.(operationId);
           const next = await transition(state, { kind: 'operation.recovered', trusted: trusted(execution, state) });
           notifyAccepted(accepted, operationId);
-          return launch(next, execution, true);
+          return launch(next, execution, true,workRequestId);
         },ownedOnly);
       });
     }
@@ -498,6 +506,7 @@ export function createOrchestrator(deps) {
     if(decoded?.kind==='rejected')throw new OrchestrationError(decoded.reason.code,decoded.reason.expected,decoded.reason.path);
     return serialize(async () => {
       requireRunning();
+      assertOwner(operationId,ownedOnly);
       /** @param {Operation} state */
       async function checkInput(state){
       const all = store.acquireOperation?[state]:(await store.list()).filter(isAvailable);
@@ -544,7 +553,7 @@ export function createOrchestrator(deps) {
       await store.prepareOperation?.(operationId);
       const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },prepared.payloads);
       notifyAccepted(accepted, operationId);
-      return launch(next, execution, true);
+      return launch(next, execution, true,workRequestId??follow.requestId);
       },ownedOnly);
     });
   }
@@ -680,10 +689,18 @@ export function createOrchestrator(deps) {
     return lookups;
   }
 
-  /** @param {string} operationId @param {CancellationSource} [source] @param {boolean} [ownedOnly] */
-  async function cancel(operationId, source = 'user',ownedOnly=false) {
-    return serialize(()=>withOperation(operationId,async()=>{
+  /** @param {string} operationId @param {CancellationSource} [source] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] */
+  async function cancel(operationId, source = 'user',ownedOnly=false,workRequestId) {
+    return serialize(async()=>{
+      if(source!=='shutdown')requireRunning();
+      // Foreground cancellation is a capability of the accepted work, not
+      // permission to reacquire the Operation or cancel a subsequent turn.
+      if(workRequestId!==undefined&&running.get(operationId)?.requestId!==workRequestId)
+        throw new OrchestrationError('STORE_UNAVAILABLE','The addressed work request is no longer running');
+      return withOperation(operationId,async()=>{
       const state = await inspect(operationId);
+      if(workRequestId!==undefined&&state.status!=='active'&&!workers.get(operationId)?.size)
+        throw new OrchestrationError('STORE_UNAVAILABLE','The addressed work request has completed');
       if (source === 'shutdown' && state.status === 'finished') return state;
       await store.prepareOperation?.(operationId);
       const next = await transition(state, { kind: 'operation.cancelled', source }).finally(() => {
@@ -691,7 +708,8 @@ export function createOrchestrator(deps) {
       });
       if (source !== 'shutdown') stopOperation(operationId, source);
       return settleOrphans(next);
-    },ownedOnly));
+      },ownedOnly||workRequestId!==undefined);
+    });
   }
 
   /** @param {string} operationId @param {CancellationSource} source */
@@ -709,12 +727,15 @@ export function createOrchestrator(deps) {
       const active = [...new Set([...running.keys(), ...workers.keys()])].filter(id =>
         running.has(id) || workers.get(id)?.size);
       const completions = [...running.values()].map(item => item.completion);
-      const cancelled = await Promise.allSettled(active.map(id => cancel(id, 'shutdown')));
+      const cancelled = await Promise.allSettled(active.map(id => cancel(id, 'shutdown',true)));
       for (const id of active) stopOperation(id, 'shutdown');
       await Promise.allSettled([
         ...completions,
         ...[...workers.values()].flatMap(items => [...items.values()].map(item => item.completion)),
       ]);
+      // Fence detached paths before the final queue drain and Store close.
+      // Unknown external effects remain unknown; no wait for external process death.
+      lateWritesClosed=true;
       await writes;
       const failure = cancelled.find(result => result.status === 'rejected');
       if (failure) throw failure.reason;
@@ -775,6 +796,7 @@ export function createOrchestrator(deps) {
 
     /** @param {Observation} item @param {boolean} [late] */
     function receive(item, late = false) {
+      if(lateWritesClosed)return;
       if (!late && !signal.aborted) observations.push(item);
       else {
         lateObservations.push(item);
@@ -815,7 +837,7 @@ export function createOrchestrator(deps) {
     }
 
     function scheduleLateCommit() {
-      if (!recordingLate || flushScheduled) return;
+      if (lateWritesClosed||!recordingLate || flushScheduled) return;
       flushScheduled = true;
       void serialize(async () => {
         const current = await inspect(state.operationId).finally(() => { flushScheduled = false; });
@@ -826,7 +848,7 @@ export function createOrchestrator(deps) {
     /** @param {ProviderResult} reply @returns {ProviderResult | undefined} */
     function acceptReply(reply) {
       acceptingActivity = false;
-      if (!reply) return undefined;
+      if (lateWritesClosed||!reply) return undefined;
       const parsed = decodeOutcome(reply.outcome);
       if (parsed.kind === 'rejected' || parsed.value.attemptId !== attemptId ||
           !['not_sent', 'sent', 'unknown'].includes(reply.dispatchCertainty) ||
@@ -1397,7 +1419,14 @@ export function createOrchestrator(deps) {
             releaseSlot();
           }
           releaseDetached();
-        }).catch(() => { cleanupFailed=true; trace(state, 'provider.cleanup', 'PROTOCOL_ERROR', attemptId); });
+        }).catch(() => {
+          cleanupFailed=true;
+          // Rejection cannot produce a later successful detach receipt. If
+          // observations are already fenced there is no remaining write path.
+          // An aborted dispatched invocation may still report until shutdown.
+          if(!acceptingObservations)releaseDetached();
+          trace(state, 'provider.cleanup', 'PROTOCOL_ERROR', attemptId);
+        });
         /** @type {{promise: Promise<void>, resolve: () => void}} */
         const cleanupDeadline = Promise.withResolvers();
         // Technical post-stop detachment grace only; no independent execution
