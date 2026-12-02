@@ -5,6 +5,8 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readDescriptor } from '../../src/hosts/local-control.js';
+import { operationDirectory } from '../../src/adapters/state/operation-store.js';
+import { snapshotFiles } from '../fixtures/state-layout.js';
 import { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -183,7 +185,7 @@ test('ACP continues in changed cwd and supersedes only the named operation', { t
       assert.equal(second.messages.at(-1).update.content.text, next);
       const hold = prompt(second.agent, sessionId, 'hold', { roleOrchestrator: { newOperation: true } });
       void hold.catch(() => {});
-      const path = join(cwd, 'state', 'client-session-' + sessionId + '.json');
+      const path = join(cwd, 'state','sessions-v2',sessionId,'journal.json');
       let current;
       for (let attempt = 0; attempt < 100; attempt++) {
         const saved = JSON.parse(await readFile(path, 'utf8'));
@@ -338,7 +340,7 @@ test('external ACP resolves project profile and resources in the session cwd on 
         assert.deepEqual(JSON.parse(host.messages.at(-1).update.content.text), [index === 0 ? 'a' : 'b', 3000 + index]);
       }
       const directory = join(cwd, 'state');
-      const files = (await readdir(directory)).filter(name => /^[a-f0-9]{64}.*\.json$/u.test(name));
+      const files = await snapshotFiles(directory);
       const limits = await Promise.all(files.map(async file => JSON.parse(await readFile(join(directory, file), 'utf8')).limits.maxInvocations));
       assert.deepEqual(limits.sort(), [2, 3]);
       await host.agent.request(a.session.load, { sessionId: sessions[0], cwd: workspaces[1], mcpServers: [] });
@@ -359,13 +361,14 @@ test('CLI can inspect and cancel live ACP work while new prompts stay with ACP',
         void held.catch(() => {});
         assert.equal((await host.progress).update.content.text,'Fixture native hold');
         const state = join(cwd, 'state');
-        const file = (await readdir(state)).find(name => /^[a-f0-9]{64}.*\.json$/u.test(name));
+        const file = (await snapshotFiles(state))[0];
         const { operationId } = JSON.parse(await readFile(join(state, file), 'utf8'));
         const cli = (...args) => spawnSync(process.execPath, [entry, ...args, '--config', config, '--format', 'json'], { cwd });
         const inspected = cli('inspect', operationId);
         assert.equal(inspected.status, 0, inspected.stderr);
         assert.equal(JSON.parse(inspected.stdout).status, 'active');
-        assert.match(cli('run', 'new').stderr, /CONTROL_ACP_SESSION_REQUIRED/);
+        assert.equal(cli('run', 'new').status,0);
+        assert.match(cli('resume',id).stderr, /CONTROL_ACP_SESSION_REQUIRED/);
         const cancelled = cli('cancel', operationId);
         assert.equal(cancelled.status, 0, cancelled.stderr);
         assert.equal(JSON.parse(cancelled.stdout).status, 'cancelled');
@@ -917,12 +920,13 @@ test('C23 A127/A130 two ACP processes and one CLI overlap; restart changed confi
     }
     const storeA=result(['diagnose','--config',config]).stateDirectory;
     const storeB=result(['diagnose','--config',other]).stateDirectory;
-    const storeC=join(cwd,'explicit-cli');
+    const storeC=storeA;
     assert.notEqual(storeA,storeB);
+    const shared=storeA;
     async function active(directory,text) {
       for (let poll=0;poll<200;poll++) {
-        const names=await readdir(directory).catch(error=>{if(error.code!=='ENOENT')throw error;return [];});
-        for (const name of names.filter(name=>/^[a-f0-9]{64}.*\.json$/u.test(name))) {
+        const names=await snapshotFiles(directory);
+        for (const name of names) {
           const operation=JSON.parse(await readFile(join(directory,name),'utf8'));
           if(operation.request.text===text && operation.attempts.some(attempt=>attempt.status==='dispatched'))return operation;
         }
@@ -931,13 +935,14 @@ test('C23 A127/A130 two ACP processes and one CLI overlap; restart changed confi
       assert.fail('No dispatched attempt for '+text);
     }
     const first=launch(cwd,config,undefined,[],env);
-    const second=launch(cwd,other,undefined,[],env);
+    const second=launch(cwd,config,undefined,['--state-dir',shared],env);
     let firstClosed=false, secondClosed=false, reopened, reopenedClosed=false, cli, cliClosed;
     const turns=[];
     try {
       await Promise.all([initialize(first.agent),initialize(second.agent)]);
       const {sessionId:history}=await first.agent.request(a.session.new,{cwd,mcpServers:[]});
       await prompt(first.agent,history,'settings');
+      await assert.rejects(second.agent.request(a.session.load,{sessionId:history,cwd,mcpServers:[]}));
       const {sessionId:one}=await first.agent.request(a.session.new,{cwd,mcpServers:[]});
       const {sessionId:two}=await second.agent.request(a.session.new,{cwd,mcpServers:[]});
       const heldA=prompt(first.agent,one,'hold ACP A');
@@ -948,15 +953,17 @@ test('C23 A127/A130 two ACP processes and one CLI overlap; restart changed confi
       let stdout='',stderr='';
       cli.stdout.on('data',bytes=>{stdout+=bytes;}); cli.stderr.on('data',bytes=>{stderr+=bytes;});
       cliClosed=once(cli,'close').then(([code])=>({code,stdout,stderr}));
-      const [opA,opB,opC]=await Promise.all([active(storeA,'hold ACP A'),active(storeB,'hold ACP B'),active(storeC,'hold CLI C')]);
-      assert.equal((await readDescriptor(storeA)).pid,first.child.pid);
-      assert.equal((await readDescriptor(storeB)).pid,second.child.pid);
-      assert.equal((await readDescriptor(storeC)).pid,cli.pid);
+      const [opA,opB,opC]=await Promise.all([active(storeA,'hold ACP A'),active(shared,'hold ACP B'),active(storeC,'hold CLI C')]);
+      assert.equal((await readDescriptor(operationDirectory(shared,opA.operationId))).pid,first.child.pid);
+      assert.equal((await readDescriptor(operationDirectory(shared,opB.operationId))).pid,second.child.pid);
+      assert.equal((await readDescriptor(operationDirectory(shared,opC.operationId))).pid,cli.pid);
       const attached=call(['run','not a CLI owner','--config',config,'--state-dir',storeA]);
-      assert.notEqual(attached.status,0); assert.match(attached.stderr,/CONTROL_ACP_SESSION_REQUIRED/);
+      assert.equal(attached.status,0,attached.stderr);
+      const denied=call(['resume',opA.operationId,'--config',config,'--state-dir',shared]);
+      assert.notEqual(denied.status,0);assert.match(denied.stderr,/CONTROL_ACP_SESSION_REQUIRED/);
       const duplicate=sync(process.execPath,[entry,'acp','--config',config,'--state-dir',storeA],{cwd,env,input:''});
-      assert.notEqual(duplicate.status,0); assert.match(duplicate.stderr,/STATE_STORE_IN_USE/);
-      assert.equal(result(['inspect',opB.operationId,'--state-dir',storeB]).operationId,opB.operationId);
+      assert.equal(duplicate.status,0,duplicate.stderr);
+      assert.equal(result(['inspect',opB.operationId,'--state-dir',shared]).operationId,opB.operationId);
       assert.equal(result(['cancel',opA.operationId,'--state-dir',storeA]).status,'cancelled');
       assert.equal((await heldA).stopReason,'cancelled');
       await first.close(); firstClosed=true;
@@ -972,7 +979,7 @@ test('C23 A127/A130 two ACP processes and one CLI overlap; restart changed confi
       const answer=reopened.messages.filter(message=>message.sessionId===history&&message.update.sessionUpdate==='agent_message_chunk').at(-1);
       assert.equal(JSON.parse(answer.update.content.text)[0],'secondary');
       await reopened.close(); reopenedClosed=true;
-      assert.equal((await active(storeB,'hold ACP B')).operationId,opB.operationId);
+      assert.equal((await active(shared,'hold ACP B')).operationId,opB.operationId);
       assert.equal((await active(storeC,'hold CLI C')).operationId,opC.operationId);
       await second.agent.notify(a.session.cancel,{sessionId:two});
       assert.equal((await heldB).stopReason,'cancelled');
@@ -1095,7 +1102,7 @@ test('C24 mixed ACP wire blocks survive acceptance, follow-up, selected Worker a
       assert.deepEqual(worker.blocks.map(b=>b.type),['image']);
       assert.equal(worker.blocks[0].size,4);
       assert.equal(worker.blocks[0].uri,secondImage.uri);
-      const files=await readdir(join(cwd,'state'));
+      const files=await readdir(join(cwd,'state'),{recursive:true});
       const journals=await Promise.all(files.filter(name=>name.endsWith('.json')).map(name=>readFile(join(cwd,'state',name),'utf8')));
       assert.ok(journals.every(body=>!body.includes(image.data)&&!body.includes(secondImage.data)));
       const saved=journals.map(JSON.parse).find(item=>item.request?.content);
@@ -1103,7 +1110,7 @@ test('C24 mixed ACP wire blocks survive acceptance, follow-up, selected Worker a
       const savedAudio=saved.events.find(item=>item.kind==='operation.continued').input.content.find(item=>item.kind==='audio');
       assert.equal(savedAudio.uri,undefined);
       assert.deepEqual(savedAudio.metadata._meta,secondBlocks[1]._meta);
-      assert.ok(files.filter(name=>name.startsWith('artifact-')&&name.endsWith('.blob')).length>=3);
+      assert.ok(files.filter(name=>name.split('/').at(-1).startsWith('artifact-')&&name.endsWith('.blob')).length>=3);
       const imageOnly=await first.agent.request(a.session.new,{cwd,mcpServers:[]});
       assert.equal((await first.agent.request(a.session.prompt,{sessionId:imageOnly.sessionId,prompt:[secondImage]})).stopReason,'end_turn');
     }finally{await first.close();}
@@ -1329,7 +1336,8 @@ test('C24-R partial historical replay survives a missing payload and reduced new
     ({sessionId}=await initial.agent.request(a.session.new,{cwd,mcpServers:[]}));
     assert.equal((await initial.agent.request(a.session.prompt,{sessionId,prompt:[{type:'text',text:'before'},{type:'image',mimeType:'image/png',data:aBytes.toString('base64')},{type:'text',text:'between'},{type:'image',mimeType:'image/png',data:bBytes.toString('base64')}]})).stopReason,'end_turn');
   }finally{await initial.close();}
-  await unlink(join(cwd,'state','artifact-'+createHash('sha256').update(aBytes).digest('hex')+'.blob'));
+  const journal=JSON.parse(await readFile(join(cwd,'state','sessions-v2',sessionId,'journal.json'),'utf8'));
+  await unlink(join(operationDirectory(join(cwd,'state'),journal.operations[0]),'artifact-'+createHash('sha256').update(aBytes).digest('hex')+'.blob'));
   const updated=JSON.parse(await readFile(config,'utf8'));updated.input={maxBytes:64};await writeFile(config,JSON.stringify(updated));
   const reopened=launch(cwd,config);
   try{
@@ -1537,7 +1545,7 @@ for(const handoffMaxBytes of [64*1024,1]){
       const records=(await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
       const worker=records.find(item=>item.kind==='delegate');
       assert.ok(worker);
-      const files=await readdir(join(cwd,'state'));
+      const files=await readdir(join(cwd,'state'),{recursive:true});
       const states=await Promise.all(files.filter(name=>name.endsWith('.json')).map(async name=>JSON.parse(await readFile(join(cwd,'state',name),'utf8'))));
       const saved=states.find(item=>item.request?.content);
       const A=saved.request.content[0].ref;
