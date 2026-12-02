@@ -448,6 +448,21 @@ test('C29-R2: one materialized alias does not count the omitted selection as del
   assert.equal(result.rows.length,1);
   assert.ok(result.rows[0].excerpt);
   assert.equal(result.rows[0].duplicateOf,undefined);
+
+  // The same one-materialized boundary with a small source additionally
+  // exhausts presentation space: distinguish omission at both stages.
+  const small = await aliasBudgetFixture('x',1);
+  const omitted = await aliasBudgetFixture('x',small.fetchedBytes+1);
+  assert.equal(omitted.fetchedBytes,small.fetchedBytes);
+  assert.equal(omitted.records.length,1);
+  assert.equal(omitted.records[0].value,'x');
+  assert.equal(omitted.records[0].completeness,'complete');
+  assert.equal(omitted.coverage.materializedRefs,1);
+  assert.equal(omitted.coverage.omittedDuringMaterialization,1);
+  assert.equal(omitted.host.technicalBudget.mandatoryOverflow,true);
+  assert.equal(omitted.coverage.presentedRecords,0);
+  assert.equal(omitted.coverage.omittedDuringPresentation,1);
+  assert.equal(omitted.rows.length,0);
 });
 
 test('C29-R2: tiny optional budget reports both omitted aliases and retains mandatory facts', async () => {
