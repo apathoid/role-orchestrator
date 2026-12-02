@@ -13,7 +13,7 @@ export const operationDirectory=(directory,operationId)=>join(resolve(directory)
 /** @param {string} directory */
 const initialDirectory=directory=>join(resolve(directory),'initial-requests-v2');
 /** @param {string} requestId @param {string} [namespace] */
-const initialKey=(requestId,namespace)=>namespace===undefined?key(requestId):key(JSON.stringify([namespace,requestId]));
+const initialKey=(requestId,namespace)=>key(JSON.stringify([namespace??null,requestId]));
 /** @param {unknown} error */
 const missing=error=>error instanceof Error&&'code' in error&&error.code==='ENOENT';
 
@@ -118,7 +118,8 @@ export function createOperationStateStore(directory,ownership={}){
       if(create){
         // No overwrite, including collision with another runtime's
         // uncommitted allocation. A bound identity is never reassigned.
-        await fs.mkdir(path,{mode:0o700});
+        if(await readLocalOperation(root,id))throw new LocalStoreError('in_use');
+        try{await fs.mkdir(path,{mode:0o700});}catch(error){if(error instanceof Error&&'code' in error&&error.code==='EEXIST')throw new LocalStoreError('in_use');throw error;}
         await syncDirectory(operations);
       }else if(!await exists(path)){
         if(await readLocalOperation(root,id))throw Object.assign(new Error('Historical Operation is read-only; resume is not supported'),{code:'STORE_UNAVAILABLE'});
@@ -138,7 +139,7 @@ export function createOperationStateStore(directory,ownership={}){
       if(!owned.has(id))await probeScopedOperation(root,id);
     },
     async bindInitialRequest(requestId,id,namespace){
-      writer(id);
+      requireOpen();
       // A linked, fsynced complete record is the smallest durable
       // no-overwrite address. A failed or interrupted bind is not evidence
       // that a dispatch happened or that it is safe to retry.
@@ -148,13 +149,7 @@ export function createOperationStateStore(directory,ownership={}){
         try{await handle.writeFile(JSON.stringify({requestId,operationId:id,namespace}));await handle.sync();}
         finally{await handle.close();}
         try{await fs.link(temporary,target);}
-        catch(error){if(error instanceof Error&&'code' in error&&error.code==='EEXIST'){
-          // This candidate never published a binding or snapshot.
-          await release(id);
-          await fs.rm(operationDirectory(root,id),{recursive:true,force:true});
-          await syncDirectory(operations);
-          return false;
-        }throw error;}
+        catch(error){if(error instanceof Error&&'code' in error&&error.code==='EEXIST')return false;throw error;}
         await syncDirectory(initial);
         return true;
       }finally{await fs.unlink(temporary).catch(()=>{});}

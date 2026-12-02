@@ -226,6 +226,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       const session = { sessionId: randomUUID(), cwd: params.cwd, operations: [], requests: [] };
       const options = configOptions(await settingsView(session));
       await mkdir(sessionRoot,{recursive:true,mode:0o700});
+      const root=await open(directory,'r');try{await root.sync();}finally{await root.close();}
       await mkdir(dirname(sessionPath(session.sessionId)),{mode:0o700});
       const parent=await open(sessionRoot,'r');try{await parent.sync();}finally{await parent.close();}
       ownSession(session.sessionId);
@@ -242,7 +243,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       let acquired=false;
       try {
         let file = sessionPath(sessionId);
-        const present=await stat(dirname(file)).then(value=>value.isDirectory()).catch(error=>{if(error.code==='ENOENT')return false;throw error;});
+        const present=await stat(dirname(file)).then(value=>{if(!value.isDirectory())throw invalid('Invalid session directory');return true;}).catch(error=>{if(error.code==='ENOENT')return false;throw error;});
         if(present){acquired=ownSession(sessionId);}
         else{file=join(directory,'client-session-'+sessionId+'.json');legacySessions.add(sessionId);}
         /** @type {Session} */
@@ -258,6 +259,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           (request.agentSkill!==undefined&&decode(agentSkill,request.agentSkill).kind!=='accepted')||
           (request.operationId!==undefined&&!session.operations.includes(request.operationId))||
           (request.targetOperationId!==undefined&&request.targetOperationId!==null&&!session.operations.includes(request.targetOperationId))||
+          (typeof request.targetOperationId==='string'&&request.operationId!==undefined&&request.operationId!==request.targetOperationId)||
           (present&&request.targetOperationId===undefined)))throw invalid('Invalid stored session requests');
         for (const request of session.requests) {
           if (request.operationId) continue;

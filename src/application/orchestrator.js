@@ -353,8 +353,9 @@ export function createOrchestrator(deps) {
       void serialize(()=>releaseIfIdle(operationId)).catch(()=>{});
     };
   }
-  /** @template T @param {string} operationId @param {()=>Promise<T>} task */
-  async function withOperation(operationId,task){
+  /** @template T @param {string} operationId @param {()=>Promise<T>} task @param {boolean} [ownedOnly] */
+  async function withOperation(operationId,task,ownedOnly=false){
+    if(ownedOnly&&store.ownsOperation&&!store.ownsOperation(operationId))throw new OrchestrationError('STORE_UNAVAILABLE','Operation is no longer owned by this runtime');
     await store.acquireOperation?.(operationId);
     try{return await task();}finally{await releaseIfIdle(operationId);}
   }
@@ -443,9 +444,7 @@ export function createOrchestrator(deps) {
       const execution = await resolveExecution(request.workspaceContext, request.controllerProfile, {explicit:request.userSettings});
       requireRunning();
       const state = createOperation(ids.newId(), request, authority.reference, execution.limits, clock.now(), execution.settings);
-      await store.acquireOperation?.(state.operationId,true);
-      try {
-        if(store.bindInitialRequest && !await store.bindInitialRequest(requestId,state.operationId,namespace)){
+      if(store.bindInitialRequest && !await store.bindInitialRequest(requestId,state.operationId,namespace)){
           // Another runtime published the address before us. Only the exact
           // authoritative snapshot can establish acceptance, never the binding.
           const prior=await findRequest(requestId,true,null,namespace);
@@ -453,7 +452,9 @@ export function createOrchestrator(deps) {
           authorizeRedelivery(prior);
           if(!sameRecord({...prior.request,configurationRef},request))throw new OrchestrationError('IDENTITY_CONFLICT','Request id reused');
           return activeSubmission(prior);
-        }
+      }
+      await store.acquireOperation?.(state.operationId,true);
+      try {
         const failure = await commit(state, null,undefined,prepared.payloads);
         if (failure) throw failure.error;
         trace(state, 'operation.accepted', 'ACCEPTED');
@@ -463,8 +464,8 @@ export function createOrchestrator(deps) {
     });
   }
 
-  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @returns {Promise<Submission>} */
-  async function resume(operationId, input, accepted) {
+  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @param {boolean} [ownedOnly] @returns {Promise<Submission>} */
+  async function resume(operationId, input, accepted,ownedOnly=false) {
     if (input === undefined) {
       return serialize(async () => {
         requireRunning();
@@ -477,7 +478,7 @@ export function createOrchestrator(deps) {
         const next = await transition(state, { kind: 'operation.recovered', trusted: trusted(execution, state) });
         notifyAccepted(accepted, operationId);
         return launch(next, execution, true);
-        });
+        },ownedOnly);
       });
     }
     const initial=prepareUserContent(input,userContentMaxBytes);
@@ -521,7 +522,7 @@ export function createOrchestrator(deps) {
       const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },prepared.payloads);
       notifyAccepted(accepted, operationId);
       return launch(next, execution, true);
-      });
+      },ownedOnly);
     });
   }
 
@@ -656,8 +657,8 @@ export function createOrchestrator(deps) {
     return lookups;
   }
 
-  /** @param {string} operationId @param {CancellationSource} [source] */
-  async function cancel(operationId, source = 'user') {
+  /** @param {string} operationId @param {CancellationSource} [source] @param {boolean} [ownedOnly] */
+  async function cancel(operationId, source = 'user',ownedOnly=false) {
     return serialize(()=>withOperation(operationId,async()=>{
       const state = await inspect(operationId);
       if (source === 'shutdown' && state.status === 'finished') return state;
@@ -666,7 +667,7 @@ export function createOrchestrator(deps) {
       });
       if (source !== 'shutdown') stopOperation(operationId, source);
       return settleOrphans(next);
-    }));
+    },ownedOnly));
   }
 
   /** @param {string} operationId @param {CancellationSource} source */

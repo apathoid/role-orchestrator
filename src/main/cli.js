@@ -201,7 +201,7 @@ process.exitCode = process.argv[2] === 'acp' ? await (await import('./acp.js')).
               released:async id=>{try{await owner?.unbindOperation(id);}catch{/* stale address is not ownership */}},
             },
           });
-          if(startsWork)owner=await openControl(stateDirectory,configurationRef,(command,accepted)=>dispatchCommand(/** @type {NonNullable<typeof runtime>} */ (runtime).api,command,accepted),
+          if(startsWork)owner=await openControl(stateDirectory,configurationRef,(command,accepted)=>dispatchCommand(/** @type {NonNullable<typeof runtime>} */ (runtime).api,command,accepted,true),
             invocation.launch,{...controlStreams(()=>runtime?.api),pending:clients.pending,respond:clients.respond,
               ownerAccepted:(id,requestId,enabled)=>clients.accept(id,requestId,true,enabled),ownerDetached:clients.detach},
             {directoryForOperation:id=>operationDirectory(stateDirectory,id),initialOperation:id=>readInitialOperationId(stateDirectory,id)}).catch(error=>{

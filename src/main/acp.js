@@ -57,7 +57,7 @@ export async function runAcpStdio(args) {
         if (command.action === 'run' || command.action === 'resume') {
           throw new HostError('CONTROL_ACP_SESSION_REQUIRED', 'Use the owning ACP session to submit or continue work');
         }
-        return dispatchCommand(runtime.api, command);
+        return dispatchCommand(runtime.api, command,undefined,true);
       }, undefined, controlStreams(() => runtime.api),{directoryForOperation:id=>operationDirectory(runtime.directory,id),initialOperation:id=>readInitialOperationId(runtime.directory,id)}).catch(error => {
         if (!['EPERM', 'EAFNOSUPPORT', 'ENOSYS'].includes(error?.code)) throw error;
         return undefined;

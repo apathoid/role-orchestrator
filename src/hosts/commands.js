@@ -25,8 +25,8 @@ export class HostError extends Error {
   }
 }
 
-/** @param {HostApi} api @param {Command} command @param {(id: string) => void} [accepted] */
-export async function dispatchCommand(api, command, accepted) {
+/** @param {HostApi} api @param {Command} command @param {(id: string) => void} [accepted] @param {boolean} [liveOwner] */
+export async function dispatchCommand(api, command, accepted,liveOwner=false) {
   const { action, operationId, requestId, text, cwd, questionId, cancellationSource, controllerProfile, userSettings, agentSkillSelection, attachmentPaths } = command;
   let agentSkill=command.agentSkill;
   if(agentSkillSelection!==undefined){
@@ -68,11 +68,11 @@ export async function dispatchCommand(api, command, accepted) {
   if (action === 'resume') {
     if (text !== undefined && !text.trim()&&!attachmentPaths?.length) throw new HostError('INVALID_ARGUMENT', 'Follow-up text is empty');
     if(text===undefined&&!attachmentPaths?.length&&(controllerProfile!==undefined||userSettings||agentSkill))throw new HostError('INVALID_ARGUMENT','User settings require an explicit continuation');
-    const submission = await api.resume(operationId, text === undefined&&!attachmentPaths?.length ? undefined : { requestId, ...input, questionId, controllerProfile, userSettings, agentSkill }, notify);
+    const submission = await api.resume(operationId, text === undefined&&!attachmentPaths?.length ? undefined : { requestId, ...input, questionId, controllerProfile, userSettings, agentSkill }, notify,liveOwner);
     notify(submission.operation.operationId);
     return submission.completion;
   }
-  if (action === 'cancel') return api.cancel(operationId, cancellationSource);
+  if (action === 'cancel') return api.cancel(operationId, cancellationSource,liveOwner);
   if (action === 'trace' || action === 'export-diagnostics') {
     // The runtime owns the trusted secret values. A synthetic HostApi may
     // still use the conservatively redacted, secret-unaware projection.
