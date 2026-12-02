@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -21,7 +22,9 @@ export function createNdjsonSink(options) {
     if (!Number.isSafeInteger(n) || n < 1) throw new RangeError('Invalid diagnostic bound');
   }
   if (!Number.isFinite(flushDeadlineMs) || flushDeadlineMs < 0) throw new RangeError('Invalid flush deadline');
-  const path = join(directory, 'diagnostics.ndjson');
+  // Each sink owns only its own stream and archives. Keep the existing
+  // directory and never rotate an older runtime's files.
+  const path = join(directory, 'diagnostics-' + randomUUID() + '.ndjson');
   /** @type {{line:string,size:number}[]} */
   const pending = [];
   let pendingBytes=0;

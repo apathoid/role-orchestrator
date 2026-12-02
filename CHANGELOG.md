@@ -2,6 +2,10 @@
 
 Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
 
+## Unreleased — C30 (partial checkpoint)
+
+- Give each default diagnostic sink its own rotating NDJSON stream. Earlier logs remain intact; file and archive limits are per stream, not aggregate. This is a preparatory change only and does not yet enable independent runtimes sharing a Store. See STATUS for verification and remaining C30 scope.
+
 ## Unreleased — C29 repository organization
 
 - Present English public usage and engineering navigation; preserve original historical records and existing product contracts.

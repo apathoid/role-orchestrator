@@ -7,7 +7,7 @@ Approved implementation plan, including architecture review P1.1–P1.7, P2.1–
 - Implementation baseline: `d9b745e04f3eafbfb519e22fd27176b9f129b971` (master at branch creation).
 - Planning HEAD: recorded in handoff, not in this self-referencing document.
 - Acceptance: A180–A194 in the [sole product matrix](../../tests/ACCEPTANCE_MATRIX.md).
-- Implementation NOT STARTED; engineering and native verification UNVERIFIED. No merge or release authorization.
+- Implementation and verification status: see [STATUS](STATUS.md). No merge or release authorization.
 
 ## 1. Goal, approved decisions and proportionality
 

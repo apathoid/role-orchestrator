@@ -890,7 +890,10 @@ test('C17R external ACP never forwards private configured Controller capture',{t
     assert.ok(host.messages.some(m=>m.update.content?.text?.includes('Проверка')));
     assert.doesNotMatch(JSON.stringify(host.messages),/adapter\.prompt\.capture|Controller Invocation \(sectioned JSON\)/);
   }finally{await host.close();}
-  const events=(await readFile(join(cwd,'state','diagnostics','diagnostics.ndjson'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  const diagnosticDirectory=join(cwd,'state','diagnostics');
+  const files=(await readdir(diagnosticDirectory)).filter(name=>/^diagnostics-[a-f0-9-]+\.ndjson(?:\.\d+)?$/u.test(name));
+  assert.ok(files.length>0);
+  const events=(await Promise.all(files.map(name=>readFile(join(diagnosticDirectory,name),'utf8')))).flatMap(body=>body.trim().split('\n').filter(Boolean).map(line=>JSON.parse(line)));
   const capture=events.find(e=>e.eventName==='adapter.prompt.capture');
   assert.match(capture.details.prompt,/Controller Invocation \(sectioned JSON\)/);
   assert.equal(capture.details.captureLimitBytes,262144);

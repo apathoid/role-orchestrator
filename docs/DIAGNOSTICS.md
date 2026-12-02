@@ -56,10 +56,18 @@ the journal. `inspect` shows waiting, limits, outcomes and pending
 dependencies. The summary is not proof of model correctness.
 
 Technical event files are created in
-`<state directory>/diagnostics/diagnostics.ndjson` on first write.
-Default file size limit is 1 MiB, retaining up to three
-numbered archives; `diagnostics.maxFileBytes` and
+`<state directory>/diagnostics/diagnostics-<stream UUID>.ndjson` on first write.
+Each default runtime sink has its own stream; rotation touches only its
+numbered archives. The default file size limit is 1 MiB, retaining up to
+three numbered archives **per stream**; `diagnostics.maxFileBytes` and
 `diagnostics.retainedFiles` are configurable in trusted config v1.
+Older streams (including the historical `diagnostics.ndjson` and its archives)
+remain readable as files and are not rotated by new sinks. Closed-runtime logs
+accumulate; these settings are not an aggregate disk quota. Users may remove
+closed streams explicitly. For manual collection include all relevant stream
+files and archives; sequence numbers are stream-local and do not establish
+cross-runtime causal ordering. Existing journal-based trace/export boundaries
+remain unchanged.
 Queue is bounded to 128 events and the byte limit described below; close flush is 1000 ms.
 Overflow, write failures and flush timeout do not alter
 operation outcome; losses and errors are counted. When stderr is available,

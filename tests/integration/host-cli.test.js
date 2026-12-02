@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile, chmod } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -88,7 +88,7 @@ test('C11.5 diagnose reports unknown capabilities without opening providers or s
     assert.equal(data.sideEffects, 'none');
     assert.equal(data.providers[0].launch, 'unavailable');
     await assert.rejects(readFile(marker, 'utf8'), { code: 'ENOENT' });
-    await assert.rejects(readFile(join(stateDirectory, 'diagnostics', 'diagnostics.ndjson'), 'utf8'), { code: 'ENOENT' });
+    await assert.rejects(readdir(join(stateDirectory, 'diagnostics')), { code: 'ENOENT' });
   }));
 
 test('C11 review P3: diagnose distinguishes directories from files and cwd-dependent commands', () =>
@@ -138,7 +138,10 @@ test('C17R configured capture reaches local sink only and leaves CLI machine out
   assert.equal(parsed.assessment.answer,'# Result\nПроверка 🧪\n{"value":1}');
   assert.doesNotMatch(result.stdout,/adapter\.prompt\.capture|serializedPromptBytes|Controller Invocation \(sectioned JSON\)/);
   assert.doesNotMatch(result.stderr,/Controller Invocation \(sectioned JSON\)/);
-  const events=(await readFile(join(cwd,'state','diagnostics','diagnostics.ndjson'),'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  const diagnosticDirectory=join(cwd,'state','diagnostics');
+  const files=(await readdir(diagnosticDirectory)).filter(name=>/^diagnostics-[a-f0-9-]+\.ndjson(?:\.\d+)?$/u.test(name));
+  assert.ok(files.length>0);
+  const events=(await Promise.all(files.map(name=>readFile(join(diagnosticDirectory,name),'utf8')))).flatMap(body=>body.trim().split('\n').filter(Boolean).map(line=>JSON.parse(line)));
   const capture=events.find(e=>e.eventName==='adapter.prompt.capture');
   assert.equal(capture.operationId,parsed.operationId);
   assert.match(capture.details.prompt,/Controller Invocation \(sectioned JSON\)/);

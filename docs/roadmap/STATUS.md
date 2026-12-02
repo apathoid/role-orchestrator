@@ -1,10 +1,12 @@
 # Current engineering status
 
-## C30 — Operation-scoped Persistence & Independent Runtimes (PLANNED)
+## C30 — Operation-scoped Persistence & Independent Runtimes (PARTIAL)
 
 - Branch: `feature/operation-scoped-persistence`; implementation baseline `d9b745e04f3eafbfb519e22fd27176b9f129b971`; planning HEAD in handoff.
 - [Approved detailed plan](C30_OPERATION_SCOPED_PERSISTENCE.md), A180–A194. User approved Operation-local artifact maxBytes, scoped continuation IDs with initial redelivery, historical data read-only with resume deferred, and explicit keep-it-simple constraint.
-- Next authorized action: implement the minimum coherent C30 change; reproduce second-chat failure, preserve model/native behavior, verify ownership and representative independent runtime scenarios. No implementation or C30 test results yet; engineering/native UNVERIFIED. No merge authorization.
+- Partial C30.9 checkpoint: independent default NDJSON sink filenames and per-stream rotation, preserving old log files. Updated sink regression and host CLI/ACP capture readers; documented per-stream bounds and accumulation. No change to StateStore, request identity, ACP session journals or Local Control. The second-chat defect is NOT fixed at this checkpoint.
+- Verification: the editing environment cannot clone GitHub (DNS resolution failure), has Node 22.16.0 rather than Node 24, and lacks Nix. Full repository checks, baseline reproduction, resource/comparative checks and native acceptance remain UNVERIFIED. See exact-HEAD Actions separately; no historical PASS is carried forward.
+- Next authorized action: complete C30.0–C30.8 and C30.10–C30.17, including remaining C30.9 verification, preserving all agreed invariants. A180–A194 remain open; no merge authorization.
 - Previous C29 evidence and unresolved review/required-check obligations below are historical and remain open where not explicitly verified. They do not prevent authorized C30 work on its branch.
 
 ## C29-R2 — Final Regression Coverage Corrections
