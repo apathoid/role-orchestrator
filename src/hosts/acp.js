@@ -39,6 +39,10 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   const turns = new Map();
   const loading = new Set();
   const changingSettings = new Set();
+  // Failed reload publication fences the old object for mutations, not its
+  // already established native association. No new persisted session state.
+  /** @type {WeakSet<Session>} */
+  const mutationUnavailable=new WeakSet();
   /** @type {Map<string, Promise<void>>} */
   const sessionWrites = new Map();
   /** @type {Map<string,DatabaseSync>} */
@@ -115,9 +119,11 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
    * @param {Session} session @param {Pick<Session,'controllerProfile'|'userSettings'>} [preferences]
    */
   async function save(session, preferences) {
+    if(mutationUnavailable.has(session))throw invalid('Session journal must be reloaded before mutation');
     if(!sessionOwners.has(session.sessionId))throw invalid('Session is read-only or no longer owned');
     const previous = sessionWrites.get(session.sessionId) ?? Promise.resolve();
     const writing = previous.catch(() => {}).then(async () => {
+      if(mutationUnavailable.has(session))throw invalid('Session journal must be reloaded before mutation');
       if(!sessionOwners.has(session.sessionId))throw invalid('Session ownership ended');
       const file = sessionPath(session.sessionId);
       const temporary = file + '.' + randomUUID();
@@ -282,6 +288,8 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           (request.operationId!==undefined&&!session.operations.includes(request.operationId))||
           (request.targetOperationId!==undefined&&request.targetOperationId!==null&&!session.operations.includes(request.targetOperationId))||
           (typeof request.targetOperationId==='string'&&request.operationId!==undefined&&request.operationId!==request.targetOperationId)||
+          (request.questionId!==undefined&&request.questionId!==null&&
+            (typeof request.questionId!=='string'||!request.questionId||typeof request.targetOperationId!=='string'))||
           (present&&request.targetOperationId===undefined)))throw invalid('Invalid stored session requests');
         for (const request of session.requests) {
           if (request.operationId) continue;
@@ -303,9 +311,13 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         session.userSettings=view.overrides;
         const options=present?configOptions(view,unavailable):[];
         if(present){
-          // If publication is uncertain, the previous in-memory object must
-          // not subsequently overwrite the journal. A later load can reread it.
-          try{await save(session);}catch(error){sessions.delete(sessionId);throw error;}
+          // The old object cannot overwrite an uncertain journal, but its
+          // confirmed Operation membership still routes existing attempts.
+          try{await save(session);}catch(error){
+            const previous=sessions.get(sessionId);
+            if(previous)mutationUnavailable.add(previous);
+            throw error;
+          }
         }
         sessions.set(sessionId, session);
         await replayHistory(session,id=>api.inspect(id),update=>sendUpdate(client,sessionId,update),mode,progressDisplay,connection.signal,replayContent);
@@ -318,7 +330,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     .onRequest(a.session.setConfigOption, async ({ params }) => {
       const { sessionId, configId, value } = params;
       const session = sessions.get(sessionId);
-      if (!session || loading.has(sessionId) || changingSettings.has(sessionId)) throw invalid('Session is unavailable or settings are busy');
+      if (!session || mutationUnavailable.has(session) || loading.has(sessionId) || changingSettings.has(sessionId)) throw invalid('Session is unavailable or settings are busy; reload the session');
       if(legacySessions.has(sessionId))throw invalid('Historical session is read-only; open a new chat');
       if (typeof value !== 'string') throw invalid('Unknown logical setting value');
       changingSettings.add(sessionId);
@@ -344,7 +356,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     .onRequest(a.session.prompt, async ({ params, client }) => {
       const { sessionId, prompt } = params;
       const session = sessions.get(sessionId);
-      if (!session || loading.has(sessionId)) throw invalid('Create or load the session before prompting');
+      if (!session || mutationUnavailable.has(session) || loading.has(sessionId)) throw invalid('Create or load the session before prompting');
       const ordered=prompt.some(block=>block.type!=='text'||block.annotations!==undefined||block._meta!==undefined)||prompt.length>1;
       if(ordered&&!replayContent)throw invalid('Ordered content transport is unavailable');
       if(!prompt.length)throw invalid('A nonempty prompt is required');
@@ -385,7 +397,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         if (request || !supersedeOperationId || previous.operationId !== supersedeOperationId) throw invalid('Session has an active prompt');
         await cancel(sessionId, 'superseded');
         await previous.settled;
-        if (turns.has(sessionId) || loading.has(sessionId)) throw invalid('Session is busy');
+        if (turns.has(sessionId) || loading.has(sessionId) || sessions.get(sessionId)!==session || mutationUnavailable.has(session)) throw invalid('Session is busy or requires reload');
       } else if (!request && supersedeOperationId) {
         throw invalid('Supersession requires a named active operation in this session');
       }
@@ -414,12 +426,15 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           const target=continueOperationId??(newOperation||supersedeOperationId?undefined:session.operations.at(-1));
           const prior=target?await api.inspect(target):undefined;
           const targetOperationId=prior&&(continueOperationId||prior.status==='waiting'||prior.status==='finished')?prior.operationId:null;
+          // null means known absence; undefined in an older journal means
+          // unknown correlation, never permission to bind a different question.
+          const questionId=targetOperationId!==null&&prior?.waiting?.kind==='question'?prior.waiting.questionId:null;
           const shortcut=/^\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)/u.exec(text);
           const skill=shortcut&&api.selectSkill?await api.selectSkill(session.cwd,shortcut[1]):undefined;
           const view=await api.settings({cwd:session.cwd},selectedProfile,selectedSettings);
           const selection=view.controllerProfile;
           if(selection.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
-          request={requestId,fingerprint,targetOperationId,controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
+          request={requestId,fingerprint,targetOperationId,questionId,controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
           session.requests.push(request);
         }
         let operation = await storedTurn(sessionId,request,session);
@@ -427,6 +442,8 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         if(operation&&!turnRange(operation,durableRequestId))throw invalid('Stored turn has no accepted input');
         const duplicate=operation!==undefined;
         if (!operation) {
+          if(typeof request.targetOperationId==='string'&&request.questionId===undefined)
+            throw invalid('Pending continuation question correlation is unknown; send a new request');
           // A prior save may have failed before publication or its durable
           // acknowledgement. Always confirm the original pending turn before
           // dispatch, retaining its original fingerprint/settings/target.
@@ -469,7 +486,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           };
           const submission = prior
             ? await api.resume(prior.operationId, { requestId: durableRequestId, ...userInput, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill, replaceSettings:true,
-              questionId: prior.waiting?.kind === 'question' ? prior.waiting.questionId : undefined }, accepted)
+              questionId: request.questionId??undefined }, accepted)
             : await api.submit({
               schemaVersion: 1, requestId: durableRequestId, ...userInput, attachments: [], userConstraints: [],
               configurationRef: api.configurationRef, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill,
@@ -543,6 +560,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       if (!operationId || connection.signal.aborted) return undefined;
       for (const [sessionId, session] of sessions) {
         if (session.operations.includes(operationId)) {
+          if(mutationUnavailable.has(session)&&!sessionOwners.has(sessionId))return undefined;
           const turn = turns.get(sessionId);
           if (turn?.operationId === operationId && turn.cancelled) return undefined;
           return { sessionId, client: connection.client, signal: connection.signal, capabilities, rawCapabilities };

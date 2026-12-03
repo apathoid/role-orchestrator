@@ -236,7 +236,18 @@ export function createOrchestrator(deps) {
     });
     let result = applyEvent(state, event);
     if (result.kind === 'rejected') throw new OrchestrationError(result.reason.code, 'Invalid transition: ' + data.kind);
-    if (result.kind === 'duplicate') return result.state;
+    if (result.kind === 'duplicate') {
+      // A visible cancellation can follow a failed commit acknowledgement.
+      // If the addressed work still needs a stop signal, confirm the exact
+      // existing revision before stopping it. No new event or maintenance.
+      if(event.kind==='operation.cancelled' &&
+        (running.get(state.operationId)?.signal.signal.aborted===false ||
+          [...workers.get(state.operationId)?.values()??[]].some(worker=>!worker.stop.signal.aborted))){
+        const failure=await commit(result.state,state.revision);
+        if(failure)throw failure.error;
+      }
+      return result.state;
+    }
 
     // Only the authoritative reducer can admit a mutation. Retain the old
     // snapshot for retention eligibility until its validated successor commits.
@@ -706,13 +717,14 @@ export function createOrchestrator(deps) {
       if(store.reserveInitialOperation&&!store.ownsOperation?.(operationId))await inspect(operationId);
       return withOperation(operationId,async()=>{
       const state = await inspect(operationId);
-      if(workRequestId!==undefined&&state.status!=='active'&&!workers.get(operationId)?.size)
+      if(workRequestId!==undefined&&(running.get(operationId)?.requestId!==workRequestId||
+        (state.status!=='active'&&state.status!=='cancelled'&&!workers.get(operationId)?.size)))
         throw new OrchestrationError('STALE_CANCELLATION','The addressed work request has completed');
       if (source === 'shutdown' && state.status === 'finished') return state;
       const next = await transition(state, { kind: 'operation.cancelled', source }).finally(() => {
         if (source === 'shutdown') stopOperation(operationId, source);
       });
-      if (source !== 'shutdown') stopOperation(operationId, source);
+      if (source !== 'shutdown') stopOperation(operationId, next.cancellation??source);
       return settleOrphans(next);
       },ownedOnly||workRequestId!==undefined);
     });

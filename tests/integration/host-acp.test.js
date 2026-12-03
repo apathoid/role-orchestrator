@@ -1977,7 +1977,7 @@ test('C30-R3 T07-T13 pending question identity is retained across journal failur
   const directory=join(cwd,'state'),store=createOperationStateStore(directory);
   await store.open();
   const fixture=setup({store,idPrefix:'question-',maxInvocations:12,async respond(inv,count){
-    return count<3?final(inv,{finalAssessment:undefined,clarification:{question:'Q'+count}}):final(inv);
+    return count<3||count===4?final(inv,{finalAssessment:undefined,clarification:{question:'Q'+count}}):final(inv);
   }});
   const settings=async(_workspace,selected,overrides={})=>({controllerProfile:{current:selected??'primary',options:[{id:'primary',name:'Primary'}]},reasoningEffort:{current:overrides.reasoningEffort??'low',options:[{id:'low',name:'Low'},{id:'high',name:'High'}]},overrides});
   const connect=async()=>{
@@ -2043,6 +2043,15 @@ test('C30-R3 T07-T13 pending question identity is retained across journal failur
     await assert.rejects(submit('old pending','old'),/question correlation/i);
     assert.deepEqual(await store.load(id),saved);
     assert.equal(fixture.invocations.length,3);
+    // Known absence is distinct from an old record missing the field. A
+    // later question must not turn a generic pending continuation into an answer.
+    mode='before';await assert.rejects(submit('ordinary continuation','none'));
+    await submit('create question','next');
+    const next=await store.load(id);assert.equal(next.waiting.kind,'question');
+    assert.equal((await read()).requests.find(r=>r.requestId==='none').questionId,null);
+    await assert.rejects(submit('ordinary continuation','none'),/Question is missing, closed/);
+    assert.deepEqual(await store.load(id),next);
+    assert.equal(fixture.invocations.length,4);
   }finally{fs.promises.rename=rename;fs.promises.open=open;syncBuiltinESMExports();await link.close();await fixture.api.close();await store.close();}
 }));
 
