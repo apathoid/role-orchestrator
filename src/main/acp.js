@@ -77,8 +77,17 @@ export async function runAcpStdio(args) {
       process.once('SIGINT', interrupt);
       process.once('SIGTERM', interrupt);
       try {
-        await connection.closed;
-        await host.drain();
+        try {
+          await connection.closed;
+        } finally {
+          // A Turn may be waiting for a provider that only stops on
+          // cancellation. Initiate the same shutdown as a signal before
+          // waiting for its completion. Journal publication is independent
+          // of the runtime Store and can drain accepted records concurrently.
+          const results=await Promise.allSettled([shutdown(),host.drain()]);
+          const failure=results.find(result=>result.status==='rejected');
+          if(failure?.status==='rejected')throw failure.reason;
+        }
       } finally {
         process.removeListener('SIGINT', interrupt);
         process.removeListener('SIGTERM', interrupt);

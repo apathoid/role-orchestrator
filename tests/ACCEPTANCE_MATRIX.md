@@ -805,3 +805,17 @@ Existing acceptance IDs only: A165–A178, A182, A185, A193. Reviewed parent `b8
 | A182/A185 supporting evidence | Existing C30 Operation ownership, late finding, protected accepted input, retention isolation, scoped/legacy/authorized cross-Operation ranges and external tool receipt tests retained; no redundant artifact mechanism. |
 
 No new acceptance IDs or native PASS: A179/A194 remain separate. Test-only scope; evidence pending actual execution.
+
+## C30-R7 — ACP disconnect lifecycle (verification pending)
+
+Existing IDs A180, A182, A183, A186, A188–A190, A193, A194; no new acceptance IDs.
+
+| Review assertions | Evidence scope |
+| --- | --- |
+| T01/T02/T03/T04 | New successful-membership held EOF and completed-state preservation, concurrent EOF/SIGTERM, existing idle subprocess exits. Tests-only baseline `055c3a1b557cdd3b5eac33daa6fafdbfc96c9dca`; RED pending. |
+| T05–T09 | New background Worker after clarification (completed Worker retained), existing application shutdown, late ownership fences and C28 scoped knowledge regressions; simultaneous foreground Controller plus held Worker not independently isolated. |
+| T10–T13 | Existing R5 actual failed membership EOF strengthened to assert association and response event; pending and mutation fault coverage retained; no exhaustive disconnect fault matrix. |
+| T14–T17 | New two ACP processes and multiple local sessions with shared Store, peer snapshot/journal/descriptor equality, old ownership released; existing ACP/CLI concurrency and application scoped cancellation checks retained. |
+| T18–T22 | New overlapping peer load before EOF, active refusal, exact cancelled redelivery and subsequent prompt; completed history retained, existing native permission fixture checks truthful durable result/cancellation without redispatch. No actual Zed, separate held form not newly isolated. |
+
+Engineering exact-SHA CI pending. A194 N-R7.1–4 UNVERIFIED; actual old Zed connection closure unknown. See STATUS and NATIVE_ACCEPTANCE.

@@ -132,7 +132,7 @@ test('external ACP correlates parallel permission replies and relays only advert
     } finally { await host.close(); }
   }));
 
-test('ACP disconnect drops delivery, preserves completion and deduplicates a lost acknowledgement', { timeout: 12_000 }, () =>
+test('ACP disconnect cancels native interaction or preserves an already completed result and deduplicates a lost acknowledgement', { timeout: 12_000 }, () =>
   withOwnedRun('C10-acp-disconnect', async cwd => {
     const config = await fixture(cwd, {
       providers: { test: { adapter: 'acp', launch: { command: process.execPath,
@@ -152,6 +152,14 @@ test('ACP disconnect drops delivery, preserves completion and deduplicates a los
     void lost.catch(() => {});
     assert.equal((await permission.promise).sessionId, sessionId);
     await first.close();
+    const directory=join(cwd,'state'),reader=createOperationStateStore(directory);
+    const journal=JSON.parse(await readFile(join(directory,'sessions-v2',sessionId,'journal.json'),'utf8'));
+    await reader.open();
+    let saved;
+    try{saved=await reader.load(journal.operations[0]);}finally{await reader.close();}
+    assert.ok(['cancelled','finished'].includes(saved.status));
+    if(saved.status==='cancelled')assert.equal(saved.cancellation,'shutdown');
+    else assert.equal(saved.assessment.answer,'cancelled');
 
     let repeatedPermission = 0;
     const second = launch(cwd, config, app => app.onRequest(c.session.requestPermission, () => {
@@ -161,9 +169,11 @@ test('ACP disconnect drops delivery, preserves completion and deduplicates a los
     try {
       await initialize(second.agent);
       await second.agent.request(a.session.load, { sessionId, cwd, mcpServers: [] });
-      assert.equal((await prompt(second.agent, sessionId, 'disconnect test', meta)).stopReason, 'end_turn');
+      assert.equal((await prompt(second.agent, sessionId, 'disconnect test', meta)).stopReason, saved.status==='cancelled'?'cancelled':'end_turn');
       assert.equal(repeatedPermission, 0);
-      assert.equal(second.messages.filter(message => message.update.sessionUpdate === 'agent_message_chunk').at(-1).update.content.text, 'cancelled');
+      const answers=second.messages.filter(message => message.update.sessionUpdate === 'agent_message_chunk'&&!message.update._meta?.roleOrchestratorSource);
+      if(saved.status==='finished')assert.equal(answers.at(-1).update.content.text,'cancelled');
+      else assert.equal(answers.length,0);
       await assert.rejects(prompt(second.agent, sessionId, 'different prompt', meta), /Request id reused/);
     } finally { await second.close(); }
   }));
@@ -2623,8 +2633,8 @@ syncBuiltinESMExports();`);
     const file=join(directory,names[0]),before=JSON.parse(await readFile(file,'utf8'));
     assert.equal(before.status,'active');
     assert.ok(before.attempts.some(item=>item.status==='dispatched'));
-    // EOF must allow drain to reach the original runtime shutdown, which
-    // signals this otherwise unbounded invocation. The test deadline is a
+    // EOF must initiate the original runtime shutdown even after a failed
+    // membership write. The test deadline is a
     // failure witness, not a production cancellation timer.
     await Promise.race([link.close(),delay(7000).then(()=>{throw Error('ACP EOF blocked shutdown');})]);
     closed=true;
@@ -2632,6 +2642,9 @@ syncBuiltinESMExports();`);
     assert.equal(saved.status,'cancelled');
     assert.equal(saved.cancellation,'shutdown');
     assert.ok(saved.attempts.some(item=>item.outcome?.effect==='unknown'));
+    const recovered=JSON.parse(await readFile(join(directory,'sessions-v2',sessionId,'journal.json'),'utf8'));
+    assert.equal(recovered.requests[0].operationId,saved.operationId);
+    assert.equal(recovered.requests[0].responseEventId,saved.events.find(e=>e.kind==='operation.cancelled').eventId);
     const peer=createOperationStateStore(directory);await peer.open();
     try{await peer.assertOperationIdle(saved.operationId);}finally{await peer.close();}
   }finally{
@@ -2769,7 +2782,9 @@ test('C30-R7 T01 ordinary ACP EOF cancels admitted active work and preserves ind
       assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
       assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
       assert.equal(saved.request.requestId,before.request.requestId);
-      assert.equal((await journal(id)).requests.find(r=>r.requestId==='held').operationId,before.operationId);
+      const accepted=(await journal(id)).requests.find(r=>r.requestId==='held');
+      assert.equal(accepted.operationId,before.operationId);
+      assert.equal(accepted.responseEventId,saved.events.find(e=>e.kind==='operation.cancelled').eventId);
       await reader.assertOperationIdle(before.operationId);
       assert.equal(await readDescriptor(operationDirectory(directory,before.operationId)),undefined);
     }
@@ -2790,5 +2805,66 @@ test('C30-R7 T01 ordinary ACP EOF cancels admitted active work and preserves ind
     if(!firstClosed)await terminate(first);
     if(!peerClosed)await terminate(peer);
     if(opened)await reader.close();
+  }
+}));
+
+
+test('C30-R7 T06 background Worker after clarification is cancelled on actual EOF without losing completed knowledge',{timeout:20000},()=>withOwnedRun('C30R7-background',async cwd=>{
+  const config=await fixture(cwd,{
+    profiles:{primary:{provider:'test',model:'fixture'},relay:{provider:'nested',model:'fixture'}},
+    providers:{test:{adapter:'host-fixture'},nested:{adapter:'acp',launch:{command:process.execPath,
+      args:[fileURLToPath(new URL('../fixtures/acp-contract-agent.js',import.meta.url)),'host-relay']}}},
+    resources:{invocationTimeoutMs:null},
+  });
+  const directory=join(cwd,'state'),link=launch(cwd,config,app=>app
+    .onRequest(c.session.requestPermission,()=>{assert.fail('Permission must not be automatically issued');})
+    .onRequest(c.fs.readTextFile,()=>{assert.fail('No automatic client read');}),['--relay-client-tools']);
+  const reader=createOperationStateStore(directory);
+  let closed=false,opened=false;
+  try{
+    await link.agent.request(a.initialize,{protocolVersion:PROTOCOL_VERSION,clientCapabilities:{fs:{readTextFile:true}}});
+    const {sessionId}=await link.agent.request(a.session.new,{cwd,mcpServers:[]});
+    assert.equal((await prompt(link.agent,sessionId,'relay-clarify')).stopReason,'end_turn');
+    const journalPath=join(directory,'sessions-v2',sessionId,'journal.json');
+    const journal=JSON.parse(await readFile(journalPath,'utf8'));
+    const id=journal.operations[0];
+    await reader.open();opened=true;
+    const before=await reader.load(id);
+    assert.equal(before.status,'waiting');
+    assert.ok(before.attempts.some(a=>a.status==='dispatched'));
+    assert.ok(before.events.some(e=>(e.observations??[]).some(o=>o.value==='Worker completed')));
+    // No active foreground prompt now. The nested worker remains held
+    // until cancellation; do not create its relay-go marker.
+    await Promise.race([link.close(),delay(8000,undefined,{ref:false}).then(()=>{throw Error('background EOF blocked shutdown');})]);
+    closed=true;
+    const saved=await reader.load(id);
+    assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'shutdown');
+    assert.deepEqual(saved.events.slice(0,before.events.length),before.events);
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+    assert.deepEqual(JSON.parse(await readFile(journalPath,'utf8')),journal);
+    await reader.assertOperationIdle(id);
+  }finally{
+    if(!closed&&link.child.exitCode===null&&link.child.signalCode===null){const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;}
+    if(opened)await reader.close();
+  }
+}));
+
+test('C30-R7 T04 concurrent EOF and SIGTERM use one shutdown',{timeout:15000},()=>withOwnedRun('C30R7-signal',async cwd=>{
+  const config=await fixture(cwd),directory=join(cwd,'state'),link=launch(cwd,config);
+  let closed=false;
+  try{
+    await initialize(link.agent);
+    const {sessionId}=await link.agent.request(a.session.new,{cwd,mcpServers:[]});
+    void prompt(link.agent,sessionId,'hold unknown effect').catch(()=>{});
+    await link.progress;
+    const closing=link.close();link.child.kill('SIGTERM');
+    await Promise.race([closing,delay(8000,undefined,{ref:false}).then(()=>{throw Error('EOF plus signal blocked shutdown');})]);
+    closed=true;
+    const names=await snapshotFiles(directory);assert.equal(names.length,1);
+    const saved=JSON.parse(await readFile(join(directory,names[0]),'utf8'));
+    assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'shutdown');
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+  }finally{
+    if(!closed&&link.child.exitCode===null&&link.child.signalCode===null){const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;}
   }
 }));

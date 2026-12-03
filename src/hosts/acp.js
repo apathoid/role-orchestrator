@@ -166,12 +166,12 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   /** Short session-local mutation; callback is synchronous and operates on
    * the latest journal. No provider, discovery or replay under SQLite lock.
    * @param {string} sessionId @param {(current:Session)=>void} change
-   * @param {{create?:Session,confirm?:boolean}} [options] @returns {Promise<Session>}
+   * @param {{create?:Session,confirm?:boolean,accepted?:boolean}} [options] @returns {Promise<Session>}
    */
   async function mutate(sessionId,change,options={}){
     const previous=sessionWrites.get(sessionId)??Promise.resolve();
     const writing=previous.catch(()=>{}).then(async()=>{
-      if(connection.signal.aborted)throw invalid('ACP connection closed');
+      if(connection.signal.aborted&&!options.accepted)throw invalid('ACP connection closed');
       const file=sessionPath(sessionId),temporary=file+'.'+randomUUID();
       /** @type {DatabaseSync|undefined} */
       let lock;
@@ -181,7 +181,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         const current=options.create??await readSession(sessionId);
         const before=JSON.stringify(current);
         change(current);
-        if(connection.signal.aborted)throw invalid('ACP connection closed');
+        if(connection.signal.aborted&&!options.accepted)throw invalid('ACP connection closed');
         if(options.create||JSON.stringify(current)!==before||options.confirm){
           try{
             await writeFile(temporary,JSON.stringify(current),{mode:0o600,flag:'wx',flush:true});
@@ -232,6 +232,8 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
 
   /** Only attach the named accepted request; unrelated concurrent turns and
    * settings are never copied from the connection's cached object.
+   * Accepted association/boundary publication may finish after disconnect:
+   * it does not admit work or require an open runtime Store.
    * @param {Session} session @param {Session['requests'][number]} request
    */
   async function recordAccepted(session,request){
@@ -245,7 +247,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         if(existing.responseEventId!==undefined&&existing.responseEventId!==request.responseEventId)throw invalid('Response boundary conflict');
         existing.responseEventId=request.responseEventId;
       }
-    },{confirm:true});
+    },{confirm:true,accepted:true});
     const confirmed=current.requests.find(item=>item.requestId===request.requestId);
     if(confirmed?.responseEventId!==undefined)request.responseEventId=confirmed.responseEventId;
   }
@@ -332,24 +334,6 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   }
   /** @param {unknown} error */
   const recoverableJournalFailure=error=>['STATE_STORE_IN_USE','STORE_UNAVAILABLE'].includes(journalIssue(error));
-  /** A failed membership save does not end owned foreground execution.
-   * If the connection actually closes, stop waiting here so the existing
-   * host drain can reach runtime shutdown; no extra cancellation path.
-   * @param {Promise<import('../core/operation.js').Operation>} completion
-   */
-  async function completeAfterJournalFailure(completion){
-    if(connection.signal.aborted)throw invalid('ACP connection closed');
-    let disconnected=()=>{};
-    /** @type {Promise<undefined>} */
-    const closed=new Promise(resolve=>{disconnected=()=>resolve(undefined);});
-    connection.signal.addEventListener('abort',disconnected,{once:true});
-    try{
-      const result=await Promise.race([completion,closed]);
-      if(!result)throw invalid('ACP connection closed');
-      return result;
-    }finally{connection.signal.removeEventListener('abort',disconnected);}
-  }
-
   /** @param {Session} session @param {Session['requests'][number]} request @param {string} operationId */
   function attach(session, request, operationId) {
     request.operationId = operationId;
@@ -689,7 +673,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             if(!recoverableJournalFailure(error))identityFailure=error;
             reportJournalFailure('Session membership not confirmed; accepted work may continue',error);
           }
-          operation=membershipFailed?await completeAfterJournalFailure(submission.completion):await submission.completion;
+          operation=await submission.completion;
           // Identity/correlation errors are not transient storage failures.
           // Preserve the live Turn until completion but never repair a
           // contradictory identity or claim that its association succeeded.
