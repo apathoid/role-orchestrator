@@ -64,7 +64,12 @@ test('C30 A180-A185 scoped ownership, continuation identity and same-hash artifa
 test('C30 A184 initial binding race, namespace separation and incomplete address never redispatch',()=>withOwnedRun('C30-binding',async directory=>{
   const a=createOperationStateStore(directory),b=createOperationStateStore(directory);
   await Promise.all([a.open(),b.open()]);
-  const first=setup({store:a,idPrefix:'race-a-'}),second=setup({store:b,idPrefix:'race-b-'});
+  const barrier=Promise.withResolvers();let entered=0;
+  const race=store=>({...store,async reserveInitialOperation(...args){
+    if(++entered===2)barrier.resolve();await barrier.promise;
+    return store.reserveInitialOperation(...args);
+  }});
+  const first=setup({store:race(a),idPrefix:'race-a-'}),second=setup({store:race(b),idPrefix:'race-b-'});
   try{
     const input=request({requestId:'race'});
     const results=await Promise.allSettled([first.api.submit(input),second.api.submit(input)]);
@@ -73,6 +78,7 @@ test('C30 A184 initial binding race, namespace separation and incomplete address
     const states=await Promise.all(accepted.map(item=>item.value.completion));
     assert.equal(new Set(states.map(item=>item.operationId)).size,1);
     assert.equal(first.invocations.length+second.invocations.length,1);
+    assert.equal(entered,2);
     assert.equal((await snapshotFiles(directory)).length,1);
     assert.equal((await readdir(join(directory,'operations-v2'))).length,1);
     assert.equal(await first.api.findRequest('absent',true),undefined);

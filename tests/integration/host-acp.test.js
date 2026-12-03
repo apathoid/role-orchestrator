@@ -1766,7 +1766,7 @@ test('C30-R2 T13-T18 pending ACP journal failure before/after rename never permi
     return final(invocation);
   }});
   const toClient=new TransformStream(),toAgent=new TransformStream();
-  const settings=async(_workspace,selected)=>({controllerProfile:{current:selected??'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
+  const settings=async(_workspace,selected,overrides={})=>({controllerProfile:{current:selected??'primary',options:[{id:'primary',name:'Primary'}]},reasoningEffort:{current:overrides.reasoningEffort??'low',options:[{id:'low',name:'Low'},{id:'high',name:'High'}]},overrides});
   const host=serveAcp({...api.api,configurationRef:'test-config',settings},directory,ndJsonStream(toClient.writable,toAgent.readable));
   const remote=client().onNotification(c.session.update,()=>{}).connect(ndJsonStream(toAgent.writable,toClient.readable));
   try{
@@ -1793,6 +1793,7 @@ test('C30-R2 T13-T18 pending ACP journal failure before/after rename never permi
     assert.equal(api.invocations.length,0);
     assert.equal(JSON.parse(await readFile(journal,'utf8')).requests.length,0);
     await assert.rejects(submit('changed','initial'),/Request id reused/);
+    await remote.agent.request(a.session.setConfigOption,{sessionId,configId:'reasoningEffort',value:'high'});
     mode='before';
     await assert.rejects(submit('initial','initial'));
     assert.equal(faults,2);
@@ -1800,6 +1801,8 @@ test('C30-R2 T13-T18 pending ACP journal failure before/after rename never permi
     assert.equal((await submit('initial','initial')).stopReason,'end_turn');
     const before=JSON.parse(await readFile(journal,'utf8'));
     assert.equal(before.operations.length,1);
+    assert.deepEqual(before.requests[0].userSettings,{});
+    assert.equal(before.userSettings.reasoningEffort,'high');
     mode='after';renamed=false;
     await assert.rejects(submit('continuation','continuation'));
     assert.equal(faults,3);
@@ -1808,6 +1811,7 @@ test('C30-R2 T13-T18 pending ACP journal failure before/after rename never permi
     assert.equal(pending.operationId,undefined);
     assert.equal(api.invocations.length,1);
     await assert.rejects(submit('changed','continuation'),/Request id reused/);
+    await remote.agent.request(a.session.setConfigOption,{sessionId,configId:'reasoningEffort',value:'low'});
     mode='after';renamed=false;
     await assert.rejects(submit('continuation','continuation'));
     assert.equal(faults,4);
@@ -1818,6 +1822,8 @@ test('C30-R2 T13-T18 pending ACP journal failure before/after rename never permi
     assert.equal(persisted.requests[1].fingerprint,pending.fingerprint);
     assert.equal(persisted.requests[1].operationId,before.operations[0]);
     assert.deepEqual(persisted.requests[1].userSettings,pending.userSettings);
+    assert.equal(persisted.requests[1].userSettings.reasoningEffort,'high');
+    assert.equal(persisted.userSettings.reasoningEffort,'low');
     assert.equal((await submit('continuation','continuation')).stopReason,'end_turn');
     assert.equal(api.invocations.length,2);
   }finally{
@@ -1847,7 +1853,7 @@ for(const published of [false,true])test('C30-R2 T10-T12 ACP cancellation commit
   const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
   const host=serveAcp({...fixture.api,configurationRef:'test-config',settings},directory,ndJsonStream(toClient.writable,toAgent.readable));
   const remote=client().onNotification(c.session.update,({params})=>{
-    if(params.update.content?.text?.includes('Cancellation not confirmed: STORE_UNAVAILABLE'))warning.resolve(params);
+    if(params.update._meta?.roleOrchestratorSource?.source==='cancellation'&&params.update._meta.roleOrchestratorSource.reasonCode==='STORE_UNAVAILABLE')warning.resolve(params);
   }).connect(ndJsonStream(toAgent.writable,toClient.readable));
   try{
     await initialize(remote.agent);
@@ -1855,7 +1861,9 @@ for(const published of [false,true])test('C30-R2 T10-T12 ACP cancellation commit
     const running=prompt(remote.agent,sessionId,'hold');running.catch(()=>{});
     const id=await entered.promise;
     await remote.agent.notify(a.session.cancel,{sessionId});
-    assert.equal((await warning.promise).sessionId,sessionId);
+    const notice=await Promise.race([warning.promise,running.then(()=>assert.fail('Prompt settled without reporting cancellation failure'))]);
+    assert.equal(notice.sessionId,sessionId);
+    assert.match(notice.update.content.text,/Cancellation not confirmed/);
     assert.equal(fixture.cancellations.length,0);
     assert.equal((await store.load(id)).status,published?'cancelled':'active');
     const peer=await remote.agent.request(a.session.new,{cwd,mcpServers:[]});

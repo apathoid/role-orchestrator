@@ -205,7 +205,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   async function reportCancelFailure(sessionId,error){
     const issue=hostError(error);
     await sendUpdate(connection.client,sessionId,acpOwnMessage('Cancellation not confirmed: '+issue.code+'; work may continue',
-      {source:'cancellation',operationId:turns.get(sessionId)?.operationId,requestId:turns.get(sessionId)?.requestId}));
+      {source:'cancellation',reasonCode:issue.code,operationId:turns.get(sessionId)?.operationId,requestId:turns.get(sessionId)?.requestId}));
   }
 
   /** @param {Session} session @param {Session['requests'][number]} request @param {string} operationId */
@@ -422,6 +422,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           session.requests.push(request);
         }
         let operation = await storedTurn(sessionId,request,session);
+        if(request.operationId!==undefined&&!operation)throw invalid('Accepted turn is unavailable; original work was not replayed');
         if(operation&&!turnRange(operation,durableRequestId))throw invalid('Stored turn has no accepted input');
         const duplicate=operation!==undefined;
         if (!operation) {
