@@ -456,11 +456,14 @@ export function createOrchestrator(deps) {
       const execution = await resolveExecution(request.workspaceContext, request.controllerProfile, {explicit:request.userSettings});
       requireRunning();
       const state = createOperation(ids.newId(), request, authority.reference, execution.limits, clock.now(), execution.settings);
-      // Reserve the unique Operation slot before publishing its address.
-      // A UUID collision must never bind another namespace to that snapshot.
-      await store.acquireOperation?.(state.operationId,true,false);
+      // Reserve the unique slot before binding. The local adapter can
+      // discard a definite losing empty reservation without touching locks.
+      const reserved=store.reserveInitialOperation;
+      if(!reserved)await store.acquireOperation?.(state.operationId,true,false);
       try {
-        if(store.bindInitialRequest && !await store.bindInitialRequest(requestId,state.operationId,namespace)){
+        const bound=reserved?await reserved(requestId,state.operationId,namespace):
+          store.bindInitialRequest?await store.bindInitialRequest(requestId,state.operationId,namespace):true;
+        if(!bound){
           // Another runtime published the address before us. Only the exact
           // authoritative snapshot can establish acceptance, never the binding.
           const prior=await findRequest(requestId,true,null,namespace);
@@ -469,6 +472,7 @@ export function createOrchestrator(deps) {
           if(!sameRecord({...prior.request,configurationRef},request))throw new OrchestrationError('IDENTITY_CONFLICT','Request id reused');
           return activeSubmission(prior);
         }
+        if(reserved)await store.acquireOperation?.(state.operationId,false,false);
         await store.prepareOperation?.(state.operationId);
         const failure = await commit(state, null,undefined,prepared.payloads);
         if (failure) throw failure.error;
@@ -697,6 +701,9 @@ export function createOrchestrator(deps) {
       // permission to reacquire the Operation or cancel a subsequent turn.
       if(workRequestId!==undefined&&running.get(operationId)?.requestId!==workRequestId)
         throw new OrchestrationError('STALE_CANCELLATION','The addressed work request is no longer running');
+      // An unpublished allocation is not an Operation. In particular do
+      // not open a writer in a directory reserved for an initial binding.
+      if(store.reserveInitialOperation)await inspect(operationId);
       return withOperation(operationId,async()=>{
       const state = await inspect(operationId);
       if(workRequestId!==undefined&&state.status!=='active'&&!workers.get(operationId)?.size)

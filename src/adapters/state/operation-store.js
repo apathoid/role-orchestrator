@@ -54,7 +54,7 @@ export async function probeScopedOperation(directory,operationId){
  * single snapshot/artifact implementation and a read-only legacy reader.
  * @param {string} directory
  * @param {{acquired?:(id:string)=>Promise<void>,released?:(id:string)=>Promise<void>}} [ownership]
- * @returns {StateStore & ArtifactStore & Required<Pick<StateStore,'acquireOperation'|'prepareOperation'|'releaseOperation'|'ownsOperation'|'assertOperationIdle'|'bindInitialRequest'>>}
+ * @returns {StateStore & ArtifactStore & Required<Pick<StateStore,'acquireOperation'|'prepareOperation'|'releaseOperation'|'ownsOperation'|'assertOperationIdle'|'bindInitialRequest'|'reserveInitialOperation'>>}
  */
 export function createOperationStateStore(directory,ownership={}){
   const root=resolve(directory), operations=join(root,'operations-v2'), initial=initialDirectory(root);
@@ -109,6 +109,33 @@ export function createOperationStateStore(directory,ownership={}){
     }
   }
 
+  /** @param {string} id */
+  async function reserveDirectory(id){
+    const path=operationDirectory(root,id);
+    // No overwrite, including collision with another runtime's allocation.
+    if(await readLocalOperation(root,id))throw new LocalStoreError('in_use');
+    try{await fs.mkdir(path,{mode:0o700});}catch(error){if(error instanceof Error&&'code' in error&&error.code==='EEXIST')throw new LocalStoreError('in_use');throw error;}
+    await syncDirectory(operations);
+    return path;
+  }
+  /** @param {string} requestId @param {string} id @param {string} [namespace] */
+  async function bindInitialRequest(requestId,id,namespace){
+      requireOpen();
+      // A linked, fsynced complete record is the smallest durable
+      // no-overwrite address. A failed or interrupted bind is not evidence
+      // that a dispatch happened or that it is safe to retry.
+      const target=join(initial,initialKey(requestId,namespace)), temporary=join(initial,'.'+randomUUID()+'.tmp');
+      const handle=await fs.open(temporary,'wx',0o600);
+      try{
+        try{await handle.writeFile(JSON.stringify({requestId,operationId:id,namespace}));await handle.sync();}
+        finally{await handle.close();}
+        try{await fs.link(temporary,target);}
+        catch(error){if(error instanceof Error&&'code' in error&&error.code==='EEXIST')return false;throw error;}
+        await syncDirectory(initial);
+        return true;
+      }finally{await fs.unlink(temporary).catch(()=>{});}
+  }
+
   return {
     supportsUserPayloadCommit:true,
     async open(retention){
@@ -131,11 +158,7 @@ export function createOperationStateStore(directory,ownership={}){
       }
       const path=operationDirectory(root,id);
       if(create){
-        // No overwrite, including collision with another runtime's
-        // uncommitted allocation. A bound identity is never reassigned.
-        if(await readLocalOperation(root,id))throw new LocalStoreError('in_use');
-        try{await fs.mkdir(path,{mode:0o700});}catch(error){if(error instanceof Error&&'code' in error&&error.code==='EEXIST')throw new LocalStoreError('in_use');throw error;}
-        await syncDirectory(operations);
+        await reserveDirectory(id);
       }else if(!await exists(path)){
         if(await readLocalOperation(root,id))throw Object.assign(new Error('Historical Operation is read-only; resume is not supported'),{code:'STORE_UNAVAILABLE'});
         throw Object.assign(new Error('Unknown Operation'),{code:'INVALID_PROPOSAL',path:'$.operationId'});
@@ -154,21 +177,20 @@ export function createOperationStateStore(directory,ownership={}){
       requireOpen();
       if(!owned.has(id))await probeScopedOperation(root,id);
     },
-    async bindInitialRequest(requestId,id,namespace){
+    bindInitialRequest,
+    async reserveInitialOperation(requestId,id,namespace){
       requireOpen();
-      // A linked, fsynced complete record is the smallest durable
-      // no-overwrite address. A failed or interrupted bind is not evidence
-      // that a dispatch happened or that it is safe to retry.
-      const target=join(initial,initialKey(requestId,namespace)), temporary=join(initial,'.'+randomUUID()+'.tmp');
-      const handle=await fs.open(temporary,'wx',0o600);
-      try{
-        try{await handle.writeFile(JSON.stringify({requestId,operationId:id,namespace}));await handle.sync();}
-        finally{await handle.close();}
-        try{await fs.link(temporary,target);}
-        catch(error){if(error instanceof Error&&'code' in error&&error.code==='EEXIST')return false;throw error;}
-        await syncDirectory(initial);
-        return true;
-      }finally{await fs.unlink(temporary).catch(()=>{});}
+      // Reserve the UUID slot before publishing its address, but do not
+      // create a SQLite lock or any files until the binding is won.
+      const path=await reserveDirectory(id);
+      const won=await bindInitialRequest(requestId,id,namespace);
+      if(!won){
+        // Only a definite losing link is disposable. rmdir cannot delete
+        // another writer's lock, snapshot or any other nonempty directory.
+        await fs.rmdir(path);
+        await syncDirectory(operations);
+      }
+      return won;
     },
     async load(id){
       requireOpen();

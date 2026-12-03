@@ -74,6 +74,8 @@ test('C30 A184 initial binding race, namespace separation and incomplete address
     assert.equal(new Set(states.map(item=>item.operationId)).size,1);
     assert.equal(first.invocations.length+second.invocations.length,1);
     assert.equal((await snapshotFiles(directory)).length,1);
+    assert.equal((await readdir(join(directory,'operations-v2'))).length,1);
+    assert.equal(await first.api.findRequest('absent',true),undefined);
     const id=states[0].operationId;
     assert.equal((await(await second.api.submit(input)).completion).operationId,id);
     await assert.rejects(first.api.submit({...input,text:'different'}),{code:'IDENTITY_CONFLICT'});

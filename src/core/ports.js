@@ -93,6 +93,7 @@
  *   ownsOperation?: (operationId: string) => boolean,
  *   assertOperationIdle?: (operationId: string) => Promise<void>,
  *   bindInitialRequest?: (requestId: string, operationId: string, namespace?: string) => Promise<boolean>,
+ *   reserveInitialOperation?: (requestId: string, operationId: string, namespace?: string) => Promise<boolean>,
  *   commit: (operationId: string, expectedRevision: number | null, next: Operation, payloads?:readonly UserPayload[]) => Promise<CommitResult>,
  *   list: (requestId?: string, namespace?: string) => Promise<readonly StateListEntry[]>,
  *   close: () => Promise<void>,
