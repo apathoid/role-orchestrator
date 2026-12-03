@@ -963,7 +963,7 @@ test('C30 A180/A186/A189 two ACP processes and one CLI share a Store; restart an
       await Promise.all([initialize(first.agent),initialize(second.agent)]);
       const {sessionId:history}=await first.agent.request(a.session.new,{cwd,mcpServers:[]});
       await prompt(first.agent,history,'settings');
-      await assert.rejects(second.agent.request(a.session.load,{sessionId:history,cwd,mcpServers:[]}));
+      await second.agent.request(a.session.load,{sessionId:history,cwd,mcpServers:[]});
       const {sessionId:one}=await first.agent.request(a.session.new,{cwd,mcpServers:[]});
       const {sessionId:two}=await second.agent.request(a.session.new,{cwd,mcpServers:[]});
       await second.agent.request(a.session.setConfigOption,{sessionId:two,configId:'controllerProfile',value:'secondary'});
@@ -1265,6 +1265,7 @@ test('C24 ACP advertises project skills, preserves explicit selection and clears
       await initialize(host.agent);
       const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
       const commands=()=>host.messages.filter(x=>x.update.sessionUpdate==='available_commands_update').at(-1)?.update.availableCommands;
+      for(let i=0;i<100&&!commands();i++)await delay(10);
       assert.ok(commands().some(x=>x.name==='c24-project'));
       await assert.rejects(readFile(join(cwd,'c24-wire.jsonl')), {code:'ENOENT'});
       assert.equal((await prompt(host.agent,sessionId,'/c24-project task')).stopReason,'end_turn');
@@ -1276,6 +1277,7 @@ test('C24 ACP advertises project skills, preserves explicit selection and clears
       assert.equal(records[1].userText,'/unknown-c24 ordinary');
       await writeFile(path,'not a skill');
       await host.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+      for(let i=0;i<100&&commands()?.length;i++)await delay(10);
       assert.deepEqual(commands(),[]);
     }finally{await host.close();}
   }));
