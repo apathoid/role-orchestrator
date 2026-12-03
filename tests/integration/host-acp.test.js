@@ -2349,3 +2349,214 @@ test('C30-R4 T06-T07 skill discovery failure and disconnect after new response l
     assert.ok(!messages.some(message=>message.update.sessionUpdate==='available_commands_update'));
   }finally{unblock.resolve();remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();await fixture.api.close();await store.close();}
 }));
+
+
+// Real scoped Store and pinned SDK, with controlled membership fault after
+// acceptance (not a failed pending request).
+for(const fault of ['busy-cancel','before-result','after-result','twice-result'])test('C30-R5 T01-T06 foreground survives membership failure: '+fault,{timeout:15000},()=>withOwnedRun('C30R5-foreground',async cwd=>{
+  const {default:fs}=await import('node:fs');
+  const {syncBuiltinESMExports}=await import('node:module');
+  const {DatabaseSync}=await import('node:sqlite');
+  const {serveAcp}=await import('../../src/hosts/acp.js');
+  const {setup,final}=await import('../fixtures/application.js');
+  const directory=join(cwd,'state'),store=createOperationStateStore(directory),peerStore=createOperationStateStore(directory);
+  await Promise.all([store.open(),peerStore.open()]);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),warning=Promise.withResolvers(),boundaryWarning=Promise.withResolvers();
+  let journal,lock,failures=fault==='twice-result'?2:1,armed=false,afterRename=false,signal;
+  const first=setup({store,idPrefix:'r5-owner-',invocationTimeoutMs:null,async respond(inv){
+    signal=inv.signal;entered.resolve(inv.operationId);await release.promise;return final(inv);
+  }});
+  const peer=setup({store:peerStore,idPrefix:'r5-peer-'});
+  const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
+  const connect=async(fixture,owned,isOwner=false)=>{
+    const out=new TransformStream(),input=new TransformStream(),messages=[];
+    const api={...fixture.api,ownsOperation:owned.ownsOperation,configurationRef:'test-config',settings};
+    if(isOwner)api.submit=(request,accepted,namespace)=>fixture.api.submit(request,id=>{
+      accepted?.(id);armed=true;
+      if(fault==='busy-cancel'){lock=new DatabaseSync(join(directory,'sessions-v2',sessionId,'.writer.sqlite'),{timeout:0});lock.exec('BEGIN IMMEDIATE');}
+    },namespace);
+    const host=serveAcp(api,directory,ndJsonStream(out.writable,input.readable));
+    const remote=client().onNotification(c.session.update,({params})=>{
+      messages.push(params);
+      if(params.update.content?.text?.includes('Session membership')&&params.update.content.text.includes('not confirmed'))warning.resolve(params);
+      if(params.update.content?.text?.includes('Historical response boundary'))boundaryWarning.resolve(params);
+    }).connect(ndJsonStream(input.writable,out.readable));
+    await initialize(remote.agent);
+    return {host,remote,messages,async close(){remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();}};
+  };
+  let sessionId;
+  const A=await connect(first,store,true),B=await connect(peer,peerStore);
+  const rename=fs.promises.rename,open=fs.promises.open;
+  let running;
+  try{
+    ({sessionId}=await A.remote.agent.request(a.session.new,{cwd,mcpServers:[]}));
+    journal=join(directory,'sessions-v2',sessionId,'journal.json');
+    await B.remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    fs.promises.rename=async(from,to)=>{
+      if(to===journal&&armed&&failures&&fault!=='busy-cancel'){
+        if(fault==='after-result'){await rename(from,to);afterRename=true;return;}
+        failures--;throw Object.assign(Error('before membership rename'),{code:'EIO'});
+      }
+      return rename(from,to);
+    };
+    fs.promises.open=async(path,...args)=>{
+      if(afterRename&&path===join(directory,'sessions-v2',sessionId)&&args[0]==='r'){
+        afterRename=false;failures--;throw Object.assign(Error('unconfirmed membership sync'),{code:'EIO'});
+      }
+      return open(path,...args);
+    };syncBuiltinESMExports();
+    const meta={roleOrchestrator:{requestId:'hold'}};
+    running=prompt(A.remote.agent,sessionId,'hold',meta);running.catch(()=>{});
+    const id=await entered.promise;
+    const observed=await Promise.race([warning.promise.then(()=> 'warning'),running.then(()=> 'completed',()=> 'rejected')]);
+    assert.equal(observed,'warning','accepted work must retain its foreground turn after membership failure');
+    assert.equal(signal.aborted,false);
+    assert.equal(A.host.route(id).sessionId,sessionId);
+    assert.equal(B.host.route(id),undefined);
+    assert.equal(first.invocations.length,1);
+    lock?.close();lock=undefined;
+    // The peer loaded before acceptance. Its ordinary prompt must see the
+    // relevant accepted initial turn even if membership is still missing.
+    await assert.rejects(prompt(B.remote.agent,sessionId,'ordinary peer continuation'),/active/);
+    assert.equal(peer.invocations.length,0);
+    // Independent work is unaffected by the failed association.
+    const other=await B.remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+    assert.equal((await prompt(B.remote.agent,other.sessionId,'independent')).stopReason,'end_turn');
+    if(fault==='busy-cancel'){
+      await A.remote.agent.notify(a.session.cancel,{sessionId});
+      assert.equal((await running).stopReason,'cancelled');
+      assert.equal(signal.aborted,true);
+      assert.equal((await store.load(id)).status,'cancelled');
+    }else{
+      release.resolve();
+      assert.equal((await running).stopReason,'end_turn');
+      assert.ok(A.messages.some(message=>message.update.content?.text==='Direct answer'));
+    }
+    const saved=JSON.parse(await readFile(journal,'utf8'));
+    if(fault==='twice-result'){
+      assert.equal(saved.requests[0].operationId,undefined);
+      assert.ok(A.messages.some(message=>message.update.content?.text?.includes('Historical response boundary')));
+      await A.remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    }else{
+      assert.equal(saved.requests[0].operationId,id);assert.ok(saved.requests[0].responseEventId);
+    }
+    assert.equal((await prompt(A.remote.agent,sessionId,'hold',meta)).stopReason,fault==='busy-cancel'?'cancelled':'end_turn');
+    assert.equal(first.invocations.length,1);
+  }finally{
+    lock?.close();release.resolve();fs.promises.rename=rename;fs.promises.open=open;syncBuiltinESMExports();
+    await Promise.allSettled([first.api.close(),peer.api.close()]);
+    await Promise.allSettled([running,A.close(),B.close()]);await Promise.all([store.close(),peerStore.close()]);
+  }
+}));
+
+test('C30-R5 T10-T24 default target uses accepted initial turn order, not membership publication order',{timeout:15000},()=>withOwnedRun('C30R5-target',async cwd=>{
+  const {serveAcp}=await import('../../src/hosts/acp.js');
+  const {setup,final}=await import('../fixtures/application.js');
+  const directory=join(cwd,'state'),store=createOperationStateStore(directory);await store.open();
+  const fixture=setup({store,idPrefix:'r5-target-',maxInvocations:12,async respond(inv,count){
+    return count===2?final(inv,{finalAssessment:undefined,clarification:{question:'B question'}}):final(inv);
+  }});
+  const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
+  const out=new TransformStream(),input=new TransformStream(),messages=[];
+  const host=serveAcp({...fixture.api,configurationRef:'test-config',settings},directory,ndJsonStream(out.writable,input.readable));
+  const remote=client().onNotification(c.session.update,({params})=>messages.push(params)).connect(ndJsonStream(input.writable,out.readable));
+  try{
+    await initialize(remote.agent);
+    const {sessionId}=await remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const journal=join(directory,'sessions-v2',sessionId,'journal.json');
+    const read=async()=>JSON.parse(await readFile(journal,'utf8'));
+    const load=()=>remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    const submit=(text,id,extra={})=>prompt(remote.agent,sessionId,text,{roleOrchestrator:{requestId:id,...extra}});
+    await submit('A','A',{newOperation:true});
+    await submit('B','B',{newOperation:true});
+    const original=await read(),[one,two]=original.operations;
+    const q=(await store.load(two)).waiting.questionId;
+    // Exact state after A accepted before B, but A membership was not
+    // published. Recovery must not choose A instead of waiting B.
+    const delayed=structuredClone(original);
+    delayed.operations=[two];delete delayed.requests[0].operationId;delete delayed.requests[0].responseEventId;
+    await writeFile(journal,JSON.stringify(delayed));
+    await load();await load();
+    await submit('B answer','answer');
+    assert.equal(fixture.invocations.at(-1).operationId,two);
+    assert.equal((await read()).requests.at(-1).questionId,q);
+    // The latest initial now lacks membership; no load is needed to choose
+    // its exact existing Operation, even when another connection is stale.
+    const absent=await read();
+    // Use a third initial without any continuation referencing it.
+    await submit('C','C',{newOperation:true});
+    const third=await read(),three=third.requests.at(-1).operationId;
+    third.operations=third.operations.filter(id=>id!==three);
+    delete third.requests.at(-1).operationId;delete third.requests.at(-1).responseEventId;
+    // A genuinely unaccepted later initial record must not become a target.
+    third.requests.push({requestId:'unaccepted',fingerprint:'fixture',targetOperationId:null,questionId:null});
+    await writeFile(journal,JSON.stringify(third));
+    await submit('C continuation','C-follow');
+    assert.equal(fixture.invocations.at(-1).operationId,three);
+    assert.equal((await read()).requests.at(-1).targetOperationId,three);
+    await submit('explicit A','explicit',{continueOperationId:one});
+    assert.equal(fixture.invocations.at(-1).operationId,one);
+    await submit('default still C','default');
+    assert.equal(fixture.invocations.at(-1).operationId,three);
+    assert.equal(absent.requests.length,3);
+  }finally{
+    remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();await fixture.api.close();await store.close();
+  }
+}));
+
+test('C30-R5 T25-T32 full skills advertisement is independent of journal contention and old flag',{timeout:10000},()=>withOwnedRun('C30R5-skills',async cwd=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {serveAcp}=await import('../../src/hosts/acp.js');
+  const {setup}=await import('../fixtures/application.js');
+  const directory=join(cwd,'state'),store=createOperationStateStore(directory);await store.open();
+  const fixture=setup({store,idPrefix:'r5-skills-'});
+  const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
+  let commands=[{name:'fixture',description:'Fixture'}],lock,journal;
+  const discovered=Promise.withResolvers(),release=Promise.withResolvers();
+  let first=true;
+  const connect=async()=>{
+    const out=new TransformStream(),input=new TransformStream(),updates=[];
+    let next=Promise.withResolvers();
+    const host=serveAcp({...fixture.api,configurationRef:'test-config',settings,async skills(){
+      if(first){first=false;discovered.resolve();await release.promise;}
+      return {commands};
+    }},directory,ndJsonStream(out.writable,input.readable));
+    const remote=client().onNotification(c.session.update,({params})=>{
+      if(params.update.sessionUpdate==='available_commands_update'){updates.push(params);next.resolve(params);}
+    }).connect(ndJsonStream(input.writable,out.readable));
+    await initialize(remote.agent);
+    return {host,remote,updates,next(){next=Promise.withResolvers();return next.promise;},async close(){remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();}};
+  };
+  const A=await connect(),B=await connect();
+  try{
+    const advertised=A.next();
+    const {sessionId}=await A.remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+    await discovered.promise;
+    journal=join(directory,'sessions-v2',sessionId,'journal.json');
+    const initial=await readFile(journal);
+    lock=new DatabaseSync(join(directory,'sessions-v2',sessionId,'.writer.sqlite'),{timeout:0});lock.exec('BEGIN IMMEDIATE');
+    release.resolve();
+    assert.equal((await advertised).update.availableCommands[0].name,'fixture');
+    const peerAdvertised=B.next();
+    await B.remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    assert.equal((await peerAdvertised).update.availableCommands[0].name,'fixture');
+    commands=[];
+    const clear=A.next();
+    await A.remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    // A successful load must publish even an empty list. Use a further
+    // response as a bounded failure witness rather than a hanging test.
+    const result=await Promise.race([clear.then(x=>x.update.availableCommands),new Promise(resolve=>setTimeout(()=>resolve('missing clearing notification'),250))]);
+    assert.deepEqual(result,[]);
+    const peerClear=B.next();
+    await B.remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    assert.deepEqual((await peerClear).update.availableCommands,[]);
+    assert.deepEqual(await readFile(journal),initial);
+    lock.close();lock=undefined;
+    const historical=JSON.parse(initial);historical.skillsAdvertised=true;
+    await writeFile(journal,JSON.stringify(historical));
+    const old=A.next();
+    await A.remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    assert.deepEqual((await old).update.availableCommands,[]);
+    assert.deepEqual(JSON.parse(await readFile(journal,'utf8')),historical);
+  }finally{lock?.close();release.resolve();await Promise.allSettled([A.close(),B.close()]);await fixture.api.close();await store.close();}
+}));
