@@ -205,3 +205,97 @@ await withOwnedRun('C30R2-artifact-ranges',async directory=>{
     await owner.releaseOperation(saved.operationId);await current.api.close();await Promise.all([owner.close(),peer.close()]);
   }
 });
+
+
+// C30-R4: exact reviewed ACP Host versus current, using the same pinned SDK,
+// Store and deterministic ProviderPort. No production instrumentation.
+await withOwnedRun('C30R4-session-comparison',async directory=>{
+  const {execFileSync}=await import('node:child_process');
+  const {pathToFileURL}=await import('node:url');
+  const {dirname}=await import('node:path');
+  const {default:builtin}=await import('node:fs');
+  const {syncBuiltinESMExports}=await import('node:module');
+  const {client,methods,ndJsonStream,PROTOCOL_VERSION}=await import('@agentclientprotocol/sdk');
+  const {serveAcp}=await import('../src/hosts/acp.js');
+  const baseline='74d71b84996b51a7a2c099aaa0d5c10da2766627';
+  const old=join(directory,'baseline');await fs.mkdir(old);
+  execFileSync('tar',['-xf','-','-C',old],{input:execFileSync('git',['archive',baseline],{maxBuffer:64*1024*1024})});
+  const root=dirname(dirname(new URL(import.meta.url).pathname));
+  assert.deepEqual(JSON.parse(await fs.readFile(join(old,'package-lock.json'),'utf8')),JSON.parse(await fs.readFile(join(root,'package-lock.json'),'utf8')));
+  await fs.symlink(join(root,'node_modules'),join(old,'node_modules'),'dir');
+  const previous=(await import(pathToFileURL(join(old,'src/hosts/acp.js')).href)).serveAcp;
+  const a=methods.agent,c=methods.client,rows=[];
+  for(const [layout,serve] of [['baseline',previous],['current',serveAcp]]){
+    const state=join(directory,layout),store=createOperationStateStore(state);await store.open();
+    const fixture=setup({store,idPrefix:layout+'-',maxInvocations:8});
+    const settings=async(_workspace,selected,overrides={})=>({controllerProfile:{current:selected??'primary',options:[{id:'primary',name:'Primary'}]},reasoningEffort:{current:overrides.reasoningEffort??'low',options:[{id:'low',name:'Low'},{id:'high',name:'High'}]},overrides});
+    let advertise=false;
+    const api={...fixture.api,ownsOperation:store.ownsOperation,configurationRef:'test-config',settings,async skills(){return {commands:advertise?[{name:'fixture',description:'Fixture'}]:[]};}};
+    const connect=async()=>{
+      let wire='';
+      const decoder=new TextDecoder();
+      const out=new TransformStream({transform(chunk,controller){wire+=decoder.decode(chunk,{stream:true});controller.enqueue(chunk);}}),input=new TransformStream();
+      const host=serve(api,state,ndJsonStream(out.writable,input.readable));
+      const advertisement=Promise.withResolvers();
+      const remote=client().onNotification(c.session.update,({params})=>{if(params.update.sessionUpdate==='available_commands_update')advertisement.resolve(params);}).connect(ndJsonStream(input.writable,out.readable));
+      await remote.agent.request(a.initialize,{protocolVersion:PROTOCOL_VERSION,clientCapabilities:{}});
+      return {host,remote,advertisement:advertisement.promise,frames:()=>wire.split('\n').slice(0,-1).filter(Boolean).map(JSON.parse),async close(){remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();}};
+    };
+    const reads=builtin.promises.readFile,writes=builtin.promises.writeFile,renames=builtin.promises.rename,opens=builtin.promises.open;
+    let phase='idle',row={layout,steps:{},publications:[],fdBefore:(await fs.readdir('/proc/self/fd')).length};
+    const pending=new Map();
+    const isJournal=path=>typeof path==='string'&&path.startsWith(join(state,'sessions-v2')+'/')&&path.endsWith('/journal.json');
+    builtin.promises.readFile=async(path,...args)=>{const result=await reads(path,...args);if(isJournal(path)&&row.steps[phase]){row.steps[phase].reads++;row.steps[phase].readBytes+=Buffer.byteLength(result);}return result;};
+    builtin.promises.writeFile=async(path,data,...args)=>{
+      if(typeof path==='string'&&path.startsWith(join(state,'sessions-v2')+'/')&&path.includes('/journal.json.')&&row.steps[phase]){
+        const record=JSON.parse(data),req=record.requests.at(-1);
+        const kind=phase==='prompt'?(req?.responseEventId?'responseBoundary':req?.operationId?'membership':'pending'):phase;
+        row.steps[phase].writes++;row.steps[phase].writeBytes+=Buffer.byteLength(data);
+        pending.set(dirname(path),{kind,start:performance.now()});
+      }
+      return writes(path,data,...args);
+    };
+    builtin.promises.rename=async(from,to)=>{if(isJournal(to)&&row.steps[phase])row.steps[phase].renames++;return renames(from,to);};
+    builtin.promises.open=async(path,...args)=>{
+      const handle=await opens(path,...args);
+      if(pending.has(path)){const sync=handle.sync.bind(handle);handle.sync=async()=>{
+        await sync();const item=pending.get(path);
+        if(item){row.publications.push({kind:item.kind,ms:performance.now()-item.start});pending.delete(path);}
+      };}
+      return handle;
+    };
+    syncBuiltinESMExports();
+    const measure=async(label,fn)=>{phase=label;row.steps[label]={reads:0,readBytes:0,writes:0,writeBytes:0,renames:0};const start=performance.now();try{return await fn();}finally{row.steps[label].ms=performance.now()-start;phase='idle';}};
+    let link,peer;
+    try{
+      link=await connect();
+      const session=await measure('new',()=>link.remote.agent.request(a.session.new,{cwd:directory,mcpServers:[]}));
+      row.fdIdle=(await fs.readdir('/proc/self/fd')).length;
+      await measure('load',()=>link.remote.agent.request(a.session.load,{sessionId:session.sessionId,cwd:directory,mcpServers:[]}));
+      await measure('settings',()=>link.remote.agent.request(a.session.setConfigOption,{sessionId:session.sessionId,configId:'reasoningEffort',value:'high'}));
+      const result=await measure('prompt',()=>link.remote.agent.request(a.session.prompt,{sessionId:session.sessionId,prompt:[{type:'text',text:'fixture'}]}));
+      assert.equal(result.stopReason,'end_turn');assert.equal(fixture.invocations.length,1);
+      // Actual serialized NDJSON: reproduce the two reported native defects on
+      // exact reviewed Host source, then verify the fixed Host. This does not
+      // claim that a real graphical client has consumed the response.
+      advertise=true;
+      const fresh=await link.remote.agent.request(a.session.new,{cwd:directory,mcpServers:[]});
+      const update=await link.advertisement;assert.equal(update.sessionId,fresh.sessionId);
+      const frames=link.frames(),response=frames.findIndex(x=>x.result?.sessionId===fresh.sessionId);
+      const advertisement=frames.findIndex(x=>x.method===c.session.update&&x.params?.sessionId===fresh.sessionId&&x.params.update.sessionUpdate==='available_commands_update');
+      assert.ok(response>=0&&advertisement>=0);
+      row.responseBeforeCommands=response<advertisement;
+      assert.equal(row.responseBeforeCommands,layout==='current');
+      advertise=false;peer=await connect();
+      try{await peer.remote.agent.request(a.session.load,{sessionId:session.sessionId,cwd:directory,mcpServers:[]});row.reloadWhileOpen='success';}
+      catch(error){row.reloadWhileOpen='refused';assert.match(error.message,/already owned/);}
+      assert.equal(row.reloadWhileOpen,layout==='current'?'success':'refused');
+      assert.equal(fixture.invocations.length,1);
+    }finally{
+      await peer?.close();await link?.close();await fixture.api.close();await store.close();
+      builtin.promises.readFile=reads;builtin.promises.writeFile=writes;builtin.promises.rename=renames;builtin.promises.open=opens;syncBuiltinESMExports();
+      row.fdAfter=(await fs.readdir('/proc/self/fd')).length;rows.push(row);
+    }
+  }
+  console.log('C30R4_SESSION_COMPARISON '+JSON.stringify({baseline,node:process.version,rows,scope:'same runner, one synthetic session, pinned SDK NDJSON; publication time from actual temp write through directory sync; FD counts include process baseline; no performance threshold or real Zed claim'}));
+});
