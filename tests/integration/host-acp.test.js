@@ -1840,8 +1840,8 @@ for(const published of [false,true])test('C30-R2 T10-T12 ACP cancellation commit
   const {setup,final}=await import('../fixtures/application.js');
   const directory=join(cwd,'state'),store=createOperationStateStore(directory);await store.open();
   const entered=Promise.withResolvers(),release=Promise.withResolvers();
-  let warning=Promise.withResolvers(),cancelFinished=Promise.withResolvers(),failures=2,confirmations=0,invocationSignal;
-  const fixture=setup({store:{...store,async commit(id,revision,next,payloads){
+  let warning=Promise.withResolvers(),cancelFinished=Promise.withResolvers(),failures=2,confirmations=0,preparations=0,invocationSignal;
+  const fixture=setup({store:{...store,async prepareOperation(id){preparations++;return store.prepareOperation(id);},async commit(id,revision,next,payloads){
     if(next.events.at(-1)?.kind==='operation.cancelled'){
       if(revision===next.revision)confirmations++;
       if(failures>0){failures--;if(published)assert.equal((await store.commit(id,revision,next,payloads)).kind,'committed');return {kind:'unavailable'};}
@@ -1873,7 +1873,7 @@ for(const published of [false,true])test('C30-R2 T10-T12 ACP cancellation commit
     assert.equal((await store.load(id)).status,published?'cancelled':'active');
     assert.equal(invocationSignal.aborted,false);
     await cancelFinished.promise;
-    const revision=(await store.load(id)).revision;
+    const revision=(await store.load(id)).revision,prepared=preparations;
     warning=Promise.withResolvers();cancelFinished=Promise.withResolvers();
     await remote.agent.notify(a.session.cancel,{sessionId});
     const retry=await cancelFinished.promise;
@@ -1882,6 +1882,7 @@ for(const published of [false,true])test('C30-R2 T10-T12 ACP cancellation commit
     assert.equal(invocationSignal.aborted,false);
     assert.equal(fixture.cancellations.length,0);
     assert.equal((await store.load(id)).revision,revision);
+    assert.equal(preparations,prepared+(published?0:1),'duplicate cancellation must not prepare the writer');
     cancelFinished=Promise.withResolvers();
     await remote.agent.notify(a.session.cancel,{sessionId});
     const confirmed=await cancelFinished.promise;
