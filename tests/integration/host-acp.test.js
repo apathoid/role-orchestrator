@@ -1886,8 +1886,14 @@ test('C30-R2 T30-T33 repeated ACP load publishes saved session before fallible h
   const directory=join(cwd,'state'),store=createOperationStateStore(directory);await store.open();
   const fixture=setup({store,idPrefix:'reload-'});
   const toClient=new TransformStream(),toAgent=new TransformStream();
-  let failReplay=false;
-  const settings=async(_workspace,selected)=>({controllerProfile:{current:selected??'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
+  let failReplay=false,blockedCwd;
+  const entered=Promise.withResolvers(),resumeLoad=Promise.withResolvers(),resumed=Promise.withResolvers();
+  const settings=async(workspace,selected)=>{
+    if(workspace.cwd===blockedCwd){
+      entered.resolve();await resumeLoad.promise;resumed.resolve();
+    }
+    return {controllerProfile:{current:selected??'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}};
+  };
   const host=serveAcp({...fixture.api,configurationRef:'test-config',settings},directory,ndJsonStream(toClient.writable,toAgent.readable),'compact','inline',async()=>{
     if(failReplay)throw Error('fixture history delivery failure');
     return undefined;
@@ -1909,8 +1915,34 @@ test('C30-R2 T30-T33 repeated ACP load publishes saved session before fallible h
     assert.equal(fixture.invocations.at(-1).workspaceContext.cwd,next);
     failReplay=false;
     await remote.agent.request(a.session.load,{sessionId,cwd:next,mcpServers:[]});
+
+    // Suspend a repeated load before save, then disconnect and let another
+    // connection take session ownership. The old continuation cannot save.
+    blockedCwd=join(cwd,'interrupted');await mkdir(blockedCwd);
+    const interrupted=remote.agent.request(a.session.load,{sessionId,cwd:blockedCwd,mcpServers:[]});
+    interrupted.catch(()=>{});
+    await entered.promise;
+    remote.close();host.connection.close();
+    await Promise.allSettled([remote.closed,host.connection.closed]);
+    await host.drain();
+    const out=new TransformStream(),input=new TransformStream();
+    const successor=serveAcp({...fixture.api,configurationRef:'test-config',settings},directory,ndJsonStream(out.writable,input.readable),'compact','inline',async()=>undefined);
+    const peer=client().onNotification(c.session.update,()=>{}).connect(ndJsonStream(input.writable,out.readable));
+    try{
+      await initialize(peer.agent);
+      const successorCwd=join(cwd,'successor');await mkdir(successorCwd);
+      await peer.agent.request(a.session.load,{sessionId,cwd:successorCwd,mcpServers:[]});
+      const saved=await readFile(journal);
+      resumeLoad.resolve();await resumed.promise;
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.deepEqual(await readFile(journal),saved);
+      assert.equal(JSON.parse(saved).cwd,successorCwd);
+    }finally{
+      resumeLoad.resolve();peer.close();successor.connection.close();
+      await Promise.allSettled([peer.closed,successor.connection.closed]);await successor.drain();
+    }
   }finally{
-    remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();
+    resumeLoad.resolve();remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();
     await fixture.api.close();await store.close();
   }
 }));
