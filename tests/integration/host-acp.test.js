@@ -92,7 +92,7 @@ test('external ACP v1 serves separate non-Git sessions, progress, cancellation a
     try {
       await initialize(reopened.agent);
       await reopened.agent.request(a.session.load, { sessionId, cwd, mcpServers: [] });
-      assert.deepEqual(reopened.messages.filter(message=>!message.update._meta?.roleOrchestratorSource).map(message => message.update.content?.text), ['Привет', 'Ответ: Привет']);
+      assert.deepEqual(reopened.messages.filter(message=>message.update.sessionUpdate!=='available_commands_update'&&!message.update._meta?.roleOrchestratorSource).map(message => message.update.content?.text), ['Привет', 'Ответ: Привет']);
     } finally { await reopened.close(); }
   }));
 
@@ -625,7 +625,7 @@ test('C15.5 ACP history preserves A B A user order and exact historical retry af
   try{
     await initialize(reopened.agent);
     await reopened.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
-    const plain=messages=>messages.filter(x=>!x.update._meta?.roleOrchestratorSource).map(x=>x.update.content?.text);
+    const plain=messages=>messages.filter(x=>x.update.sessionUpdate!=='available_commands_update'&&!x.update._meta?.roleOrchestratorSource).map(x=>x.update.content?.text);
     assert.deepEqual(plain(reopened.messages),['clarify','What scope?','B','Ответ: B','scope','Ответ: scope']);
     const own=reopened.messages.filter(x=>x.update.messageId?.startsWith('ro:')).map(x=>x.update.messageId);
     assert.ok(own.length>3);
@@ -886,7 +886,7 @@ test('R2F live ACP SDK preserves non-complete assessments and original model ans
       }
       const before=host.messages.length;
       await host.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
-      const history=host.messages.slice(before).map(message=>message.update);
+      const history=host.messages.slice(before).map(message=>message.update).filter(update=>update.sessionUpdate!=='available_commands_update');
       assert.deepEqual(history.filter(update=>update.sessionUpdate==='agent_message_chunk'&&!update._meta?.roleOrchestratorSource)
         .map(update=>update.content.text),cases.map(item=>item.answer));
       if(display==='inline'){
@@ -897,7 +897,7 @@ test('R2F live ACP SDK preserves non-complete assessments and original model ans
       }else assert.equal(history.some(update=>update.sessionUpdate==='notice'),false);
       const next=host.messages.length;
       await host.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
-      assert.deepEqual(host.messages.slice(next).map(msg=>msg.update),history);
+      assert.deepEqual(host.messages.slice(next).map(msg=>msg.update).filter(update=>update.sessionUpdate!=='available_commands_update'),history);
     }finally{await host.close();}
   }
 }));
@@ -2353,7 +2353,7 @@ test('C30-R4 T06-T07 skill discovery failure and disconnect after new response l
 
 // Real scoped Store and pinned SDK, with controlled membership fault after
 // acceptance (not a failed pending request).
-for(const fault of ['busy-cancel','before-result','after-result','twice-result'])test('C30-R5 T01-T06 foreground survives membership failure: '+fault,{timeout:15000},()=>withOwnedRun('C30R5-foreground',async cwd=>{
+for(const fault of ['busy-cancel','before-result','after-result','twice-result','before-peer'])test('C30-R5 T01-T06 foreground survives membership failure: '+fault,{timeout:15000},()=>withOwnedRun('C30R5-foreground',async cwd=>{
   const {default:fs}=await import('node:fs');
   const {syncBuiltinESMExports}=await import('node:module');
   const {DatabaseSync}=await import('node:sqlite');
@@ -2361,10 +2361,12 @@ for(const fault of ['busy-cancel','before-result','after-result','twice-result']
   const {setup,final}=await import('../fixtures/application.js');
   const directory=join(cwd,'state'),store=createOperationStateStore(directory),peerStore=createOperationStateStore(directory);
   await Promise.all([store.open(),peerStore.open()]);
-  const entered=Promise.withResolvers(),release=Promise.withResolvers(),warning=Promise.withResolvers(),boundaryWarning=Promise.withResolvers();
+  const entered=Promise.withResolvers(),attempted=Promise.withResolvers(),release=Promise.withResolvers(),warning=Promise.withResolvers(),boundaryWarning=Promise.withResolvers(),emitProgress=Promise.withResolvers(),progressSeen=Promise.withResolvers();
   let journal,lock,failures=fault==='twice-result'?2:1,armed=false,afterRename=false,signal;
-  const first=setup({store,idPrefix:'r5-owner-',invocationTimeoutMs:null,async respond(inv){
-    signal=inv.signal;entered.resolve(inv.operationId);await release.promise;return final(inv);
+  const first=setup({store,idPrefix:'r5-owner-',invocationTimeoutMs:null,async respond(inv,_count,_observe,activity){
+    signal=inv.signal;entered.resolve(inv.operationId);await emitProgress.promise;
+    activity?.({kind:'reasoning',nativeKind:'agent_thought_chunk',payload:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'After membership failure'}}});
+    await release.promise;return final(inv);
   }});
   const peer=setup({store:peerStore,idPrefix:'r5-peer-'});
   const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
@@ -2380,36 +2382,46 @@ for(const fault of ['busy-cancel','before-result','after-result','twice-result']
       messages.push(params);
       if(params.update.content?.text?.includes('Session membership')&&params.update.content.text.includes('not confirmed'))warning.resolve(params);
       if(params.update.content?.text?.includes('Historical response boundary'))boundaryWarning.resolve(params);
+      if(params.update.content?.text==='After membership failure')progressSeen.resolve(params);
     }).connect(ndJsonStream(input.writable,out.readable));
     await initialize(remote.agent);
     return {host,remote,messages,async close(){remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();}};
   };
   let sessionId;
   const A=await connect(first,store,true),B=await connect(peer,peerStore);
-  const rename=fs.promises.rename,open=fs.promises.open;
+  const rename=fs.promises.rename,open=fs.promises.open,exec=DatabaseSync.prototype.exec;
   let running;
   try{
     ({sessionId}=await A.remote.agent.request(a.session.new,{cwd,mcpServers:[]}));
     journal=join(directory,'sessions-v2',sessionId,'journal.json');
     await B.remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    DatabaseSync.prototype.exec=function(...args){
+      try{return exec.apply(this,args);}catch(error){
+        if(armed&&fault==='busy-cancel'&&typeof error.errcode==='number'&&[5,6].includes(error.errcode&255))attempted.resolve();
+        throw error;
+      }
+    };
     fs.promises.rename=async(from,to)=>{
       if(to===journal&&armed&&failures&&fault!=='busy-cancel'){
         if(fault==='after-result'){await rename(from,to);afterRename=true;return;}
-        failures--;throw Object.assign(Error('before membership rename'),{code:'EIO'});
+        failures--;attempted.resolve();throw Object.assign(Error('before membership rename'),{code:'EIO'});
       }
       return rename(from,to);
     };
     fs.promises.open=async(path,...args)=>{
       if(afterRename&&path===join(directory,'sessions-v2',sessionId)&&args[0]==='r'){
-        afterRename=false;failures--;throw Object.assign(Error('unconfirmed membership sync'),{code:'EIO'});
+        afterRename=false;failures--;attempted.resolve();throw Object.assign(Error('unconfirmed membership sync'),{code:'EIO'});
       }
       return open(path,...args);
     };syncBuiltinESMExports();
     const meta={roleOrchestrator:{requestId:'hold'}};
     running=prompt(A.remote.agent,sessionId,'hold',meta);running.catch(()=>{});
     const id=await entered.promise;
-    const observed=await Promise.race([warning.promise.then(()=> 'warning'),running.then(()=> 'completed',()=> 'rejected')]);
-    assert.equal(observed,'warning','accepted work must retain its foreground turn after membership failure');
+    await attempted.promise;
+    // The injected storage failure, not a sleep, identifies the boundary.
+    // A bounded absence observation allows the reviewed baseline to actually
+    // reach cancellation/completion even though it never sends a warning.
+    const observed=await Promise.race([warning.promise.then(()=> 'warning'),running.then(()=> 'completed',()=> 'rejected'),delay(750).then(()=> 'no warning')]);
     assert.equal(signal.aborted,false);
     assert.equal(A.host.route(id).sessionId,sessionId);
     assert.equal(B.host.route(id),undefined);
@@ -2417,8 +2429,12 @@ for(const fault of ['busy-cancel','before-result','after-result','twice-result']
     lock?.close();lock=undefined;
     // The peer loaded before acceptance. Its ordinary prompt must see the
     // relevant accepted initial turn even if membership is still missing.
-    await assert.rejects(prompt(B.remote.agent,sessionId,'ordinary peer continuation'),/active/);
-    assert.equal(peer.invocations.length,0);
+    if(fault==='before-peer'){
+      await assert.rejects(prompt(B.remote.agent,sessionId,'ordinary peer continuation'),/active/);
+      assert.equal(peer.invocations.length,0);
+    }
+    emitProgress.resolve();
+    await progressSeen.promise;
     // Independent work is unaffected by the failed association.
     const other=await B.remote.agent.request(a.session.new,{cwd,mcpServers:[]});
     assert.equal((await prompt(B.remote.agent,other.sessionId,'independent')).stopReason,'end_turn');
@@ -2432,9 +2448,11 @@ for(const fault of ['busy-cancel','before-result','after-result','twice-result']
       assert.equal((await running).stopReason,'end_turn');
       assert.ok(A.messages.some(message=>message.update.content?.text==='Direct answer'));
     }
+    assert.equal(observed,'warning','membership failure must be reported before the held provider is released');
     const saved=JSON.parse(await readFile(journal,'utf8'));
     if(fault==='twice-result'){
       assert.equal(saved.requests[0].operationId,undefined);
+      await boundaryWarning.promise;
       assert.ok(A.messages.some(message=>message.update.content?.text?.includes('Historical response boundary')));
       await A.remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
     }else{
@@ -2443,7 +2461,7 @@ for(const fault of ['busy-cancel','before-result','after-result','twice-result']
     assert.equal((await prompt(A.remote.agent,sessionId,'hold',meta)).stopReason,fault==='busy-cancel'?'cancelled':'end_turn');
     assert.equal(first.invocations.length,1);
   }finally{
-    lock?.close();release.resolve();fs.promises.rename=rename;fs.promises.open=open;syncBuiltinESMExports();
+    lock?.close();emitProgress.resolve();release.resolve();DatabaseSync.prototype.exec=exec;fs.promises.rename=rename;fs.promises.open=open;syncBuiltinESMExports();
     await Promise.allSettled([first.api.close(),peer.api.close()]);
     await Promise.allSettled([running,A.close(),B.close()]);await Promise.all([store.close(),peerStore.close()]);
   }
