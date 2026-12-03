@@ -1,6 +1,6 @@
 # Active implementation plan
 
-**C30 — Operation-scoped Persistence & Independent Runtimes**, including the C30-R4 ACP session lifecycle compatibility amendment, is the authorized scope. Read the [detailed agreed plan](C30_OPERATION_SCOPED_PERSISTENCE.md) and [STATUS](STATUS.md).
+**C30 — Operation-scoped Persistence & Independent Runtimes**, including the C30-R4 lifecycle and C30-R5 turn association corrections, is the authorized scope. Read the [detailed agreed plan](C30_OPERATION_SCOPED_PERSISTENCE.md) and [STATUS](STATUS.md).
 
 Immediate goal: independent chats in the same client/configuration without store-wide ownership, artificial limits or extra host work. Keep it simple: independent Operations, minimal own-state locking, local artifact retention, scoped continuation IDs with initial redelivery, legacy read-only access (historical resume deferred). Preserve model-first/provider-first, native tools/settings and real mutable workspace. No global scheduler, registry, migration framework or hypothetical external reliability mechanisms. Conditional research may conclude NO CHANGE. Executor owns implementation order and delegation.
 

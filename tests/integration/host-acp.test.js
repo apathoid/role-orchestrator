@@ -2610,7 +2610,7 @@ syncBuiltinESMExports();`);
   try{
     await initialize(link.agent);
     const {sessionId}=await link.agent.request(a.session.new,{cwd,mcpServers:[]});
-    const running=prompt(link.agent,sessionId,'hold after failed membership',{roleOrchestrator:{requestId:'disconnect'}});
+    const running=prompt(link.agent,sessionId,'hold unknown effect',{roleOrchestrator:{requestId:'disconnect'}});
     running.catch(()=>{});
     await link.progress;
     // The provider stays active until cancellation. Observe the actual
