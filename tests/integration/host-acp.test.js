@@ -48,6 +48,7 @@ function launch(cwd, config, setup = app => app, flags = [], env = process.env) 
   const connection = app.connect(ndJsonStream(Writable.toWeb(child.stdin), Readable.toWeb(child.stdout),{maxMessageBytes:24*1024*1024}));
   return {
     agent: connection.agent, messages, progress: progress.promise, child,
+    frames:()=>wire.split('\n').slice(0,-1).filter(Boolean).map(JSON.parse),
     async close() {
       child.stdin.end();
       const [code] = await closed;
@@ -1267,6 +1268,23 @@ test('C24 ACP advertises project skills, preserves explicit selection and clears
       const commands=()=>host.messages.filter(x=>x.update.sessionUpdate==='available_commands_update').at(-1)?.update.availableCommands;
       for(let i=0;i<100&&!commands();i++)await delay(10);
       assert.ok(commands().some(x=>x.name==='c24-project'));
+      const checkOrder=(connection,id)=>{
+        const frames=connection.frames();
+        const response=frames.findIndex(x=>x.result?.sessionId===id);
+        const update=frames.findIndex(x=>x.method===c.session.update&&x.params?.sessionId===id&&x.params.update.sessionUpdate==='available_commands_update');
+        assert.ok(response>=0&&update>response,'command advertisement must follow the actual new response');
+      };
+      checkOrder(host,sessionId);
+      const second=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      for(let i=0;i<100&&!host.messages.some(x=>x.sessionId===second.sessionId&&x.update.sessionUpdate==='available_commands_update');i++)await delay(10);
+      checkOrder(host,second.sessionId);
+      const peer=launch(cwd,config,undefined,[],{...process.env,HOME:cwd});
+      try{
+        await initialize(peer.agent);const fresh=await peer.agent.request(a.session.new,{cwd,mcpServers:[]});
+        for(let i=0;i<100&&!peer.messages.some(x=>x.sessionId===fresh.sessionId&&x.update.sessionUpdate==='available_commands_update');i++)await delay(10);
+        checkOrder(peer,fresh.sessionId);
+        assert.ok(peer.messages.every(x=>x.sessionId===fresh.sessionId));
+      }finally{await peer.close();}
       await assert.rejects(readFile(join(cwd,'c24-wire.jsonl')), {code:'ENOENT'});
       assert.equal((await prompt(host.agent,sessionId,'/c24-project task')).stopReason,'end_turn');
       assert.equal((await prompt(host.agent,sessionId,'/unknown-c24 ordinary')).stopReason,'end_turn');

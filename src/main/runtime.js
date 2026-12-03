@@ -175,6 +175,7 @@ export async function openRuntime(options, onStoreOpen) {
     /** @param {string} operationId */
     const trace = async operationId => operationTrace(await inspect(operationId), redaction);
     const api = Object.freeze({ submit, resume, inspect, inspectFinding, findRequest, cancel, settings,
+      ownsOperation:store.ownsOperation,
       async inputCapabilities(){
         const entries=await catalog.list();
         const candidates=entries.flatMap(entry=>{

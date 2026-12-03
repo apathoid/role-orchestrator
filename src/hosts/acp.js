@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { dirname, isAbsolute, join } from 'node:path';
 import { agent, methods, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk';
 import { decode, id, invalid as invalidField, optional, record } from '../core/decode.js';
-import { hostError, HostError } from './commands.js';
+import { hostError } from './commands.js';
 import { sameRecord } from '../core/operation.js';
 import { userSettings, agentSkill } from '../core/contracts.js';
 import { featureKinds } from '../application/configuration/user-settings.js';
@@ -18,7 +18,7 @@ import { createBoundedDelivery } from '../application/delivery.js';
 /** @import {PresentationMode, ProgressDisplay} from './presentation.js' */
 /** @import {Session} from './acp-history.js' */
 /** @import {HostApi} from './commands.js' */
-/** @typedef {HostApi & {settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
+/** @typedef {HostApi & {ownsOperation?:(id:string)=>boolean,settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
 /** @typedef {{operationId?: string, requestId:string, cancelled: boolean, cancelRequested?:boolean, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
 
 const a = methods.agent;
@@ -83,14 +83,16 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(sessionId)) throw invalid('Unknown session');
     return join(sessionRoot,sessionId,'journal.json');
   }
+  /** @param {string} code @param {string} message */
+  const storageIssue=(code,message)=>new RequestError(-32000,message,{code});
   /** @param {unknown} error */
   function sessionStorageError(error){
     const code=error instanceof Error&&'errcode' in error&&typeof error.errcode==='number'?error.errcode&255:undefined;
     const os=error instanceof Error&&'code' in error?error.code:undefined;
-    if(code===5||code===6)return new HostError('STATE_STORE_IN_USE','Session journal mutation is busy');
-    if(code===3||code===8||os==='EACCES'||os==='EPERM'||os==='EROFS')return new HostError('STORE_UNAVAILABLE','Session journal storage access denied');
-    if(code===11||code===26)return new HostError('STORE_UNAVAILABLE','Session journal lock storage is corrupt');
-    return new HostError('STORE_UNAVAILABLE','Session journal storage unavailable');
+    if(code===5||code===6)return storageIssue('STATE_STORE_IN_USE','Session journal mutation is busy');
+    if(code===3||code===8||os==='EACCES'||os==='EPERM'||os==='EROFS')return storageIssue('STORE_UNAVAILABLE','Session journal storage access denied');
+    if(code===11||code===26)return storageIssue('STORE_UNAVAILABLE','Session journal lock storage is corrupt');
+    return storageIssue('STORE_UNAVAILABLE','Session journal storage unavailable');
   }
   /** @param {string} sessionId @param {Session['requests'][number]} request @param {Session} session */
   async function storedTurn(sessionId,request,session){
@@ -122,12 +124,12 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       if(error instanceof Error&&'code' in error&&error.code==='ENOENT')throw invalid('Unknown session');
       throw sessionStorageError(error);
     }
-    if (session.sessionId !== sessionId || !Array.isArray(session.operations) ||
+    if (!session||typeof session!=='object'||session.sessionId !== sessionId || !Array.isArray(session.operations) ||
         !session.operations.every(id => typeof id === 'string')) throw invalid('Invalid stored session');
     if (session.controllerProfile !== undefined && typeof session.controllerProfile !== 'string') throw invalid('Invalid stored profile selection');
     if (session.userSettings !== undefined && decode(userSettings,session.userSettings).kind!=='accepted') throw invalid('Invalid stored user settings');
     session.requests ??= [];
-    if(!Array.isArray(session.requests)||session.requests.some(request=>!request||typeof request.requestId!=='string'||typeof request.fingerprint!=='string'||
+    if(!Array.isArray(session.requests)||new Set(session.requests.map(request=>request?.requestId)).size!==session.requests.length||session.requests.some(request=>!request||typeof request.requestId!=='string'||typeof request.fingerprint!=='string'||
       (request.controllerProfile!==undefined&&typeof request.controllerProfile!=='string')||
       (request.userSettings!==undefined&&decode(userSettings,request.userSettings).kind!=='accepted')||
       (request.agentSkill!==undefined&&decode(agentSkill,request.agentSkill).kind!=='accepted')||
@@ -182,15 +184,26 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       const existing=latest.requests.find(item=>item.requestId===request.requestId);
       if(existing){
         if(existing.fingerprint!==request.fingerprint)throw invalid('Request id reused');
-      }else{
-        if(typeof request.targetOperationId==='string'&&!latest.operations.includes(request.targetOperationId))throw invalid('Operation belongs to another session');
-        latest.requests.push(structuredClone(request));
+      }else if(typeof request.targetOperationId==='string'&&!latest.operations.includes(request.targetOperationId)){
+        throw invalid('Operation belongs to another session');
+      }
+      // Preserve the original correlations of earlier local pending turns
+      // whose publication failed. Append only missing pending records, never
+      // overwrite a durable record or accept/dispatch any of these turns.
+      const ids=new Set(latest.requests.map(item=>item.requestId));
+      for(const pending of session.requests){
+        if(pending.operationId!==undefined||ids.has(pending.requestId))continue;
+        if(typeof pending.targetOperationId==='string'&&!latest.operations.includes(pending.targetOperationId))continue;
+        latest.requests.push(structuredClone(pending));ids.add(pending.requestId);
       }
     },{confirm:true});
     const accepted=current.requests.find(item=>item.requestId===request.requestId);
     if(!accepted)throw invalid('Pending request unavailable');
-    Object.assign(request,accepted);
-    return request;
+    // Replace, not a shallow merge: absent old optional fields (notably
+    // questionId/skill) are part of the canonical identity.
+    session.requests[session.requests.findIndex(item=>item.requestId===request.requestId)]=accepted;
+    for(const id of current.operations)if(!session.operations.includes(id))session.operations.push(id);
+    return accepted;
   }
 
   /** Only attach the named accepted request; unrelated concurrent turns and
@@ -342,6 +355,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         const file = sessionPath(sessionId);
         const present=await stat(dirname(file)).then(value=>{if(!value.isDirectory())throw invalid('Invalid session directory');return true;}).catch(error=>{if(error.code==='ENOENT')return false;throw error;});
         if(!present)legacySessions.add(sessionId);
+        else legacySessions.delete(sessionId);
         const session=await readSession(sessionId,present);
         const before=structuredClone(session);
         for (const request of session.requests) {
@@ -370,7 +384,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             if(!sameRecord(before,session))await mutate(sessionId,latest=>{
               // Load normalization/recovered membership is based on a specific
               // journal. Conflict is explicit; never overwrite newer changes.
-              if(!sameRecord(latest,before))throw new HostError('STORE_CONFLICT','Session changed during load; reload again');
+              if(!sameRecord(latest,before))throw storageIssue('STORE_CONFLICT','Session changed during load; reload again');
               Object.assign(latest,session);
             });
           }catch(error){
@@ -379,6 +393,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             throw error;
           }
         }
+        if(connection.signal.aborted)throw invalid('ACP connection closed');
         sessions.set(sessionId, session);
         await replayHistory(session,id=>api.inspect(id),update=>sendUpdate(client,sessionId,update),mode,progressDisplay,connection.signal,replayContent);
         if(changed.length)await sendUpdate(client,sessionId,acpOwnMessage('Stored settings no longer available for future prompts: '+changed.join('; '),{source:'history',recovered:true},sessionId));
@@ -411,7 +426,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         if(updated.controllerProfile.current===undefined)throw invalid('Unavailable Controller profile');
         preferences.userSettings=updated.overrides;
         await mutate(sessionId,latest=>{
-          if(latest.cwd!==base.cwd||latest.controllerProfile!==base.controllerProfile||!sameRecord(latest.userSettings??{},base.userSettings??{}))throw new HostError('STORE_CONFLICT','Session settings changed; reload again');
+          if(latest.cwd!==base.cwd||latest.controllerProfile!==base.controllerProfile||!sameRecord(latest.userSettings??{},base.userSettings??{}))throw storageIssue('STORE_CONFLICT','Session settings changed; reload again');
           Object.assign(latest,preferences);
         });
         Object.assign(session,preferences);
@@ -488,13 +503,18 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         if(legacySessions.has(sessionId))throw invalid('Historical session is read-only; open a new chat');
         const latest=await readSession(sessionId);
         const existing=latest.requests.find(item=>item.requestId===requestId);
-        if(existing){if(existing.fingerprint!==fingerprint)throw invalid('Request id reused');
-          if(request)Object.assign(request,existing);else{request=existing;session.requests.push(request);}}
+        if(existing){
+          if(existing.fingerprint!==fingerprint)throw invalid('Request id reused');
+          const index=session.requests.findIndex(item=>item.requestId===requestId);
+          if(index>=0)session.requests[index]=existing;else session.requests.push(existing);
+          request=existing;
+        }
         for(const id of latest.operations)if(!session.operations.includes(id))session.operations.push(id);
         if (!request) {
           if (continueOperationId && !session.operations.includes(continueOperationId)) throw invalid('Operation belongs to another session');
           const target=continueOperationId??(newOperation||supersedeOperationId?undefined:latest.operations.at(-1));
           const prior=target?await api.inspect(target):undefined;
+          if(prior?.status==='active'&&!continueOperationId)throw invalid('Previous Operation is active; explicitly choose a new Operation or wait for completion');
           const targetOperationId=prior&&(continueOperationId||prior.status==='waiting'||prior.status==='finished')?prior.operationId:null;
           // null means known absence; undefined in an older journal means
           // unknown correlation, never permission to bind a different question.
@@ -509,15 +529,19 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         }
         let operation = await storedTurn(sessionId,request,session);
         if(request.operationId!==undefined&&!operation)throw invalid('Accepted turn is unavailable; original work was not replayed');
-        if(operation&&!turnRange(operation,durableRequestId))throw invalid('Stored turn has no accepted input');
-        const duplicate=operation!==undefined;
-        if (!operation) {
+        if(!operation){
           if(typeof request.targetOperationId==='string'&&request.questionId===undefined)
             throw invalid('Pending continuation question correlation is unknown; send a new request');
-          // A prior save may have failed before publication or its durable
-          // acknowledgement. Always confirm the original pending turn before
-          // dispatch, retaining its original fingerprint/settings/target.
+          // Confirm pending publication and re-read canonical identity if
+          // another connection won the race. Never hold a session lock during
+          // Operation inspection or execution.
           request=await recordPending(session,request);
+          operation=await storedTurn(sessionId,request,session);
+        }
+        if(request.operationId!==undefined&&!operation)throw invalid('Accepted turn is unavailable; original work was not replayed');
+        if(operation&&!turnRange(operation,durableRequestId))throw invalid('Stored turn has no accepted input');
+        let duplicate=operation!==undefined;
+        if (!operation) {
           if(typeof request.targetOperationId==='string'&&request.questionId===undefined)throw invalid('Pending continuation question correlation is unknown; send a new request');
           const target=request.targetOperationId;
           const prior=target?await api.inspect(target):undefined;
@@ -563,13 +587,16 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               schemaVersion: 1, requestId: durableRequestId, ...userInput, attachments: [], userConstraints: [],
               configurationRef: api.configurationRef, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill,
             }, accepted,sessionId);
-          if(!turn.operationId){turn.operationId=submission.operation.operationId;attach(session,delivery,turn.operationId);}
+          // A raced redelivery may return an existing submission without
+          // local admission. Do not acquire a native route or cancellation
+          // capability, and use the exact historical response boundary.
+          if(!turn.operationId){duplicate=true;attach(session,delivery,submission.operation.operationId);}
           if (turn.cancelRequested) await cancel(sessionId);
           // Retain ownership of a submitted operation even if the session journal write fails.
           await recordAccepted(session,delivery).finally(() => submission.completion.then(() => {}, () => {}));
           operation = await submission.completion;
           const boundary=responseBoundary(operation,durableRequestId);
-          if(boundary!==undefined){
+          if(boundary!==undefined&&!duplicate){
             delivery.responseEventId=boundary;
             try{await recordAccepted(session,delivery);}catch{
               const update=acpOwnMessage('Historical response boundary could not be persisted; recovery may be incomplete',
@@ -614,7 +641,6 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     })
     .onNotification(a.session.cancel, ({ params }) => cancel(params.sessionId));
 
-  /** @type {AgentConnection} */
   const writer=stream.writable.getWriter();
   /** @type {WritableStream<import('@agentclientprotocol/sdk').AnyMessage>} */
   const outbound=new WritableStream({
@@ -629,6 +655,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     close(){afterResponse.clear();return writer.close();},
     abort(reason){afterResponse.clear();return writer.abort(reason);},
   });
+  /** @type {AgentConnection} */
   const connection = app.connect({ writable: outbound, readable: stream.readable.pipeThrough(capture) });
   async function drain(){
     while(turns.size)await Promise.allSettled([...turns.values()].map(turn=>turn.settled));
@@ -643,14 +670,12 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     drain,
     /** @param {string | undefined} operationId */
     route(operationId) {
-      if (!operationId || connection.signal.aborted) return undefined;
-      for (const [sessionId, session] of sessions) {
-        if (admittedRoutes.get(operationId)===sessionId&&session.operations.includes(operationId)) {
-          const turn = turns.get(sessionId);
-          if (turn?.operationId === operationId && turn.cancelled) return undefined;
-          return { sessionId, client: connection.client, signal: connection.signal, capabilities, rawCapabilities };
-        }
-      }
+      if (!operationId || connection.signal.aborted || api.ownsOperation?.(operationId)===false) return undefined;
+      const sessionId=admittedRoutes.get(operationId);
+      if(!sessionId||!sessions.get(sessionId)?.operations.includes(operationId))return undefined;
+      const turn=turns.get(sessionId);
+      if(turn?.operationId===operationId&&turn.cancelled)return undefined;
+      return {sessionId,client:connection.client,signal:connection.signal,capabilities,rawCapabilities};
     },
   };
 }
