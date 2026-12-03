@@ -353,10 +353,10 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       loading.add(sessionId);
       try {
         const file = sessionPath(sessionId);
-        const present=await stat(dirname(file)).then(value=>{if(!value.isDirectory())throw invalid('Invalid session directory');return true;}).catch(error=>{if(error.code==='ENOENT')return false;throw error;});
+        const present=await stat(dirname(file)).then(value=>{if(!value.isDirectory())throw invalid('Invalid session directory');return true;}).catch(error=>{if(error.code==='ENOENT')return false;if(error instanceof RequestError)throw error;throw sessionStorageError(error);});
         if(!present)legacySessions.add(sessionId);
         else legacySessions.delete(sessionId);
-        const session=await readSession(sessionId,present);
+        let session=await readSession(sessionId,present);
         const before=structuredClone(session);
         for (const request of session.requests) {
           if (request.operationId) continue;
@@ -381,12 +381,27 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           // The old object cannot overwrite an uncertain journal, but its
           // confirmed Operation membership still routes existing attempts.
           try{
-            if(!sameRecord(before,session))await mutate(sessionId,latest=>{
-              // Load normalization/recovered membership is based on a specific
-              // journal. Conflict is explicit; never overwrite newer changes.
-              if(!sameRecord(latest,before))throw storageIssue('STORE_CONFLICT','Session changed during load; reload again');
-              Object.assign(latest,session);
-            });
+            if(!sameRecord(before,session)){
+              const normalized=session;
+              session=await mutate(sessionId,latest=>{
+                // Preferences are validated outside the lock. Refuse a raced
+                // preference change, but retain unrelated turns and boundaries.
+                if(latest.cwd!==before.cwd||latest.controllerProfile!==before.controllerProfile||
+                   !sameRecord(latest.userSettings??{},before.userSettings??{}))
+                  throw storageIssue('STORE_CONFLICT','Session settings changed during load; reload again');
+                latest.cwd=normalized.cwd;
+                latest.controllerProfile=normalized.controllerProfile;
+                latest.userSettings=normalized.userSettings;
+                for(const recovered of normalized.requests){
+                  if(!recovered.operationId||before.requests.find(item=>item.requestId===recovered.requestId)?.operationId)continue;
+                  const existing=latest.requests.find(item=>item.requestId===recovered.requestId);
+                  if(!existing||existing.fingerprint!==recovered.fingerprint||
+                    (existing.operationId!==undefined&&existing.operationId!==recovered.operationId))
+                    throw storageIssue('STORE_CONFLICT','Session request changed during load; reload again');
+                  attach(latest,existing,recovered.operationId);
+                }
+              });
+            }
           }catch(error){
             const previous=sessions.get(sessionId);
             if(previous)mutationUnavailable.add(previous);
@@ -471,7 +486,6 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       const selectedProfile = session.controllerProfile;
       const selectedSettings = structuredClone(session.userSettings);
       let request = session.requests.find(item => item.requestId === requestId);
-      if (request && request.fingerprint !== fingerprint) throw invalid('Request id reused');
       const previous = turns.get(sessionId);
       if (previous) {
         if (request || !supersedeOperationId || previous.operationId !== supersedeOperationId) throw invalid('Session has an active prompt');
@@ -509,6 +523,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           if(index>=0)session.requests[index]=existing;else session.requests.push(existing);
           request=existing;
         }
+        if(request&&request.fingerprint!==fingerprint)throw invalid('Request id reused');
         for(const id of latest.operations)if(!session.operations.includes(id))session.operations.push(id);
         if (!request) {
           if (continueOperationId && !session.operations.includes(continueOperationId)) throw invalid('Operation belongs to another session');

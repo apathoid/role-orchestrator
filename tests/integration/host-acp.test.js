@@ -2145,3 +2145,130 @@ test('C30-R3 T14-T18 failed session reload preserves existing Worker native rout
     remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();await fixture.api.close();await store.close();
   }
 }));
+
+
+test('C30-R4 T09-T32 shared session journal permits reload, serializes addressed writes and preserves exact pending identity',{timeout:20000},()=>withOwnedRun('C30R4-session-mutations',async cwd=>{
+  const {default:fs}=await import('node:fs');
+  const {syncBuiltinESMExports}=await import('node:module');
+  const {DatabaseSync}=await import('node:sqlite');
+  const {serveAcp}=await import('../../src/hosts/acp.js');
+  const {setup,final}=await import('../fixtures/application.js');
+  const directory=join(cwd,'state'),aStore=createOperationStateStore(directory),bStore=createOperationStateStore(directory);
+  await Promise.all([aStore.open(),bStore.open()]);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),admitted=Promise.withResolvers(),resume=Promise.withResolvers();
+  let hold=false,journal,pause=false,renames=0,failMembership=false;
+  const first=setup({store:aStore,idPrefix:'r4-a-',maxInvocations:12,async respond(inv){
+    if(hold){admitted.resolve(inv.operationId);await resume.promise;}
+    return final(inv);
+  }});
+  const second=setup({store:bStore,idPrefix:'r4-b-',maxInvocations:12});
+  const settings=async(_workspace,selected,overrides={})=>({controllerProfile:{current:selected??'primary',options:[{id:'primary',name:'Primary'}]},reasoningEffort:{current:overrides.reasoningEffort??'low',options:[{id:'low',name:'Low'},{id:'high',name:'High'}]},overrides});
+  const connect=async(fixture,store)=>{
+    const toClient=new TransformStream(),toAgent=new TransformStream(),messages=[];
+    const host=serveAcp({...fixture.api,ownsOperation:store.ownsOperation,configurationRef:'test-config',settings},directory,ndJsonStream(toClient.writable,toAgent.readable));
+    const remote=client().onNotification(c.session.update,({params})=>messages.push(params)).connect(ndJsonStream(toAgent.writable,toClient.readable));
+    await initialize(remote.agent);
+    return {host,remote,messages,async close(){remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();}};
+  };
+  const A=await connect(first,aStore),B=await connect(second,bStore);
+  const rename=fs.promises.rename;
+  let external;
+  try{
+    const {sessionId}=await A.remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const path=join(directory,'sessions-v2',sessionId);
+    journal=join(path,'journal.json');
+    const lockPath=join(path,'.writer.sqlite');
+    const read=async()=>JSON.parse(await readFile(journal,'utf8'));
+    const load=link=>link.remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    const select=(link,value)=>link.remote.agent.request(a.session.setConfigOption,{sessionId,configId:'reasoningEffort',value});
+    const submit=(link,text,id,extra={})=>prompt(link.remote.agent,sessionId,text,{roleOrchestrator:{requestId:id,...extra}});
+    fs.promises.rename=async(from,to)=>{
+      if(to===journal){
+        renames++;
+        if(pause){pause=false;entered.resolve();await release.promise;}
+        if(failMembership){
+          const staged=JSON.parse(await readFile(from,'utf8'));
+          if(staged.requests.some(req=>req.requestId==='recover'&&req.operationId)){failMembership=false;throw Object.assign(Error('before membership rename'),{code:'EIO'});}
+        }
+      }
+      return rename(from,to);
+    };syncBuiltinESMExports();
+    const empty=await readFile(journal);
+    // No writer is held by A. Even a third party's actual short lock does not
+    // prevent an unchanged journal read or history replay in B.
+    external=new DatabaseSync(lockPath,{timeout:0});external.exec('BEGIN IMMEDIATE');
+    await load(B);
+    assert.deepEqual(await readFile(journal),empty);assert.equal(renames,0);
+    await assert.rejects(select(B,'high'),error=>error.data?.code==='STATE_STORE_IN_USE');
+    external.close();external=undefined;
+    await select(A,'high');
+    // Keep B's previously confirmed low UI selection for the pending turn.
+    // Block the actual write while A holds the local session lock.
+    pause=true;
+    const run=submit(A,'shared','same',{newOperation:true});run.catch(()=>{});
+    await entered.promise;
+    await assert.rejects(submit(B,'shared','same',{newOperation:true}),error=>error.data?.code==='STATE_STORE_IN_USE');
+    release.resolve();
+    assert.equal((await run).stopReason,'end_turn');
+    const before=await read();
+    assert.equal(before.userSettings.reasoningEffort,'high');
+    assert.equal(before.requests[0].userSettings.reasoningEffort,'high');
+    assert.equal((await submit(B,'shared','same',{newOperation:true})).stopReason,'end_turn');
+    await assert.rejects(submit(B,'changed','same',{newOperation:true}),/Request id reused/);
+    assert.equal(first.invocations.length,1);assert.equal(second.invocations.length,0);
+    // B's stale cache cannot remove A's request or settings when it creates
+    // an independent Operation in this same historical session.
+    await submit(B,'second','second',{newOperation:true});
+    const saved=await read();
+    assert.equal(saved.requests.length,2);assert.equal(saved.operations.length,2);
+    assert.equal(saved.userSettings.reasoningEffort,'high');
+    assert.deepEqual(saved.requests[0],before.requests[0]);
+    assert.deepEqual(saved.requests[1].userSettings,{});
+    await load(A);await load(B);
+    assert.ok(A.messages.some(message=>message.update.content?.text==='second'));
+    const count=renames;await load(A);assert.equal(renames,count);
+    // Actual active ownership is independent of the ability to load history.
+    hold=true;
+    const running=submit(A,'active','active',{newOperation:true});running.catch(()=>{});
+    const id=await admitted.promise;
+    for(let i=0;i<200&&!(await read()).operations.includes(id);i++)await delay(5);
+    assert.ok((await read()).operations.includes(id));
+    await load(B);
+    assert.equal(A.host.route(id).sessionId,sessionId);
+    assert.equal(B.host.route(id),undefined);
+    await B.remote.agent.notify(a.session.cancel,{sessionId});
+    await assert.rejects(submit(B,'continue','conflict',{continueOperationId:id}));
+    assert.equal(second.invocations.length,1);
+    // B can mutate another turn while A owns the first Operation.
+    await submit(B,'independent','independent',{newOperation:true});
+    hold=false;resume.resolve();assert.equal((await running).stopReason,'end_turn');
+    const merged=await read();
+    assert.ok(merged.requests.find(req=>req.requestId==='active').responseEventId);
+    assert.ok(merged.requests.find(req=>req.requestId==='independent').responseEventId);
+    assert.equal(A.host.route(id),undefined);
+    await submit(B,'continue','after',{continueOperationId:id});
+    assert.equal(second.invocations.length,3);
+    // A real non-contention storage error must not be reported as a busy owner.
+    await rm(lockPath,{force:true});await mkdir(lockPath);
+    await assert.rejects(select(A,'low'),error=>error.data?.code==='STORE_UNAVAILABLE'&&!/busy/.test(error.message));
+    await rm(lockPath,{recursive:true,force:true});await select(A,'low');
+    assert.equal((await read()).userSettings.reasoningEffort,'low');
+    // Membership save failure after actual acceptance can be recovered by
+    // another live connection without erasing concurrently saved records.
+    failMembership=true;
+    await assert.rejects(submit(A,'recover','recover',{newOperation:true}));
+    assert.equal(failMembership,false);
+    await load(B);
+    const recovered=await read();
+    assert.ok(recovered.requests.find(req=>req.requestId==='recover').operationId);
+    assert.equal(recovered.requests.length,6);
+    await A.close();
+    await load(B);
+    await submit(B,'after disconnect','last',{newOperation:true});
+    assert.equal((await read()).requests.length,7);
+  }finally{
+    release.resolve();resume.resolve();external?.close();
+    fs.promises.rename=rename;syncBuiltinESMExports();
+    await Promise.allSettled([A.close(),B.close()]);await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([aStore.close(),bStore.close()]);
+  }
+}));
