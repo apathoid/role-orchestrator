@@ -310,7 +310,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     if(!api.skills||legacySessions.has(session.sessionId))return;
     try {
       const {commands}=await api.skills(session.cwd);
-      if(connection.signal.aborted||sessions.get(session.sessionId)!==session)return;
+      if(connection.signal.aborted||sessions.get(session.sessionId)!==session||mutationUnavailable.has(session))return;
       const had=session.skillsAdvertised===true;
       if(!commands.length&&!had)return;
       await sendUpdate(client,session.sessionId,{sessionUpdate:'available_commands_update',availableCommands:commands.map(item=>({name:item.name,description:item.description,input:{hint:'Optional instruction'}}))});

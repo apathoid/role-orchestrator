@@ -1294,9 +1294,15 @@ test('C24 ACP advertises project skills, preserves explicit selection and clears
       assert.equal(records[1].userSelectedSkills.length,1);
       assert.equal(records[1].userText,'/unknown-c24 ordinary');
       await writeFile(path,'not a skill');
+      const offset=host.frames().length;
       await host.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
       for(let i=0;i<100&&commands()?.length;i++)await delay(10);
       assert.deepEqual(commands(),[]);
+      const frames=host.frames().slice(offset);
+      const response=frames.findIndex(x=>Array.isArray(x.result?.configOptions));
+      const history=frames.findIndex(x=>x.method===c.session.update&&x.params?.sessionId===sessionId&&x.params.update.sessionUpdate==='user_message_chunk');
+      const advertisement=frames.findIndex(x=>x.method===c.session.update&&x.params?.sessionId===sessionId&&x.params.update.sessionUpdate==='available_commands_update');
+      assert.ok(history>=0&&history<response&&response<advertisement,'load replays history before response, advertises commands after it');
     }finally{await host.close();}
   }));
 
@@ -2081,7 +2087,7 @@ test('C30-R3 T14-T18 failed session reload preserves existing Worker native rout
   const {syncBuiltinESMExports}=await import('node:module');
   const {serveAcp}=await import('../../src/hosts/acp.js');
   const {setup,final}=await import('../fixtures/application.js');
-  const directory=join(cwd,'state'),store=createOperationStateStore(directory);await store.open();
+  const directory=join(cwd,'state'),store=createOperationStateStore(directory),peerStore=createOperationStateStore(directory);await Promise.all([store.open(),peerStore.open()]);
   const both=Promise.withResolvers(),probe=Promise.withResolvers(),result=Promise.withResolvers(),release=Promise.withResolvers();
   let starts=0,turns=0,journal,fail=false,workerId,opId;
   const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,expectedResult:'Worker report',contextRefs:[],dependsOn:[]});
@@ -2104,12 +2110,21 @@ test('C30-R3 T14-T18 failed session reload preserves existing Worker native rout
   }});
   const toClient=new TransformStream(),toAgent=new TransformStream();
   const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
-  const host=serveAcp({...fixture.api,configurationRef:'test-config',settings},directory,ndJsonStream(toClient.writable,toAgent.readable));
+  const host=serveAcp({...fixture.api,ownsOperation:store.ownsOperation,configurationRef:'test-config',settings},directory,ndJsonStream(toClient.writable,toAgent.readable));
   const relay=createAcpRelay(host.route);
   const permissions=[];
   const remote=client().onNotification(c.session.update,()=>{}).onRequest(c.session.requestPermission,({params})=>{
     permissions.push(params);return {outcome:{outcome:'selected',optionId:'allow'}};
   }).connect(ndJsonStream(toAgent.writable,toClient.readable));
+  const peerFixture=setup({store:peerStore,idPrefix:'routing-peer-',maxInvocations:8,maxConcurrentInvocations:3,async respond(inv){
+    assert.equal(peerHost.route(inv.operationId).sessionId,JSON.parse(await readFile(journal,'utf8')).sessionId);
+    return final(inv);
+  }});
+  const out=new TransformStream(),input=new TransformStream(),peerPermissions=[];
+  const peerHost=serveAcp({...peerFixture.api,ownsOperation:peerStore.ownsOperation,configurationRef:'test-config',settings},directory,ndJsonStream(out.writable,input.readable));
+  const peer=client().onNotification(c.session.update,()=>{}).onRequest(c.session.requestPermission,({params})=>{
+    peerPermissions.push(params);return {outcome:{outcome:'selected',optionId:'allow'}};
+  }).connect(ndJsonStream(input.writable,out.readable));
   const rename=fs.promises.rename;
   try{
     await initialize(remote.agent);
@@ -2118,6 +2133,13 @@ test('C30-R3 T14-T18 failed session reload preserves existing Worker native rout
     await prompt(remote.agent,sessionId,'start');
     assert.ok(workerId);assert.equal((await store.load(opId)).status,'waiting');
     assert.equal(host.route(opId).sessionId,sessionId);
+    await initialize(peer.agent);
+    await peer.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    assert.equal(peerHost.route(opId),undefined);
+    await peer.agent.notify(a.session.cancel,{sessionId});
+    const foreign=createAcpRelay(peerHost.route);
+    assert.deepEqual(await foreign.handleRequest({operationId:opId,attemptId:workerId,profileId:'primary',requestId:'foreign',resource:'fixture',options:[{id:'allow',kind:'allow',scope:'once'}]},new AbortController().signal),{kind:'unavailable'});
+    assert.equal(peerPermissions.length,0);
     const next=join(cwd,'next');await mkdir(next);
     fs.promises.rename=async(from,to)=>{
       if(fail&&to===journal){fail=false;throw Object.assign(Error('reload write failure'),{code:'EIO'});}
@@ -2130,6 +2152,7 @@ test('C30-R3 T14-T18 failed session reload preserves existing Worker native rout
     probe.resolve();
     assert.deepEqual(await result.promise,{kind:'selected',option:'allow'});
     assert.equal(permissions.length,1);assert.equal(permissions[0].sessionId,sessionId);
+    assert.equal(peerPermissions.length,0);assert.equal(peerHost.route(opId),undefined);
     assert.equal(permissions[0]._meta.roleOrchestratorSource.attemptId,workerId);
     await assert.rejects(prompt(remote.agent,sessionId,'must not dispatch'));
     await assert.rejects(remote.agent.request(a.session.setConfigOption,{sessionId,configId:'controllerProfile',value:'primary'}));
@@ -2140,9 +2163,18 @@ test('C30-R3 T14-T18 failed session reload preserves existing Worker native rout
     assert.equal(host.route(opId).sessionId,sessionId);
     remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();
     assert.equal(host.route(opId),undefined);
+    release.resolve();
+    for(let i=0;i<200&&store.ownsOperation(opId);i++)await delay(5);
+    assert.equal(store.ownsOperation(opId),false);
+    await peer.agent.request(a.session.load,{sessionId,cwd:next,mcpServers:[]});
+    assert.equal((await prompt(peer.agent,sessionId,'answer')).stopReason,'end_turn');
+    assert.equal(peerFixture.invocations.length,1);
+    assert.equal(peerHost.route(opId),undefined);
   }finally{
     probe.resolve();release.resolve();fs.promises.rename=rename;syncBuiltinESMExports();
-    remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();await fixture.api.close();await store.close();
+    remote.close();host.connection.close();peer.close();peerHost.connection.close();
+    await Promise.allSettled([remote.closed,host.connection.closed,peer.closed,peerHost.connection.closed]);await Promise.all([host.drain(),peerHost.drain()]);
+    await Promise.all([fixture.api.close(),peerFixture.api.close()]);await Promise.all([store.close(),peerStore.close()]);
   }
 }));
 
@@ -2261,14 +2293,44 @@ test('C30-R4 T09-T32 shared session journal permits reload, serializes addressed
     await load(B);
     const recovered=await read();
     assert.ok(recovered.requests.find(req=>req.requestId==='recover').operationId);
-    assert.equal(recovered.requests.length,6);
+    assert.equal(recovered.requests.length,7); // includes the refused continuation's durable pending identity
     await A.close();
     await load(B);
     await submit(B,'after disconnect','last',{newOperation:true});
-    assert.equal((await read()).requests.length,7);
+    assert.equal((await read()).requests.length,8);
   }finally{
     release.resolve();resume.resolve();external?.close();
     fs.promises.rename=rename;syncBuiltinESMExports();
     await Promise.allSettled([A.close(),B.close()]);await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([aStore.close(),bStore.close()]);
   }
+}));
+
+
+test('C30-R4 T06-T07 skill discovery failure and disconnect after new response leave valid journal',{timeout:10000},()=>withOwnedRun('C30R4-skill-disconnect',async cwd=>{
+  const {serveAcp}=await import('../../src/hosts/acp.js');
+  const {setup}=await import('../fixtures/application.js');
+  const directory=join(cwd,'state'),store=createOperationStateStore(directory);await store.open();
+  const fixture=setup({store,idPrefix:'skills-'});
+  const started=Promise.withResolvers(),unblock=Promise.withResolvers(),completed=Promise.withResolvers();
+  let calls=0;
+  const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
+  const toClient=new TransformStream(),toAgent=new TransformStream(),messages=[];
+  const host=serveAcp({...fixture.api,configurationRef:'test-config',settings,async skills(){
+    if(++calls===1)throw Error('fixture discovery failure');
+    started.resolve();await unblock.promise;completed.resolve();
+    return {commands:[{name:'fixture',description:'Fixture'}]};
+  }},directory,ndJsonStream(toClient.writable,toAgent.readable));
+  const remote=client().onNotification(c.session.update,({params})=>messages.push(params)).connect(ndJsonStream(toAgent.writable,toClient.readable));
+  try{
+    await initialize(remote.agent);
+    const first=await remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+    assert.equal((await prompt(remote.agent,first.sessionId,'ordinary prompt')).stopReason,'end_turn');
+    const second=await remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+    await started.promise;
+    const journal=join(directory,'sessions-v2',second.sessionId,'journal.json'),before=await readFile(journal);
+    remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();
+    unblock.resolve();await completed.promise;await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(await readFile(journal),before);
+    assert.ok(!messages.some(message=>message.update.sessionUpdate==='available_commands_update'));
+  }finally{unblock.resolve();remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();await fixture.api.close();await store.close();}
 }));
