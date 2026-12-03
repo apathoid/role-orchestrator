@@ -193,6 +193,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       await api.cancel(turn.operationId, source,true,turn.requestId);
     } catch(error) {
       if(hostError(error).code==='STALE_CANCELLATION')return;
+      if(source==='client')return reportCancelFailure(sessionId,turn,error);
       throw error;
     }
     turn.cancelled=true;
@@ -201,11 +202,11 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
 
   /** A cancel notification has no response. Report a technical failure through
    * the existing session update channel; do not claim that execution stopped.
-   * @param {string} sessionId @param {unknown} error */
-  async function reportCancelFailure(sessionId,error){
+   * @param {string} sessionId @param {Turn} turn @param {unknown} error */
+  async function reportCancelFailure(sessionId,turn,error){
     const issue=hostError(error);
     await sendUpdate(connection.client,sessionId,acpOwnMessage('Cancellation not confirmed: '+issue.code+'; work may continue',
-      {source:'cancellation',reasonCode:issue.code,operationId:turns.get(sessionId)?.operationId,requestId:turns.get(sessionId)?.requestId}));
+      {source:'cancellation',reasonCode:issue.code,operationId:turn.operationId,requestId:turn.requestId}));
   }
 
   /** @param {Session} session @param {Session['requests'][number]} request @param {string} operationId */
@@ -474,7 +475,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               configurationRef: api.configurationRef, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill,
             }, accepted,sessionId);
           accepted(submission.operation.operationId);
-          if (turn.cancelRequested) await cancel(sessionId).catch(error=>reportCancelFailure(sessionId,error));
+          if (turn.cancelRequested) await cancel(sessionId);
           // Retain ownership of a submitted operation even if the session journal write fails.
           await save(session).finally(() => submission.completion.then(() => {}, () => {}));
           operation = await submission.completion;
@@ -522,7 +523,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         settled.resolve(undefined);
       }
     })
-    .onNotification(a.session.cancel, ({ params }) => cancel(params.sessionId).catch(error=>reportCancelFailure(params.sessionId,error)));
+    .onNotification(a.session.cancel, ({ params }) => cancel(params.sessionId));
 
   /** @type {AgentConnection} */
   const connection = app.connect({ writable: stream.writable, readable: stream.readable.pipeThrough(capture) });
