@@ -1757,11 +1757,11 @@ test('C30-R2 T13-T18 pending ACP journal failure before/after rename never permi
   await store.open();
   let journal,mode,renamed=false,faults=0;
   const originalRename=fs.promises.rename,originalOpen=fs.promises.open;
-  const api=setup({store,idPrefix:'journal-',async respond(invocation){
+  const api=setup({store,idPrefix:'journal-',async respond(invocation,count){
     const persisted=JSON.parse(await readFile(journal,'utf8'));
     const req=persisted.requests.at(-1);
-    assert.equal(req.requestId,invocation.objective==='initial'?'initial':'continuation');
-    assert.equal(req.targetOperationId,invocation.objective==='initial'?null:persisted.operations[0]);
+    assert.equal(req.requestId,count===1?'initial':'continuation');
+    assert.equal(req.targetOperationId,count===1?null:persisted.operations[0]);
     assert.ok(req.fingerprint);
     return final(invocation);
   }});

@@ -6,7 +6,7 @@ import { withOwnedRun } from '../../scripts/owned-run.mjs';
 import { createOperationStateStore, operationDirectory, readInitialOperationId } from '../../src/adapters/state/operation-store.js';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
 import { setup, final } from '../fixtures/application.js';
-import { request } from '../fixtures/core.js';
+import { request, outcome } from '../fixtures/core.js';
 import { snapshotFiles } from '../fixtures/state-layout.js';
 
 test('C30 A180-A185 scoped ownership, continuation identity and same-hash artifact retention',()=>withOwnedRun('C30-scope',async directory=>{
@@ -361,7 +361,7 @@ test('C30-R2 T01-T05 invalid and duplicate transitions preserve eligible artifac
   await original.open();
   const first=setup({store:original,idPrefix:'retention-a-',async respond(invocation){
     await invocation.contextAccess.captureArtifact(Buffer.from('evidence '+invocation.objective));
-    return invocation.objective==='waiting'?final(invocation,{finalAssessment:undefined,clarification:{questionId:'q',question:'Continue?'}}):final(invocation);
+    return invocation.objective==='waiting'?final(invocation,{finalAssessment:undefined,clarification:{question:'Continue?'}}):final(invocation);
   }});
   let finished,cancelled;
   try{
@@ -424,4 +424,97 @@ test('C30-R2 T27-T29 ambiguous historical initial request refuses both lookup an
     assert.equal(peer.invocations.length,0);
     assert.equal((await snapshotFiles(directory)).length,2);
   }finally{await peer.api.close();await store.close();}
+}));
+
+test('C30-R2 T34-T35 background Worker finding after Controller clarification retains scoped ownership and exact evidence',{timeout:10000},()=>withOwnedRun('C30R2-worker-finding',async directory=>{
+  const a=createOperationStateStore(directory),b=createOperationStateStore(directory);
+  await Promise.all([a.open(),b.open()]);
+  const both=Promise.withResolvers(),release=Promise.withResolvers(),findingCommitted=Promise.withResolvers();
+  let starts=0,turns=0,workerId,evidenceRef;
+  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,expectedResult:'Worker evidence',contextRefs:[],dependsOn:[]});
+  const first=setup({store:a,idPrefix:'finding-',maxInvocations:8,maxConcurrentInvocations:3,
+    emit(event){if(workerId&&event.attemptId===workerId&&event.eventName==='attempt.outcome')findingCommitted.resolve();},
+    async respond(invocation,_count,observe){
+      if(invocation.kind==='delegate'){
+        if(++starts===2)both.resolve();
+        await both.promise;
+        if(invocation.actionId==='quick')return {dispatchCertainty:'sent',outcome:outcome(invocation.attemptId),output:'quick result'};
+        workerId=invocation.attemptId;
+        await release.promise;
+        evidenceRef=observe({ref:'late-finding-support',kind:'model',sourceId:'native-worker',completeness:'complete',value:'late evidence'});
+        return {dispatchCertainty:'sent',outcome:outcome(workerId,{outputRefs:[{ref:evidenceRef,kind:'output',source:'model_claim'}]}),
+          output:'late evidence',outputObservationRef:evidenceRef,
+          findings:[{findingId:'late-finding',author:'primary',claim:'Late finding',subject:'task',supports:[evidenceRef],uncertainties:[]}]};
+      }
+      if(++turns===1)return final(invocation,{finalAssessment:undefined,additions:[action('quick'),action('slow')],waitPolicy:{kind:'next_completion',targets:['quick','slow'].map(id=>({kind:'action',id}))}});
+      if(turns===2)return final(invocation,{finalAssessment:undefined,clarification:{question:'Proceed?'}});
+      assert.equal((await invocation.contextAccess.fetch(evidenceRef)).item.value,'late evidence');
+      return final(invocation);
+    }});
+  try{
+    const waiting=await(await first.api.submit(request())).completion;
+    const id=waiting.operationId;
+    assert.equal(waiting.status,'waiting');assert.equal(waiting.waiting.kind,'question');
+    assert.ok(workerId);
+    await assert.rejects(b.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
+    release.resolve();await findingCommitted.promise;
+    for(let i=0;i<100&&a.ownsOperation(id);i++)await new Promise(resolve=>setTimeout(resolve,10));
+    assert.equal(a.ownsOperation(id),false);
+    const saved=await first.api.inspect(id);
+    const receipt=saved.events.find(event=>event.kind==='attempt.outcome'&&event.outcome.attemptId===workerId);
+    assert.ok(receipt?.findings?.some(finding=>finding.findingId==='late-finding'&&finding.supports.includes(evidenceRef)));
+    assert.ok(receipt.observations.some(item=>item.ref===evidenceRef&&item.provenance.sourceId==='native-worker'));
+    await b.acquireOperation(id);await b.releaseOperation(id);
+    const continued=await(await first.api.resume(id,{requestId:'answer',text:'yes',questionId:waiting.waiting.questionId})).completion;
+    assert.equal(continued.status,'finished');
+    assert.deepEqual(first.respondErrors,[]);
+  }finally{release.resolve();await first.api.close();await Promise.all([a.close(),b.close()]);}
+}));
+
+test('C30-R2 T36-T37 cancellation during actual artifact rename drains writer before handover',{timeout:10000},()=>withOwnedRun('C30R2-capture',async directory=>{
+  const {default:fs}=await import('node:fs');
+  const {syncBuiltinESMExports}=await import('node:module');
+  const a=createOperationStateStore(directory),b=createOperationStateStore(directory);
+  await Promise.all([a.open(),b.open()]);
+  const entered=Promise.withResolvers(),publish=Promise.withResolvers(),release=Promise.withResolvers();
+  const bytes=Buffer.from('capture during cancellation');
+  const rename=fs.promises.rename;
+  let id,ref;
+  fs.promises.rename=async(from,to)=>{
+    if(id&&to.startsWith(operationDirectory(directory,id))&&to.endsWith('.blob')){
+      entered.resolve();await publish.promise;
+    }
+    return rename(from,to);
+  };
+  syncBuiltinESMExports();
+  const first=setup({store:a,idPrefix:'capture-a-',async respond(invocation){
+    id=invocation.operationId;ref=await invocation.contextAccess.captureArtifact(bytes);
+    await release.promise;return final(invocation);
+  }});
+  const second=setup({store:b,idPrefix:'capture-b-'});
+  try{
+    const work=await first.api.submit(request({requestId:'capture'}));
+    await entered.promise;
+    const cancelled=first.api.cancel(id);cancelled.catch(()=>{});
+    await assert.rejects(b.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
+    assert.equal((await(await second.api.submit(request({requestId:'neighbor'}))).completion).status,'finished');
+    publish.resolve();
+    await cancelled;
+    const saved=await work.completion;
+    assert.equal(saved.status,'cancelled');
+    assert.ok(saved.attempts.some(attempt=>attempt.outcome?.effect==='unknown'));
+    const artifact=saved.events.flatMap(event=>event.observations??[]).find(item=>item.ref===ref)?.artifact;
+    if(artifact)assert.deepEqual(Buffer.from((await b.readArtifact(artifact,artifact.size,id)).bytes),bytes);
+    // No partial final artifact: any published blob must contain exact bytes.
+    const path=operationDirectory(directory,id);
+    for(const name of (await readdir(path)).filter(name=>name.endsWith('.blob')))assert.deepEqual(await readFile(join(path,name)),bytes);
+    await b.acquireOperation(id);
+    const before=await b.load(id);
+    release.resolve();await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(await b.load(id),before);
+    await b.releaseOperation(id);
+  }finally{
+    publish.resolve();release.resolve();fs.promises.rename=rename;syncBuiltinESMExports();
+    await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([a.close(),b.close()]);
+  }
 }));

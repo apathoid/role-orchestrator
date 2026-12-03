@@ -147,3 +147,61 @@ console.log('C20_SCALE '+JSON.stringify({node:process.version,scope:'real local-
    });
  }
  console.log('C30_SCOPE '+JSON.stringify({node:process.version,scope:'same deterministic workload; 16 saved Operations, one follow-up, exact context/retrieval/snapshot comparison; 4 open/close cycles; retained fixture objects and comparison included in heap; file bytes not physical allocation; no native inference',results:scopedResults}));
+
+
+// C30-R2 P2.5: actual file reads at the existing scoped/historical adapter
+// boundaries. No new runtime metrics or cross-Operation cache.
+await withOwnedRun('C30R2-artifact-ranges',async directory=>{
+  const {default:fsBuiltin}=await import('node:fs');
+  const {syncBuiltinESMExports}=await import('node:module');
+  const size=4*1024*1024,chunk=256*1024,bytes=Buffer.alloc(size,0x5a);
+  const old=createLocalStateStore(directory);await old.open();
+  const legacy=setup({store:old,idPrefix:'range-old-'});
+  const historical=await(await legacy.api.submit(request({requestId:'historical'}))).completion;
+  const legacyRef=await old.writeArtifact(bytes,size);
+  await legacy.api.close();await old.close();
+  const owner=createOperationStateStore(directory),peer=createOperationStateStore(directory);
+  await Promise.all([owner.open(),peer.open()]);
+  const current=setup({store:owner,idPrefix:'range-current-'});
+  const saved=await(await current.api.submit(request({requestId:'current'}))).completion;
+  await owner.acquireOperation(saved.operationId);
+  const ref=await owner.writeArtifact(bytes,size,saved.operationId);
+  assert.deepEqual(ref,legacyRef);
+  const originalOpen=fsBuiltin.promises.open,originalReadFile=fsBuiltin.promises.readFile;
+  let artifactBytes=0,fullReads=0,snapshotBytes=0,snapshotReads=0;
+  fsBuiltin.promises.open=async(path,...args)=>{
+    const handle=await originalOpen(path,...args);
+    if(typeof path==='string'&&path.endsWith('.blob')&&args[0]==='r'){
+      const read=handle.read.bind(handle);let count=0;
+      handle.read=async(...params)=>{
+        const result=await read(...params);artifactBytes+=result.bytesRead;count+=result.bytesRead;
+        if(result.bytesRead&&count===size)fullReads++;
+        return result;
+      };
+    }
+    return handle;
+  };
+  fsBuiltin.promises.readFile=async(path,...args)=>{
+    const result=await originalReadFile(path,...args);
+    if(typeof path==='string'&&path.endsWith('.json')){snapshotReads++;snapshotBytes+=Buffer.byteLength(result);}
+    return result;
+  };
+  syncBuiltinESMExports();
+  try{
+    const results=[];
+    for(const [layout,store,operationId] of [['owned',owner,saved.operationId],['foreign',peer,saved.operationId],['historical',peer,historical.operationId]]){
+      artifactBytes=fullReads=snapshotBytes=snapshotReads=0;
+      const start=performance.now();
+      for(let offset=0;offset<size;offset+=chunk){
+        const result=await store.readArtifactSlice(ref,offset,chunk,operationId);
+        assert.equal(result.kind,'available');
+        assert.deepEqual(Buffer.from(result.bytes),bytes.subarray(offset,offset+chunk));
+      }
+      results.push({layout,requests:size/chunk,returnedBytes:size,artifactBytes,fullReads,snapshotReads,snapshotBytes,ms:performance.now()-start});
+    }
+    console.log('C30R2_ARTIFACT_RANGES '+JSON.stringify({artifactBytes:size,rangeBytes:chunk,results,scope:'actual adapter reads; full verified artifact loads counted at FileHandle.read; warm OS cache not physical disk I/O; no threshold'}));
+  }finally{
+    fsBuiltin.promises.open=originalOpen;fsBuiltin.promises.readFile=originalReadFile;syncBuiltinESMExports();
+    await owner.releaseOperation(saved.operationId);await current.api.close();await Promise.all([owner.close(),peer.close()]);
+  }
+});
