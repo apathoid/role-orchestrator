@@ -459,9 +459,10 @@ export function createOrchestrator(deps) {
       // Reserve the unique slot before binding. The local adapter can
       // discard a definite losing empty reservation without touching locks.
       const reserved=store.reserveInitialOperation;
-      if(!reserved)await store.acquireOperation?.(state.operationId,true,false);
+      const won=reserved?await reserved(requestId,state.operationId,namespace):undefined;
+      if(!reserved||won)await store.acquireOperation?.(state.operationId,!reserved,false);
       try {
-        const bound=reserved?await reserved(requestId,state.operationId,namespace):
+        const bound=reserved?won:
           store.bindInitialRequest?await store.bindInitialRequest(requestId,state.operationId,namespace):true;
         if(!bound){
           // Another runtime published the address before us. Only the exact
@@ -472,14 +473,13 @@ export function createOrchestrator(deps) {
           if(!sameRecord({...prior.request,configurationRef},request))throw new OrchestrationError('IDENTITY_CONFLICT','Request id reused');
           return activeSubmission(prior);
         }
-        if(reserved)await store.acquireOperation?.(state.operationId,false,false);
         await store.prepareOperation?.(state.operationId);
         const failure = await commit(state, null,undefined,prepared.payloads);
         if (failure) throw failure.error;
         trace(state, 'operation.accepted', 'ACCEPTED');
         notifyAccepted(accepted, state.operationId);
         return launch(state, execution);
-      }finally{await releaseIfIdle(state.operationId);}
+      }finally{if(!reserved||won)await releaseIfIdle(state.operationId);}
     });
   }
 
@@ -703,7 +703,7 @@ export function createOrchestrator(deps) {
         throw new OrchestrationError('STALE_CANCELLATION','The addressed work request is no longer running');
       // An unpublished allocation is not an Operation. In particular do
       // not open a writer in a directory reserved for an initial binding.
-      if(store.reserveInitialOperation)await inspect(operationId);
+      if(store.reserveInitialOperation&&!store.ownsOperation?.(operationId))await inspect(operationId);
       return withOperation(operationId,async()=>{
       const state = await inspect(operationId);
       if(workRequestId!==undefined&&state.status!=='active'&&!workers.get(operationId)?.size)

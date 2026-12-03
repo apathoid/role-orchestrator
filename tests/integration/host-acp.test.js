@@ -687,7 +687,9 @@ test('C15R SDK session.load preserves actual reducer report classifications and 
   try{
     await initialize(host.agent);
     const load=()=>host.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
-    await load();const first=host.messages.map(x=>x.update);
+    const loaded=await load();assert.deepEqual(loaded.configOptions,[]);
+    await assert.rejects(host.agent.request(a.session.setConfigOption,{sessionId,configId:'controllerProfile',value:'primary'}),/read-only/);
+    const first=host.messages.map(x=>x.update);
     for(const eventId of ['ordinary','late','enrich','conflict']){
       const actual=diagnostics.find(d=>d.eventId===eventId);
       const update=first.find(u=>u._meta?.roleOrchestratorSource?.eventId===eventId);
