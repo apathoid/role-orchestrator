@@ -91,7 +91,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     const os=error instanceof Error&&'code' in error?error.code:undefined;
     if(code===5||code===6)return storageIssue('STATE_STORE_IN_USE','Session journal mutation is busy');
     if(code===3||code===8||os==='EACCES'||os==='EPERM'||os==='EROFS')return storageIssue('STORE_UNAVAILABLE','Session journal storage access denied');
-    if(code===11||code===26)return storageIssue('STORE_UNAVAILABLE','Session journal lock storage is corrupt');
+    if(code===11||code===26||error instanceof SyntaxError)return storageIssue('STORE_UNAVAILABLE','Session journal storage is corrupt');
     return storageIssue('STORE_UNAVAILABLE','Session journal storage unavailable');
   }
   /** @param {string} sessionId @param {Session['requests'][number]} request @param {Session} session */
@@ -168,10 +168,10 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             await rename(temporary,file);
             const handle=await open(dirname(file),'r');try{await handle.sync();}finally{await handle.close();}
           }catch(error){throw sessionStorageError(error);}
-          finally{await rm(temporary,{force:true});}
+          finally{await rm(temporary,{force:true}).catch(error=>{throw sessionStorageError(error);});}
         }
         return current;
-      }finally{lock?.close();}
+      }finally{try{lock?.close();}catch(error){throw sessionStorageError(error);}}
     });
     const tail=writing.then(()=>{},()=>{});
     sessionWrites.set(sessionId,tail);
@@ -206,14 +206,18 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     return accepted;
   }
 
+  /** @param {Session['requests'][number]} request */
+  const pendingIdentity=request=>[request.requestId,request.fingerprint,request.targetOperationId,request.questionId,
+    request.controllerProfile,request.userSettings,request.agentSkill];
+
   /** Only attach the named accepted request; unrelated concurrent turns and
    * settings are never copied from the connection's cached object.
    * @param {Session} session @param {Session['requests'][number]} request
    */
   async function recordAccepted(session,request){
-    await mutate(session.sessionId,latest=>{
+    const current=await mutate(session.sessionId,latest=>{
       const existing=latest.requests.find(item=>item.requestId===request.requestId);
-      if(!existing||existing.fingerprint!==request.fingerprint||!request.operationId||
+      if(!existing||!sameRecord(pendingIdentity(existing),pendingIdentity(request))||!request.operationId||
          (existing.operationId!==undefined&&existing.operationId!==request.operationId))throw invalid('Accepted request identity conflict');
       attach(latest,existing,request.operationId);
       if(existing.progressDisplay===undefined)existing.progressDisplay=request.progressDisplay;
@@ -222,6 +226,8 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         existing.responseEventId=request.responseEventId;
       }
     },{confirm:true});
+    const confirmed=current.requests.find(item=>item.requestId===request.requestId);
+    if(confirmed?.responseEventId!==undefined)request.responseEventId=confirmed.responseEventId;
   }
 
   /** @param {import('../application/configuration/user-settings.js').UserSettingsView} view
@@ -337,11 +343,14 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       checkSession(params.cwd, params.mcpServers);
       const session = { sessionId: randomUUID(), cwd: params.cwd, operations: [], requests: [] };
       const options = configOptions(await settingsView(session));
-      await mkdir(sessionRoot,{recursive:true,mode:0o700});
-      const root=await open(directory,'r');try{await root.sync();}finally{await root.close();}
-      await mkdir(dirname(sessionPath(session.sessionId)),{mode:0o700});
-      const parent=await open(sessionRoot,'r');try{await parent.sync();}finally{await parent.close();}
+      try{
+        await mkdir(sessionRoot,{recursive:true,mode:0o700});
+        const root=await open(directory,'r');try{await root.sync();}finally{await root.close();}
+        await mkdir(dirname(sessionPath(session.sessionId)),{mode:0o700});
+        const parent=await open(sessionRoot,'r');try{await parent.sync();}finally{await parent.close();}
+      }catch(error){throw sessionStorageError(error);}
       await mutate(session.sessionId,()=>{},{create:session});
+      if(connection.signal.aborted)throw invalid('ACP connection closed');
       sessions.set(session.sessionId, session);
       afterResponse.set(requestId,()=>publishSkills(client,session));
       return { sessionId: session.sessionId, configOptions: options };
@@ -392,10 +401,12 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
                 latest.cwd=normalized.cwd;
                 latest.controllerProfile=normalized.controllerProfile;
                 latest.userSettings=normalized.userSettings;
+                const prior=new Map(before.requests.map(item=>[item.requestId,item]));
+                const requests=new Map(latest.requests.map(item=>[item.requestId,item]));
                 for(const recovered of normalized.requests){
-                  if(!recovered.operationId||before.requests.find(item=>item.requestId===recovered.requestId)?.operationId)continue;
-                  const existing=latest.requests.find(item=>item.requestId===recovered.requestId);
-                  if(!existing||existing.fingerprint!==recovered.fingerprint||
+                  if(!recovered.operationId||prior.get(recovered.requestId)?.operationId)continue;
+                  const existing=requests.get(recovered.requestId);
+                  if(!existing||!sameRecord(pendingIdentity(existing),pendingIdentity(recovered))||
                     (existing.operationId!==undefined&&existing.operationId!==recovered.operationId))
                     throw storageIssue('STORE_CONFLICT','Session request changed during load; reload again');
                   attach(latest,existing,recovered.operationId);

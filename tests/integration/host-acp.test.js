@@ -2140,6 +2140,9 @@ test('C30-R3 T14-T18 failed session reload preserves existing Worker native rout
     const foreign=createAcpRelay(peerHost.route);
     assert.deepEqual(await foreign.handleRequest({operationId:opId,attemptId:workerId,profileId:'primary',requestId:'foreign',resource:'fixture',options:[{id:'allow',kind:'allow',scope:'once'}]},new AbortController().signal),{kind:'unavailable'});
     assert.equal(peerPermissions.length,0);
+    const answerMeta={roleOrchestrator:{requestId:'peer-answer'}};
+    await assert.rejects(prompt(peer.agent,sessionId,'answer',answerMeta),error=>error.data?.code==='STATE_STORE_IN_USE');
+    assert.equal(peerFixture.invocations.length,0);
     const next=join(cwd,'next');await mkdir(next);
     fs.promises.rename=async(from,to)=>{
       if(fail&&to===journal){fail=false;throw Object.assign(Error('reload write failure'),{code:'EIO'});}
@@ -2167,7 +2170,7 @@ test('C30-R3 T14-T18 failed session reload preserves existing Worker native rout
     for(let i=0;i<200&&store.ownsOperation(opId);i++)await delay(5);
     assert.equal(store.ownsOperation(opId),false);
     await peer.agent.request(a.session.load,{sessionId,cwd:next,mcpServers:[]});
-    assert.equal((await prompt(peer.agent,sessionId,'answer')).stopReason,'end_turn');
+    assert.equal((await prompt(peer.agent,sessionId,'answer',answerMeta)).stopReason,'end_turn');
     assert.equal(peerFixture.invocations.length,1);
     assert.equal(peerHost.route(opId),undefined);
   }finally{
@@ -2188,13 +2191,17 @@ test('C30-R4 T09-T32 shared session journal permits reload, serializes addressed
   const directory=join(cwd,'state'),aStore=createOperationStateStore(directory),bStore=createOperationStateStore(directory);
   await Promise.all([aStore.open(),bStore.open()]);
   const entered=Promise.withResolvers(),release=Promise.withResolvers(),admitted=Promise.withResolvers(),resume=Promise.withResolvers();
-  let hold=false,journal,pause=false,renames=0,failMembership=false;
+  const loadEntered=Promise.withResolvers(),loadResume=Promise.withResolvers();
+  let hold=false,journal,pause=false,renames=0,failMembership=false,blockedCwd;
   const first=setup({store:aStore,idPrefix:'r4-a-',maxInvocations:12,async respond(inv){
     if(hold){admitted.resolve(inv.operationId);await resume.promise;}
     return final(inv);
   }});
   const second=setup({store:bStore,idPrefix:'r4-b-',maxInvocations:12});
-  const settings=async(_workspace,selected,overrides={})=>({controllerProfile:{current:selected??'primary',options:[{id:'primary',name:'Primary'}]},reasoningEffort:{current:overrides.reasoningEffort??'low',options:[{id:'low',name:'Low'},{id:'high',name:'High'}]},overrides});
+  const settings=async(workspace,selected,overrides={})=>{
+    if(workspace.cwd===blockedCwd){loadEntered.resolve();await loadResume.promise;}
+    return {controllerProfile:{current:selected??'primary',options:[{id:'primary',name:'Primary'}]},reasoningEffort:{current:overrides.reasoningEffort??'low',options:[{id:'low',name:'Low'},{id:'high',name:'High'}]},overrides};
+  };
   const connect=async(fixture,store)=>{
     const toClient=new TransformStream(),toAgent=new TransformStream(),messages=[];
     const host=serveAcp({...fixture.api,ownsOperation:store.ownsOperation,configurationRef:'test-config',settings},directory,ndJsonStream(toClient.writable,toAgent.readable));
@@ -2290,16 +2297,24 @@ test('C30-R4 T09-T32 shared session journal permits reload, serializes addressed
     failMembership=true;
     await assert.rejects(submit(A,'recover','recover',{newOperation:true}));
     assert.equal(failMembership,false);
-    await load(B);
+    blockedCwd=join(cwd,'recovery');await mkdir(blockedCwd);
+    const recovery=B.remote.agent.request(a.session.load,{sessionId,cwd:blockedCwd,mcpServers:[]});recovery.catch(()=>{});
+    await loadEntered.promise;
+    // While B computes its recovery from an earlier journal, A commits a
+    // different pending request, membership and response boundary.
+    await submit(A,'concurrent with load','during-load',{newOperation:true});
+    const latest=await read();
+    loadResume.resolve();await recovery;blockedCwd=undefined;
     const recovered=await read();
     assert.ok(recovered.requests.find(req=>req.requestId==='recover').operationId);
-    assert.equal(recovered.requests.length,7); // includes the refused continuation's durable pending identity
+    assert.deepEqual(recovered.requests.find(req=>req.requestId==='during-load'),latest.requests.find(req=>req.requestId==='during-load'));
+    assert.equal(recovered.requests.length,8); // includes the refused continuation's durable pending identity
     await A.close();
     await load(B);
     await submit(B,'after disconnect','last',{newOperation:true});
-    assert.equal((await read()).requests.length,8);
+    assert.equal((await read()).requests.length,9);
   }finally{
-    release.resolve();resume.resolve();external?.close();
+    release.resolve();resume.resolve();loadResume.resolve();external?.close();
     fs.promises.rename=rename;syncBuiltinESMExports();
     await Promise.allSettled([A.close(),B.close()]);await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([aStore.close(),bStore.close()]);
   }

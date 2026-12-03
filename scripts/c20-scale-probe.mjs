@@ -211,7 +211,7 @@ await withOwnedRun('C30R2-artifact-ranges',async directory=>{
 // Store and deterministic ProviderPort. No production instrumentation.
 await withOwnedRun('C30R4-session-comparison',async directory=>{
   const {execFileSync}=await import('node:child_process');
-  const {pathToFileURL}=await import('node:url');
+  const {pathToFileURL,fileURLToPath}=await import('node:url');
   const {dirname}=await import('node:path');
   const {default:builtin}=await import('node:fs');
   const {syncBuiltinESMExports}=await import('node:module');
@@ -220,7 +220,7 @@ await withOwnedRun('C30R4-session-comparison',async directory=>{
   const baseline='74d71b84996b51a7a2c099aaa0d5c10da2766627';
   const old=join(directory,'baseline');await fs.mkdir(old);
   execFileSync('tar',['-xf','-','-C',old],{input:execFileSync('git',['archive',baseline],{maxBuffer:64*1024*1024})});
-  const root=dirname(dirname(new URL(import.meta.url).pathname));
+  const root=dirname(dirname(fileURLToPath(import.meta.url)));
   assert.deepEqual(JSON.parse(await fs.readFile(join(old,'package-lock.json'),'utf8')),JSON.parse(await fs.readFile(join(root,'package-lock.json'),'utf8')));
   await fs.symlink(join(root,'node_modules'),join(old,'node_modules'),'dir');
   const previous=(await import(pathToFileURL(join(old,'src/hosts/acp.js')).href)).serveAcp;
