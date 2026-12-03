@@ -2192,7 +2192,7 @@ test('C30-R4 T09-T32 shared session journal permits reload, serializes addressed
   await Promise.all([aStore.open(),bStore.open()]);
   const entered=Promise.withResolvers(),release=Promise.withResolvers(),admitted=Promise.withResolvers(),resume=Promise.withResolvers();
   const loadEntered=Promise.withResolvers(),loadResume=Promise.withResolvers();
-  let hold=false,journal,pause=false,renames=0,failMembership=false,blockedCwd;
+  let hold=false,journal,pause=false,renames=0,failMembership=0,blockedCwd;
   const first=setup({store:aStore,idPrefix:'r4-a-',maxInvocations:12,async respond(inv){
     if(hold){admitted.resolve(inv.operationId);await resume.promise;}
     return final(inv);
@@ -2227,7 +2227,7 @@ test('C30-R4 T09-T32 shared session journal permits reload, serializes addressed
         if(pause){pause=false;entered.resolve();await release.promise;}
         if(failMembership){
           const staged=JSON.parse(await readFile(from,'utf8'));
-          if(staged.requests.some(req=>req.requestId==='recover'&&req.operationId)){failMembership=false;throw Object.assign(Error('before membership rename'),{code:'EIO'});}
+          if(staged.requests.some(req=>req.requestId==='recover'&&req.operationId)){failMembership--;throw Object.assign(Error('before membership rename'),{code:'EIO'});}
         }
       }
       return rename(from,to);
@@ -2294,9 +2294,10 @@ test('C30-R4 T09-T32 shared session journal permits reload, serializes addressed
     assert.equal((await read()).userSettings.reasoningEffort,'low');
     // Membership save failure after actual acceptance can be recovered by
     // another live connection without erasing concurrently saved records.
-    failMembership=true;
-    await assert.rejects(submit(A,'recover','recover',{newOperation:true}));
-    assert.equal(failMembership,false);
+    failMembership=2;
+    assert.equal((await submit(A,'recover','recover',{newOperation:true})).stopReason,'end_turn');
+    assert.equal(failMembership,0);
+    assert.equal((await read()).requests.find(req=>req.requestId==='recover').operationId,undefined);
     blockedCwd=join(cwd,'recovery');await mkdir(blockedCwd);
     const recovery=B.remote.agent.request(a.session.load,{sessionId,cwd:blockedCwd,mcpServers:[]});recovery.catch(()=>{});
     await loadEntered.promise;
@@ -2309,10 +2310,13 @@ test('C30-R4 T09-T32 shared session journal permits reload, serializes addressed
     assert.ok(recovered.requests.find(req=>req.requestId==='recover').operationId);
     assert.deepEqual(recovered.requests.find(req=>req.requestId==='during-load'),latest.requests.find(req=>req.requestId==='during-load'));
     assert.equal(recovered.requests.length,8); // includes the refused continuation's durable pending identity
+    const expected=latest.requests.find(req=>req.requestId==='during-load').operationId;
     await A.close();
     await load(B);
+    await submit(B,'default after recovered older membership','default');
+    assert.equal(second.invocations.at(-1).operationId,expected);
     await submit(B,'after disconnect','last',{newOperation:true});
-    assert.equal((await read()).requests.length,9);
+    assert.equal((await read()).requests.length,10);
   }finally{
     release.resolve();resume.resolve();loadResume.resolve();external?.close();
     fs.promises.rename=rename;syncBuiltinESMExports();

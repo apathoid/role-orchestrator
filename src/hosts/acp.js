@@ -115,6 +115,26 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     return distinct.values().next().value;
   }
 
+  /** Default follows the last durable initial turn with an exact accepted
+   * association, not the order of membership publication. A continuation of
+   * an older Operation does not change this selection. Only newer unresolved
+   * initial turns require scoped lookups; ordinary history is not replayed.
+   * @param {Session} journal
+   */
+  async function defaultTarget(journal){
+    for(let i=journal.requests.length-1;i>=0;i--){
+      const request=journal.requests[i];
+      if(request.targetOperationId!==null)continue;
+      const operation=request.operationId!==undefined?await api.inspect(request.operationId):
+        await storedTurn(journal.sessionId,request,journal);
+      if(!operation)continue; // a pending turn is not proof of acceptance
+      if(operation.request.requestId!==operationRequestId(journal.sessionId,request.requestId))
+        throw invalid('Initial Operation association is inconsistent; reload the session');
+      return {operation,request};
+    }
+    if(journal.operations.length)throw invalid('Default Operation association is unavailable; reload the session or explicitly select an Operation');
+  }
+
   /** @param {string} sessionId @param {boolean} [present] */
   async function readSession(sessionId,present=true){
     const file=present?sessionPath(sessionId):join(directory,'client-session-'+sessionId+'.json');
@@ -305,6 +325,31 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       {source:'cancellation',reasonCode:issue.code,operationId:turn.operationId,requestId:turn.requestId}));
   }
 
+  /** @param {unknown} error */
+  function journalIssue(error){
+    const data=error instanceof RequestError?error.data:undefined;
+    return data&&typeof data==='object'&&'code' in data&&typeof data.code==='string'?data.code:hostError(error).code;
+  }
+  /** @param {unknown} error */
+  const recoverableJournalFailure=error=>['STATE_STORE_IN_USE','STORE_UNAVAILABLE'].includes(journalIssue(error));
+  /** A failed membership save does not end owned foreground execution.
+   * If the connection actually closes, stop waiting here so the existing
+   * host drain can reach runtime shutdown; no extra cancellation path.
+   * @param {Promise<import('../core/operation.js').Operation>} completion
+   */
+  async function completeAfterJournalFailure(completion){
+    if(connection.signal.aborted)throw invalid('ACP connection closed');
+    let disconnected=()=>{};
+    /** @type {Promise<undefined>} */
+    const closed=new Promise(resolve=>{disconnected=()=>resolve(undefined);});
+    connection.signal.addEventListener('abort',disconnected,{once:true});
+    try{
+      const result=await Promise.race([completion,closed]);
+      if(!result)throw invalid('ACP connection closed');
+      return result;
+    }finally{connection.signal.removeEventListener('abort',disconnected);}
+  }
+
   /** @param {Session} session @param {Session['requests'][number]} request @param {string} operationId */
   function attach(session, request, operationId) {
     request.operationId = operationId;
@@ -317,13 +362,9 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     try {
       const {commands}=await api.skills(session.cwd);
       if(connection.signal.aborted||sessions.get(session.sessionId)!==session||mutationUnavailable.has(session))return;
-      const had=session.skillsAdvertised===true;
-      if(!commands.length&&!had)return;
+      // Full replacement, including an empty successfully discovered list.
+      // Advertisement belongs to this connection, not the shared journal.
       await sendUpdate(client,session.sessionId,{sessionUpdate:'available_commands_update',availableCommands:commands.map(item=>({name:item.name,description:item.description,input:{hint:'Optional instruction'}}))});
-      if(!connection.signal.aborted&&had!==Boolean(commands.length)){
-        await mutate(session.sessionId,latest=>{if(commands.length)latest.skillsAdvertised=true;else delete latest.skillsAdvertised;});
-        if(commands.length)session.skillsAdvertised=true;else delete session.skillsAdvertised;
-      }
     }catch{/* Discovery never prevents an ordinary session. */}
   }
   const app = agent()
@@ -538,10 +579,18 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         for(const id of latest.operations)if(!session.operations.includes(id))session.operations.push(id);
         if (!request) {
           if (continueOperationId && !session.operations.includes(continueOperationId)) throw invalid('Operation belongs to another session');
-          const target=continueOperationId??(newOperation||supersedeOperationId?undefined:latest.operations.at(-1));
-          const prior=target?await api.inspect(target):undefined;
+          const selected=continueOperationId||newOperation||supersedeOperationId?undefined:await defaultTarget(latest);
+          const prior=continueOperationId?await api.inspect(continueOperationId):selected?.operation;
           if(prior?.status==='active'&&!continueOperationId)throw invalid('Previous Operation is active; explicitly choose a new Operation or wait for completion');
           const targetOperationId=prior&&(continueOperationId||prior.status==='waiting'||prior.status==='finished')?prior.operationId:null;
+          if(targetOperationId!==null&&selected&&selected.request.operationId===undefined){
+            // A relevant initial turn already accepted by the Coordinator
+            // may lack journal membership. Confirm that exact association
+            // before publishing a continuation that names it.
+            selected.request.operationId=targetOperationId;
+            await recordAccepted(session,selected.request);
+            attach(session,selected.request,targetOperationId);
+          }
           // null means known absence; undefined in an older journal means
           // unknown correlation, never permission to bind a different question.
           const questionId=targetOperationId!==null&&prior?.waiting?.kind==='question'?prior.waiting.questionId:null;
@@ -618,16 +667,40 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           // capability, and use the exact historical response boundary.
           if(!turn.operationId){duplicate=true;attach(session,delivery,submission.operation.operationId);}
           if (turn.cancelRequested) await cancel(sessionId);
-          // Retain ownership of a submitted operation even if the session journal write fails.
-          await recordAccepted(session,delivery).finally(() => submission.completion.then(() => {}, () => {}));
-          operation = await submission.completion;
+          // Operation admission and session journal acknowledgement are
+          // distinct. A failed membership write must not discard the result,
+          // stop progress, or remove the locally admitted Turn.
+          void submission.completion.catch(()=>{});
+          let membershipFailed=false;
+          /** @type {unknown} */
+          let identityFailure;
+          /** @param {string} text @param {unknown} error */
+          const reportJournalFailure=(text,error)=>{
+            const code=journalIssue(error);
+            const detail=error instanceof RequestError?error.message:hostError(error).message;
+            const update=acpOwnMessage(text+' ('+code+'): '+detail,
+              {source:'history',reasonCode:code,operationId:submission.operation.operationId,requestId:durableRequestId});
+            void sendUpdate(client,sessionId,update).catch(()=>{});
+          };
+          try{await recordAccepted(session,delivery);}
+          catch(error){
+            if(duplicate)throw error; // no local admission or cancellation authority
+            membershipFailed=true;
+            if(!recoverableJournalFailure(error))identityFailure=error;
+            reportJournalFailure('Session membership not confirmed; accepted work may continue',error);
+          }
+          operation=membershipFailed?await completeAfterJournalFailure(submission.completion):await submission.completion;
+          // Identity/correlation errors are not transient storage failures.
+          // Preserve the live Turn until completion but never repair a
+          // contradictory identity or claim that its association succeeded.
+          if(identityFailure!==undefined)throw identityFailure;
           const boundary=responseBoundary(operation,durableRequestId);
-          if(boundary!==undefined&&!duplicate){
-            delivery.responseEventId=boundary;
-            try{await recordAccepted(session,delivery);}catch{
-              const update=acpOwnMessage('Historical response boundary could not be persisted; recovery may be incomplete',
-                {source:'history',operationId:operation.operationId,requestId:durableRequestId});
-              if(displaying&&!connection.signal.aborted&&progressDisplay==='inline')void client.notify(c.session.update,{sessionId,update}).catch(()=>{});
+          if(!duplicate&&(boundary!==undefined||membershipFailed)){
+            if(boundary!==undefined)delivery.responseEventId=boundary;
+            try{await recordAccepted(session,delivery);}
+            catch(error){
+              reportJournalFailure('Historical response boundary could not be persisted; recovery may be incomplete',error);
+              if(!recoverableJournalFailure(error)&&!connection.signal.aborted)throw error;
             }
           }
         } else {

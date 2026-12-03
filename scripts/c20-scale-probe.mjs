@@ -207,7 +207,7 @@ await withOwnedRun('C30R2-artifact-ranges',async directory=>{
 });
 
 
-// C30-R4: exact reviewed ACP Host versus current, using the same pinned SDK,
+// C30-R4/R5: exact pre-R4 and reviewed R4 ACP Hosts versus current, using the same pinned SDK,
 // Store and deterministic ProviderPort. No production instrumentation.
 await withOwnedRun('C30R4-session-comparison',async directory=>{
   const {execFileSync}=await import('node:child_process');
@@ -218,15 +218,20 @@ await withOwnedRun('C30R4-session-comparison',async directory=>{
   const {client,methods,ndJsonStream,PROTOCOL_VERSION}=await import('@agentclientprotocol/sdk');
   const {serveAcp}=await import('../src/hosts/acp.js');
   const baseline='74d71b84996b51a7a2c099aaa0d5c10da2766627';
-  const old=join(directory,'baseline');await fs.mkdir(old);
-  execFileSync('tar',['-xf','-','-C',old],{input:execFileSync('git',['archive',baseline],{maxBuffer:64*1024*1024})});
+  const reviewed='54709e364f35466080984e1b47a2e7772795738c';
   const root=dirname(dirname(fileURLToPath(import.meta.url)));
-  assert.deepEqual(JSON.parse(await fs.readFile(join(old,'package-lock.json'),'utf8')),JSON.parse(await fs.readFile(join(root,'package-lock.json'),'utf8')));
-  await fs.symlink(join(root,'node_modules'),join(old,'node_modules'),'dir');
-  const previous=(await import(pathToFileURL(join(old,'src/hosts/acp.js')).href)).serveAcp;
+  const archiveHost=async(label,sha)=>{
+    const old=join(directory,label);await fs.mkdir(old);
+    execFileSync('tar',['-xf','-','-C',old],{input:execFileSync('git',['archive',sha],{maxBuffer:64*1024*1024})});
+    assert.deepEqual(JSON.parse(await fs.readFile(join(old,'package-lock.json'),'utf8')),JSON.parse(await fs.readFile(join(root,'package-lock.json'),'utf8')));
+    await fs.symlink(join(root,'node_modules'),join(old,'node_modules'),'dir');
+    return (await import(pathToFileURL(join(old,'src/hosts/acp.js')).href)).serveAcp;
+  };
+  const previous=await archiveHost('baseline-source',baseline),r4=await archiveHost('reviewed-source',reviewed);
   const a=methods.agent,c=methods.client,rows=[];
-  for(const [layout,serve] of [['baseline',previous],['current',serveAcp]]){
-    const state=join(directory,layout),store=createOperationStateStore(state);await store.open();
+  const implementations=[['baseline',previous],['reviewed',r4],['current',serveAcp]];
+  for(let round=0;round<5;round++)for(const [layout,serve] of (round%2===0?implementations:[...implementations].reverse())){
+    const state=join(directory,layout+'-'+round),store=createOperationStateStore(state);await store.open();
     const fixture=setup({store,idPrefix:layout+'-',maxInvocations:8});
     const settings=async(_workspace,selected,overrides={})=>({controllerProfile:{current:selected??'primary',options:[{id:'primary',name:'Primary'}]},reasoningEffort:{current:overrides.reasoningEffort??'low',options:[{id:'low',name:'Low'},{id:'high',name:'High'}]},overrides});
     let advertise=false;
@@ -237,12 +242,12 @@ await withOwnedRun('C30R4-session-comparison',async directory=>{
       const out=new TransformStream({transform(chunk,controller){wire+=decoder.decode(chunk,{stream:true});controller.enqueue(chunk);}}),input=new TransformStream();
       const host=serve(api,state,ndJsonStream(out.writable,input.readable));
       const advertisement=Promise.withResolvers();
-      const remote=client().onNotification(c.session.update,({params})=>{if(params.update.sessionUpdate==='available_commands_update')advertisement.resolve(params);}).connect(ndJsonStream(input.writable,out.readable));
+      const remote=client().onNotification(c.session.update,({params})=>{if(params.update.sessionUpdate==='available_commands_update'&&params.update.availableCommands.length)advertisement.resolve(params);}).connect(ndJsonStream(input.writable,out.readable));
       await remote.agent.request(a.initialize,{protocolVersion:PROTOCOL_VERSION,clientCapabilities:{}});
       return {host,remote,advertisement:advertisement.promise,frames:()=>wire.split('\n').slice(0,-1).filter(Boolean).map(JSON.parse),async close(){remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();}};
     };
     const reads=builtin.promises.readFile,writes=builtin.promises.writeFile,renames=builtin.promises.rename,opens=builtin.promises.open;
-    let phase='idle',row={layout,steps:{},publications:[],fdBefore:(await fs.readdir('/proc/self/fd')).length};
+    let phase='idle',row={round,layout,steps:{},publications:[],fdBefore:(await fs.readdir('/proc/self/fd')).length};
     const pending=new Map();
     const isJournal=path=>typeof path==='string'&&path.startsWith(join(state,'sessions-v2')+'/')&&path.endsWith('/journal.json');
     builtin.promises.readFile=async(path,...args)=>{const result=await reads(path,...args);if(isJournal(path)&&row.steps[phase]){row.steps[phase].reads++;row.steps[phase].readBytes+=Buffer.byteLength(result);}return result;};
@@ -285,11 +290,11 @@ await withOwnedRun('C30R4-session-comparison',async directory=>{
       const advertisement=frames.findIndex(x=>x.method===c.session.update&&x.params?.sessionId===fresh.sessionId&&x.params.update.sessionUpdate==='available_commands_update');
       assert.ok(response>=0&&advertisement>=0);
       row.responseBeforeCommands=response<advertisement;
-      assert.equal(row.responseBeforeCommands,layout==='current');
+      assert.equal(row.responseBeforeCommands,layout!=='baseline');
       advertise=false;peer=await connect();
       try{await peer.remote.agent.request(a.session.load,{sessionId:session.sessionId,cwd:directory,mcpServers:[]});row.reloadWhileOpen='success';}
       catch(error){row.reloadWhileOpen='refused';assert.match(error.message,/already owned/);}
-      assert.equal(row.reloadWhileOpen,layout==='current'?'success':'refused');
+      assert.equal(row.reloadWhileOpen,layout==='baseline'?'refused':'success');
       assert.equal(fixture.invocations.length,1);
     }finally{
       await peer?.close();await link?.close();await fixture.api.close();await store.close();
@@ -297,5 +302,15 @@ await withOwnedRun('C30R4-session-comparison',async directory=>{
       row.fdAfter=(await fs.readdir('/proc/self/fd')).length;rows.push(row);
     }
   }
-  console.log('C30R4_SESSION_COMPARISON '+JSON.stringify({baseline,node:process.version,rows,scope:'same runner, one synthetic session, pinned SDK NDJSON; publication time from actual temp write through directory sync; FD counts include process baseline; no performance threshold or real Zed claim'}));
+  // Preserve every sample, including slow I/O, and report median/range.
+  const stats=values=>{const sorted=[...values].sort((a,b)=>a-b);return {median:sorted[Math.floor(sorted.length/2)],min:sorted[0],max:sorted.at(-1)};};
+  const summary=Object.fromEntries(implementations.map(([layout])=>{
+    const samples=rows.filter(row=>row.layout===layout);
+    return [layout,{
+      steps:Object.fromEntries(['new','load','settings','prompt'].map(step=>[step,{ms:stats(samples.map(row=>row.steps[step].ms)),reads:stats(samples.map(row=>row.steps[step].reads)),writes:stats(samples.map(row=>row.steps[step].writes))}])),
+      publications:Object.fromEntries(['pending','membership','responseBoundary'].map(kind=>[kind,stats(samples.map(row=>row.publications.find(item=>item.kind===kind).ms))])),
+      fdIdle:stats(samples.map(row=>row.fdIdle)),fdAfter:stats(samples.map(row=>row.fdAfter)),
+    }];
+  }));
+  console.log('C30R5_SESSION_COMPARISON '+JSON.stringify({baseline,reviewed,node:process.version,rows,summary,scope:'five interleaved triplets on same runner, separate equivalent Stores, pinned SDK NDJSON; publication time from actual temp write through directory sync; FD counts include process baseline; no performance threshold or real Zed claim'}));
 });
