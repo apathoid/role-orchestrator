@@ -2582,3 +2582,139 @@ test('C30-R5 T25-T32 full skills advertisement is independent of journal content
     assert.deepEqual(JSON.parse(await readFile(journal,'utf8')),historical);
   }finally{lock?.close();release.resolve();await Promise.allSettled([A.close(),B.close()]);await fixture.api.close();await store.close();}
 }));
+
+
+test('C30-R5 T08 actual ACP EOF after failed membership reaches existing shutdown cancellation',{timeout:20000},()=>withOwnedRun('C30R5-disconnect',async cwd=>{
+  const config=await fixture(cwd);
+  // Fault injection in the real subprocess, only at membership publication
+  // after acceptance. No production fault flag or new subprocess framework.
+  const preloader=join(cwd,'r5-membership-fault.mjs');
+  await writeFile(preloader,`import fs from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+const rename=fs.promises.rename;
+let failed=false;
+fs.promises.rename=async(from,to)=>{
+  if(!failed&&typeof to==='string'&&to.includes('/sessions-v2/')&&to.endsWith('/journal.json')){
+    const next=JSON.parse(await fs.promises.readFile(from,'utf8'));
+    if(next.requests.some(req=>req.requestId==='disconnect'&&req.operationId)){
+      failed=true;throw Object.assign(Error('fixture membership failure'),{code:'EIO'});
+    }
+  }
+  return rename(from,to);
+};
+syncBuiltinESMExports();`);
+  const {pathToFileURL}=await import('node:url');
+  const env={...process.env,NODE_OPTIONS:[process.env.NODE_OPTIONS??'','--import='+pathToFileURL(preloader).href].filter(Boolean).join(' ')};
+  const link=launch(cwd,config,undefined,[],env),directory=join(cwd,'state');
+  let closed=false;
+  try{
+    await initialize(link.agent);
+    const {sessionId}=await link.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const running=prompt(link.agent,sessionId,'hold after failed membership',{roleOrchestrator:{requestId:'disconnect'}});
+    running.catch(()=>{});
+    await link.progress;
+    // The provider stays active until cancellation. Observe the actual
+    // membership warning, rather than racing an arbitrary delay with I/O.
+    for(let i=0;i<500&&!link.messages.some(m=>m.update.content?.text?.includes('Session membership not confirmed'));i++)await delay(10);
+    assert.ok(link.messages.some(m=>m.update.content?.text?.includes('Session membership not confirmed')));
+    const journal=JSON.parse(await readFile(join(directory,'sessions-v2',sessionId,'journal.json'),'utf8'));
+    assert.equal(journal.requests[0].operationId,undefined);
+    const names=await snapshotFiles(directory);assert.equal(names.length,1);
+    const file=join(directory,names[0]),before=JSON.parse(await readFile(file,'utf8'));
+    assert.equal(before.status,'active');
+    assert.ok(before.attempts.some(item=>item.status==='dispatched'));
+    // EOF must allow drain to reach the original runtime shutdown, which
+    // signals this otherwise unbounded invocation. The test deadline is a
+    // failure witness, not a production cancellation timer.
+    await Promise.race([link.close(),delay(7000).then(()=>{throw Error('ACP EOF blocked shutdown');})]);
+    closed=true;
+    const saved=JSON.parse(await readFile(file,'utf8'));
+    assert.equal(saved.status,'cancelled');
+    assert.equal(saved.cancellation,'shutdown');
+    assert.ok(saved.attempts.some(item=>item.outcome?.effect==='unknown'));
+    const peer=createOperationStateStore(directory);await peer.open();
+    try{await peer.assertOperationIdle(saved.operationId);}finally{await peer.close();}
+  }finally{
+    if(!closed&&link.child.exitCode===null&&link.child.signalCode===null){const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;}
+  }
+}));
+
+test('C30-R5 T07/T11 raced redelivery has no foreground authority; default follows accepted durable initial turn order',{timeout:15000},()=>withOwnedRun('C30R5-raced',async cwd=>{
+  const {serveAcp}=await import('../../src/hosts/acp.js');
+  const {setup}=await import('../fixtures/application.js');
+  const directory=join(cwd,'state'),aStore=createOperationStateStore(directory),bStore=createOperationStateStore(directory);
+  await Promise.all([aStore.open(),bStore.open()]);
+  const first=setup({store:aStore,idPrefix:'r5-race-a-',maxInvocations:12});
+  const second=setup({store:bStore,idPrefix:'r5-race-b-',maxInvocations:12});
+  const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
+  let gate;
+  const connect=async(fixture,owned,isFirst=false)=>{
+    const out=new TransformStream(),input=new TransformStream(),messages=[];
+    const api={...fixture.api,ownsOperation:owned.ownsOperation,configurationRef:'test-config',settings};
+    if(isFirst)api.submit=async(request,accepted,namespace)=>{
+      const held=gate;
+      if(held){held.entered.resolve();await held.release.promise;}
+      return fixture.api.submit(request,accepted,namespace);
+    };
+    const host=serveAcp(api,directory,ndJsonStream(out.writable,input.readable));
+    const remote=client().onNotification(c.session.update,({params})=>messages.push(params)).connect(ndJsonStream(input.writable,out.readable));
+    await initialize(remote.agent);
+    return {host,remote,messages,async close(){remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();}};
+  };
+  const A=await connect(first,aStore,true),B=await connect(second,bStore);
+  let pending;
+  try{
+    const {sessionId}=await A.remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+    await B.remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    const journal=join(directory,'sessions-v2',sessionId,'journal.json');
+    const read=async()=>JSON.parse(await readFile(journal,'utf8'));
+    const submit=(link,text,id,newOperation=true)=>prompt(link.remote.agent,sessionId,text,{roleOrchestrator:{requestId:id,...(newOperation&&{newOperation:true})}});
+    gate={entered:Promise.withResolvers(),release:Promise.withResolvers()};
+    pending=submit(A,'same','same');pending.catch(()=>{});
+    // A has already published pending and checked that no Operation exists,
+    // but has not called the Coordinator. B now accepts the same identity.
+    await gate.entered.promise;
+    assert.equal((await read()).requests[0].operationId,undefined);
+    assert.equal((await submit(B,'same','same')).stopReason,'end_turn');
+    const id=(await read()).requests[0].operationId,snapshot=await bStore.load(id);
+    await A.remote.agent.notify(a.session.cancel,{sessionId});
+    gate.release.resolve();assert.equal((await pending).stopReason,'end_turn');
+    assert.equal(first.invocations.length,0);assert.equal(second.invocations.length,1);
+    assert.deepEqual(await aStore.load(id),snapshot);
+    assert.equal(A.host.route(id),undefined);
+    assert.equal((await read()).requests.length,1);
+    // Reverse actual acceptance order relative to durable initial turns:
+    // A's first pending record is earlier, but B's later turn is accepted
+    // first. The default is the later accepted *initial journal turn*,
+    // not a claim about chronological Coordinator acceptance.
+    gate={entered:Promise.withResolvers(),release:Promise.withResolvers()};
+    pending=submit(A,'earlier durable turn','earlier');pending.catch(()=>{});
+    await gate.entered.promise;
+    await submit(B,'later durable turn','later');
+    const later=(await read()).requests.find(req=>req.requestId==='later').operationId;
+    gate.release.resolve();await pending;
+    const saved=await read(),earlier=saved.requests.find(req=>req.requestId==='earlier').operationId;
+    assert.deepEqual(saved.requests.map(req=>req.requestId),['same','earlier','later']);
+    assert.equal(saved.operations.at(-1),earlier);
+    assert.notEqual(earlier,later);
+    await submit(B,'ordinary continuation','next',false);
+    assert.equal(second.invocations.at(-1).operationId,later);
+    assert.equal((await read()).requests.at(-1).targetOperationId,later);
+    // A bound, missing latest snapshot cannot be mistaken for an
+    // unaccepted pending turn. Explicit independent work stays available.
+    await submit(B,'missing latest','missing');
+    const damaged=await read(),missing=damaged.requests.at(-1).operationId;
+    damaged.operations=damaged.operations.filter(op=>op!==missing);
+    delete damaged.requests.at(-1).operationId;delete damaged.requests.at(-1).responseEventId;
+    await writeFile(journal,JSON.stringify(damaged));
+    await rm(operationDirectory(directory,missing),{recursive:true,force:true});
+    const count=second.invocations.length;
+    await assert.rejects(submit(B,'must not guess','refuse',false),error=>error.data?.code==='STORE_UNAVAILABLE');
+    assert.equal(second.invocations.length,count);
+    assert.equal((await submit(B,'explicit independent','independent')).stopReason,'end_turn');
+    assert.equal(second.invocations.length,count+1);
+  }finally{
+    gate?.release.resolve();
+    await Promise.allSettled([pending,A.close(),B.close()]);await Promise.all([first.api.close(),second.api.close()]);await Promise.all([aStore.close(),bStore.close()]);
+  }
+}));
