@@ -29,6 +29,37 @@ const assertFinished=(fx,state)=>{
   assert.equal(state.status,'finished');
 };
 
+// The existing LocalStateStore has Store-wide ownership; the scoped layout
+// requires addressed writer ownership for synthetic reducer commits.
+async function withWriter(store,id,write){
+  if(store.acquireOperation){
+    assert.equal(store.ownsOperation(id),false);
+    await store.acquireOperation(id);
+    assert.equal(store.ownsOperation(id),true);
+  }
+  try{return await write();}
+  finally{
+    if(store.releaseOperation){
+      await store.releaseOperation(id);
+      assert.equal(store.ownsOperation(id),false);
+    }
+  }
+}
+
+async function assertReleased(store,createStore,directory,id){
+  if(!store.ownsOperation)return;
+  assert.equal(store.ownsOperation(id),false);
+  const peer=createStore(directory);
+  await peer.open();
+  try{
+    await peer.acquireOperation(id);
+    await peer.releaseOperation(id);
+  }finally{await peer.close();}
+}
+
+// Only actual ProviderPort dispatches, not reconstructed context functions.
+const transcript=fx=>fx.invocations.map(({kind,attemptId,actionId,context})=>({kind,attemptId,actionId,context}));
+
 // DI: run the actual generic ProviderPort admission/correction path against
 // either implementation. Equal values are independent without a pointer.
 export async function declarationFixture(version,{mode='different',valid=false}={}){
@@ -71,13 +102,14 @@ export async function declarationFixture(version,{mode='different',valid=false}=
 // LA: original observation is committed in the Worker's unknown terminal
 // outcome, then an exact late ProviderResult arrives during a live Controller.
 // The real runtime retains the cleanup slot until detachment.
-export async function lateWorkerFixture(directory){
+export async function lateWorkerFixture(directory,{createStore=createLocalStateStore}={}){
   await mkdir(directory,{recursive:true});
-  const store=createLocalStateStore(directory);await store.open();
+  const store=createStore(directory);await store.open();
   const started=Promise.withResolvers(),closing=Promise.withResolvers(),detach=Promise.withResolvers();
   const reply=Promise.withResolvers(),linked=Promise.withResolvers(),detached=Promise.withResolvers();
   let deadline,cleanupDeadline,workerId,ref,liveControllerId,snapshot,invocation,turn=0,held=false;
   const value='Late worker report 🧪 '+ 'x'.repeat(240);
+  let retrieval;
   const oldCount=48;
   const fx=setup({store,maxInvocations:oldCount+8,maxConcurrentInvocations:2,
     context:{controllerMaxBytes:8192,handoffMaxBytes:65536,fetchMaxBytes:65536},
@@ -106,6 +138,7 @@ export async function lateWorkerFixture(directory){
         const range=await inv.contextAccess.fetch(ref,inv.operationId,{offset:7});
         assert.equal(range.kind,'chunk');
         assert.deepEqual(Buffer.from(range.base64,'base64'),Buffer.from(value).subarray(7));
+        retrieval={canonical,positional,range};
         return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'Independent receiver'};
       }
       turn++;
@@ -143,7 +176,9 @@ export async function lateWorkerFixture(directory){
     const receipt=snapshot.events[resultRevision-1];
     assert.equal(receipt.late,true);
     assert.ok(!receipt.observations.some(i=>i.ref===ref));
-    await fx.api.close();await store.close();await store.open();
+    await fx.api.close();
+    await assertReleased(store,createStore,directory,done.operationId);
+    await store.close();await store.open();
     const reopened=await store.load(done.operationId);
     assert.deepEqual(accepted(reopened),accepted(done));
     assert.deepEqual(exact(reopened,ref),original);
@@ -156,10 +191,14 @@ export async function lateWorkerFixture(directory){
     const updated=applyEvent(reopened,extra);assert.equal(updated.kind,'applied');
     assert.deepEqual(updated.state.attempts,reopened.attempts);
     assert.equal(applyEvent(updated.state,{...extra,eventId:'duplicate-late-report'}).kind,'duplicate');
-    assert.deepEqual(await store.commit(reopened.operationId,reopened.revision,updated.state),{kind:'committed'});
+    await withWriter(store,reopened.operationId,async()=>{
+      assert.deepEqual(await store.commit(reopened.operationId,reopened.revision,updated.state),{kind:'committed'});
+    });
+    await assertReleased(store,createStore,directory,reopened.operationId);
     await store.close();await store.open();
     const repeated=await store.load(done.operationId);assert.deepEqual(accepted(repeated),accepted(updated.state));
-    return {snapshot,invocation,ref,value,original,priorDispatch,resultRevision,repeated,workerId};
+    const comparison={dispatches:transcript(fx),retrieval,snapshot:encodeSnapshot(repeated)};
+    return {snapshot,invocation,ref,value,original,priorDispatch,resultRevision,repeated,workerId,comparison};
   }finally{
     reply.resolve();detach.resolve();
     await fx.api.close();await store.close();
@@ -169,9 +208,9 @@ export async function lateWorkerFixture(directory){
 // AB: real report and two equal-content independent captures, then valid
 // distinct late receipts through the existing reducer and disk Store. No
 // assumption that a single native ProviderResult promise resolves twice.
-export async function attributionFixture(directory,{reports=96,idBytes=800}={}){
+export async function attributionFixture(directory,{reports=96,idBytes=800,createStore=createLocalStateStore}={}){
   await mkdir(directory,{recursive:true});
-  const store=createLocalStateStore(directory);await store.open();
+  const store=createStore(directory);await store.open();
   let ref,independent,workerId,snapshot,invocation,turn=0;
   const value='Selected body 🧪 '+ 'y'.repeat(1800);
   const fx=setup({store,maxInvocations:8,maxConcurrentInvocations:2,respond(inv,_,observe){
@@ -189,21 +228,25 @@ export async function attributionFixture(directory,{reports=96,idBytes=800}={}){
   try{
     let state=await(await fx.api.submit(request())).completion;assertFinished(fx,state);
     await fx.api.close();
+    await assertReleased(store,createStore,directory,state.operationId);
     const singleSnapshot=accepted(state);
-    for(let i=0;i<reports;i++){
-      const event={kind:'attempt.outcome',eventId:'late-'+i+'-'+ 'z'.repeat(idBytes),operationId:state.operationId,
-        receivedAt:101+i,late:true,dispatchCertainty:'sent',resultRef:ref,observations:[],
-        outcome:outcome(workerId,{terminal:'failed',effect:'unknown',
-          usage:{inputTokens:i+1,outputTokens:null,cost:null},outputRefs:[{ref,kind:'output',source:'model_claim'}]})};
-      const next=applyEvent(state,event);assert.equal(next.kind,'applied');
-      assert.deepEqual(next.state.attempts,state.attempts);
-      assert.deepEqual(await store.commit(state.operationId,state.revision,next.state),{kind:'committed'});
-      state=next.state;
-    }
+    await withWriter(store,state.operationId,async()=>{
+      for(let i=0;i<reports;i++){
+        const event={kind:'attempt.outcome',eventId:'late-'+i+'-'+ 'z'.repeat(idBytes),operationId:state.operationId,
+          receivedAt:101+i,late:true,dispatchCertainty:'sent',resultRef:ref,observations:[],
+          outcome:outcome(workerId,{terminal:'failed',effect:'unknown',
+            usage:{inputTokens:i+1,outputTokens:null,cost:null},outputRefs:[{ref,kind:'output',source:'model_claim'}]})};
+        const next=applyEvent(state,event);assert.equal(next.kind,'applied');
+        assert.deepEqual(next.state.attempts,state.attempts);
+        assert.deepEqual(await store.commit(state.operationId,state.revision,next.state),{kind:'committed'});
+        state=next.state;
+      }
+    });
+    await assertReleased(store,createStore,directory,state.operationId);
     await store.close();await store.open();snapshot=accepted(await store.load(state.operationId));
     assert.equal(snapshot.events.filter(e=>e.kind==='attempt.outcome'&&e.resultRef===ref).length,reports+1);
     assert.equal(exact(snapshot,independent).value,value);
-    let handoff,controllers=0;
+    let handoff,retrieval,done,controllers=0;
     const resumed=setup({store,idPrefix:'r2-recipient-',maxInvocations:8,maxConcurrentInvocations:2,
       context:{handoffMaxBytes:65536,fetchMaxBytes:65536},
       async respond(inv){
@@ -211,8 +254,10 @@ export async function attributionFixture(directory,{reports=96,idBytes=800}={}){
           handoff=inv.context;
           assert.equal(handoff.find(i=>i.ref===ref)?.value,value);
           assert.ok(!handoff.some(i=>i.ref===independent));
-          assert.equal((await inv.contextAccess.fetch(ref)).item.value,value);
-          assert.deepEqual(await inv.contextAccess.fetch(independent),{kind:'unavailable',reason:'denied'});
+          const selected=await inv.contextAccess.fetch(ref),denied=await inv.contextAccess.fetch(independent);
+          assert.equal(selected.item.value,value);
+          assert.deepEqual(denied,{kind:'unavailable',reason:'denied'});
+          retrieval={selected,denied};
           return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'Independent receiver'};
         }
         if(++controllers===1)return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),
@@ -220,18 +265,20 @@ export async function attributionFixture(directory,{reports=96,idBytes=800}={}){
         return final(inv);
       }});
     try{
-      const done=await(await resumed.api.resume(snapshot.operationId,{requestId:'select-attributed-report',text:'Send the chosen report'})).completion;
+      done=await(await resumed.api.resume(snapshot.operationId,{requestId:'select-attributed-report',text:'Send the chosen report'})).completion;
       assertFinished(resumed,done);assert.ok(handoff);
     }finally{await resumed.api.close();}
-    return {snapshot,singleSnapshot,invocation,ref,value,original:exact(snapshot,ref),independent,workerId,handoff};
+    await assertReleased(store,createStore,directory,done.operationId);
+    const comparison={dispatches:[...transcript(fx),...transcript(resumed)],retrieval,snapshot:encodeSnapshot(done)};
+    return {snapshot,singleSnapshot,invocation,ref,value,original:exact(snapshot,ref),independent,workerId,handoff,comparison};
   }finally{await fx.api.close();await store.close();}
 }
 
 // SL: the report must originate from actual negotiated lookupStatus, not
 // an invented status observation. Original receipt remains scoped and exact.
-export async function statusLookupFixture(directory,count,{terminal='completed',effect='confirmed'}={}){
+export async function statusLookupFixture(directory,count,{terminal='completed',effect='confirmed',createStore=createLocalStateStore}={}){
   await mkdir(directory,{recursive:true});
-  const store=createLocalStateStore(directory);await store.open();
+  const store=createStore(directory);await store.open();
   let priorRef,snapshot,invocation,original,preview,calls=0;
   const old=setup({store,maxInvocations:5,respond(inv,n,observe){
     if(n===2)throw Error('connection lost');
@@ -272,8 +319,12 @@ export async function statusLookupFixture(directory,count,{terminal='completed',
     try{
       const state=await(await current.api.resume(lost.operationId,{requestId:'lookup-followup',text:'Continue'})).completion;
       assertFinished(current,state);assert.equal(calls,1);
+      assert.equal(old.invocations.length,2);
+      assert.equal(current.invocations.length,1);
+      assert.equal(current.invocations[0].kind,'controller');
       await current.api.close();await store.close();await store.open();
       const reopened=accepted(await store.load(state.operationId));
+      assert.deepEqual(reopened,accepted(state));
       if(original)assert.deepEqual(exact(reopened,original.ref),original);
       return {snapshot,invocation,original,preview,priorRef,count};
     }finally{await current.api.close();}

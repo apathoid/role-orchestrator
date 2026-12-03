@@ -1,5 +1,13 @@
 # Current engineering status
 
+## C30-R6 — Knowledge Exchange Regression Coverage
+
+- Branch: `feature/operation-scoped-persistence`; reviewed parent `b8b08c591a050cee41936e3eb6ed3099d27ab058`. Test-only follow-up to C30-R5. The supplied review reports 5/5 workflows, 14/14 jobs, 987 root, 804 integration and 15 PTY tests at that parent; these are not evidence for the new revision.
+- Existing C28-R2 durable LA (late Worker/live Controller), AB (96 additional valid reducer receipts, selected handoff) and SL (negotiated historical status lookup) fixtures now accept a Store factory, defaulting to LocalStateStore. Scoped variants use the actual OperationStateStore and acquire/release addressed writer ownership for synthetic reducer commits. Independent peer acquisition checks release after actual execution and synthetic writes. Reducer-injected receipts are not repeated native callbacks.
+- LA and AB retain the original assertions and compare exact actual ProviderPort invocation contexts/identities/order/count, ContextPort retrieval responses and serialized final snapshots between separate layouts. SL adds scoped complete/oversized and unresolved/unknown cases, exact reopened snapshot and no additional dispatch on continuation. Existing C30 artifact/range/retention and late finding ownership evidence remains in operation-store.test.js, external-tool-review.test.js and the C30_SCOPE probe. No production, provider, CI architecture or resource-limit changes.
+- Verification: UNVERIFIED on this new revision until exact-SHA CI completes. No claim of production regression or native model equivalence. A179 and A194 remain open; the user reports the formerly problematic Zed scenario now works, not full native acceptance.
+- **Next agreed action:** verify all five workflows at the exact R6 revision, inspect any failing assertion before proposing production changes, and independently review the expanded coverage. No master merge or release authorization.
+
 ## C30-R5 — ACP Turn Association & Journal Consistency Corrections
 
 - Branch: `feature/operation-scoped-persistence`; baseline `d9b745e04f3eafbfb519e22fd27176b9f129b971`; planning HEAD `ced75d03f7babf241cc4b2da5d6bde4fc04bb505`; reviewed HEAD `54709e364f35466080984e1b47a2e7772795738c` (5/5 workflows, 14/14 jobs). [Agreed C30 plan and amendments](C30_OPERATION_SCOPED_PERSISTENCE.md), [sole acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md), A180–A194. Prior evidence in [STATUS_HISTORY](STATUS_HISTORY.md). R4 architecture approved; R5 addresses foreground association, stable default target, accepted pending membership, advertisement state, and reproducibility of performance outlier.

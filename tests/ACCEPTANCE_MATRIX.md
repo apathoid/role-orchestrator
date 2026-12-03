@@ -791,3 +791,17 @@ C28-R correction: review baseline 5296dc76, code 63b2fe32476ff2d851a69d6c6cc0c5c
 C28-R2: review baseline 2c0fe4fc, code edf54a24091f15bc81eb74aaae1344ef4ec818a5, CI 46690865077. Prior C28/C28-R evidence is historical for its exact SHAs; current findings, measured comparisons and residual cases in C28 §17/STATUS. FULL CI PASS. A179 separately UNVERIFIED; repeat independent review pending.
 
 C28-R3: review baseline f20d102a, code 78ee502bab79052f193f4a39b1dc8b1fe4404e9e, CI 46700827553. R3-P2.1 reproduced and corrected; R3-P3.1 INFORMATIONAL / NO CHANGE to production. Prior R2 architecture approved, final R3 independent review pending. FULL CI PASS. A179 separately UNVERIFIED. See C28 §18 and STATUS.
+
+## C30-R6 — Scoped durable C28 knowledge exchange (engineering verification pending)
+
+Existing acceptance IDs only: A165–A178, A182, A185, A193. Reviewed parent `b8b08c591a050cee41936e3eb6ed3099d27ab058`; new exact-SHA CI UNVERIFIED. See [STATUS](../docs/roadmap/STATUS.md).
+
+| Review assertions | Added or retained evidence |
+| --- | --- |
+| T01–T08 | C28-R2 LA original and scoped variants: actual late Worker/live Controller, exact report/ref/receivedSequence, budget, canonical/positional/range fetch, reopen, distinct and duplicate reducer receipts, actual addressed ownership and peer reacquisition. |
+| T09–T12 | C28-R2 AB original and scoped variants: full 96-receipt workload, exact selected handoff, optional attribution bounds, independent equal-content denial. |
+| T13–T17 | C28-R2 SL scoped variants: complete and oversized status, exact explicit retrieval and reopened state, unknown terminal/effect, one continuation dispatch. |
+| T18–T20 | LA/AB exact dispatch transcript, retrieval and encoded final state equality across layouts; original LA/AB/SL assertions retained. Existing C30_SCOPE and resource/regression suites unchanged. |
+| A182/A185 supporting evidence | Existing C30 Operation ownership, late finding, protected accepted input, retention isolation, scoped/legacy/authorized cross-Operation ranges and external tool receipt tests retained; no redundant artifact mechanism. |
+
+No new acceptance IDs or native PASS: A179/A194 remain separate. Test-only scope; evidence pending actual execution.
