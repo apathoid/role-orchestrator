@@ -2718,3 +2718,77 @@ test('C30-R5 T07/T11 raced redelivery has no foreground authority; default follo
     await Promise.allSettled([pending,A.close(),B.close()]);await Promise.all([first.api.close(),second.api.close()]);await Promise.all([aStore.close(),bStore.close()]);
   }
 }));
+
+
+test('C30-R7 T01 ordinary ACP EOF cancels admitted active work and preserves independent runtimes',{timeout:30000,skip:process.env.C10_SOCKET_UNAVAILABLE==='1'},()=>withOwnedRun('C30R7-eof',async cwd=>{
+  const config=await fixture(cwd),directory=join(cwd,'state');
+  const first=launch(cwd,config),peer=launch(cwd,config);
+  const reader=createOperationStateStore(directory);
+  let firstClosed=false,peerClosed=false,opened=false;
+  const journal=async id=>JSON.parse(await readFile(join(directory,'sessions-v2',id,'journal.json'),'utf8'));
+  async function admitted(link,id){
+    for(let i=0;i<500;i++){
+      const saved=await journal(id),operationId=saved.requests.at(-1)?.operationId;
+      if(operationId&&link.messages.some(m=>m.sessionId===id&&m.update.sessionUpdate==='agent_thought_chunk')){
+        const state=await reader.load(operationId);
+        if(state?.status==='active'&&state.attempts.some(a=>a.status==='dispatched'))return state;
+      }
+      await delay(10);
+    }
+    assert.fail('No admitted, dispatched hold for '+id);
+  }
+  async function terminate(link){
+    if(link.child.exitCode!==null||link.child.signalCode!==null)return;
+    const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;
+  }
+  try{
+    await Promise.all([initialize(first.agent),initialize(peer.agent)]);
+    await reader.open();opened=true;
+    const session=async link=>(await link.agent.request(a.session.new,{cwd,mcpServers:[]})).sessionId;
+    const complete=await session(first),one=await session(first),two=await session(first),other=await session(peer);
+    assert.equal((await prompt(first.agent,complete,'completed before EOF')).stopReason,'end_turn');
+    const completed=await reader.load((await journal(complete)).operations[0]);
+    const meta={roleOrchestrator:{requestId:'held'}};
+    for(const [link,id] of [[first,one],[first,two],[peer,other]]){
+      void prompt(link.agent,id,'hold unknown effect',meta).catch(()=>{});
+    }
+    const [a1,a2,b]=await Promise.all([admitted(first,one),admitted(first,two),admitted(peer,other)]);
+    const beforeB=await journal(other);
+    const descriptorB=await readDescriptor(operationDirectory(directory,b.operationId));
+    assert.equal(descriptorB.pid,peer.child.pid);
+    // Overlapping load alone must not cancel or take ownership.
+    await peer.agent.request(a.session.load,{sessionId:one,cwd,mcpServers:[]});
+    assert.equal((await reader.load(a1.operationId)).status,'active');
+    await assert.rejects(prompt(peer.agent,one,'too early'),/Previous Operation is active/);
+    // EOF only: no SIGTERM and no natural completion of the held providers.
+    await Promise.race([first.close(),delay(7000,undefined,{ref:false}).then(()=>{throw Error('ordinary ACP EOF blocked shutdown');})]);
+    firstClosed=true;
+    for(const [id,before] of [[one,a1],[two,a2]]){
+      const saved=await reader.load(before.operationId);
+      assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'shutdown');
+      assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+      assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
+      assert.equal(saved.request.requestId,before.request.requestId);
+      assert.equal((await journal(id)).requests.find(r=>r.requestId==='held').operationId,before.operationId);
+      await reader.assertOperationIdle(before.operationId);
+      assert.equal(await readDescriptor(operationDirectory(directory,before.operationId)),undefined);
+    }
+    assert.deepEqual(await reader.load(completed.operationId),completed);
+    assert.deepEqual(await reader.load(b.operationId),b);
+    assert.deepEqual(await journal(other),beforeB);
+    assert.deepEqual(await readDescriptor(operationDirectory(directory,b.operationId)),descriptorB);
+    // Same connection which loaded while the old owner was active can
+    // submit after cancellation, without reload or takeover.
+    assert.equal((await prompt(peer.agent,one,'hold unknown effect',meta)).stopReason,'cancelled');
+    assert.equal((await prompt(peer.agent,one,'after disconnect')).stopReason,'end_turn');
+    assert.equal((await journal(one)).operations.length,2);
+    await peer.agent.notify(a.session.cancel,{sessionId:other});
+    for(let i=0;i<500&&(await reader.load(b.operationId)).status!=='cancelled';i++)await delay(10);
+    assert.equal((await reader.load(b.operationId)).status,'cancelled');
+    await peer.close();peerClosed=true;
+  }finally{
+    if(!firstClosed)await terminate(first);
+    if(!peerClosed)await terminate(peer);
+    if(opened)await reader.close();
+  }
+}));
