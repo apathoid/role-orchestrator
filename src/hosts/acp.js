@@ -188,11 +188,25 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   async function cancel(sessionId, source = /** @type {const} */ ('client')) {
     const turn = turns.get(sessionId);
     if (!turn) return;
-    turn.cancelled = true;
+    if (!turn.operationId) { turn.cancelled = true; return; }
+    try {
+      await api.cancel(turn.operationId, source,true,turn.requestId);
+    } catch(error) {
+      turn.cancelled=false;
+      if(hostError(error).code==='STALE_CANCELLATION')return;
+      throw error;
+    }
+    turn.cancelled=true;
     turn.stopDisplay?.();
-    if (turn.operationId) await api.cancel(turn.operationId, source,true,turn.requestId).catch(error => {
-      if (!['INVALID_PROPOSAL','STORE_UNAVAILABLE'].includes(hostError(error).code)) throw error;
-    });
+  }
+
+  /** A cancel notification has no response. Report a technical failure through
+   * the existing session update channel; do not claim that execution stopped.
+   * @param {string} sessionId @param {unknown} error */
+  async function reportCancelFailure(sessionId,error){
+    const issue=hostError(error);
+    await sendUpdate(connection.client,sessionId,acpOwnMessage('Cancellation not confirmed: '+issue.code+'; work may continue',
+      {source:'history',operationId:turns.get(sessionId)?.operationId,requestId:turns.get(sessionId)?.requestId}));
   }
 
   /** @param {Session} session @param {Session['requests'][number]} request @param {string} operationId */
@@ -287,14 +301,18 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         const previousOverrides=session.userSettings??{};
         const changed=featureKinds.flatMap(kind=>previousOverrides[kind]!==undefined&&previousOverrides[kind]!==view.overrides[kind]?[kind+': '+previousOverrides[kind]+' → '+(view[kind]?.current??'not available')]:[]);
         session.userSettings=view.overrides;
-        const options=configOptions(view,unavailable);
-        if(present)await save(session);
-        await replayHistory(session,id=>api.inspect(id),update=>sendUpdate(client,sessionId,update),mode,progressDisplay,connection.signal,replayContent);
+        const options=present?configOptions(view,unavailable):[];
+        if(present){
+          // If publication is uncertain, the previous in-memory object must
+          // not subsequently overwrite the journal. A later load can reread it.
+          try{await save(session);}catch(error){sessions.delete(sessionId);throw error;}
+        }
         sessions.set(sessionId, session);
+        await replayHistory(session,id=>api.inspect(id),update=>sendUpdate(client,sessionId,update),mode,progressDisplay,connection.signal,replayContent);
         if(changed.length)await sendUpdate(client,sessionId,acpOwnMessage('Stored settings no longer available for future prompts: '+changed.join('; '),{source:'history',recovered:true},sessionId));
         await publishSkills(client,session);
         return { configOptions: options };
-      } catch(error){if(acquired)releaseSession(sessionId);if(!sessions.has(sessionId))legacySessions.delete(sessionId);throw error;}
+      } catch(error){if(!sessions.has(sessionId)){if(acquired)releaseSession(sessionId);legacySessions.delete(sessionId);}throw error;}
       finally { loading.delete(sessionId); }
     })
     .onRequest(a.session.setConfigOption, async ({ params }) => {
@@ -402,12 +420,15 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           if(selection.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
           request={requestId,fingerprint,targetOperationId,controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
           session.requests.push(request);
-          await save(session);
         }
         let operation = await storedTurn(sessionId,request,session);
         if(operation&&!turnRange(operation,durableRequestId))throw invalid('Stored turn has no accepted input');
         const duplicate=operation!==undefined;
         if (!operation) {
+          // A prior save may have failed before publication or its durable
+          // acknowledgement. Always confirm the original pending turn before
+          // dispatch, retaining its original fingerprint/settings/target.
+          await save(session);
           const target=request.targetOperationId;
           const prior=target?await api.inspect(target):undefined;
           const workspaceContext = { cwd: session.cwd };
@@ -452,7 +473,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               configurationRef: api.configurationRef, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill,
             }, accepted,sessionId);
           accepted(submission.operation.operationId);
-          if (turn.cancelled) await cancel(sessionId);
+          if (turn.cancelled) await cancel(sessionId).catch(error=>reportCancelFailure(sessionId,error));
           // Retain ownership of a submitted operation even if the session journal write fails.
           await save(session).finally(() => submission.completion.then(() => {}, () => {}));
           operation = await submission.completion;
@@ -500,7 +521,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         settled.resolve(undefined);
       }
     })
-    .onNotification(a.session.cancel, ({ params }) => cancel(params.sessionId));
+    .onNotification(a.session.cancel, ({ params }) => cancel(params.sessionId).catch(error=>reportCancelFailure(params.sessionId,error)));
 
   /** @type {AgentConnection} */
   const connection = app.connect({ writable: stream.writable, readable: stream.readable.pipeThrough(capture) });

@@ -318,13 +318,13 @@ test('C30-R T29-T33 stale foreground cancellation cannot cancel a later request 
   const second=setup({store:b,idPrefix:'cancel-b-',async respond(invocation){entered.resolve();await release.promise;return final(invocation);}});
   try{
     const state=await(await first.api.submit(request({requestId:'old'}))).completion;
-    await assert.rejects(first.api.cancel(state.operationId,'client',true,'old'),{code:'STORE_UNAVAILABLE'});
+    await assert.rejects(first.api.cancel(state.operationId,'client',true,'old'),{code:'STALE_CANCELLATION'});
     assert.equal((await first.api.inspect(state.operationId)).revision,state.revision);
     const follow=await second.api.resume(state.operationId,{requestId:'new',text:'new work'});
     await entered.promise;
     const revision=(await second.api.inspect(state.operationId)).revision;
-    await assert.rejects(first.api.cancel(state.operationId,'client',true,'old'),{code:'STORE_UNAVAILABLE'});
-    await assert.rejects(second.api.cancel(state.operationId,'client',true,'old'),{code:'STORE_UNAVAILABLE'});
+    await assert.rejects(first.api.cancel(state.operationId,'client',true,'old'),{code:'STALE_CANCELLATION'});
+    await assert.rejects(second.api.cancel(state.operationId,'client',true,'old'),{code:'STALE_CANCELLATION'});
     assert.equal((await second.api.inspect(state.operationId)).revision,revision);
     await second.api.cancel(state.operationId,'client',true,'new');
     release.resolve();

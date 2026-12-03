@@ -60,7 +60,7 @@ function isAvailable(item) {
 }
 
 export class OrchestrationError extends Error {
-  /** @param {ReasonCode} code @param {string} message @param {string} [path] */
+  /** @param {ReasonCode|'STALE_CANCELLATION'} code @param {string} message @param {string} [path] */
   constructor(code, message, path) {
     super(message);
     this.code = code;
@@ -238,6 +238,9 @@ export function createOrchestrator(deps) {
     if (result.kind === 'rejected') throw new OrchestrationError(result.reason.code, 'Invalid transition: ' + data.kind);
     if (result.kind === 'duplicate') return result.state;
 
+    // Only the authoritative reducer can admit a mutation. Retain the old
+    // snapshot for retention eligibility until its validated successor commits.
+    await store.prepareOperation?.(state.operationId);
     const attemptId = event.kind === 'attempt.outcome' ? event.outcome.attemptId
       : 'attemptId' in event ? event.attemptId : undefined;
     const failure = await commit(result.state, state.revision, attemptId,payloads);
@@ -426,7 +429,9 @@ export function createOrchestrator(deps) {
         throw new OrchestrationError('STORE_UNAVAILABLE', 'Stored request is unavailable');
       }
       const all = entries.filter(isAvailable);
-      const previous = all.find(item => item.request.requestId === requestId);
+      const matches = all.filter(item => item.request.requestId === requestId);
+      if(matches.length>1)throw new OrchestrationError('IDENTITY_CONFLICT','Ambiguous request identity; specify an Operation');
+      const previous = matches[0];
       if(previous)authorizeRedelivery(previous);
       // A formerly accepted payload may exceed today's admission limit. Only
       // an existing identity can use the hard supported maximum to compare it.
@@ -490,7 +495,6 @@ export function createOrchestrator(deps) {
           if(readOnly(state))return activeSubmission(state);
           const execution = await resolveExecution(workspaceContextFor(state), controllerProfileFor(state), {recovery:acceptedSettingsFor(state)});
           requireRunning();
-          await store.prepareOperation?.(operationId);
           const next = await transition(state, { kind: 'operation.recovered', trusted: trusted(execution, state) });
           notifyAccepted(accepted, operationId);
           return launch(next, execution, true,workRequestId);
@@ -547,7 +551,6 @@ export function createOrchestrator(deps) {
         explicit:follow.userSettings, inherited:follow.replaceSettings ? undefined : acceptedSettingsFor(state)?.overrides,
       });
       requireRunning();
-      await store.prepareOperation?.(operationId);
       const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },prepared.payloads);
       notifyAccepted(accepted, operationId);
       return launch(next, execution, true,workRequestId??follow.requestId);
@@ -693,13 +696,12 @@ export function createOrchestrator(deps) {
       // Foreground cancellation is a capability of the accepted work, not
       // permission to reacquire the Operation or cancel a subsequent turn.
       if(workRequestId!==undefined&&running.get(operationId)?.requestId!==workRequestId)
-        throw new OrchestrationError('STORE_UNAVAILABLE','The addressed work request is no longer running');
+        throw new OrchestrationError('STALE_CANCELLATION','The addressed work request is no longer running');
       return withOperation(operationId,async()=>{
       const state = await inspect(operationId);
       if(workRequestId!==undefined&&state.status!=='active'&&!workers.get(operationId)?.size)
-        throw new OrchestrationError('STORE_UNAVAILABLE','The addressed work request has completed');
+        throw new OrchestrationError('STALE_CANCELLATION','The addressed work request has completed');
       if (source === 'shutdown' && state.status === 'finished') return state;
-      await store.prepareOperation?.(operationId);
       const next = await transition(state, { kind: 'operation.cancelled', source }).finally(() => {
         if (source === 'shutdown') stopOperation(operationId, source);
       });
