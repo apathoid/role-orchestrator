@@ -18,7 +18,7 @@ import { createBoundedDelivery } from '../application/delivery.js';
 /** @import {Session} from './acp-history.js' */
 /** @import {HostApi} from './commands.js' */
 /** @typedef {HostApi & {settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
-/** @typedef {{operationId?: string, requestId:string, cancelled: boolean, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
+/** @typedef {{operationId?: string, requestId:string, cancelled: boolean, cancelRequested?:boolean, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
 
 const a = methods.agent;
 const c = methods.client;
@@ -188,11 +188,10 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   async function cancel(sessionId, source = /** @type {const} */ ('client')) {
     const turn = turns.get(sessionId);
     if (!turn) return;
-    if (!turn.operationId) { turn.cancelled = true; return; }
+    if (!turn.operationId) { turn.cancelRequested = true; return; }
     try {
       await api.cancel(turn.operationId, source,true,turn.requestId);
     } catch(error) {
-      turn.cancelled=false;
       if(hostError(error).code==='STALE_CANCELLATION')return;
       throw error;
     }
@@ -206,7 +205,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   async function reportCancelFailure(sessionId,error){
     const issue=hostError(error);
     await sendUpdate(connection.client,sessionId,acpOwnMessage('Cancellation not confirmed: '+issue.code+'; work may continue',
-      {source:'history',operationId:turns.get(sessionId)?.operationId,requestId:turns.get(sessionId)?.requestId}));
+      {source:'cancellation',operationId:turns.get(sessionId)?.operationId,requestId:turns.get(sessionId)?.requestId}));
   }
 
   /** @param {Session} session @param {Session['requests'][number]} request @param {string} operationId */
@@ -319,6 +318,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       const { sessionId, configId, value } = params;
       const session = sessions.get(sessionId);
       if (!session || loading.has(sessionId) || changingSettings.has(sessionId)) throw invalid('Session is unavailable or settings are busy');
+      if(legacySessions.has(sessionId))throw invalid('Historical session is read-only; open a new chat');
       if (typeof value !== 'string') throw invalid('Unknown logical setting value');
       changingSettings.add(sessionId);
       try {
@@ -473,7 +473,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               configurationRef: api.configurationRef, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill,
             }, accepted,sessionId);
           accepted(submission.operation.operationId);
-          if (turn.cancelled) await cancel(sessionId).catch(error=>reportCancelFailure(sessionId,error));
+          if (turn.cancelRequested) await cancel(sessionId).catch(error=>reportCancelFailure(sessionId,error));
           // Retain ownership of a submitted operation even if the session journal write fails.
           await save(session).finally(() => submission.completion.then(() => {}, () => {}));
           operation = await submission.completion;

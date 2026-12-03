@@ -1747,3 +1747,160 @@ test('C30-R T01-T05 exact ACP initial and continuation membership recovery uses 
     assert.deepEqual(await snapshotFiles(directory),remaining);
   }finally{await fourth.close();}
 }));
+
+test('C30-R2 T13-T18 pending ACP journal failure before/after rename never permits unconfirmed dispatch', {timeout:15000},()=>withOwnedRun('C30R2-journal',async cwd=>{
+  const {default:fs}=await import('node:fs');
+  const {syncBuiltinESMExports}=await import('node:module');
+  const {serveAcp}=await import('../../src/hosts/acp.js');
+  const {setup,final}=await import('../fixtures/application.js');
+  const directory=join(cwd,'state'),store=createOperationStateStore(directory);
+  await store.open();
+  let journal,mode,renamed=false,faults=0;
+  const originalRename=fs.promises.rename,originalOpen=fs.promises.open;
+  const api=setup({store,idPrefix:'journal-',async respond(invocation){
+    const persisted=JSON.parse(await readFile(journal,'utf8'));
+    const req=persisted.requests.at(-1);
+    assert.equal(req.requestId,invocation.objective==='initial'?'initial':'continuation');
+    assert.equal(req.targetOperationId,invocation.objective==='initial'?null:persisted.operations[0]);
+    assert.ok(req.fingerprint);
+    return final(invocation);
+  }});
+  const toClient=new TransformStream(),toAgent=new TransformStream();
+  const settings=async(_workspace,selected)=>({controllerProfile:{current:selected??'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
+  const host=serveAcp({...api.api,configurationRef:'test-config',settings},directory,ndJsonStream(toClient.writable,toAgent.readable));
+  const remote=client().onNotification(c.session.update,()=>{}).connect(ndJsonStream(toAgent.writable,toClient.readable));
+  try{
+    await initialize(remote.agent);
+    const {sessionId}=await remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+    journal=join(directory,'sessions-v2',sessionId,'journal.json');
+    fs.promises.rename=async(from,to)=>{
+      if(to===journal&&mode==='before'){mode=undefined;faults++;throw Object.assign(Error('before journal rename'),{code:'EIO'});}
+      await originalRename(from,to);
+      if(to===journal&&mode==='after')renamed=true;
+    };
+    fs.promises.open=async(path,...args)=>{
+      if(mode==='after'&&renamed&&path===join(directory,'sessions-v2',sessionId)&&args[0]==='r'){
+        mode=undefined;faults++;throw Object.assign(Error('before directory sync'),{code:'EIO'});
+      }
+      return originalOpen(path,...args);
+    };
+    syncBuiltinESMExports();
+    const meta=id=>({roleOrchestrator:{requestId:id}});
+    const submit=(text,id)=>prompt(remote.agent,sessionId,text,meta(id));
+    mode='before';
+    await assert.rejects(submit('initial','initial'));
+    assert.equal(faults,1);
+    assert.equal(api.invocations.length,0);
+    assert.equal(JSON.parse(await readFile(journal,'utf8')).requests.length,0);
+    await assert.rejects(submit('changed','initial'),/Request id reused/);
+    mode='before';
+    await assert.rejects(submit('initial','initial'));
+    assert.equal(faults,2);
+    assert.equal(api.invocations.length,0);
+    assert.equal((await submit('initial','initial')).stopReason,'end_turn');
+    const before=JSON.parse(await readFile(journal,'utf8'));
+    assert.equal(before.operations.length,1);
+    mode='after';renamed=false;
+    await assert.rejects(submit('continuation','continuation'));
+    assert.equal(faults,3);
+    const pending=JSON.parse(await readFile(journal,'utf8')).requests.at(-1);
+    assert.equal(pending.targetOperationId,before.operations[0]);
+    assert.equal(pending.operationId,undefined);
+    assert.equal(api.invocations.length,1);
+    await assert.rejects(submit('changed','continuation'),/Request id reused/);
+    mode='after';renamed=false;
+    await assert.rejects(submit('continuation','continuation'));
+    assert.equal(faults,4);
+    assert.equal(api.invocations.length,1);
+    assert.equal((await submit('continuation','continuation')).stopReason,'end_turn');
+    assert.equal(api.invocations.length,2);
+    const persisted=JSON.parse(await readFile(journal,'utf8'));
+    assert.equal(persisted.requests[1].fingerprint,pending.fingerprint);
+    assert.equal(persisted.requests[1].operationId,before.operations[0]);
+    assert.deepEqual(persisted.requests[1].userSettings,pending.userSettings);
+    assert.equal((await submit('continuation','continuation')).stopReason,'end_turn');
+    assert.equal(api.invocations.length,2);
+  }finally{
+    fs.promises.rename=originalRename;fs.promises.open=originalOpen;syncBuiltinESMExports();
+    remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);
+    await host.drain();await api.api.close();await store.close();
+  }
+}));
+
+for(const published of [false,true])test('C30-R2 T10-T12 ACP cancellation commit failure is reported, not silently swallowed'+(published?' (unconfirmed published)':''),{timeout:10000},()=>withOwnedRun('C30R2-cancel',async cwd=>{
+  const {serveAcp}=await import('../../src/hosts/acp.js');
+  const {setup,final}=await import('../fixtures/application.js');
+  const directory=join(cwd,'state'),store=createOperationStateStore(directory);await store.open();
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),warning=Promise.withResolvers();
+  let failure=true;
+  const fixture=setup({store:{...store,async commit(id,revision,next,payloads){
+    if(failure&&next.events.at(-1)?.kind==='operation.cancelled'){
+      failure=false;if(published)assert.equal((await store.commit(id,revision,next,payloads)).kind,'committed');
+      return {kind:'unavailable'};
+    }
+    return store.commit(id,revision,next,payloads);
+  }},idPrefix:'cancel-',async respond(invocation){
+    if(invocation.objective==='hold'){entered.resolve(invocation.operationId);await release.promise;}
+    return final(invocation);
+  }});
+  const toClient=new TransformStream(),toAgent=new TransformStream();
+  const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
+  const host=serveAcp({...fixture.api,configurationRef:'test-config',settings},directory,ndJsonStream(toClient.writable,toAgent.readable));
+  const remote=client().onNotification(c.session.update,({params})=>{
+    if(params.update.content?.text?.includes('Cancellation not confirmed: STORE_UNAVAILABLE'))warning.resolve(params);
+  }).connect(ndJsonStream(toAgent.writable,toClient.readable));
+  try{
+    await initialize(remote.agent);
+    const {sessionId}=await remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const running=prompt(remote.agent,sessionId,'hold');running.catch(()=>{});
+    const id=await entered.promise;
+    await remote.agent.notify(a.session.cancel,{sessionId});
+    assert.equal((await warning.promise).sessionId,sessionId);
+    assert.equal(fixture.cancellations.length,0);
+    assert.equal((await store.load(id)).status,published?'cancelled':'active');
+    const peer=await remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+    // A separate Operation must not be cancelled by the failed notification.
+    // The fixture uses one invocation slot, so release the held provider first.
+    release.resolve();
+    assert.equal((await running).stopReason,published?'cancelled':'end_turn');
+    assert.equal((await prompt(remote.agent,peer.sessionId,'independent')).stopReason,'end_turn');
+  }finally{
+    release.resolve();remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);
+    await host.drain();await fixture.api.close();await store.close();
+  }
+}));
+
+test('C30-R2 T30-T33 repeated ACP load publishes saved session before fallible history delivery',{timeout:10000},()=>withOwnedRun('C30R2-reload',async cwd=>{
+  const {serveAcp}=await import('../../src/hosts/acp.js');
+  const {setup}=await import('../fixtures/application.js');
+  const directory=join(cwd,'state'),store=createOperationStateStore(directory);await store.open();
+  const fixture=setup({store,idPrefix:'reload-'});
+  const toClient=new TransformStream(),toAgent=new TransformStream();
+  let failReplay=false;
+  const settings=async(_workspace,selected)=>({controllerProfile:{current:selected??'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
+  const host=serveAcp({...fixture.api,configurationRef:'test-config',settings},directory,ndJsonStream(toClient.writable,toAgent.readable),'compact','inline',async()=>{
+    if(failReplay)throw Error('fixture history delivery failure');
+    return undefined;
+  });
+  const remote=client().onNotification(c.session.update,()=>{}).connect(ndJsonStream(toAgent.writable,toClient.readable));
+  let sessionId;
+  try{
+    await initialize(remote.agent);
+    ({sessionId}=await remote.agent.request(a.session.new,{cwd,mcpServers:[]}));
+    await remote.agent.request(a.session.prompt,{sessionId,prompt:[{type:'text',text:'first'},{type:'text',text:'second'}]});
+    const next=join(cwd,'changed');await mkdir(next);
+    const journal=join(directory,'sessions-v2',sessionId,'journal.json');
+    failReplay=true;
+    await assert.rejects(remote.agent.request(a.session.load,{sessionId,cwd:next,mcpServers:[]}));
+    assert.equal(JSON.parse(await readFile(journal,'utf8')).cwd,next);
+    await remote.agent.request(a.session.setConfigOption,{sessionId,configId:'controllerProfile',value:'primary'});
+    assert.equal(JSON.parse(await readFile(journal,'utf8')).cwd,next);
+    await prompt(remote.agent,sessionId,'continued after failed replay');
+    assert.equal(fixture.invocations.at(-1).workspaceContext.cwd,next);
+    failReplay=false;
+    await remote.agent.request(a.session.load,{sessionId,cwd:next,mcpServers:[]});
+  }finally{
+    remote.close();host.connection.close();await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();
+    await fixture.api.close();await store.close();
+  }
+}));

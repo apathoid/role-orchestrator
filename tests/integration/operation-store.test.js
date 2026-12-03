@@ -353,3 +353,75 @@ test('C30-R T40-T43 legacy filename identity filters unrelated corrupt snapshots
     await assert.rejects(next.api.submit(request({requestId:'ambiguous'})),{code:'STORE_UNAVAILABLE'});
   }finally{await next.api.close();await store.close();}
 }));
+
+// A rejected/duplicate transition must not prepare a writer, even when
+// retention would remove previously accepted evidence.
+test('C30-R2 T01-T05 invalid and duplicate transitions preserve eligible artifacts and snapshot bytes',()=>withOwnedRun('C30R2-validation',async directory=>{
+  const original=createOperationStateStore(directory);
+  await original.open();
+  const first=setup({store:original,idPrefix:'retention-a-',async respond(invocation){
+    await invocation.contextAccess.captureArtifact(Buffer.from('evidence '+invocation.objective));
+    return invocation.objective==='waiting'?final(invocation,{finalAssessment:undefined,clarification:{questionId:'q',question:'Continue?'}}):final(invocation);
+  }});
+  let finished,cancelled;
+  try{
+    finished=await(await first.api.submit(request({requestId:'finished',text:'finished'}))).completion;
+    const waiting=await(await first.api.submit(request({requestId:'waiting',text:'waiting'}))).completion;
+    assert.equal(waiting.status,'waiting',JSON.stringify(waiting.waiting));
+    assert.equal(waiting.waiting.kind,'question');
+    cancelled=await first.api.cancel(waiting.operationId);
+    assert.equal(cancelled.status,'cancelled');
+  }finally{await first.api.close();await original.close();}
+  let publications=0;
+  const store=createOperationStateStore(directory,{acquired:async()=>{publications++;}});
+  await store.open({maxBytes:0});
+  const peer=setup({store,idPrefix:'retention-b-'});
+  try{
+    const snapshotNames=await snapshotFiles(directory);
+    const saved=await Promise.all(snapshotNames.map(name=>readFile(join(directory,name))));
+    const artifacts=[];
+    for(const state of [finished,cancelled]){
+      const path=operationDirectory(directory,state.operationId);
+      const ref=state.events.flatMap(event=>event.observations??[]).find(item=>item.artifact)?.artifact;
+      assert.ok(ref);
+      assert.equal(await store.artifactPresence(ref,state.operationId),'present');
+      artifacts.push({state,path,ref});
+    }
+    await assert.rejects(peer.api.resume(cancelled.operationId,{requestId:'invalid',text:'invalid'}),{code:'INVALID_PROPOSAL'});
+    await assert.rejects(peer.api.cancel(finished.operationId),{code:'INVALID_PROPOSAL'});
+    assert.equal((await peer.api.cancel(cancelled.operationId)).revision,cancelled.revision);
+    assert.equal(publications,0);
+    assert.equal(peer.invocations.length,0);
+    assert.deepEqual(await Promise.all(snapshotNames.map(name=>readFile(join(directory,name)))),saved);
+    for(const {state,path,ref} of artifacts){
+      assert.equal(await store.artifactPresence(ref,state.operationId),'present');
+      assert.ok(!(await readdir(path)).some(name=>name.endsWith('.retention')));
+    }
+    await(await peer.api.resume(finished.operationId,{requestId:'valid',text:'continue'})).completion;
+    assert.equal(publications,1);
+    assert.equal(await store.artifactPresence(artifacts[0].ref,finished.operationId),'retention');
+    assert.equal(await store.artifactPresence(artifacts[1].ref,cancelled.operationId),'present');
+  }finally{await peer.api.close();await store.close();}
+}));
+
+test('C30-R2 T27-T29 ambiguous historical initial request refuses both lookup and submit',()=>withOwnedRun('C30R2-ambiguous',async directory=>{
+  const old=createLocalStateStore(directory);await old.open();
+  const first=setup({store:old,idPrefix:'legacy-ambiguity-'});
+  const input=request({requestId:'duplicate'});
+  const saved=await(await first.api.submit(input)).completion;
+  await first.api.close();
+  // Construct the exact supported legacy representation with a distinct ID,
+  // as can occur after manually combining historical Stores.
+  const second=setup({store:{...old,list:async()=>[]},idPrefix:'legacy-other-'});
+  const other=await(await second.api.submit(input)).completion;
+  await second.api.close();await old.close();
+  assert.notEqual(saved.operationId,other.operationId);
+  const store=createOperationStateStore(directory);await store.open();
+  const peer=setup({store,idPrefix:'new-'});
+  try{
+    await assert.rejects(peer.api.findRequest(input.requestId,true,null),{code:'IDENTITY_CONFLICT'});
+    await assert.rejects(peer.api.submit(input),{code:'IDENTITY_CONFLICT'});
+    assert.equal(peer.invocations.length,0);
+    assert.equal((await snapshotFiles(directory)).length,2);
+  }finally{await peer.api.close();await store.close();}
+}));
