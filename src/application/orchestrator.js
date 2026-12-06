@@ -36,7 +36,7 @@ import { decodeSummaryReport, observation, receiveProviderObservation } from '..
 /** @import {AttemptInteractions, AttemptPermissions, AuthorityPort, Catalog, ContextShare, InteractionPort, PermissionPort, Profile, ProviderPort, ProviderResult, ProviderSession, RetryApproval, StateListEntry, StateStore} from '../core/ports.js' */
 
 /**
- * @typedef {{provider: ProviderPort, catalog: Catalog, profile: Profile, limits: Limits, invocationTimeoutMs: number | null, settings?: import('../core/ports.js').AcceptedSettings, workerApproval?: (profileId: string, choice: import('../core/ports.js').NativeSetting|undefined) => import('../core/ports.js').NativeSetting | undefined, approvalApplicability?:(profileId:string,choice:import('../core/ports.js').NativeSetting|undefined)=>string, reasoningBindingFor?:(profile:Profile)=>unknown, defaultedLimits?: {maxInvocations: boolean, maxConcurrentInvocations: boolean}}} Execution
+ * @typedef {{provider: ProviderPort, catalog: Catalog, profile: Profile, limits: Limits, invocationTimeoutMs: number | null, settings?: import('../core/ports.js').AcceptedSettings, workerApproval?: (profileId: string, choice: import('../core/ports.js').NativeSetting|undefined) => import('../core/ports.js').NativeSetting | undefined, approvalApplicability?:(profileId:string,choice:import('../core/ports.js').NativeSetting|undefined)=>string, reasoningBindingFor?:(profile:Profile)=>unknown, defaultedLimits?: {maxInvocations: boolean, maxConcurrentInvocations: boolean}, dispatchAdmission?:AbortSignal}} Execution
  * @typedef {(workspace: Operation['request']['workspaceContext'], controllerProfile?: string, input?: import('../core/ports.js').SettingsInput) => Promise<Execution>} ResolveExecution
  * @typedef {{
  *   store: StateStore, clock: Clock, ids: IdFactory, limits: Limits,
@@ -185,7 +185,7 @@ export function createOrchestrator(deps) {
       const settled=await settleOrphans(cancelled);
       return {operation:state,completion:Promise.resolve(settled)};
     }
-    return launch(state,execution,recover,workRequestId);
+    return launch(state,admission?{...execution,dispatchAdmission:admission}:execution,recover,workRequestId);
   }
   /** @type {{promise: Promise<void>, resolve: () => void}} */
   let slot = Promise.withResolvers();
@@ -879,7 +879,7 @@ export function createOrchestrator(deps) {
    * @param {Execution} execution @param {FieldError | undefined} correction @param {Handoff} [handoff] @param {ProviderPort} [executor]
    * @param {ReadonlyMap<string, LookupStatus>} [lookups] @param {Action} [action]
    */
-  async function invoke(state, attemptId, stop, { catalog, profile, provider, invocationTimeoutMs, settings, workerApproval, approvalApplicability, reasoningBindingFor }, correction, handoff, executor = provider, lookups, action) {
+  async function invoke(state, attemptId, stop, { catalog, profile, provider, invocationTimeoutMs, settings, workerApproval, approvalApplicability, reasoningBindingFor,dispatchAdmission }, correction, handoff, executor = provider, lookups, action) {
     const deadline = invocationTimeoutMs === null ? null : clock.monotonicNow() + invocationTimeoutMs;
     const local = new AbortController();
     const signal = AbortSignal.any([stop, local.signal, shuttingDown.signal]);
@@ -1298,12 +1298,14 @@ export function createOrchestrator(deps) {
         }
       }
       signal.throwIfAborted();
+      dispatchAdmission?.throwIfAborted();
       opening = executor.open(selectedProfile, signal);
       session = await withinDeadline(opening);
       const owned = session;
       const invocation = await serialize(async () => {
         const current = await inspect(state.operationId);
         signal.throwIfAborted();
+        dispatchAdmission?.throwIfAborted();
         requireAuthority();
         // Re-evaluate at the durable dispatch boundary: independent workers
         // may have produced newer evidence while this provider was opening.
@@ -1423,6 +1425,9 @@ export function createOrchestrator(deps) {
                   ...('unrepresented' in budget&&{historyUnrepresented:Number(budget.unrepresented)}) } : {}),
             },
           });
+          // The durable dispatch record may have raced a native close.
+          // Do not call the provider after attachment admission is closed.
+          dispatchAdmission?.throwIfAborted();
           mayHaveSent = true;
           if (!handoff) trace(dispatched, 'controller.requested', 'DISPATCH_STARTED', attemptId);
           return executor.invoke(owned, {
@@ -1521,7 +1526,7 @@ export function createOrchestrator(deps) {
       }
     } catch (error) {
       if (error instanceof OrchestrationError && ['STORE_CONFLICT', 'STORE_UNAVAILABLE'].includes(error.code)) throw error;
-      const code = denied ?? (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : signal.aborted ? 'CANCELLED'
+      const code = denied ?? (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : (signal.aborted||dispatchAdmission?.aborted) ? 'CANCELLED'
         : mayHaveSent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED');
       certainty = mayHaveSent ? 'unknown' : 'not_sent';
       outcome = failedOutcome(attemptId, code, mayHaveSent);

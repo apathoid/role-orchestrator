@@ -46,6 +46,9 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   // explicitly retried; concurrent duplicates share the same promise.
   /** @type {Map<string,Promise<void>|undefined>} */
   const closingSessions=new Map();
+  /** Session-local admission signal survives foreground completion while Workers run.
+   * @type {Map<string,AbortController>} */
+  const attachmentAdmissions=new Map();
   // Failed reload publication fences the old object for mutations, not its
   // already established native association. No new persisted session state.
   /** @type {WeakSet<Session>} */
@@ -341,6 +344,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     if(!session&&!load&&!settings&&!closingSessions.has(sessionId))return;
     closingSessions.set(sessionId,undefined);
     const turn=turns.get(sessionId);
+    attachmentAdmissions.get(sessionId)?.abort('client');
     turn?.admission.abort('client');
     turn?.stopDisplay?.();
     load?.abort.abort('client');
@@ -352,11 +356,12 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       // Only associations created by a local accepted callback are candidates.
       // No durable session-history scan and no foreign ownership acquisition.
       const closeRoutes=async()=>{
-        for(const [id,attached] of admittedRoutes){
-          if(attached!==sessionId)continue;
+        const results=await Promise.allSettled([...admittedRoutes].filter(([,attached])=>attached===sessionId).map(async([id])=>{
           if(!api.closeOwnedOperation)throw storageIssue('STORE_UNAVAILABLE','Session execution close is unavailable');
           await api.closeOwnedOperation(id,()=>closingSessions.has(sessionId)&&admittedRoutes.get(id)===sessionId);
-        }
+        }));
+        const failed=results.find(result=>result.status==='rejected');
+        if(failed?.status==='rejected')throw failed.reason;
       };
       try{
         await closeRoutes();
@@ -366,7 +371,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         // pending; the admission signal prevents dispatch from that input.
         await closeRoutes();
         for(const [id,attached] of admittedRoutes)if(attached===sessionId)admittedRoutes.delete(id);
-        sessions.delete(sessionId);legacySessions.delete(sessionId);
+        sessions.delete(sessionId);legacySessions.delete(sessionId);attachmentAdmissions.delete(sessionId);
         report('acp.session_close_completed','COMPLETED');
       }catch(error){
         const issue=hostError(error);
@@ -430,6 +435,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       await mutate(session.sessionId,()=>{},{create:session});
       if(connection.signal.aborted)throw invalid('ACP connection closed');
       sessions.set(session.sessionId, session);
+      attachmentAdmissions.set(session.sessionId,new AbortController());
       afterResponse.set(requestId,()=>publishSkills(client,session));
       return { sessionId: session.sessionId, configOptions: options };
     })
@@ -501,6 +507,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         }
         if(connection.signal.aborted||abort.signal.aborted)throw invalid('ACP session closed');
         sessions.set(sessionId, session);
+        if(!attachmentAdmissions.has(sessionId))attachmentAdmissions.set(sessionId,new AbortController());
         await replayHistory(session,id=>api.inspect(id),update=>sendUpdate(client,sessionId,update),mode,progressDisplay,AbortSignal.any([connection.signal,abort.signal]),replayContent);
         if(abort.signal.aborted)throw invalid('ACP session closed');
         if(changed.length)await sendUpdate(client,sessionId,acpOwnMessage('Stored settings no longer available for future prompts: '+changed.join('; '),{source:'history',recovered:true},sessionId));
@@ -593,6 +600,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       const settled = Promise.withResolvers();
       /** @type {Turn} */
       const turn = { cancelled: false, settled: settled.promise,requestId:durableRequestId,admission:new AbortController() };
+      const admission=AbortSignal.any([turn.admission.signal,attachmentAdmissions.get(sessionId)?.signal??connection.signal]);
       turns.set(sessionId, turn);
       /** @type {(() => void) & {finish?:()=>Promise<number>}} */
       let unsubscribe = () => {};
@@ -618,7 +626,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       signal.addEventListener('abort',requestAborted,{once:true});
       if(signal.aborted)requestAborted();
       const checkAdmission=()=>{
-        if(connection.signal.aborted||turn.admission.signal.aborted||closingSessions.has(sessionId))
+        if(connection.signal.aborted||admission.aborted||closingSessions.has(sessionId))
           throw new RequestError(-32800,'ACP prompt admission cancelled');
       };
       try {
@@ -761,11 +769,11 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           checkAdmission();
           const submission = prior
             ? await api.resume(prior.operationId, { requestId: durableRequestId, ...userInput, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill, replaceSettings:true,
-              questionId: request.questionId??undefined }, accepted,false,undefined,turn.admission.signal)
+              questionId: request.questionId??undefined }, accepted,false,undefined,admission)
             : await api.submit({
               schemaVersion: 1, requestId: durableRequestId, ...userInput, attachments: [], userConstraints: [],
               configurationRef: api.configurationRef, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill,
-            }, accepted,sessionId,turn.admission.signal);
+            }, accepted,sessionId,admission);
           // A raced redelivery may return an existing submission without
           // local admission. Do not acquire a native route or cancellation
           // capability, and use the exact historical response boundary.
@@ -868,7 +876,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       while(closingSessions.size&&[...closingSessions.values()].some(Boolean))
         await Promise.allSettled([...closingSessions.values()].filter(Boolean));
       while(sessionWrites.size)await Promise.allSettled([...sessionWrites.values()]);
-      afterResponse.clear();admittedRoutes.clear();
+      afterResponse.clear();admittedRoutes.clear();attachmentAdmissions.clear();
     }
   }
   void connection.closed.then(drain).catch(()=>{});
