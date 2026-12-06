@@ -350,8 +350,12 @@ export function createOrchestrator(deps) {
   /** @type {Map<string,number>} */
   const lateWriters=new Map();
   /** @param {string} operationId */
+  function hasLocalExecutionObligations(operationId){
+    return running.has(operationId)||Boolean(workers.get(operationId)?.size)||lateWriters.has(operationId);
+  }
+  /** @param {string} operationId */
   async function releaseIfIdle(operationId){
-    if(!running.has(operationId)&&!workers.get(operationId)?.size&&!lateWriters.has(operationId)){
+    if(!hasLocalExecutionObligations(operationId)){
       await store.releaseOperation?.(operationId);
     }
   }
@@ -702,6 +706,36 @@ export function createOrchestrator(deps) {
       signal.removeEventListener('abort', abort);
     }
     return lookups;
+  }
+
+  /**
+   * Resolve only an addressed active default target, not a provider session.
+   * A missing RO writer is not evidence that external execution has stopped.
+   * @param {string} operationId @param {number} generation
+   */
+  async function settleOrphan(operationId,generation){
+    return serialize(async()=>{
+      requireRunning();
+      if(!store.acquireOperation||!store.releaseOperation||hasLocalExecutionObligations(operationId))
+        throw new OrchestrationError('STATE_STORE_IN_USE','Operation has local execution obligations or no scoped writer');
+      return withOperation(operationId,async()=>{
+        const state=await inspect(operationId);
+        authorizeRedelivery(state);
+        if(state.status!=='active')return state;
+        if(state.generation!==generation)
+          throw new OrchestrationError('STORE_CONFLICT','Operation generation changed; send a new request');
+        if(hasLocalExecutionObligations(operationId))
+          throw new OrchestrationError('STATE_STORE_IN_USE','Operation has local execution obligations');
+        requireRunning();
+        // Maintenance is still the existing scoped preparation, but this
+        // writer is not a live execution/control owner. Terminalize abandoned
+        // attempts before cancellation so an interrupted settlement remains
+        // an active, addressable target until every outcome is accounted for.
+        await store.prepareOperation?.(operationId,false);
+        const settled=await settleOrphans(state);
+        return transition(settled,{kind:'operation.cancelled',source:'orphaned'});
+      });
+    });
   }
 
   /** @param {string} operationId @param {CancellationSource} [source] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] */
@@ -1862,5 +1896,5 @@ export function createOrchestrator(deps) {
     return inspect(operationId);
   }
 
-  return { submit, resume, inspect, inspectFinding, findRequest, cancel, subscribeActivity: activity.subscribe, close };
+  return { submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, subscribeActivity: activity.subscribe, close };
 }

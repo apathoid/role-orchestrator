@@ -18,7 +18,7 @@ import { createBoundedDelivery } from '../application/delivery.js';
 /** @import {PresentationMode, ProgressDisplay} from './presentation.js' */
 /** @import {Session} from './acp-history.js' */
 /** @import {HostApi} from './commands.js' */
-/** @typedef {HostApi & {ownsOperation?:(id:string)=>boolean,settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
+/** @typedef {HostApi & {settleOrphan?:import('./commands.js').Coordinator['settleOrphan'],ownsOperation?:(id:string)=>boolean,settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
 /** @typedef {{operationId?: string, requestId:string, cancelled: boolean, cancelRequested?:boolean, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
 
 const a = methods.agent;
@@ -564,27 +564,53 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         if (!request) {
           if (continueOperationId && !session.operations.includes(continueOperationId)) throw invalid('Operation belongs to another session');
           const selected=continueOperationId||newOperation||supersedeOperationId?undefined:await defaultTarget(latest);
-          const prior=continueOperationId?await api.inspect(continueOperationId):selected?.operation;
-          if(prior?.status==='active'&&!continueOperationId)throw invalid('Previous Operation is active; explicitly choose a new Operation or wait for completion');
-          const targetOperationId=prior&&(continueOperationId||prior.status==='waiting'||prior.status==='finished')?prior.operationId:null;
-          if(targetOperationId!==null&&selected&&selected.request.operationId===undefined){
-            // A relevant initial turn already accepted by the Coordinator
-            // may lack journal membership. Confirm that exact association
-            // before publishing a continuation that names it.
-            selected.request.operationId=targetOperationId;
-            await recordAccepted(session,selected.request);
-            attach(session,selected.request,targetOperationId);
+          let prior=continueOperationId?await api.inspect(continueOperationId):selected?.operation;
+          if(prior?.status==='active'&&!continueOperationId){
+            // Do not publish a new initial identity until this blocking
+            // target is resolved. Recheck known duplicates/conflicts before
+            // the addressed mutation, without holding the session writer.
+            const current=await readSession(sessionId);
+            const canonical=current.requests.find(item=>item.requestId===requestId);
+            if(canonical){
+              if(canonical.fingerprint!==fingerprint)throw invalid('Request id reused');
+              request=canonical;
+              session.requests.push(canonical);
+              for(const id of current.operations)if(!session.operations.includes(id))session.operations.push(id);
+            }else{
+              const target=await defaultTarget(current);
+              if(target?.operation.operationId!==prior.operationId||target.operation.generation!==prior.generation)
+                throw storageIssue('STORE_CONFLICT','Default Operation changed; send a new request');
+              if(connection.signal.aborted)throw invalid('ACP connection closed');
+              if(api.settleOrphan){
+                try{prior=await api.settleOrphan(prior.operationId,prior.generation);}
+                catch(error){
+                  if(hostError(error).code!=='STATE_STORE_IN_USE')throw error;
+                }
+              }
+              if(prior.status==='active')throw invalid('Previous Operation is active; explicitly choose a new Operation or wait for completion');
+            }
           }
-          // null means known absence; undefined in an older journal means
-          // unknown correlation, never permission to bind a different question.
-          const questionId=targetOperationId!==null&&prior?.waiting?.kind==='question'?prior.waiting.questionId:null;
-          const shortcut=/^\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)/u.exec(text);
-          const skill=shortcut&&api.selectSkill?await api.selectSkill(session.cwd,shortcut[1]):undefined;
-          const view=await api.settings({cwd:session.cwd},selectedProfile,selectedSettings);
-          const selection=view.controllerProfile;
-          if(selection.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
-          request={requestId,fingerprint,targetOperationId,questionId,controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
-          session.requests.push(request);
+          if(!request){
+            const targetOperationId=prior&&(continueOperationId||prior.status==='waiting'||prior.status==='finished')?prior.operationId:null;
+            if(targetOperationId!==null&&selected&&selected.request.operationId===undefined){
+              // A relevant initial turn already accepted by the Coordinator
+              // may lack journal membership. Confirm that exact association
+              // before publishing a continuation that names it.
+              selected.request.operationId=targetOperationId;
+              await recordAccepted(session,selected.request);
+              attach(session,selected.request,targetOperationId);
+            }
+            // null means known absence; undefined in an older journal means
+            // unknown correlation, never permission to bind a different question.
+            const questionId=targetOperationId!==null&&prior?.waiting?.kind==='question'?prior.waiting.questionId:null;
+            const shortcut=/^\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)/u.exec(text);
+            const skill=shortcut&&api.selectSkill?await api.selectSkill(session.cwd,shortcut[1]):undefined;
+            const view=await api.settings({cwd:session.cwd},selectedProfile,selectedSettings);
+            const selection=view.controllerProfile;
+            if(selection.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
+            request={requestId,fingerprint,targetOperationId,questionId,controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
+            session.requests.push(request);
+          }
         }
         let operation = await storedTurn(sessionId,request,session);
         if(request.operationId!==undefined&&!operation)throw invalid('Accepted turn is unavailable; original work was not replayed');

@@ -60,8 +60,8 @@ export function createOperationStateStore(directory,ownership={}){
   const root=resolve(directory), operations=join(root,'operations-v2'), initial=initialDirectory(root);
   /** @type {Map<string,ReturnType<typeof createLocalStateStore>>} */
   const owned=new Map();
-  /** @type {Set<string>} */
-  const prepared=new Set();
+  /** @type {Map<string,boolean>} */
+  const prepared=new Map();
   let opened=false;
   /** @type {ArtifactRetention|undefined} */
   let policy;
@@ -92,19 +92,21 @@ export function createOperationStateStore(directory,ownership={}){
     if(!await readLocalOperation(sourcePath,id))return unavailable;
     return readOnly(sourcePath,read);
   }
-  /** @param {string} id */
-  async function prepare(id){
+  /** @param {string} id @param {boolean} [publishControl] */
+  async function prepare(id,publishControl=true){
     if(prepared.has(id))return;
     const local=writer(id);
     await local.maintain(policy);
-    await ownership.acquired?.(id);
-    prepared.add(id);
+    if(publishControl)await ownership.acquired?.(id);
+    prepared.set(id,publishControl);
   }
   /** @param {string} id */
   async function release(id){
     const local=owned.get(id);
     if(!local)return;
-    try{if(prepared.delete(id))await ownership.released?.(id);}finally{
+    const published=prepared.get(id);
+    prepared.delete(id);
+    try{if(published)await ownership.released?.(id);}finally{
       try{await local.close();}finally{owned.delete(id);}
     }
   }

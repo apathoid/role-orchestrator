@@ -29,7 +29,7 @@ function tagged(discriminator, variants) {
 }
 
 const version = oneOf(1);
-const cancellation = oneOf('client', 'user', 'shutdown', 'superseded', 'provider');
+const cancellation = oneOf('client', 'user', 'shutdown', 'superseded', 'provider', 'orphaned');
 const certainty = oneOf('sent', 'not_sent', 'unknown');
 const status = oneOf('active', 'waiting', 'finished', 'cancelled');
 const effect = oneOf('none', 'possible', 'confirmed', 'unknown');

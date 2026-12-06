@@ -171,10 +171,10 @@ export async function openRuntime(options, onStoreOpen) {
         }
       });
     }
-    const { submit, resume, inspect, inspectFinding, findRequest, cancel, subscribeActivity } = coordinator;
+    const { submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, subscribeActivity } = coordinator;
     /** @param {string} operationId */
     const trace = async operationId => operationTrace(await inspect(operationId), redaction);
-    const api = Object.freeze({ submit, resume, inspect, inspectFinding, findRequest, cancel, settings,
+    const api = Object.freeze({ submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, settings,
       ownsOperation:store.ownsOperation,
       async inputCapabilities(){
         const entries=await catalog.list();

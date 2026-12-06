@@ -88,7 +88,7 @@
  *   load: (operationId: string) => Promise<Operation | undefined>,
  *   supportsUserPayloadCommit?:true,
  *   acquireOperation?: (operationId: string, create?: boolean, prepare?: boolean) => Promise<void>,
- *   prepareOperation?: (operationId: string) => Promise<void>,
+ *   prepareOperation?: (operationId: string, publishControl?: boolean) => Promise<void>,
  *   releaseOperation?: (operationId: string) => Promise<void>,
  *   ownsOperation?: (operationId: string) => boolean,
  *   assertOperationIdle?: (operationId: string) => Promise<void>,
