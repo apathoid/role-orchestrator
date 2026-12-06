@@ -251,3 +251,115 @@ test('C30-R T45-T49 binding before confirmed initial commit never triggers dupli
     assert.equal(next.invocations.length,1);
   }finally{await next.api.close();}
 });
+
+
+// Actual crash at existing durable boundaries; settlement is not resume.
+for(const [boundary,status,effects] of [
+  ['after_reservation','reserved',0],
+  ['after_provider_dispatch','dispatched',1],
+  ['after_outcome_commit','terminal',1],
+])test('C30-R8 orphan settlement preserves '+status+' semantics and does not dispatch',{timeout:10000},async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'ro-orphan-'));
+  t.after(()=>fs.rm(directory,{recursive:true,force:true}));
+  const child=fork(new URL('../fixtures/dispatch-crash.js',import.meta.url),
+    [directory,boundary,'','scoped',status==='dispatched'?'artifact':''],{silent:true});
+  const exit=once(child,'exit');
+  t.after(async()=>{child.kill('SIGKILL');await exit;});
+  const {operationId}=await Promise.race([
+    once(child,'message').then(([message])=>message),
+    exit.then(()=>assert.fail('Child exited before crash boundary')),
+  ]);
+  child.kill('SIGKILL');assert.deepEqual(await exit,[null,'SIGKILL']);
+  const hooks=[];
+  const store=createOperationStateStore(directory,{
+    acquired:id=>hooks.push(['acquired',id]),released:id=>hooks.push(['released',id]),
+  });
+  const peer=createOperationStateStore(directory);
+  await Promise.all([store.open({maxBytes:0}),peer.open()]);
+  const first=setup({store,idPrefix:'orphan-a-'}),second=setup({store:peer,idPrefix:'orphan-b-'});
+  try{
+    const before=await store.load(operationId);
+    assert.equal(before.status,'active');
+    assert.equal(before.attempts[0].status,status);
+    await assert.rejects(first.api.settleOrphan(operationId,before.generation+1),{code:'STORE_CONFLICT'});
+    assert.deepEqual(await store.load(operationId),before);
+    assert.deepEqual(hooks,[]);
+    // A foreign actual writer cannot be displaced, even without any
+    // provider activity in the test runtime.
+    await peer.acquireOperation(operationId,false,false);
+    await assert.rejects(first.api.settleOrphan(operationId,before.generation),{code:'STATE_STORE_IN_USE'});
+    await peer.releaseOperation(operationId);
+    // A same-generation technical record must not become a revision gate.
+    await peer.acquireOperation(operationId,false,false);
+    const extra=applyEvent(before,{kind:'action.deferred',actionId:'other',code:'RESOURCE_LIMIT',
+      eventId:'same-generation-revision',operationId,receivedAt:101});
+    assert.equal(extra.kind,'applied');
+    assert.deepEqual(await peer.commit(operationId,before.revision,extra.state),{kind:'committed'});
+    await peer.releaseOperation(operationId);
+    const saved=await first.api.settleOrphan(operationId,before.generation);
+    assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'orphaned');
+    assert.deepEqual(saved.events.slice(0,extra.state.events.length),extra.state.events);
+    assert.equal(saved.generation,before.generation);
+    assert.deepEqual(resourceSnapshot(saved),resourceSnapshot(extra.state));
+    const attempt=saved.attempts[0];assert.equal(attempt.status,'terminal');
+    if(status==='reserved'){assert.equal(attempt.dispatchCertainty,'not_sent');assert.equal(attempt.outcome.effect,'none');}
+    if(status==='dispatched'){assert.equal(attempt.dispatchCertainty,'unknown');assert.equal(attempt.outcome.effect,'unknown');assert.equal(attempt.outcome.terminal,'unknown');}
+    if(status==='terminal')assert.deepEqual(attempt,before.attempts[0]);
+    assert.deepEqual(await second.api.settleOrphan(operationId,before.generation),saved);
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+    assert.equal(first.invocations.length+second.invocations.length,0);
+    assert.deepEqual(hooks,[],'maintenance-only writer has no execution descriptor hooks');
+    await peer.assertOperationIdle(operationId);
+    await store.close();await store.open({maxBytes:0});
+    assert.deepEqual(await store.load(operationId),saved);
+    if(status==='dispatched'){
+      const observation=saved.events.flatMap(e=>e.observations??[]).find(o=>o.artifact);
+      assert.ok(observation,'actual captured artifact retained');
+      await store.acquireOperation(operationId,false,true);
+      const read=await store.readArtifact(observation.artifact,observation.artifact.size,operationId);
+      assert.equal(read.kind,'available');
+      assert.deepEqual(Buffer.from(read.bytes),Buffer.from('orphan artifact 🧪'));
+      await store.releaseOperation(operationId);
+    }
+    const recorded=await fs.readFile(join(directory,'external-effects'),'utf8').catch(error=>{
+      if(error.code!=='ENOENT')throw error;return '';
+    });
+    assert.equal(recorded,'effect\n'.repeat(effects));
+  }finally{await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([store.close(),peer.close()]);}
+});
+
+for(const mode of ['before','after'])test('C30-R8 unconfirmed orphan cancellation '+mode+' publication does not acknowledge success',async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'ro-orphan-ack-'));
+  const store=createOperationStateStore(directory);
+  await store.open();t.after(async()=>{await store.close();await fs.rm(directory,{recursive:true,force:true});});
+  // Fail the existing reservation acknowledgement after accepting input.
+  // This is an actual active durable record without a live executor.
+  const old=setup({store:{...store,async commit(id,revision,next,payloads){
+    if(next.events.at(-1)?.kind==='attempt.reserved')return {kind:'unavailable'};
+    return store.commit(id,revision,next,payloads);
+  }}});
+  const submitted=await old.api.submit(request());
+  await assert.rejects(submitted.completion,{code:'STORE_UNAVAILABLE'});
+  await old.api.close();
+  const id=submitted.operation.operationId,before=await store.load(id);
+  assert.equal(before.status,'active');
+  let fault=true;
+  const recovery=setup({store:{...store,async commit(operationId,revision,next,payloads){
+    if(fault&&next.events.at(-1)?.kind==='operation.cancelled'){
+      fault=false;
+      if(mode==='after')assert.equal((await store.commit(operationId,revision,next,payloads)).kind,'committed');
+      return {kind:'unavailable'};
+    }
+    return store.commit(operationId,revision,next,payloads);
+  }},idPrefix:'orphan-ack-'});
+  try{
+    await assert.rejects(recovery.api.settleOrphan(id,before.generation),{code:'STORE_UNAVAILABLE'});
+    assert.equal(store.ownsOperation(id),false);
+    const observed=await store.load(id);
+    assert.equal(observed.status,mode==='before'?'active':'cancelled');
+    const saved=await recovery.api.settleOrphan(id,before.generation);
+    assert.equal(saved.status,'cancelled');
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+    assert.equal(recovery.invocations.length+old.invocations.length,0);
+  }finally{await recovery.api.close();}
+});

@@ -716,16 +716,18 @@ export function createOrchestrator(deps) {
   async function settleOrphan(operationId,generation){
     return serialize(async()=>{
       requireRunning();
-      if(!store.acquireOperation||!store.releaseOperation||hasLocalExecutionObligations(operationId))
-        throw new OrchestrationError('STATE_STORE_IN_USE','Operation has local execution obligations or no scoped writer');
+      if(!store.acquireOperation||!store.releaseOperation||hasLocalExecutionObligations(operationId)){
+        const state=await inspect(operationId);
+        authorizeRedelivery(state);
+        return state;
+      }
       return withOperation(operationId,async()=>{
         const state=await inspect(operationId);
         authorizeRedelivery(state);
         if(state.status!=='active')return state;
         if(state.generation!==generation)
           throw new OrchestrationError('STORE_CONFLICT','Operation generation changed; send a new request');
-        if(hasLocalExecutionObligations(operationId))
-          throw new OrchestrationError('STATE_STORE_IN_USE','Operation has local execution obligations');
+        if(hasLocalExecutionObligations(operationId))return state;
         requireRunning();
         // Maintenance is still the existing scoped preparation, but this
         // writer is not a live execution/control owner. Terminalize abandoned

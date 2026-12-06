@@ -31,6 +31,11 @@ test('C30 A180-A185 scoped ownership, continuation identity and same-hash artifa
     const one=await first.api.submit(request({requestId:'one',text:'first'}));
     await entered;
     const idA=one.operation.operationId;
+    const active=await a.load(idA);
+    assert.equal((await first.api.settleOrphan(idA,active.generation)).status,'active');
+    assert.deepEqual(await a.load(idA),active);
+    assert.equal(a.ownsOperation(idA),true);
+    await assert.rejects(second.api.settleOrphan(idA,active.generation),{code:'STATE_STORE_IN_USE'});
     await assert.rejects(second.api.resume(idA),{code:'STATE_STORE_IN_USE'});
     await assert.rejects(second.api.submit(request({requestId:'one',text:'first'})),{code:'STATE_STORE_IN_USE'});
     const two=await(await second.api.submit(request({requestId:'two',text:'second'}))).completion;
@@ -462,6 +467,8 @@ test('C30-R2 T34-T35 background Worker finding after Controller clarification re
     const id=waiting.operationId;
     assert.equal(waiting.status,'waiting');assert.equal(waiting.waiting.kind,'question');
     assert.ok(workerId);
+    assert.deepEqual(await first.api.settleOrphan(id,waiting.generation),waiting);
+    assert.equal(a.ownsOperation(id),true);
     await assert.rejects(b.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
     release.resolve();await findingCommitted.promise;
     for(let i=0;i<100&&a.ownsOperation(id);i++)await new Promise(resolve=>setTimeout(resolve,10));

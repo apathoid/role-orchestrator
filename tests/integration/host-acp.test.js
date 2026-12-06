@@ -2938,3 +2938,35 @@ test('C30-R8 T01 actual crashed ACP owner no longer blocks ordinary prompt after
     if(opened)await reader.close();
   }
 }));
+
+
+for(const signal of ['SIGINT','SIGTERM'])test('C30-R8 graceful '+signal+' persists cancellation and lifecycle diagnostics',{timeout:15000},()=>withOwnedRun('C30R8-signal',async cwd=>{
+  const config=await fixture(cwd),directory=join(cwd,'state'),link=launch(cwd,config);
+  let closed=false;
+  try{
+    await initialize(link.agent);
+    const {sessionId}=await link.agent.request(a.session.new,{cwd,mcpServers:[]});
+    void prompt(link.agent,sessionId,'hold unknown effect').catch(()=>{});
+    await link.progress;
+    // Do not close stdin: test the existing signal handler independently.
+    const exited=once(link.child,'close');
+    link.child.kill(signal);
+    assert.deepEqual(await Promise.race([exited,delay(8000,undefined,{ref:false}).then(()=>{throw Error('Signal shutdown blocked');})]),[0,null]);
+    closed=true;
+    const names=await snapshotFiles(directory);assert.equal(names.length,1);
+    const saved=JSON.parse(await readFile(join(directory,names[0]),'utf8'));
+    assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'shutdown');
+    assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
+    const logDir=join(directory,'diagnostics');
+    const logs=(await Promise.all((await readdir(logDir)).filter(name=>name.endsWith('.ndjson')).map(name=>readFile(join(logDir,name),'utf8'))))
+      .flatMap(body=>body.trim().split('\n').filter(Boolean).map(JSON.parse));
+    assert.ok(logs.some(e=>e.eventName==='acp.signal_received'&&e.reasonCode===signal));
+    assert.ok(logs.some(e=>e.eventName==='acp.transport_closed'));
+    assert.ok(logs.some(e=>e.eventName==='runtime.shutdown_requested'));
+    assert.ok(logs.some(e=>e.eventName==='application.shutdown_started'));
+    assert.ok(logs.some(e=>e.eventName==='runtime.cleanup_completed'));
+    assert.equal(logs.filter(e=>e.eventName==='runtime.shutdown_requested').length,1);
+  }finally{
+    if(!closed&&link.child.exitCode===null&&link.child.signalCode===null){const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;}
+  }
+}));

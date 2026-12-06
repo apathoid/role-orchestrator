@@ -578,7 +578,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               for(const id of current.operations)if(!session.operations.includes(id))session.operations.push(id);
             }else{
               const target=await defaultTarget(current);
-              if(target?.operation.operationId!==prior.operationId||target.operation.generation!==prior.generation)
+              if(target?.operation.operationId!==prior.operationId)
                 throw storageIssue('STORE_CONFLICT','Default Operation changed; send a new request');
               if(connection.signal.aborted)throw invalid('ACP connection closed');
               if(api.settleOrphan){

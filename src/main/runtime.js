@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { emitDiagnostic } from '../core/diagnostics.js';
 import { mkdir } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import { createOperationStateStore } from '../adapters/state/operation-store.js';
@@ -159,17 +160,32 @@ export async function openRuntime(options, onStoreOpen) {
         maxConcurrentInvocations: base.resources.maxConcurrentInvocations,
       },
     });
+    // Runtime-local technical diagnostics, independent of Operation
+    // revisions. No bodies, synchronous flush or extra lifecycle hooks.
+    let lifecycleSequence=0;
+    /** @param {string} eventName @param {string} reasonCode @param {'info'|'error'} [level] */
+    function lifecycle(eventName,reasonCode,level='info'){
+      emitDiagnostic(diagnostics,{schemaVersion:1,eventId:ids.newId(),receivedAt:clock.now(),
+        sequence:++lifecycleSequence,level,component:'runtime',eventName,reasonCode});
+    }
     /** @type {Promise<void> | undefined} */
     let closing;
     function close() {
-      return closing ??= coordinator.close().finally(async () => {
-        try { await registry.close(); }
-        finally {
+      return closing ??= (async()=>{
+        lifecycle('runtime.shutdown_requested','SHUTDOWN');
+        try{
+          lifecycle('application.shutdown_started','SHUTDOWN');
+          try{await coordinator.close();}
+          finally{try{await registry.close();}finally{await store.close();}}
+          lifecycle('runtime.cleanup_completed','COMPLETED');
+        }catch(error){
+          lifecycle('runtime.cleanup_failed','SHUTDOWN_FAILED','error');
+          throw error;
+        }finally{
           try { await diagnostics.flush(); } catch { /* Best effort. */ }
           diagnostics.close();
-          await store.close();
         }
-      });
+      })();
     }
     const { submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, subscribeActivity } = coordinator;
     /** @param {string} operationId */
@@ -202,7 +218,7 @@ export async function openRuntime(options, onStoreOpen) {
       trace,
       subscribe: diagnostics.subscribe, subscribeExecution: (/** @type {import('../core/ports.js').ActivityScope} */ scope, /** @type {import('../application/events.js').EventListener} */ listener) => diagnostics.subscribe(listener, scope), subscribeActivity, pendingInteractions: interactions.pending,
       respondInteraction: interactions.respond, configurationRef, close });
-    return { api, coordinator, permissions, interactions, configurationRef, directory, catalog, close };
+    return { api, coordinator, permissions, interactions, configurationRef, directory, catalog, close, lifecycle };
   } catch (error) {
     try { await extensions?.close(); }
     finally {

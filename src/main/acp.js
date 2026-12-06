@@ -70,7 +70,9 @@ export async function runAcpStdio(args) {
         ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin), { maxMessageBytes: userContentFrameBytes(maximumUserContentMaxBytes) }), mode, progressDisplay,
         (operationId,turn,signal,onOmitted)=>renderOrderedTurn(turn,ref=>runtime.api.readUserPayload(operationId,ref),undefined,signal,onOmitted),await runtime.api.inputCapabilities());
       const { connection } = host;
-      const interrupt = () => {
+      /** @param {NodeJS.Signals} signal */
+      const interrupt = signal => {
+        runtime.lifecycle('acp.signal_received',signal);
         connection.close();
         void shutdown().catch(() => {});
       };
@@ -80,6 +82,7 @@ export async function runAcpStdio(args) {
         try {
           await connection.closed;
         } finally {
+          runtime.lifecycle('acp.transport_closed','DISCONNECTED');
           // A Turn may be waiting for a provider that only stops on
           // cancellation. Initiate the same shutdown as a signal before
           // waiting for its completion. Journal publication is independent

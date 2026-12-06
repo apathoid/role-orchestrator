@@ -5,7 +5,7 @@ import { createOperationStateStore } from '../../src/adapters/state/operation-st
 import { final, setup } from './application.js';
 import { request } from './core.js';
 
-const [, , directory, boundary, cwd, layout] = process.argv;
+const [, , directory, boundary, cwd, layout, capture] = process.argv;
 const durable = layout==='scoped'?createOperationStateStore(directory):createLocalStateStore(directory);
 await durable.open();
 const pause = (operationId, delivered = false) => {
@@ -35,6 +35,7 @@ const { api } = setup({
   },
   async respond(invocation) {
     await appendFile(join(directory, 'external-effects'), 'effect\n', { flush: true });
+    if(capture==='artifact')await invocation.contextAccess.captureArtifact(Buffer.from('orphan artifact 🧪'));
     return boundary === 'after_provider_dispatch' ? pause(operationId) : final(invocation);
   },
 });
