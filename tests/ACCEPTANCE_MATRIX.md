@@ -839,7 +839,7 @@ A194 N-R8.1–5 UNVERIFIED; actual native cause not established, no active recon
 
 ## C30-R8.1 — Orphan durability, authority and admission regressions
 
-Applicable A180, A182–A184, A186, A188–A194. Tests-only RED `5e698d1881fac4d37f67fdd1b76857957e42f189` [integration rerun](https://github.com/apathoid/role-orchestrator/actions/runs/47658152156/job/146110588101) reproduces actual directory sync failure followed by invalid admission and retired execution-profile denial. Initial fix `99bfd6bcb340d54fbf089a1d7cf7922bb57cc1bb` all five workflows SUCCESS (822 integration tests). Final expanded test run pending.
+Applicable A180, A182–A184, A186, A188–A194. Tests-only RED `5e698d1881fac4d37f67fdd1b76857957e42f189` [integration rerun](https://github.com/apathoid/role-orchestrator/actions/runs/47658152156/job/146110588101) reproduces actual directory sync failure followed by invalid admission and retired execution-profile denial. Initial fix `99bfd6bcb340d54fbf089a1d7cf7922bb57cc1bb` all five workflows SUCCESS (822 integration tests). Expanded engineering checkpoint `00aefcbc41761a23894bf6fa5142b7e67b513a27`: 5/5 workflows, 14/14 jobs, 1022 root, 839 integration, 15 PTY SUCCESS; see STATUS for exact-SHA links. Documentation follow-up CI separate.
 
 | IDs | Regression evidence / boundary |
 | --- | --- |
