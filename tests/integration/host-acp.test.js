@@ -3533,7 +3533,7 @@ async function sessionCloseCase(name,run,options={}){
     const host=serveAcp(api,directory,{...server,readable:server.readable.pipeThrough(new TransformStream({transform(frame,controller){
       frames.push(frame);controller.enqueue(frame);
     }}))});
-    const remote=client().onNotification(c.session.update,({params})=>messages.push(params)).connect(ndJsonStream(input.writable,out.readable));
+    const remote=client().onNotification(c.session.update,({params})=>{messages.push(params);options.onUpdate?.(params);}).connect(ndJsonStream(input.writable,out.readable));
     const send=(id,text,requestId,signal)=>remote.agent.request(a.session.prompt,{sessionId:id,prompt:[{type:'text',text}],_meta:{roleOrchestrator:{requestId}}},signal?{cancellationSignal:signal,stopWaitingOnCancel:false}:undefined);
     const create=async()=> (await remote.agent.request(a.session.new,{cwd,mcpServers:[]})).sessionId;
     const load=id=>remote.agent.request(a.session.load,{sessionId:id,cwd,mcpServers:[]});
@@ -4368,4 +4368,231 @@ for(const scenario of ['load-discovery','settings-discovery','load-publication',
       }}),
     });
   }finally{restore();}
+});
+
+
+for(const fault of ['before','after','twice','eof'])test('C30-R9.1 J01-J04/J06-J08 membership '+fault+' during close preserves accepted identity and recovery',{timeout:20000},async()=>{
+  const {default:fs}=await import('node:fs');
+  const {syncBuiltinESMExports}=await import('node:module');
+  const {serveAcp}=await import('../../src/hosts/acp.js');
+  const {setup}=await import('../fixtures/application.js');
+  const originalRename=fs.promises.rename,originalOpen=fs.promises.open;
+  const gate={entered:Promise.withResolvers(),release:Promise.withResolvers()},held=Promise.withResolvers(),cancelCommitted=Promise.withResolvers();
+  let armed=false,op,afterRename=false,failures=fault==='twice'?2:1,faultCount=0;
+  const restore=()=>{armed=false;fs.promises.rename=originalRename;fs.promises.open=originalOpen;syncBuiltinESMExports();gate.release.resolve();};
+  try{
+    await sessionCloseCase('C30R91-membership',async({cwd,directory,store,fx,api,send,create,close,enteredClose,journal,remote,host,messages})=>{
+      const id=await create(),file=join(directory,'sessions-v2',id,'journal.json');
+      assert.equal((await send(id,'history','history')).stopReason,'end_turn');
+      const history=await journal(id),previous=await store.load(history.operations[0]);
+      fs.promises.rename=async(from,to)=>{
+        if(armed&&String(to)===file&&failures){
+          const next=JSON.parse(await readFile(from,'utf8'));
+          if(next.requests.some(r=>r.requestId==='old'&&r.operationId)){
+            if(faultCount===0){gate.entered.resolve();await gate.release.promise;}
+            if(fault==='after'){
+              await originalRename(from,to);afterRename=true;return;
+            }
+            failures--;faultCount++;throw Object.assign(Error('before membership rename'),{code:'EIO'});
+          }
+        }
+        return originalRename(from,to);
+      };
+      fs.promises.open=async(path,...args)=>{
+        const handle=await originalOpen(path,...args);
+        if(String(path)===join(directory,'sessions-v2',id)&&args[0]==='r'&&afterRename){
+          const sync=handle.sync.bind(handle);
+          handle.sync=async()=>{
+            if(afterRename&&failures){afterRename=false;failures--;faultCount++;throw Object.assign(Error('membership directory sync fault'),{code:'EIO'});}
+            return sync();
+          };
+        }
+        return handle;
+      };syncBuiltinESMExports();
+      const meta={roleOrchestrator:{requestId:'old',newOperation:true}};
+      const pending=prompt(remote.agent,id,'hold',meta);pending.catch(()=>{});
+      await Promise.all([held.promise,gate.entered.promise]);
+      const pendingJournal=await journal(id);
+      assert.equal(pendingJournal.requests[1].operationId,undefined);
+      const closing=close(id);closing.catch(()=>{});
+      await enteredClose.promise;
+      await cancelCommitted.promise;
+      if(fault==='eof'){
+        remote.close();host.connection.close();
+        const shutdown=fx.api.close();
+        gate.release.resolve();
+        await Promise.allSettled([closing,pending,shutdown,host.drain()]);
+      }else{
+        gate.release.resolve();
+        assert.deepEqual(await closing,{});
+        assert.equal((await pending).stopReason,'cancelled');
+        assert.ok(messages.some(m=>m.update.content?.text?.includes('Session membership not confirmed')));
+        if(fault==='twice')assert.ok(messages.some(m=>m.update.content?.text?.includes('Historical response boundary could not be persisted')));
+      }
+      assert.equal(faultCount,fault==='twice'?2:1);
+      const saved=await store.load(op);
+      assert.equal(saved.cancellation,'client');
+      assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+      assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
+      assert.deepEqual(await store.load(previous.operationId),previous);
+      assert.equal(fx.invocations.length,2);
+      await store.assertOperationIdle(op);
+      const detached=await journal(id);
+      assert.deepEqual(detached.requests[0],history.requests[0]);
+      if(fault==='twice')assert.equal(detached.requests[1].operationId,undefined);
+      else assert.equal(detached.requests[1].operationId,op);
+      restore();
+      const peerStore=createOperationStateStore(directory);await peerStore.open();
+      const peer=setup({store:peerStore,idPrefix:'r91-peer-'});
+      const out=new TransformStream(),input=new TransformStream();
+      const recovering=Promise.withResolvers(),continueLoad=Promise.withResolvers(),peerClose=Promise.withResolvers();
+      let pauseRecovery=fault==='twice';
+      const peerHost=serveAcp({...peer.api,ownsOperation:peerStore.ownsOperation,configurationRef:'test-config',settings:api.settings,
+        async findRequest(...args){
+          const result=await peer.api.findRequest(...args);
+          if(pauseRecovery&&result?.operationId===op){pauseRecovery=false;recovering.resolve();await continueLoad.promise;}
+          return result;
+        },
+        lifecycle(event){if(event==='acp.session_close_received')peerClose.resolve();},
+      },directory,ndJsonStream(out.writable,input.readable));
+      const peerRemote=client().onNotification(c.session.update,()=>{}).connect(ndJsonStream(input.writable,out.readable));
+      try{
+        await initialize(peerRemote.agent);
+        const load=()=>peerRemote.agent.request(a.session.load,{sessionId:id,cwd,mcpServers:[]});
+        if(fault==='twice'){
+          // L02: close while resolving provable membership, before any
+          // authoritative normalization is started. A subsequent load can
+          // recover the same facts, without dispatch.
+          const loading=load();loading.catch(()=>{});
+          await recovering.promise;
+          const closed=peerRemote.agent.request(a.session.close,{sessionId:id});
+          await peerClose.promise;
+          continueLoad.resolve();
+          await assert.rejects(loading,/closed/);
+          assert.deepEqual(await closed,{});
+          assert.deepEqual(await journal(id),detached);
+        }
+        await load();
+        const recovered=await journal(id);
+        assert.equal(recovered.requests[1].operationId,op);
+        assert.deepEqual(recovered.requests[0],history.requests[0]);
+        for(const key of ['requestId','fingerprint','targetOperationId','questionId','controllerProfile','userSettings'])
+          assert.deepEqual(recovered.requests[1][key],pendingJournal.requests[1][key]);
+        assert.equal((await prompt(peerRemote.agent,id,'hold',meta)).stopReason,'cancelled');
+        assert.equal(peer.invocations.length,0);
+        assert.deepEqual(await peerStore.load(op),saved);
+      }finally{
+        continueLoad.resolve();peerRemote.close();peerHost.connection.close();
+        await Promise.allSettled([peer.api.close(),peerHost.drain(),peerRemote.closed,peerHost.connection.closed]);await peerStore.close();
+      }
+    },{
+      cleanup:restore,
+      wrapApi:api=>({async submit(input,accepted,namespace,admission){
+        return api.submit(input,id=>{if(input.text==='hold'){armed=true;op=id;}accepted?.(id);},namespace,admission);
+      }}),
+      wrapStore:store=>({...store,async commit(id,revision,next,payloads){
+        const result=await store.commit(id,revision,next,payloads);
+        if(id===op&&next.events.at(-1)?.kind==='operation.cancelled'&&result.kind==='committed')cancelCommitted.resolve();
+        return result;
+      }}),
+      respond:async inv=>{
+        if(inv.context[0].value==='hold'){
+          held.resolve();await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
+          return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
+        }
+        return (await import('../fixtures/application.js')).final(inv);
+      },
+    });
+  }finally{restore();}
+});
+
+test('C30-R9.1 J05 contradictory canonical membership during close fails without rewriting identity',{timeout:15000},async()=>{
+  const gate={entered:Promise.withResolvers(),release:Promise.withResolvers()},held=Promise.withResolvers();
+  await sessionCloseCase('C30R91-membership-conflict',async({directory,store,fx,send,create,close,enteredClose,journal})=>{
+    const id=await create(),pending=send(id,'hold','old');pending.catch(()=>{});
+    await Promise.all([gate.entered.promise,held.promise]);
+    const op=fx.invocations[0].operationId;
+    const canonical=await journal(id);canonical.requests[0].fingerprint='contradictory canonical fingerprint';
+    await writeFile(join(directory,'sessions-v2',id,'journal.json'),JSON.stringify(canonical));
+    const closing=close(id);closing.catch(()=>{});
+    await enteredClose.promise;
+    gate.release.resolve();
+    await assert.rejects(closing,e=>e.code===-32602&&e.message==='Accepted request identity conflict');
+    await assert.rejects(pending,e=>e.code===-32602&&e.message==='Accepted request identity conflict');
+    assert.deepEqual(await journal(id),canonical);
+    const saved=await store.load(op);
+    assert.equal(saved.cancellation,'client');
+    await store.assertOperationIdle(op);
+    assert.equal(fx.invocations.length,1);
+    // Retry can detach; it must not repair or erase the identity conflict.
+    assert.deepEqual(await close(id),{});
+    assert.deepEqual(await journal(id),canonical);
+  },{
+    cleanup:()=>gate.release.resolve(),
+    wrapApi:api=>({async submit(...args){
+      const submitted=await api.submit(...args);gate.entered.resolve();await gate.release.promise;return submitted;
+    }}),
+    respond:async inv=>{
+      held.resolve();await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
+      return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
+    },
+  });
+});
+
+for(const mode of ['close','eof'])test('C30-R9.1 L04/L07/L10 '+mode+' during historical replay drains only local attachment',{timeout:15000},async()=>{
+  const gate={entered:Promise.withResolvers(),release:Promise.withResolvers()};let armed=false;
+  await sessionCloseCase('C30R91-replay',async({store,fx,send,create,load,close,enteredClose,journal,messages,remote,host})=>{
+    const id=await create();assert.equal((await send(id,'history','old')).stopReason,'end_turn');
+    const before=await journal(id),saved=await store.load(before.operations[0]),count=messages.length;
+    armed=true;
+    const loading=load(id);loading.catch(()=>{});
+    await gate.entered.promise;
+    const closing=close(id);closing.catch(()=>{});
+    await enteredClose.promise;
+    if(mode==='eof'){
+      remote.close();host.connection.close();
+      const shutdown=fx.api.close();
+      gate.release.resolve();
+      await Promise.allSettled([loading,closing,shutdown,host.drain()]);
+    }else{
+      gate.release.resolve();
+      await assert.rejects(loading,/closed/);
+      assert.deepEqual(await closing,{});
+      assert.equal(messages.length,count);
+      await load(id);
+      assert.ok(messages.length>count);
+    }
+    assert.deepEqual(await journal(id),before);
+    assert.deepEqual(await store.load(saved.operationId),saved);
+    assert.equal(fx.invocations.length,1);
+  },{
+    cleanup:()=>gate.release.resolve(),
+    wrapApi:api=>({async inspect(...args){
+      const state=await api.inspect(...args);
+      if(armed){armed=false;gate.entered.resolve();await gate.release.promise;}
+      return state;
+    }}),
+  });
+});
+
+test('C30-R9.1 L08 stale skill advertisement is fenced by attachment identity',{timeout:15000},async()=>{
+  const old=Promise.withResolvers(),release=Promise.withResolvers(),returned=Promise.withResolvers(),advertised=Promise.withResolvers();
+  let count=0;
+  await sessionCloseCase('C30R91-skills',async({create,close,load,remote,messages})=>{
+    const id=await create();await old.promise;
+    assert.deepEqual(await close(id),{});
+    await load(id);await advertised.promise;
+    release.resolve();await returned.promise;
+    await remote.agent.request(a.session.close,{sessionId:'unknown-session'});
+    const commands=messages.filter(m=>m.sessionId===id&&m.update.sessionUpdate==='available_commands_update').flatMap(m=>m.update.availableCommands);
+    assert.deepEqual(commands.map(c=>c.name),['new-skill']);
+    await close(id);
+  },{
+    cleanup:()=>release.resolve(),
+    wrapApi:()=>({async skills(){
+      if(++count===1){old.resolve();await release.promise;returned.resolve();return {commands:[{name:'old-skill',description:'old'}]};}
+      return {commands:[{name:'new-skill',description:'new'}]};
+    }}),
+    onUpdate:params=>{if(params.update.sessionUpdate==='available_commands_update'&&params.update.availableCommands.some(c=>c.name==='new-skill'))advertised.resolve();},
+  });
 });
