@@ -3971,7 +3971,7 @@ test('C30-R9 accepted input fenced before dispatch retains retryable ownership a
 
 for(const fault of ['error','drain'])test('C30-R9.1 M02-M04 accepted B cancels independently of A '+fault,{timeout:15000},async()=>{
   const ready=Promise.withResolvers(),accept=Promise.withResolvers(),release=Promise.withResolvers(),cleanup=Promise.withResolvers(),started=Promise.withResolvers(),cancelledB=Promise.withResolvers();
-  let A,B,armed=false,fail=true;
+  let A,B,armed=false,fail=true,draining=false;
   const calls=[];
   await sessionCloseCase('C30R91-multi',async({store,fx,send,create,close,enteredClose,journal,remote})=>{
     const id=await create(),peer=await create();
@@ -4016,12 +4016,12 @@ for(const fault of ['error','drain'])test('C30-R9.1 M02-M04 accepted B cancels i
     cleanup:()=>{fail=false;release.resolve();cleanup.resolve();},
     wrapApi:api=>({async closeOwnedOperation(id,associated){
       calls.push(id);
-      if(id===A&&fail)started.resolve();
+      if(id===A&&fail){draining=true;started.resolve();}
       const result=await api.closeOwnedOperation(id,associated);
       if(id===B)cancelledB.resolve();
       return result;
     }}),
-    providerClose:async()=>{if(A&&fail&&fault==='drain')await cleanup.promise;},
+    providerClose:async()=>{if(draining&&fail&&fault==='drain')await cleanup.promise;},
     wrapStore:store=>({...store,async commit(id,revision,next,payloads){
       if(id===A&&fail&&fault==='error'&&next.events.at(-1)?.kind==='operation.cancelled')return {kind:'unavailable'};
       const result=await store.commit(id,revision,next,payloads);
@@ -4095,15 +4095,16 @@ for(const recovery of ['newer-ack','released-unconfirmed','foreign-owner'])test(
   const restore=()=>{fail=false;fs.promises.open=originalOpen;fs.promises.rename=originalRename;syncBuiltinESMExports();release.resolve();};
   try{
     await sessionCloseCase('C30R91-durable-close',async({directory,store,fx,send,create,close,load,journal,logs})=>{
-      const id=await create(),pending=send(id,'hold','old');pending.catch(()=>{});
-      await held.promise;
-      op=fx.invocations[0].operationId;target=operationDirectory(directory,op);
+      const id=await create();
+      // The Store keeps its directory handle for the writer lifetime. Wrap
+      // the actual handle at acquisition, then arm the fault at cancellation.
+      const root=join(directory,'operations-v2')+'/';
       fs.promises.open=async(path,...args)=>{
         const handle=await originalOpen(path,...args);
-        if(String(path)===target&&typeof args[0]==='number'){
+        if(String(path).startsWith(root)&&typeof args[0]==='number'){
           const sync=handle.sync.bind(handle);
           handle.sync=async()=>{
-            if(fail&&renamed){syncFailures++;throw Object.assign(Error('directory sync failure'),{code:'EIO'});}
+            if(String(path)===target&&fail&&renamed){syncFailures++;throw Object.assign(Error('directory sync failure'),{code:'EIO'});}
             return sync();
           };
         }
@@ -4111,9 +4112,12 @@ for(const recovery of ['newer-ack','released-unconfirmed','foreign-owner'])test(
       };
       fs.promises.rename=async(from,to)=>{
         await originalRename(from,to);
-        if(String(to).startsWith(target+'/')&&String(to).endsWith('.json'))renamed=true;
+        if(target&&String(to).startsWith(target+'/')&&String(to).endsWith('.json'))renamed=true;
       };
-      syncBuiltinESMExports();fail=true;
+      syncBuiltinESMExports();
+      const pending=send(id,'hold','old');pending.catch(()=>{});
+      await held.promise;
+      op=fx.invocations[0].operationId;target=operationDirectory(directory,op);fail=true;
       await assert.rejects(close(id),e=>e.data?.code==='STORE_UNAVAILABLE');
       const visible=await store.load(op);
       assert.equal(visible.status,'cancelled');assert.equal(visible.cancellation,'client');

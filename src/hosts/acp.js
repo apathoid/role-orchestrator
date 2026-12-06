@@ -386,7 +386,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         report('acp.session_close_completed','COMPLETED');
       }catch(error){
         const issue=hostError(error);
-        report('acp.session_close_failed',issue.code,'error');
+        report('acp.session_close_failed',journalIssue(error),'error');
         if(error instanceof RequestError)throw error;
         throw new RequestError(-32000,issue.message,{code:issue.code,path:issue.path});
       }
@@ -474,6 +474,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         }
         session.cwd = cwd;
         let view=await settingsView(session);
+        if(connection.signal.aborted||abort.signal.aborted)throw invalid('ACP session closed');
         const unavailable=view.controllerProfile.unavailable;
         if(unavailable&&session.controllerProfile!==undefined) {
           session.controllerProfile=undefined;
@@ -483,6 +484,10 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         const changed=featureKinds.flatMap(kind=>previousOverrides[kind]!==undefined&&previousOverrides[kind]!==view.overrides[kind]?[kind+': '+previousOverrides[kind]+' → '+(view[kind]?.current??'not available')]:[]);
         if(session.userSettings!==undefined||Object.keys(view.overrides).length)session.userSettings=view.overrides;
         const options=present?configOptions(view,unavailable):[];
+        // Discovery is advisory. Close may have arrived while resolving
+        // settings or recovering membership. Do not start a new journal
+        // mutation, but allow one already publishing to finish.
+        if(connection.signal.aborted||abort.signal.aborted)throw invalid('ACP session closed');
         if(present){
           // The old object cannot overwrite an uncertain journal, but its
           // confirmed Operation membership still routes existing attempts.
@@ -490,6 +495,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             if(!sameRecord(before,session)){
               const normalized=session;
               session=await mutate(sessionId,latest=>{
+                if(abort.signal.aborted)throw invalid('ACP session closed');
                 // Preferences are validated outside the lock. Refuse a raced
                 // preference change, but retain unrelated turns and boundaries.
                 if(latest.cwd!==before.cwd||latest.controllerProfile!==before.controllerProfile||
