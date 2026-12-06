@@ -822,7 +822,7 @@ Engineering exact-SHA CI pending. A194 N-R7.1–4 UNVERIFIED; actual old Zed con
 
 ## C30-R8 — Addressed orphan settlement and shutdown evidence
 
-Existing A180, A182–A184, A186, A188–A194. Tests-only RED `5c29c1d7bf7ff9c9f13754aa5716421b474fd8be` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47654770111/job/146098544887); initial implementation `6603b7a6ac310419c2bb722b3a4d94fb0aa2a8d3` [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/47654973531) passed including actual repeated ACP crash/reload. Final exact-SHA verification pending.
+Existing A180, A182–A184, A186, A188–A194. Tests-only RED `5c29c1d7bf7ff9c9f13754aa5716421b474fd8be` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47654770111/job/146098544887); initial implementation `6603b7a6ac310419c2bb722b3a4d94fb0aa2a8d3` [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/47654973531) passed including actual repeated ACP crash/reload. Engineering checkpoint `5c2cdd63e62de426900576d0d76f845baa312e93`: all five workflows/14 jobs SUCCESS, 1003 root, 820 integration, 15 PTY (links in STATUS). Documentation follow-up exact-SHA CI separate.
 
 | Assertions | Evidence and limits |
 | --- | --- |
