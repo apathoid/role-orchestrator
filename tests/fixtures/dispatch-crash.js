@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
 import { createOperationStateStore } from '../../src/adapters/state/operation-store.js';
 import { final, setup } from './application.js';
-import { request } from './core.js';
+import { request, outcome } from './core.js';
 
 const [, , directory, boundary, cwd, layout, capture] = process.argv;
 const durable = layout==='scoped'?createOperationStateStore(directory):createLocalStateStore(directory);
@@ -33,9 +33,15 @@ const { api } = setup({
   async open() {
     if (boundary === 'before_dispatch_record') await pause(operationId);
   },
-  async respond(invocation) {
+  async respond(invocation,count) {
     await appendFile(join(directory, 'external-effects'), 'effect\n', { flush: true });
-    if(capture==='artifact')await invocation.contextAccess.captureArtifact(Buffer.from('orphan artifact 🧪'));
+    if(capture==='artifact'&&count===1){
+      // Capture must reach a real committed outcome before the crash.
+      // Continue once to leave a separate genuinely dispatched unknown attempt.
+      if(!await invocation.contextAccess.captureArtifact(Buffer.from('orphan artifact 🧪')))throw Error('Artifact capture failed');
+      return {dispatchCertainty:'sent',outcome:outcome(invocation.attemptId),
+        controllerDeclaration:{kind:'intent',value:{nextController:{continue:true}}}};
+    }
     return boundary === 'after_provider_dispatch' ? pause(operationId) : final(invocation);
   },
 });

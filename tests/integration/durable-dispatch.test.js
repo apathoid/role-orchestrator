@@ -257,7 +257,7 @@ test('C30-R T45-T49 binding before confirmed initial commit never triggers dupli
 // Actual crash at existing durable boundaries; settlement is not resume.
 for(const [boundary,status,effects] of [
   ['after_reservation','reserved',0],
-  ['after_provider_dispatch','dispatched',1],
+  ['after_provider_dispatch','dispatched',2],
   ['after_outcome_commit','terminal',1],
 ])test('C30-R8 orphan settlement preserves '+status+' semantics and does not dispatch',{timeout:10000},async t=>{
   const directory=await fs.mkdtemp(join(tmpdir(),'ro-orphan-'));
@@ -283,7 +283,12 @@ for(const [boundary,status,effects] of [
   try{
     const before=await store.load(operationId);
     assert.equal(before.status,'active');
-    assert.equal(before.attempts[0].status,status);
+    assert.equal(before.attempts.at(-1).status,status);
+    if(status==='dispatched'){
+      assert.equal(before.attempts.length,2);
+      assert.equal(before.attempts[0].status,'terminal');
+      assert.ok(before.events.flatMap(e=>e.observations??[]).some(o=>o.artifact));
+    }
     await assert.rejects(first.api.settleOrphan(operationId,before.generation+1),{code:'STORE_CONFLICT'});
     assert.deepEqual(await store.load(operationId),before);
     assert.deepEqual(hooks,[]);
@@ -305,7 +310,9 @@ for(const [boundary,status,effects] of [
       // An actual reducer-approved generation change under another writer.
       // No new provider invocation is fabricated by the fixture.
       await peer.acquireOperation(operationId,false,false);
-      const newer=applyEvent(revised,{kind:'operation.recovered',eventId:'new-generation',operationId,receivedAt:102});
+      const newer=applyEvent(revised,{kind:'operation.recovered',eventId:'new-generation',operationId,receivedAt:102,
+        trusted:{authorityRef:revised.authorityRef,configurationRef:revised.request.configurationRef,
+          limits:revised.limits,...(revised.acceptedSettings&&{settings:revised.acceptedSettings})}});
       assert.equal(newer.kind,'applied');
       assert.deepEqual(await peer.commit(operationId,revised.revision,newer.state),{kind:'committed'});
       await peer.releaseOperation(operationId);
@@ -332,10 +339,11 @@ for(const [boundary,status,effects] of [
       assert.equal(after.usage[key].known,prior.usage[key].known);
       assert.equal(after.usage[key].unknown,prior.usage[key].unknown+(status==='terminal'?0:1));
     }
-    const attempt=saved.attempts[0];assert.equal(attempt.status,'terminal');
+    const attempt=saved.attempts.at(-1);assert.equal(attempt.status,'terminal');
+    assert.deepEqual(saved.attempts.slice(0,-1),before.attempts.slice(0,-1));
     if(status==='reserved'){assert.equal(attempt.dispatchCertainty,'not_sent');assert.equal(attempt.outcome.effect,'none');}
     if(status==='dispatched'){assert.equal(attempt.dispatchCertainty,'unknown');assert.equal(attempt.outcome.effect,'unknown');assert.equal(attempt.outcome.terminal,'unknown');}
-    if(status==='terminal')assert.deepEqual(attempt,before.attempts[0]);
+    if(status==='terminal')assert.deepEqual(attempt,before.attempts.at(-1));
     assert.equal(encodeSnapshot(await second.api.settleOrphan(operationId,revised.generation)),encodeSnapshot(saved));
     assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
     assert.equal(first.invocations.length+second.invocations.length,0);
@@ -365,7 +373,8 @@ for(const [boundary,status,effects] of [
         allowed=true;
         await(await receiver.api.submit(request({requestId:'orphan-allowed'}))).completion;
         assert.equal(foreign.kind,'chunk');
-        assert.equal(foreign.sourceOperationId,operationId);
+        assert.equal(foreign.item.ref,observation.ref);
+        assert.deepEqual(JSON.parse(JSON.stringify(foreign.item.provenance)),JSON.parse(JSON.stringify(observation.provenance)));
         assert.deepEqual(Buffer.from(foreign.base64,'base64'),Buffer.from('orphan artifact 🧪'));
       }finally{await receiver.api.close();}
     }
