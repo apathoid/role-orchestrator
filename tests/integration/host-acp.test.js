@@ -3514,7 +3514,7 @@ async function sessionCloseCase(name,run,options={}){
     await store.open();
     const gates=[],gate=()=>{const value={entered:Promise.withResolvers(),release:Promise.withResolvers()};gates.push(value);return value;};
     const enteredClose=Promise.withResolvers(),logs=[],messages=[];
-    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open});
+    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open,maxConcurrentInvocations:3,invocationTimeoutMs:null});
     const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
     const api={...fx.api,configurationRef:'test-config',settings,ownsOperation:store.ownsOperation,
       lifecycle(event,reason,level,details){logs.push({event,reason,level,details});if(event==='acp.session_close_received')enteredClose.resolve(details.sessionId);},
@@ -3532,6 +3532,7 @@ async function sessionCloseCase(name,run,options={}){
       await run({cwd,directory,store,fx,api,remote,host,send,create,load,close,journal,gate,enteredClose,logs,messages,final});
     }finally{
       for(const value of gates)value.release.resolve();
+      options.cleanup?.();
       remote.close();host.connection.close();
       await Promise.allSettled([fx.api.close(),host.drain(),remote.closed,host.connection.closed]);
       await store.close();
@@ -3574,6 +3575,7 @@ for(const boundary of ['settings','pending','accepted','dispatch'])test('C30-R9 
       assert.equal((await send(id,'fresh','fresh')).stopReason,'end_turn');
       assert.equal(fx.invocations.length,2);
     },{
+      cleanup:()=>barrier.release.resolve(),
       wrapApi:(api,settings)=>({
         async settings(...args){if(armed&&boundary==='settings'){armed=false;await pause();}return settings(...args);},
         async submit(...args){if(armed&&boundary==='pending'){armed=false;await pause();}return api.submit(...args);},
@@ -3700,6 +3702,7 @@ for(const mode of ['early','active','close-race'])test('C30-R9 T41-T45 native RP
       assert.deepEqual(await store.load(peerOp),peerBefore);
       await close(other);await peer;
     },{
+      cleanup:()=>gate.release.resolve(),
       wrapApi:(api,settings)=>({async settings(...args){
         if(armed&&mode==='early'){armed=false;gate.entered.resolve();await gate.release.promise;}
         return settings(...args);
@@ -3716,3 +3719,49 @@ for(const mode of ['early','active','close-race'])test('C30-R9 T41-T45 native RP
     });
   }finally{gate.release.resolve();}
 });
+
+
+for(const kind of ['permission','elicitation'])test('C30-R9 T20-T21 close cancels pending native '+kind+' on only its session',{timeout:20000},()=>withOwnedRun('C30R9-interaction',async cwd=>{
+  const config=kind==='permission'?await fixture(cwd):await fixture(cwd,{providers:{test:{adapter:'acp',launch:{
+    command:process.execPath,args:[fileURLToPath(new URL('../fixtures/acp-contract-agent.js',import.meta.url)),'host-elicitation']}}},plugins:[]});
+  const received=new Map(),both=Promise.withResolvers(),cancelled=Promise.withResolvers();
+  let firstId;
+  const link=launch(cwd,config,app=>{
+    const handler=async({params,signal})=>{
+      const stopped=Promise.withResolvers();
+      received.set(params.sessionId,{signal,stopped});
+      if(received.size===2)both.resolve();
+      if(params.sessionId===firstId){
+        await new Promise(resolve=>signal.aborted?resolve():signal.addEventListener('abort',resolve,{once:true}));
+        cancelled.resolve();
+        return kind==='permission'?{outcome:{outcome:'cancelled'}}:{action:'cancel'};
+      }
+      await stopped.promise;
+      return kind==='permission'?{outcome:{outcome:'selected',optionId:'deny'}}:{action:'accept',content:{value:'peer'}};
+    };
+    return kind==='permission'?app.onRequest(c.session.requestPermission,handler):app.onRequest(c.elicitation.create,handler);
+  });
+  const reader=createOperationStateStore(join(cwd,'state'));
+  try{
+    await reader.open();
+    await link.agent.request(a.initialize,{protocolVersion:PROTOCOL_VERSION,clientCapabilities:kind==='elicitation'?{elicitation:{form:{}}}:{}});
+    ({sessionId:firstId}=await link.agent.request(a.session.new,{cwd,mcpServers:[]}));
+    const {sessionId:other}=await link.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const p=prompt(link.agent,firstId,kind),q=prompt(link.agent,other,kind);p.catch(()=>{});q.catch(()=>{});
+    await both.promise;
+    assert.deepEqual(await link.agent.request(a.session.close,{sessionId:firstId}),{});
+    await cancelled.promise;
+    assert.equal((await p).stopReason,'cancelled');
+    assert.equal(received.get(other).signal.aborted,false);
+    received.get(other).stopped.resolve();
+    assert.equal((await q).stopReason,'end_turn');
+    const operations=await reader.list();
+    assert.equal(operations.filter(o=>o.status==='cancelled'&&o.cancellation==='client').length,1);
+    assert.equal(operations.filter(o=>o.status==='finished').length,1);
+    await link.close();
+  }finally{
+    for(const entry of received.values())entry.stopped.resolve();
+    if(link.child.exitCode===null&&link.child.signalCode===null){const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;}
+    await reader.close();
+  }
+}));
