@@ -565,7 +565,12 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           if (continueOperationId && !session.operations.includes(continueOperationId)) throw invalid('Operation belongs to another session');
           const selected=continueOperationId||newOperation||supersedeOperationId?undefined:await defaultTarget(latest);
           let prior=continueOperationId?await api.inspect(continueOperationId):selected?.operation;
-          if(prior?.status==='active'&&!continueOperationId){
+          /** @type {Awaited<ReturnType<AcpApi['settings']>>|undefined} */
+          let view;
+          if(!continueOperationId&&(prior?.status==='active'||(prior?.status==='cancelled'&&prior.cancellation==='orphaned'))){
+            // Resolve the already selected settings once, before irreversible
+            // settlement. The canonical request below still wins over them.
+            view=await api.settings({cwd:session.cwd},selectedProfile,selectedSettings);
             // Do not publish a new initial identity until this blocking
             // target is resolved. Recheck known duplicates/conflicts before
             // the addressed mutation, without holding the session writer.
@@ -580,14 +585,27 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               const target=await defaultTarget(current);
               if(target?.operation.operationId!==prior.operationId)
                 throw storageIssue('STORE_CONFLICT','Default Operation changed; send a new request');
+              if(view.controllerProfile.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
               if(connection.signal.aborted)throw invalid('ACP connection closed');
               if(api.settleOrphan){
-                try{prior=await api.settleOrphan(prior.operationId,prior.generation);}
-                catch(error){
-                  if(hostError(error).code!=='STATE_STORE_IN_USE')throw error;
+                try{
+                  prior=await api.settleOrphan(prior.operationId,prior.generation);
+                  if(notices&&prior.status==='cancelled'&&prior.cancellation==='orphaned'){
+                    const unknown=prior.attempts.some(a=>a.status==='dispatched'||a.outcome?.effect==='unknown'||a.outcome?.effect==='possible');
+                    void sendUpdate(client,sessionId,{sessionUpdate:'notice',
+                      title:'Previous interrupted operation was settled',
+                      ...(unknown&&{description:'Some external effects may remain unknown.'}),
+                      severity:unknown?'warning':'info',
+                      _meta:{roleOrchestratorSource:{source:'execution',operationId:prior.operationId,reasonCode:'CANCELLED',eventName:'operation.cancelled'}}}).catch(()=>{});
+                  }
+                }catch(error){
+                  if(hostError(error).code!=='STATE_STORE_IN_USE'||prior.status!=='active')throw error;
                 }
+              }else if(prior.status==='cancelled'){
+                throw storageIssue('STORE_UNAVAILABLE','Orphan acknowledgement is unavailable');
               }
               if(prior.status==='active')throw invalid('Previous Operation is active; explicitly choose a new Operation or wait for completion');
+              if(connection.signal.aborted)throw invalid('ACP connection closed');
             }
           }
           if(!request){
@@ -605,7 +623,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             const questionId=targetOperationId!==null&&prior?.waiting?.kind==='question'?prior.waiting.questionId:null;
             const shortcut=/^\/([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)/u.exec(text);
             const skill=shortcut&&api.selectSkill?await api.selectSkill(session.cwd,shortcut[1]):undefined;
-            const view=await api.settings({cwd:session.cwd},selectedProfile,selectedSettings);
+            view??=await api.settings({cwd:session.cwd},selectedProfile,selectedSettings);
             const selection=view.controllerProfile;
             if(selection.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
             request={requestId,fingerprint,targetOperationId,questionId,controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
@@ -665,6 +683,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               for(const update of progressDisplay==='inline'?acpExecutionInline(event,findings,mode,fact):acpExecutionNotices(event,findings,mode,fact))enqueue(update);
             });
           };
+          if(connection.signal.aborted)throw invalid('ACP connection closed');
           const submission = prior
             ? await api.resume(prior.operationId, { requestId: durableRequestId, ...userInput, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill, replaceSettings:true,
               questionId: request.questionId??undefined }, accepted)

@@ -174,7 +174,8 @@
  * @typedef {(share: {sourceOperationId: string, targetOperationId: string, ref: string, profileId: string}) => boolean} ContextShare
  * @typedef {(retry: {operationId: string, attemptId: string, actionId: string, profileId: string}) => boolean} RetryApproval
  * @typedef {{reference: string, authorize: (reference: string, profileId: string) =>
- *   'ALLOWED' | 'PERMISSION_DENIED' | 'REVOKED'}} AuthorityPort
+ *   'ALLOWED' | 'PERMISSION_DENIED' | 'REVOKED',
+ *   authorizeOperationManagement?: (reference: string, operationId: string) => 'ALLOWED' | 'PERMISSION_DENIED' | 'REVOKED'}} AuthorityPort
  * @typedef {{kind: 'input', nativeKind: string, providerRequestId: string, payload: unknown}} InteractionRequest
  * @typedef {InteractionRequest & {requestId: string, operationId: string, attemptId: string, profileId: string, deadlineAt: number | null}} PendingInteraction
  * @typedef {{kind: 'answered', payload: unknown} | {kind: 'unavailable' | 'cancelled' | 'timed_out' | 'invalid'} |

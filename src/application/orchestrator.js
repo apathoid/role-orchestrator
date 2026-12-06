@@ -708,8 +708,18 @@ export function createOrchestrator(deps) {
     return lookups;
   }
 
+  /** @param {Operation} state */
+  function authorizeOrphanManagement(state){
+    if(state.authorityRef!==authority.reference)throw new OrchestrationError('PERMISSION_DENIED','Operation belongs to another authority');
+    // Existing custom ports without an explicit management contract keep
+    // the original authorization, including their profile restrictions.
+    if(!authority.authorizeOperationManagement)return authorizeRedelivery(state);
+    const allowed=authority.authorizeOperationManagement(state.authorityRef,state.operationId);
+    if(allowed!=='ALLOWED')throw new OrchestrationError(allowed,'Operation management is outside the active grant');
+  }
+
   /**
-   * Resolve only an addressed active default target, not a provider session.
+   * Resolve only an addressed active/orphan-cancelled default target, not a provider session.
    * A missing RO writer is not evidence that external execution has stopped.
    * @param {string} operationId @param {number} generation
    */
@@ -718,12 +728,23 @@ export function createOrchestrator(deps) {
       requireRunning();
       if(!store.acquireOperation||!store.releaseOperation||hasLocalExecutionObligations(operationId)){
         const state=await inspect(operationId);
-        authorizeRedelivery(state);
+        authorizeOrphanManagement(state);
+        if(state.status==='cancelled'&&state.cancellation==='orphaned')
+          throw new OrchestrationError('STORE_UNAVAILABLE','Orphan acknowledgement requires an idle scoped writer');
         return state;
       }
       return withOperation(operationId,async()=>{
         const state=await inspect(operationId);
-        authorizeRedelivery(state);
+        authorizeOrphanManagement(state);
+        if(state.status==='cancelled'&&state.cancellation==='orphaned'){
+          // Visible rename is not a durable acknowledgement. Confirm the
+          // exact current revision under the writer without preparation,
+          // maintenance, new events or execution authority.
+          requireRunning();
+          const failure=await commit(state,state.revision);
+          if(failure)throw failure.error;
+          return state;
+        }
         if(state.status!=='active')return state;
         if(state.generation!==generation)
           throw new OrchestrationError('STORE_CONFLICT','Operation generation changed; send a new request');

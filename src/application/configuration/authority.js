@@ -19,6 +19,15 @@ export function createAuthorityGrant(grant) {
       if (revoked) return 'REVOKED';
       return permitted.has(profileId) ? 'ALLOWED' : 'PERMISSION_DENIED';
     },
+    // A user grant manages its own durable Operations independently of
+    // currently configured execution profiles. Provider grants retain their
+    // existing narrower profile-based authorization.
+    ...(origin==='user'&&{
+      authorizeOperationManagement(/** @type {string} */ referenceToCheck){
+        if(referenceToCheck!==reference)return /** @type {const} */ ('PERMISSION_DENIED');
+        return revoked?/** @type {const} */ ('REVOKED'):/** @type {const} */ ('ALLOWED');
+      },
+    }),
     revoke() { revoked = true; },
   });
 }
