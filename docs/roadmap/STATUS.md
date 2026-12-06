@@ -1,5 +1,13 @@
 # Current engineering status
 
+## C31 — Orchestration Efficiency & Native Capability Utilization (planning)
+
+- Branch `feature/orchestration-efficiency`; implementation baseline `5540a291d638871ed483e8983b1199d90498f8f8` (merged C30, [PR #13](https://github.com/apathoid/role-orchestrator/pull/13)). All five workflows SUCCESS at that exact merge SHA: [static](https://github.com/apathoid/role-orchestrator/actions/runs/47682359746), [regression](https://github.com/apathoid/role-orchestrator/actions/runs/47682359770), [comparative](https://github.com/apathoid/role-orchestrator/actions/runs/47682359778), [resources](https://github.com/apathoid/role-orchestrator/actions/runs/47682359789), [distribution](https://github.com/apathoid/role-orchestrator/actions/runs/47682359752). Historical R9.2 test counts below are specific to their checkpoint; not remeasured here.
+- [Approved C31 plan](C31_ORCHESTRATION_EFFICIENCY.md), C31.0–C31.5, A195–A205. Main aim is removing demonstrated inefficiency, not indiscriminate optimization. Conservative same-Invocation duplicate-body elimination only if proven lossless and smaller; native approvals and targeted discoverability conditional. Model quality, autonomy and access take priority. No production implementation yet; planning commit verification separate.
+- Next: baseline empirical audit, then only evidence-backed minimal changes; NO CHANGE is valid with justification. A195–A204 planned/unverified, A205 native UNVERIFIED. A179/A194 and other prior native obligations retain their recorded status; merge does not establish native acceptance. No merge/release authorization for C31.
+
+The C30 records below are historical checkpoints, including their original next-action statements, not current implementation authorization.
+
 ## C30-R9.2 — Stale Cancellation & Final Response Integrity
 
 - Branch `feature/operation-scoped-persistence`; reviewed baseline `dcb4073dbeb6b888a202d6480b42a9affb88edbd`: all five workflows SUCCESS. R9.1 production checkpoint `e80c9673eef198000e19d023eb96fbf69881a987`: 1074 root, 891 integration, 15 PTY.
