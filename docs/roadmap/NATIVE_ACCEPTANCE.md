@@ -33,7 +33,7 @@ The reported R7 native behavior leaves an active Operation after the old runtime
 - **N-R8.4:** verify multiple chats, initial slash suggestions, history, settings, permissions, explicit cancel and continuation.
 - **N-R8.5:** correlate per-runtime diagnostic records for signal, transport close, shutdown request, application shutdown, cancellation and cleanup with actual process observation. Missing records are not proof of no shutdown.
 
-All remain native UNVERIFIED; see engineering tests and exact-SHA status separately.
+All remain native UNVERIFIED; see engineering tests and exact-SHA status separately. C30-R8.1 additionally retest repeated Reload Agent during settlement/admission and retired Controller profile after restart with a newly selected available profile. Confirm old effect uncertainty, exact redelivery, independent chat and absence of replay. Native notices are only applicable when negotiated and configured for notices mode.
 
 ## How to verify
 

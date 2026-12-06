@@ -836,3 +836,18 @@ Existing A180, A182–A184, A186, A188–A194. Tests-only RED `5c29c1d7bf7ff9c9f
 | T36, T38–T41 | Existing admission closure and scoped write drain; no added healthy-path probe, startup scan, provider dispatch or model payload by code inspection and existing comparisons. Disconnect specifically inside orphan mutation not separately isolated. |
 
 A194 N-R8.1–5 UNVERIFIED; actual native cause not established, no active reconnect. See STATUS.
+
+## C30-R8.1 — Orphan durability, authority and admission regressions
+
+Applicable A180, A182–A184, A186, A188–A194. Tests-only RED `5e698d1881fac4d37f67fdd1b76857957e42f189` [integration rerun](https://github.com/apathoid/role-orchestrator/actions/runs/47658152156/job/146110588101) reproduces actual directory sync failure followed by invalid admission and retired execution-profile denial. Initial fix `99bfd6bcb340d54fbf089a1d7cf7922bb57cc1bb` all five workflows SUCCESS (822 integration tests). Final expanded test run pending.
+
+| IDs | Regression evidence / boundary |
+| --- | --- |
+| D01–D09 | Preserve prior before/after ACK fixture; real addressed directory-sync failure after rename, repeat across runtime restart, same-revision no extra rename and no invocation, explicit independent and normal cancelled default bypass. |
+| A01–A09 | Retired profile and provider via actual ACP subprocess restart, old redelivery authorization, replacement grant admission, foreign and revoked and custom restrictions, prior maintenance-only control-hook coverage. |
+| C01–C04/C07 | Deterministic canonical-before and conflict-after last advisory read; competing runtime/identity and changed default. No cross-Store transaction; canonical identity remains authoritative. |
+| C05–C06/T36 | Graceful disconnect during attempt outcome, after settlement and pending publication; actual SIGKILL at settled/pending boundaries; actual partial orphan outcome SIGKILL before cancellation. |
+| C08–C09 | Active to finished/waiting under real Coordinator recovery before acquisition; continuation and question ID retained. |
+| R8.1.4/R8.1.6–7 | Actual implicit and explicit crash redelivery, unavailable selected settings before settlement, negotiated notice grounded in durable facts with/without unknown effects. |
+
+Native A194 UNVERIFIED; preserve existing scoped knowledge/resource and comparative checks.

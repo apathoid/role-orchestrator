@@ -461,3 +461,43 @@ test('C30-R8.1 A01-A09 orphan management is independent of retired execution pro
     assert.equal(next.invocations[0].profile.profileId,'replacement');
   }finally{await Promise.allSettled(fixtures.map(f=>f.api.close()));}
 });
+
+
+test('C30-R8.1 SIGKILL after one orphan outcome preserves the remaining active target and prior receipt',{timeout:15000},async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'ro-orphan-partial-'));
+  t.after(()=>fs.rm(directory,{recursive:true,force:true}));
+  async function crash(boundary,argument=''){
+    const child=fork(new URL('../fixtures/dispatch-crash.js',import.meta.url),[directory,boundary,argument,'scoped'],{silent:true});
+    const exit=once(child,'exit');
+    try{
+      const [message]=await Promise.race([once(child,'message'),exit.then(()=>assert.fail('Child exited before '+boundary))]);
+      child.kill('SIGKILL');assert.deepEqual(await exit,[null,'SIGKILL']);
+      return message.operationId;
+    }finally{if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');await exit;}
+  }
+  const id=await crash('orphan_workers');
+  const store=createOperationStateStore(directory);await store.open();t.after(()=>store.close());
+  const before=await store.load(id);
+  assert.equal(before.status,'active');
+  assert.equal(before.attempts.filter(a=>a.status==='dispatched').length,2);
+  assert.equal(await crash('orphan_after_outcome',id),id);
+  const partial=await store.load(id);
+  assert.equal(partial.status,'active');
+  assert.equal(partial.attempts.filter(a=>a.status==='dispatched').length,1);
+  assert.equal(partial.events.length,before.events.length+1);
+  assert.equal(partial.events.at(-1).kind,'attempt.outcome');
+  await store.assertOperationIdle(id);
+  const {api,invocations}=setup({store,idPrefix:'last-settlement-'});
+  try{
+    const saved=await api.settleOrphan(id,partial.generation);
+    assert.equal(saved.status,'cancelled');
+    assert.equal(saved.cancellation,'orphaned');
+    assert.equal(saved.events.length,partial.events.length+2);
+    assert.deepEqual(saved.events.slice(0,partial.events.length),partial.events);
+    assert.equal(saved.attempts.filter(a=>a.outcome?.effect==='unknown').length,2);
+    assert.equal(resourceSnapshot(saved).charged,resourceSnapshot(before).charged);
+    assert.equal(invocations.length,0);
+    assert.equal(await fs.readFile(join(directory,'external-effects'),'utf8'),'effect\neffect\n');
+    await store.assertOperationIdle(id);
+  }finally{await api.close();}
+});

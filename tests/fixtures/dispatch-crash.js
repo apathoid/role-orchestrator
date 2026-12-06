@@ -12,8 +12,10 @@ const pause = (operationId, delivered = false) => {
   process.send({ operationId, delivered });
   return new Promise(() => {});
 };
-let operationId;
+let operationId,workersStarted=0;
 const { api } = setup({
+  ...(boundary==='orphan_workers'&&{maxConcurrentInvocations:3,maxInvocations:5}),
+  ...(boundary==='orphan_after_outcome'&&{idPrefix:'settlement-crash-'}),
   store: {
     ...durable,
     async commit(id, revision, next) {
@@ -25,7 +27,7 @@ const { api } = setup({
       if (result.kind !== 'committed') throw new Error('Fixture commit failed');
       if (event?.kind === 'attempt.reserved' && boundary === 'after_reservation') return pause(id);
       if (event?.kind === 'attempt.dispatched' && boundary === 'after_dispatch_record') return pause(id);
-      if (event?.kind === 'attempt.outcome' && boundary === 'after_outcome_commit') return pause(id);
+      if (event?.kind === 'attempt.outcome' && (boundary === 'after_outcome_commit'||boundary==='orphan_after_outcome')) return pause(id);
       if (event?.kind === 'operation.finished' && boundary === 'after_terminal_commit') return pause(id);
       return result;
     },
@@ -34,6 +36,15 @@ const { api } = setup({
     if (boundary === 'before_dispatch_record') await pause(operationId);
   },
   async respond(invocation,count) {
+    if(boundary==='orphan_workers'){
+      if(invocation.kind==='controller'){
+        const additions=['one','two'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',objective:actionId,expectedResult:'Worker result',contextRefs:[],dependsOn:[]}));
+        return final(invocation,{finalAssessment:undefined,additions,waitPolicy:{kind:'all_requested',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
+      }
+      await appendFile(join(directory,'external-effects'),'effect\n',{flush:true});
+      if(++workersStarted===2)return pause(operationId);
+      return new Promise(()=>{});
+    }
     await appendFile(join(directory, 'external-effects'), 'effect\n', { flush: true });
     if(capture==='artifact'&&count===1){
       // Capture must reach a real committed outcome before the crash.
@@ -45,8 +56,14 @@ const { api } = setup({
     return boundary === 'after_provider_dispatch' ? pause(operationId) : final(invocation);
   },
 });
-const submitted = await api.submit(request(cwd ? { workspaceContext: { cwd } } : undefined));
 // A live IPC channel keeps the child alive at the selected boundary.
 process.on('message', () => {});
-const completed = await submitted.completion;
-if (boundary === 'after_delivery') await pause(completed.operationId, true);
+if(boundary==='orphan_after_outcome'){
+  const prior=await durable.load(cwd);
+  await api.settleOrphan(cwd,prior.generation);
+  throw Error('Settlement did not pause after outcome');
+}else{
+  const submitted = await api.submit(request(cwd ? { workspaceContext: { cwd } } : undefined));
+  const completed = await submitted.completion;
+  if (boundary === 'after_delivery') await pause(completed.operationId, true);
+}

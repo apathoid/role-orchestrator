@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, fork } from 'node:child_process';
 import { getEventListeners, once } from 'node:events';
 import { mkdir, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -3120,7 +3120,7 @@ async function orphanAcpCase(name,run,{dispatched=false}={}){
       assert.equal(first.fx.invocations.length,0);
       if(dispatched)assert.ok(before.attempts.some(a=>a.status==='dispatched'));
       await first.close();
-      await run({connect,send,journal,gate,id,before,original,settings,final,sessionId});
+      await run({connect,send,journal,gate,id,before,original,settings,final,sessionId,cwd,directory});
     }finally{
       for(const value of gates)value.release.resolve();
       await Promise.allSettled(links.map(link=>link.close()));
@@ -3129,7 +3129,7 @@ async function orphanAcpCase(name,run,{dispatched=false}={}){
 }
 
 for(const scenario of ['canonical-before','conflict-after','contenders','default-changed'])test('C30-R8.1 C01-C04/C07 ACP orphan identity race: '+scenario,{timeout:15000},()=>orphanAcpCase('C30R81-race',async({connect,send,journal,gate,id,before,settings})=>{
-  const barrier=gate();let armed=false,settlements=0;
+  const barrier=gate(),competing=gate();let armed=false,settlements=0;
   const A=await connect('race-a-',{wrapApi:api=>({
     async settings(...args){
       if(armed&&(scenario==='canonical-before'||scenario==='default-changed')){
@@ -3145,7 +3145,9 @@ for(const scenario of ['canonical-before','conflict-after','contenders','default
       return api.settleOrphan(...args);
     },
   })});
-  const B=await connect('race-b-');
+  const B=await connect('race-b-',scenario==='contenders'?{wrapApi:api=>({async settleOrphan(...args){
+    competing.entered.resolve();await competing.release.promise;return api.settleOrphan(...args);
+  }})}:{});
   armed=true;
   const pending=send(A,'ordinary','next');pending.catch(()=>{});
   await barrier.entered.promise;
@@ -3160,7 +3162,7 @@ for(const scenario of ['canonical-before','conflict-after','contenders','default
     assert.equal((await send(B,'different','next',{newOperation:true})).stopReason,'end_turn');
     const confirmed=await journal();
     barrier.release.resolve();
-    await assert.rejects(pending,/Request id reused/);
+    await assert.rejects(pending,e=>e.code===-32602&&e.message==='Accepted request identity conflict');
     assert.equal(settlements,1);assert.equal(A.fx.invocations.length,0);assert.equal(B.fx.invocations.length,1);
     assert.deepEqual(await journal(),confirmed);
   }else if(scenario==='default-changed'){
@@ -3173,7 +3175,8 @@ for(const scenario of ['canonical-before','conflict-after','contenders','default
     // B competes while A has reached the last advisory read. Let both
     // proceed and accept a busy refusal as long as identity remains unique.
     const other=send(B,'ordinary','next');other.catch(()=>{});
-    barrier.release.resolve();
+    await competing.entered.promise;
+    barrier.release.resolve();competing.release.resolve();
     const results=await Promise.allSettled([pending,other]);
     assert.ok(results.some(r=>r.status==='fulfilled'&&r.value.stopReason==='end_turn'));
     assert.equal(A.fx.invocations.length+B.fx.invocations.length,1);
@@ -3324,4 +3327,61 @@ test('C30-R8.1 A01-A03/A08 actual ACP restart after retiring previous Controller
     }));
     await reader.close();
   }
+}));
+
+
+for(const boundary of ['settled','pending'])test('C30-R8.1 C05-C06 SIGKILL after '+boundary+' preserves next prompt admission',{timeout:15000},()=>orphanAcpCase('C30R81-crash-admission',async({connect,send,journal,id,original,sessionId,cwd,directory})=>{
+  const child=fork(new URL('../fixtures/orphan-acp-crash.js',import.meta.url),[directory,boundary],{cwd,silent:true});
+  const exit=once(child,'close');
+  const remote=client().connect(ndJsonStream(Writable.toWeb(child.stdin),Readable.toWeb(child.stdout)));
+  try{
+    await initialize(remote.agent);
+    await remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    const held=once(child,'message');
+    void prompt(remote.agent,sessionId,'next',{roleOrchestrator:{requestId:'next'}}).catch(()=>{});
+    const [message]=await Promise.race([held,exit.then(()=>assert.fail('Child exited before crash boundary'))]);
+    assert.deepEqual(message,{boundary});
+    const published=await journal();
+    assert.equal(published.requests.length,boundary==='pending'?2:1);
+    child.kill('SIGKILL');assert.deepEqual(await exit,[null,'SIGKILL']);
+    const B=await connect('crash-admission-b-');
+    const saved=await B.store.load(id);
+    assert.equal(saved.cancellation,'orphaned');
+    assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
+    await B.store.assertOperationIdle(id);
+    assert.equal((await send(B,'next','next')).stopReason,'end_turn');
+    const accepted=await journal();
+    assert.equal(accepted.requests.length,2);
+    assert.equal(accepted.requests[0].operationId,original.requests[0].operationId);
+    if(boundary==='pending'){
+      for(const key of ['fingerprint','targetOperationId','questionId','controllerProfile','userSettings'])
+        assert.deepEqual(accepted.requests[1][key],published.requests[1][key]);
+    }
+    assert.equal(B.fx.invocations.length,1);
+    assert.deepEqual(await B.store.load(id),saved);
+  }finally{
+    remote.close();
+    if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
+    await exit;
+  }
+},{dispatched:true}));
+
+test('C30-R8.1 D08 ordinary user-cancelled target has no orphan acknowledgement probe',{timeout:10000},()=>orphanAcpCase('C30R81-ordinary-cancel',async({connect,send,id})=>{
+  let probes=0;
+  const A=await connect('ordinary-cancel-',{wrapApi:api=>({async settleOrphan(...args){probes++;return api.settleOrphan(...args);}})});
+  const cancelled=await A.fx.api.cancel(id,'user');
+  assert.equal(cancelled.cancellation,'user');
+  assert.equal((await send(A,'next','next')).stopReason,'end_turn');
+  assert.equal(probes,0);
+  assert.equal(A.fx.invocations.length,1);
+}));
+
+test('C30-R8.1 confirmed orphan without unknown effects does not claim uncertainty',{timeout:10000},()=>orphanAcpCase('C30R81-notice-known',async({connect,send,id})=>{
+  const A=await connect('notice-known-',{notices:true});
+  assert.equal((await send(A,'next','next')).stopReason,'end_turn');
+  const notices=A.messages.map(m=>m.update).filter(u=>u.sessionUpdate==='notice'&&u.title==='Previous interrupted operation was settled');
+  assert.equal(notices.length,1);
+  assert.equal(notices[0].severity,'info');
+  assert.equal(notices[0].description,undefined);
+  assert.equal(notices[0]._meta.roleOrchestratorSource.operationId,id);
 }));
