@@ -618,7 +618,8 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       const admitted=Promise.withResolvers();
       /** @type {Turn} */
       const turn = { cancelled: false, settled: settled.promise,admitted:admitted.promise,requestId:durableRequestId,admission:new AbortController() };
-      const admission=AbortSignal.any([turn.admission.signal,attachmentAdmissions.get(sessionId)?.signal??connection.signal]);
+      const attachmentAdmission=attachmentAdmissions.get(sessionId)?.signal??connection.signal;
+      const admission=AbortSignal.any([turn.admission.signal,attachmentAdmission]);
       turns.set(sessionId, turn);
       /** @type {(() => void) & {finish?:()=>Promise<number>}} */
       let unsubscribe = () => {};
@@ -788,11 +789,11 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           checkAdmission();
           const submission = prior
             ? await api.resume(prior.operationId, { requestId: durableRequestId, ...userInput, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill, replaceSettings:true,
-              questionId: request.questionId??undefined }, accepted,false,undefined,admission)
+              questionId: request.questionId??undefined }, accepted,false,undefined,admission,attachmentAdmission)
             : await api.submit({
               schemaVersion: 1, requestId: durableRequestId, ...userInput, attachments: [], userConstraints: [],
               configurationRef: api.configurationRef, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill,
-            }, accepted,sessionId,admission);
+            }, accepted,sessionId,admission,attachmentAdmission);
           // A raced redelivery may return an existing submission without
           // local admission. Do not acquire a native route or cancellation
           // capability, and use the exact historical response boundary.
@@ -855,8 +856,14 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             {source:'history',operationId:operation.operationId,requestId:durableRequestId},durableRequestId));
           return {stopReason:'refusal'};
         }
+        // A dispatch fence is not a cancellation acknowledgement. Preserve
+        // the actual result after stale or failed correlated cancellation.
+        // A historical redelivery has no execution authority; Stop cancels
+        // only its current delivery. RPC abort and close retain their scope.
+        if(duplicate&&turn.cancelRequested&&!signal.aborted&&!closingSessions.has(sessionId))
+          return {stopReason:'cancelled'};
         const reply=recovered?.reply??operationReply(operation);
-        if (reply.text !== undefined&&!closingSessions.has(sessionId)&&!turn.admission.signal.aborted) await message(client, sessionId, reply.text);
+        if (reply.text !== undefined&&!closingSessions.has(sessionId)&&!signal.aborted&&!turn.cancelled) await message(client, sessionId, reply.text);
         return { stopReason: reply.stopReason };
       } catch (error) {
         if(turn.operationId)turn.failure=error;

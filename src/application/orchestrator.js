@@ -36,7 +36,7 @@ import { decodeSummaryReport, observation, receiveProviderObservation } from '..
 /** @import {AttemptInteractions, AttemptPermissions, AuthorityPort, Catalog, ContextShare, InteractionPort, PermissionPort, Profile, ProviderPort, ProviderResult, ProviderSession, RetryApproval, StateListEntry, StateStore} from '../core/ports.js' */
 
 /**
- * @typedef {{provider: ProviderPort, catalog: Catalog, profile: Profile, limits: Limits, invocationTimeoutMs: number | null, settings?: import('../core/ports.js').AcceptedSettings, workerApproval?: (profileId: string, choice: import('../core/ports.js').NativeSetting|undefined) => import('../core/ports.js').NativeSetting | undefined, approvalApplicability?:(profileId:string,choice:import('../core/ports.js').NativeSetting|undefined)=>string, reasoningBindingFor?:(profile:Profile)=>unknown, defaultedLimits?: {maxInvocations: boolean, maxConcurrentInvocations: boolean}, dispatchAdmission?:AbortSignal}} Execution
+ * @typedef {{provider: ProviderPort, catalog: Catalog, profile: Profile, limits: Limits, invocationTimeoutMs: number | null, settings?: import('../core/ports.js').AcceptedSettings, workerApproval?: (profileId: string, choice: import('../core/ports.js').NativeSetting|undefined) => import('../core/ports.js').NativeSetting | undefined, approvalApplicability?:(profileId:string,choice:import('../core/ports.js').NativeSetting|undefined)=>string, reasoningBindingFor?:(profile:Profile)=>unknown, defaultedLimits?: {maxInvocations: boolean, maxConcurrentInvocations: boolean}, dispatchAdmission?:()=>boolean}} Execution
  * @typedef {(workspace: Operation['request']['workspaceContext'], controllerProfile?: string, input?: import('../core/ports.js').SettingsInput) => Promise<Execution>} ResolveExecution
  * @typedef {{
  *   store: StateStore, clock: Clock, ids: IdFactory, limits: Limits,
@@ -390,9 +390,13 @@ export function createOrchestrator(deps) {
     try{return await task();}finally{await releaseIfIdle(operationId);}
   }
 
-  /** @param {Operation} state @param {Execution} execution @param {boolean} [recover] @param {string} [workRequestId] @returns {Submission} */
-  function launch(state, execution, recover = false,workRequestId=state.request.requestId) {
+  /** @param {Operation} state @param {Execution} execution @param {boolean} [recover] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @returns {Submission} */
+  function launch(state, execution, recover = false,workRequestId=state.request.requestId,admission,attachmentAdmission) {
     const signal = new AbortController();
+    // The attachment fence survives foreground completion; the exact Turn
+    // fence does not. Background Workers may still be authorized after it.
+    if(admission||attachmentAdmission)execution={...execution,dispatchAdmission:()=>Boolean(
+      attachmentAdmission?.aborted||(admission?.aborted&&running.get(state.operationId)?.signal===signal))};
     const pending = workers.get(state.operationId) ?? new Map();
     workers.set(state.operationId, pending);
     const completion = (async () => {
@@ -400,7 +404,7 @@ export function createOrchestrator(deps) {
       // Keep the accepted lifecycle and its writer until ordinary correlated
       // cancellation is acknowledged; never launch a provider just to stop it.
       // A failed cancellation leaves this genuine obligation retryable.
-      if(execution.dispatchAdmission?.aborted){
+      if(admission?.aborted||attachmentAdmission?.aborted){
         await new Promise(resolve=>signal.signal.aborted?resolve(undefined):signal.signal.addEventListener('abort',()=>resolve(undefined),{once:true}));
         return inspect(state.operationId);
       }
@@ -437,8 +441,8 @@ export function createOrchestrator(deps) {
     }
   }
 
-  /** @param {unknown} input @param {(id: string) => void} [accepted] @param {string} [namespace] @param {AbortSignal} [admission] @returns {Promise<Submission>} */
-  async function submit(input, accepted,namespace,admission) {
+  /** @param {unknown} input @param {(id: string) => void} [accepted] @param {string} [namespace] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @returns {Promise<Submission>} */
+  async function submit(input, accepted,namespace,admission,attachmentAdmission) {
     const initial=prepareUserContent(input,userContentMaxBytes);
     if(initial.kind==='rejected'&&!initial.limitExceeded)throw new OrchestrationError('INVALID_PROPOSAL',initial.reason,initial.path);
     const decoded=initial.kind==='accepted'?decodeRequest(initial.input):undefined;
@@ -506,13 +510,13 @@ export function createOrchestrator(deps) {
         if (failure) throw failure.error;
         trace(state, 'operation.accepted', 'ACCEPTED');
         notifyAccepted(accepted, state.operationId);
-        return launch(state,admission?{...execution,dispatchAdmission:admission}:execution);
+        return launch(state,execution,false,request.requestId,admission,attachmentAdmission);
       }finally{if(!reserved||won)await releaseIfIdle(state.operationId);}
     });
   }
 
-  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] @param {AbortSignal} [admission] @returns {Promise<Submission>} */
-  async function resume(operationId, input, accepted,ownedOnly=false,workRequestId,admission) {
+  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @returns {Promise<Submission>} */
+  async function resume(operationId, input, accepted,ownedOnly=false,workRequestId,admission,attachmentAdmission) {
     if (input === undefined) {
       return serialize(async () => {
         requireRunning();
@@ -585,7 +589,7 @@ export function createOrchestrator(deps) {
       requireAdmission(admission);
       const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },prepared.payloads);
       notifyAccepted(accepted, operationId);
-      return launch(next,admission?{...execution,dispatchAdmission:admission}:execution,true,workRequestId??follow.requestId);
+      return launch(next,execution,true,workRequestId??follow.requestId,admission,attachmentAdmission);
       },ownedOnly);
     });
   }
@@ -1292,14 +1296,14 @@ export function createOrchestrator(deps) {
         }
       }
       signal.throwIfAborted();
-      dispatchAdmission?.throwIfAborted();
+      if(dispatchAdmission?.())throw new OrchestrationError('CANCELLED','Work admission was closed');
       opening = executor.open(selectedProfile, signal);
       session = await withinDeadline(opening);
       const owned = session;
       const invocation = await serialize(async () => {
         const current = await inspect(state.operationId);
         signal.throwIfAborted();
-        dispatchAdmission?.throwIfAborted();
+        if(dispatchAdmission?.())throw new OrchestrationError('CANCELLED','Work admission was closed');
         requireAuthority();
         // Re-evaluate at the durable dispatch boundary: independent workers
         // may have produced newer evidence while this provider was opening.
@@ -1421,7 +1425,7 @@ export function createOrchestrator(deps) {
           });
           // The durable dispatch record may have raced a native close.
           // Do not call the provider after attachment admission is closed.
-          dispatchAdmission?.throwIfAborted();
+          if(dispatchAdmission?.())throw new OrchestrationError('CANCELLED','Work admission was closed');
           mayHaveSent = true;
           if (!handoff) trace(dispatched, 'controller.requested', 'DISPATCH_STARTED', attemptId);
           return executor.invoke(owned, {
@@ -1520,7 +1524,7 @@ export function createOrchestrator(deps) {
       }
     } catch (error) {
       if (error instanceof OrchestrationError && ['STORE_CONFLICT', 'STORE_UNAVAILABLE'].includes(error.code)) throw error;
-      const code = denied ?? (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : (signal.aborted||dispatchAdmission?.aborted) ? 'CANCELLED'
+      const code = denied ?? (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : (signal.aborted||dispatchAdmission?.()) ? 'CANCELLED'
         : mayHaveSent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED');
       certainty = mayHaveSent ? 'unknown' : 'not_sent';
       outcome = failedOutcome(attemptId, code, mayHaveSent);
