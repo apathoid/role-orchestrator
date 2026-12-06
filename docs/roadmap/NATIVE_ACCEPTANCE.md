@@ -35,6 +35,17 @@ The reported R7 native behavior leaves an active Operation after the old runtime
 
 All remain native UNVERIFIED; see engineering tests and exact-SHA status separately. C30-R8.1 additionally retest repeated Reload Agent during settlement/admission and retired Controller profile after restart with a newly selected available profile. Confirm old effect uncertainty, exact redelivery, independent chat and absence of replay. Native notices are only applicable when negotiated and configured for notices mode.
 
+## C30-R9 — Native session close (OPEN)
+
+The reported native failure is specific to two chats sharing a connection: Reload Agent can leave the old connection live for the other chat. RO now advertises standard sessionCapabilities.close; actual Zed use of it is still UNVERIFIED. Do not infer native success from SDK subprocess fixtures.
+
+- **N-R9.1:** use a pinned RO SHA directly without vpn-route. Start long tasks in two chats on one connection, Reload Agent in the first, submit an ordinary prompt without waiting for the old task. Verify the second task continues; cancel it and submit another. Both chats remain available.
+- **N-R9.2:** repeat reload during new work, directly after prompt, and with one chat. No accumulating blocking active Operations; no replay or ownership transfer.
+- **N-R9.3:** independent settings, slash suggestions, history, ordinary continuation, Stop, native permissions and background Workers.
+- **N-R9.4:** correlate old runtime acp.session_close_received, existing client cancellation, provider cleanup/writer release, acp.session_close_completed or truthful error. No new old dispatches and no effect on the second chat. If Zed does not send close despite capability, record that fact separately rather than introduce foreign cancellation.
+
+All remain native UNVERIFIED.
+
 ## How to verify
 
 Use a pinned installed binary, actual authorized providers and client versions, trusted config and explicit permissions. Preserve native settings, skill version, workspace/task, resource limits and provider-specific capabilities across comparisons. Keep independent private runs and exact provenance; no mandatory native tools or prescribed decision strategy. Capture actual commands, exit status, Operation and Attempt identity, output correctness, observed evidence, limitations and model/provider usage (unknown is not zero). Do not log secrets or commit private source/prompts/traces. Check actual cleanup and effect certainty independently of logical cancellation. A single stochastic run is not proof of general reliability.

@@ -851,3 +851,18 @@ Applicable A180, A182–A184, A186, A188–A194. Tests-only RED `5e698d1881fac4d
 | R8.1.4/R8.1.6–7 | Actual implicit and explicit crash redelivery, unavailable selected settings before settlement, negotiated notice grounded in durable facts with/without unknown effects. |
 
 Native A194 UNVERIFIED; preserve existing scoped knowledge/resource and comparative checks.
+
+## C30-R9 — Native ACP session lifecycle
+
+Applicable A180–A194 (native A194 remains UNVERIFIED). Tests-only RED `c9f4abae1e8c0e3c166ab0d7a1700dcc5edb1140` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47663727956/job/146126868971) fails -32601 session/close. Initial GREEN `8d5833d9880a82434a4dda20c20e890c13489e32` all five workflows SUCCESS; actual shared-runtime and independent peer test passes. Expanded verification pending.
+
+| Assertions | Evidence / limits |
+| --- | --- |
+| R9-T01–T07, T09–T15, T18 | Actual ACP subprocess two sessions sharing runtime plus independent peer; foreign-view close, duplicate/unknown, new connection admission and same-connection reload, finished preservation and subsequent prompts. |
+| R9-T17–T19, T29 | Actual nested ACP background Worker after clarification; concurrent closes, unchanged historical journal, idle waiting continuation. |
+| R9-T23–T27, T32 | Deterministic settings, pending, accepted, dispatch-record and orphan settlement boundaries; same-session load/prompt refused during close. |
+| R9-T34–T35 | Before/after cancellation publication acknowledgement fault; explicit retry, no false success. Existing actual directory sync tests cover the underlying Store contract. |
+| R9-T41–T45 | SDK cancellationSignal early/active and concurrent close/cancel; independent peer. |
+| Remaining scenario boundaries | Existing C30-R2–R8.1, permission/elicitation, late writer, history/artifact and EOF coverage retained; direct close-specific cases not all isolated. |
+
+Native N-R9.1–4 OPEN; see STATUS and NATIVE_ACCEPTANCE.
