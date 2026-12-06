@@ -712,6 +712,15 @@ test('C15R SDK session.load preserves actual reducer report classifications and 
     assert.match(first.find(u=>u._meta?.roleOrchestratorSource?.eventId==='conflict').content.text,/Outcome discrepancy/);
     const before=host.messages.length;await load();
     assert.deepEqual(host.messages.slice(before).map(x=>x.update),first);
+    // R9: closing a legacy read-only attachment does not mutate its history.
+    const historicalPath=join(directory,'client-session-'+sessionId+'.json');
+    const historicalBytes=await readFile(historicalPath);
+    assert.deepEqual(await host.agent.request(a.session.close,{sessionId}),{});
+    assert.deepEqual(await host.agent.request(a.session.close,{sessionId}),{});
+    assert.deepEqual(await readFile(historicalPath),historicalBytes);
+    await assert.rejects(prompt(host.agent,sessionId,'closed'),/Create or load|closed/);
+    const reloaded=host.messages.length;await load();
+    assert.deepEqual(host.messages.slice(reloaded).map(x=>x.update),first);
   }finally{await host.close();}
 }));
 
@@ -3763,5 +3772,158 @@ for(const kind of ['permission','elicitation'])test('C30-R9 T20-T21 close cancel
     for(const entry of received.values())entry.stopped.resolve();
     if(link.child.exitCode===null&&link.child.signalCode===null){const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;}
     await reader.close();
+  }
+}));
+
+
+test('C30-R9 T16/T39-T40 closes active Controller and multiple Workers without losing completed artifact',{timeout:20000},async()=>{
+  const ready=Promise.withResolvers();let held=0;
+  await sessionCloseCase('C30R9-multi-worker',async({store,fx,send,create,close,journal})=>{
+    const id=await create(),pending=send(id,'work','old');pending.catch(()=>{});
+    await ready.promise;
+    const op=fx.invocations[0].operationId,before=await store.load(op);
+    assert.equal(before.status,'active');
+    assert.equal(before.attempts.filter(a=>a.status==='dispatched').length,3);
+    const observation=before.events.flatMap(e=>e.observations??[]).find(o=>o.artifact);
+    assert.ok(observation,'completed artifact was published before close');
+    assert.deepEqual(await close(id),{});
+    assert.equal((await pending).stopReason,'cancelled');
+    const saved=await store.load(op);
+    assert.equal(saved.cancellation,'client');
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+    assert.equal(saved.attempts.filter(a=>a.outcome?.effect==='unknown').length,3);
+    assert.deepEqual(saved.events.slice(0,before.events.length),before.events);
+    assert.equal(saved.attempts.length,before.attempts.length);
+    assert.equal((await journal(id)).requests[0].operationId,op);
+    await store.assertOperationIdle(op);
+    const artifact=await store.readArtifact(observation.artifact,observation.artifact.size,op);
+    assert.equal(artifact.kind,'available');
+    assert.deepEqual(Buffer.from(artifact.bytes),Buffer.from('retained close artifact'));
+  },{
+    respond:async(inv,count)=>{
+      const {final}=await import('../fixtures/application.js');
+      if(inv.kind==='controller'&&count===1){
+        const additions=['fast','slow-a','slow-b'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
+        return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
+      }
+      if(inv.kind==='delegate'&&inv.objective==='fast'){
+        await inv.contextAccess.captureArtifact(Buffer.from('retained close artifact'));
+        return {dispatchCertainty:'sent',outcome:coreOutcome(inv.attemptId),output:'fast done'};
+      }
+      if(++held===3)ready.resolve();
+      await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
+      return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
+    },
+  });
+});
+
+for(const boundary of ['finished','cancelled'])test('C30-R9 T28/T31 close overlaps '+boundary+' publication and preserves provenance',{timeout:15000},async()=>{
+  const gate={entered:Promise.withResolvers(),release:Promise.withResolvers()},held=Promise.withResolvers();
+  await sessionCloseCase('C30R9-completion',async({store,fx,send,create,close,journal,enteredClose,host,remote})=>{
+    const id=await create(),pending=send(id,boundary==='finished'?'ordinary':'hold','old');pending.catch(()=>{});
+    if(boundary==='cancelled')await held.promise;else await gate.entered.promise;
+    const closing=close(id);closing.catch(()=>{});
+    await enteredClose.promise;
+    if(boundary==='cancelled'){
+      await gate.entered.promise;
+      // Real SDK connection close and existing runtime shutdown, while
+      // the session-close cancellation is already durably published.
+      remote.close();host.connection.close();
+      const shutdown=fx.api.close();
+      gate.release.resolve();
+      await Promise.allSettled([closing,pending,shutdown,host.drain()]);
+    }else{
+      gate.release.resolve();
+      assert.deepEqual(await closing,{});
+      assert.equal((await pending).stopReason,'end_turn');
+    }
+    const saved=await store.load(fx.invocations[0].operationId);
+    assert.equal(saved.status,boundary);
+    if(boundary==='cancelled'){
+      assert.equal(saved.cancellation,'client');
+      assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+    }else assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,0);
+    await store.assertOperationIdle(saved.operationId);
+    assert.equal((await journal(id)).requests[0].operationId,saved.operationId);
+  },{
+    cleanup:()=>gate.release.resolve(),
+    respond:async inv=>{
+      if(boundary==='finished')return (await import('../fixtures/application.js')).final(inv);
+      held.resolve();
+      await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
+      return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
+    },
+    wrapStore:store=>({...store,async commit(id,revision,next,payloads){
+      const result=await store.commit(id,revision,next,payloads);
+      if(next.events.at(-1)?.kind==='operation.'+boundary){gate.entered.resolve();await gate.release.promise;}
+      return result;
+    }}),
+  });
+});
+
+test('C30-R9 T22/T33 late provider reply cannot mutate a reloaded attachment or new Operation',{timeout:15000},async()=>{
+  const held=Promise.withResolvers(),late=Promise.withResolvers(),returned=Promise.withResolvers();
+  await sessionCloseCase('C30R9-late',async({store,fx,send,create,close,load,journal,messages})=>{
+    const id=await create(),pending=send(id,'hold','old');pending.catch(()=>{});
+    await held.promise;
+    const oldId=fx.invocations[0].operationId;
+    assert.deepEqual(await close(id),{});
+    assert.equal((await pending).stopReason,'cancelled');
+    const oldJournal=await journal(id),cancelled=await store.load(oldId);
+    assert.equal(cancelled.cancellation,'client');
+    await load(id);
+    assert.equal((await send(id,'fresh','new')).stopReason,'end_turn');
+    const newId=fx.invocations[1].operationId,saved=await store.load(newId),accepted=await journal(id);
+    late.resolve();await returned.promise;
+    // Drive another ordinary SDK request after the old callback is released.
+    await close(id);
+    assert.deepEqual(await store.load(newId),saved);
+    assert.equal((await store.load(oldId)).status,'cancelled');
+    assert.deepEqual((await journal(id)).requests[0],oldJournal.requests[0]);
+    assert.deepEqual(await journal(id),accepted);
+    assert.ok(!messages.some(m=>m.update.content?.text==='late old answer'));
+  },{
+    cleanup:()=>late.resolve(),
+    respond:async inv=>{
+      const {final}=await import('../fixtures/application.js');
+      if(inv.context[0].value!=='hold')return final(inv);
+      held.resolve();await late.promise;
+      returned.resolve();
+      return final(inv,{finalAssessment:{schemaVersion:1,author:'primary',overall:'complete',requirements:[],observationRefs:[],findingRefs:[],unresolvedQuestions:[],answer:'late old answer'}});
+    },
+  });
+});
+
+test('C30-R9 T36 SIGKILL during session close uses existing addressed orphan recovery',{timeout:20000},()=>sessionCloseCase('C30R9-crash-close',async({cwd,directory,store,fx,load,send,journal,close})=>{
+  const child=fork(new URL('../fixtures/session-close-crash.js',import.meta.url),[directory],{cwd,silent:true});
+  const exit=once(child,'close');
+  const remote=client().connect(ndJsonStream(Writable.toWeb(child.stdin),Readable.toWeb(child.stdout)));
+  try{
+    await initialize(remote.agent);
+    const {sessionId}=await remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const held=once(child,'message');
+    void prompt(remote.agent,sessionId,'hold',{roleOrchestrator:{requestId:'old'}}).catch(()=>{});
+    const [{operationId:id}]=await Promise.race([held,exit.then(()=>assert.fail('Child exited before dispatch'))]);
+    const before=await store.load(id);
+    assert.equal(before.status,'active');assert.ok(before.attempts.some(a=>a.status==='dispatched'));
+    const closing=once(child,'message');
+    void remote.agent.request(a.session.close,{sessionId}).catch(()=>{});
+    assert.deepEqual((await Promise.race([closing,exit.then(()=>assert.fail('Child exited before close'))]))[0],{boundary:'cancel'});
+    child.kill('SIGKILL');assert.deepEqual(await exit,[null,'SIGKILL']);
+    assert.deepEqual(await store.load(id),before);
+    await store.assertOperationIdle(id);
+    await load(sessionId);
+    assert.equal((await send(sessionId,'next','next')).stopReason,'end_turn');
+    const saved=await store.load(id);
+    assert.equal(saved.cancellation,'orphaned');
+    assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+    assert.equal(fx.invocations.length,1);
+    assert.equal((await journal(sessionId)).operations.length,2);
+    await close(sessionId);
+  }finally{
+    remote.close();
+    if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
+    await exit;
   }
 }));
