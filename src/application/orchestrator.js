@@ -811,6 +811,7 @@ export function createOrchestrator(deps) {
         (state.status!=='active'&&state.status!=='cancelled'&&!workers.get(operationId)?.size)))
         throw new OrchestrationError('STALE_CANCELLATION','The addressed work request has completed');
       if ((source === 'shutdown'||attachmentClose) && state.status === 'finished') return state;
+      if(attachmentClose&&state.status==='waiting'&&!workers.get(operationId)?.size)return state;
       const next = await transition(state, { kind: 'operation.cancelled', source }).finally(() => {
         if (source === 'shutdown') stopOperation(operationId, source);
       });

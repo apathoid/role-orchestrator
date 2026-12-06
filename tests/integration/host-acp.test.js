@@ -3456,3 +3456,263 @@ test('C30-R9 T01-T14 close one active ACP session without stopping its shared ru
     await reader.close();
   }
 }));
+
+
+test('C30-R9 T17-T19 closes actual background Worker but preserves idle waiting and history',{timeout:20000},()=>withOwnedRun('C30R9-background',async cwd=>{
+  const config=await fixture(cwd,{
+    profiles:{primary:{provider:'test',model:'fixture'},relay:{provider:'nested',model:'fixture'}},
+    providers:{test:{adapter:'host-fixture'},nested:{adapter:'acp',launch:{command:process.execPath,
+      args:[fileURLToPath(new URL('../fixtures/acp-contract-agent.js',import.meta.url)),'host-relay']}}},
+    resources:{invocationTimeoutMs:null},
+  });
+  const directory=join(cwd,'state'),link=launch(cwd,config,app=>app
+    .onRequest(c.session.requestPermission,()=>{assert.fail('Permission must not be automatically issued');})
+    .onRequest(c.fs.readTextFile,()=>{assert.fail('No automatic client read');}),['--relay-client-tools']);
+  const reader=createOperationStateStore(directory);
+  try{
+    await reader.open();
+    await link.agent.request(a.initialize,{protocolVersion:PROTOCOL_VERSION,clientCapabilities:{fs:{readTextFile:true}}});
+    const {sessionId}=await link.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const {sessionId:idle}=await link.agent.request(a.session.new,{cwd,mcpServers:[]});
+    assert.equal((await prompt(link.agent,idle,'clarify')).stopReason,'end_turn');
+    const read=async sid=>JSON.parse(await readFile(join(directory,'sessions-v2',sid,'journal.json'),'utf8'));
+    const idleJournal=await read(idle),idleBefore=await reader.load(idleJournal.operations[0]);
+    assert.equal(idleBefore.status,'waiting');
+    assert.equal((await prompt(link.agent,sessionId,'relay-clarify')).stopReason,'end_turn');
+    const journal=await read(sessionId),id=journal.operations[0],before=await reader.load(id);
+    assert.equal(before.status,'waiting');
+    assert.ok(before.attempts.some(a=>a.status==='dispatched'));
+    assert.ok(before.events.some(e=>(e.observations??[]).some(o=>o.value==='Worker completed')));
+    assert.deepEqual(await Promise.all([link.agent.request(a.session.close,{sessionId}),link.agent.request(a.session.close,{sessionId})]),[{},{}]);
+    const saved=await reader.load(id);
+    assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'client');
+    assert.deepEqual(saved.events.slice(0,before.events.length),before.events);
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+    assert.deepEqual(await read(sessionId),journal);
+    await reader.assertOperationIdle(id);
+    assert.deepEqual(await link.agent.request(a.session.close,{sessionId:idle}),{});
+    assert.deepEqual(await reader.load(idleBefore.operationId),idleBefore);
+    assert.deepEqual(await read(idle),idleJournal);
+    await link.agent.request(a.session.load,{sessionId:idle,cwd,mcpServers:[]});
+    assert.equal((await prompt(link.agent,idle,'answer')).stopReason,'end_turn');
+    assert.equal((await reader.load(idleBefore.operationId)).status,'finished');
+    await link.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    assert.equal((await prompt(link.agent,sessionId,'after close')).stopReason,'end_turn');
+    await link.close();
+  }finally{
+    if(link.child.exitCode===null&&link.child.signalCode===null){const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;}
+    await reader.close();
+  }
+}));
+
+// In-process SDK + real scoped Store, with deterministic test-side barriers.
+async function sessionCloseCase(name,run,options={}){
+  return withOwnedRun(name,async cwd=>{
+    const {serveAcp}=await import('../../src/hosts/acp.js');
+    const {setup,final}=await import('../fixtures/application.js');
+    const directory=join(cwd,'state'),store=createOperationStateStore(directory);
+    await store.open();
+    const gates=[],gate=()=>{const value={entered:Promise.withResolvers(),release:Promise.withResolvers()};gates.push(value);return value;};
+    const enteredClose=Promise.withResolvers(),logs=[],messages=[];
+    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open});
+    const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
+    const api={...fx.api,configurationRef:'test-config',settings,ownsOperation:store.ownsOperation,
+      lifecycle(event,reason,level,details){logs.push({event,reason,level,details});if(event==='acp.session_close_received')enteredClose.resolve(details.sessionId);},
+      ...options.wrapApi?.(fx.api,settings)};
+    const out=new TransformStream(),input=new TransformStream();
+    const host=serveAcp(api,directory,ndJsonStream(out.writable,input.readable));
+    const remote=client().onNotification(c.session.update,({params})=>messages.push(params)).connect(ndJsonStream(input.writable,out.readable));
+    const send=(id,text,requestId,signal)=>remote.agent.request(a.session.prompt,{sessionId:id,prompt:[{type:'text',text}],_meta:{roleOrchestrator:{requestId}}},signal?{cancellationSignal:signal,stopWaitingOnCancel:false}:undefined);
+    const create=async()=> (await remote.agent.request(a.session.new,{cwd,mcpServers:[]})).sessionId;
+    const load=id=>remote.agent.request(a.session.load,{sessionId:id,cwd,mcpServers:[]});
+    const close=id=>remote.agent.request(a.session.close,{sessionId:id});
+    const journal=async id=>JSON.parse(await readFile(join(directory,'sessions-v2',id,'journal.json'),'utf8'));
+    try{
+      await initialize(remote.agent);
+      await run({cwd,directory,store,fx,api,remote,host,send,create,load,close,journal,gate,enteredClose,logs,messages,final});
+    }finally{
+      for(const value of gates)value.release.resolve();
+      remote.close();host.connection.close();
+      await Promise.allSettled([fx.api.close(),host.drain(),remote.closed,host.connection.closed]);
+      await store.close();
+    }
+  });
+}
+
+for(const boundary of ['settings','pending','accepted','dispatch'])test('C30-R9 T23-T27 close fences '+boundary+' without provider dispatch',{timeout:15000},async()=>{
+  const barrier={entered:Promise.withResolvers(),release:Promise.withResolvers()};
+  let armed=false;
+  async function pause(){barrier.entered.resolve();await barrier.release.promise;}
+  try{
+    await sessionCloseCase('C30R9-admission',async({store,fx,send,create,load,close,journal,enteredClose,remote})=>{
+      const id=await create(),other=await create();
+      armed=true;
+      const pending=send(id,'work','old');pending.catch(()=>{});
+      await barrier.entered.promise;
+      const closing=close(id);closing.catch(()=>{});
+      assert.equal(await enteredClose.promise,id);
+      const duplicate=close(id);duplicate.catch(()=>{});
+      await assert.rejects(load(id),/busy/);
+      await assert.rejects(send(id,'new','other'),/Create or load|closed/);
+      barrier.release.resolve();
+      assert.deepEqual(await Promise.all([closing,duplicate]),[{},{}]);
+      await pending.catch(()=>{});
+      assert.equal(fx.invocations.length,0);
+      const saved=await journal(id);
+      if(boundary==='accepted'||boundary==='dispatch'){
+        assert.equal(saved.requests.length,1);
+        const old=await store.load(saved.requests[0].operationId);
+        assert.equal(old.status,'cancelled');assert.equal(old.cancellation,'client');
+        assert.equal(old.events.filter(e=>e.kind==='operation.cancelled').length,1);
+        await store.assertOperationIdle(old.operationId);
+      }else{
+        assert.equal(saved.operations.length,0);
+        assert.equal(saved.requests.length,boundary==='pending'?1:0);
+      }
+      assert.equal((await send(other,'independent','peer')).stopReason,'end_turn');
+      await load(id);
+      assert.equal((await send(id,'fresh','fresh')).stopReason,'end_turn');
+      assert.equal(fx.invocations.length,2);
+    },{
+      wrapApi:(api,settings)=>({
+        async settings(...args){if(armed&&boundary==='settings'){armed=false;await pause();}return settings(...args);},
+        async submit(...args){if(armed&&boundary==='pending'){armed=false;await pause();}return api.submit(...args);},
+      }),
+      wrapStore:store=>({...store,async commit(id,revision,next,payloads){
+        const result=await store.commit(id,revision,next,payloads);
+        if(armed&&((boundary==='accepted'&&revision===null)||(boundary==='dispatch'&&next.events.at(-1)?.kind==='attempt.dispatched'))){
+          armed=false;await pause();
+        }
+        return result;
+      }}),
+    });
+  }finally{barrier.release.resolve();}
+});
+
+test('C30-R9 T25 close during orphan mutation preserves settled state and fences new admission',{timeout:15000},()=>orphanAcpCase('C30R9-orphan',async({connect,send,journal,gate,id,sessionId})=>{
+  const barrier=gate(),received=Promise.withResolvers();
+  const A=await connect('r9-orphan-',{wrapApi:api=>({
+    async settleOrphan(...args){
+      const result=await api.settleOrphan(...args);barrier.entered.resolve();await barrier.release.promise;return result;
+    },
+    lifecycle(event){if(event==='acp.session_close_received')received.resolve();}
+  })});
+  const pending=send(A,'next','next');pending.catch(()=>{});
+  await barrier.entered.promise;
+  const closed=A.remote.agent.request(a.session.close,{sessionId});closed.catch(()=>{});
+  await received.promise;
+  barrier.release.resolve();
+  assert.deepEqual(await closed,{});
+  await pending.catch(()=>{});
+  const saved=await A.store.load(id);
+  assert.equal(saved.cancellation,'orphaned');
+  assert.equal((await journal()).requests.length,1);
+  assert.equal(A.fx.invocations.length,0);
+  const B=await connect('r9-orphan-b-');
+  assert.equal((await send(B,'next','next')).stopReason,'end_turn');
+  assert.equal(B.fx.invocations.length,1);
+  assert.deepEqual(await B.store.load(id),saved);
+},{dispatched:true}));
+
+for(const fault of ['before','after'])test('C30-R9 T34-T35 failed cancellation '+fault+' publication is not close ACK and explicit retry confirms',{timeout:15000},async()=>{
+  const held=Promise.withResolvers();let fail=true;
+  await sessionCloseCase('C30R9-close-fault',async({store,fx,send,create,close,load,journal,logs})=>{
+    const id=await create();
+    const pending=send(id,'hold','old');pending.catch(()=>{});
+    await held.promise;
+    // The durable membership may still be publishing; use the actual
+    // Operation ID captured by the provider fixture.
+    const op=fx.invocations[0].operationId;
+    await assert.rejects(close(id),e=>e.data?.code==='STORE_UNAVAILABLE');
+    const observed=await store.load(op);
+    assert.equal(observed.status,fault==='after'?'cancelled':'active');
+    assert.equal(store.ownsOperation(op),true);
+    assert.ok(logs.some(l=>l.event==='acp.session_close_failed'));
+    assert.ok(!logs.some(l=>l.event==='acp.session_close_completed'));
+    await assert.rejects(load(id),/busy/);
+    await assert.rejects(send(id,'must not admit','new'),/Create or load|closed/);
+    fail=false;
+    assert.deepEqual(await close(id),{});
+    assert.equal((await pending).stopReason,'cancelled');
+    const saved=await store.load(op);
+    assert.equal(saved.cancellation,'client');
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+    assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
+    await store.assertOperationIdle(op);
+    assert.equal((await journal(id)).requests.length,1);
+    assert.equal(fx.invocations.length,1);
+    await load(id);assert.equal((await send(id,'next','next')).stopReason,'end_turn');
+  },{
+    respond:async inv=>{
+      if(inv.context[0].value!=='hold')return (await import('../fixtures/application.js')).final(inv);
+      held.resolve();
+      await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
+      return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
+    },
+    wrapStore:store=>({...store,async commit(id,revision,next,payloads){
+      if(fail&&next.events.at(-1)?.kind==='operation.cancelled'){
+        if(fault==='after')assert.equal((await store.commit(id,revision,next,payloads)).kind,'committed');
+        return {kind:'unavailable'};
+      }
+      return store.commit(id,revision,next,payloads);
+    }}),
+  });
+});
+
+for(const mode of ['early','active','close-race'])test('C30-R9 T41-T45 native RPC abort '+mode+' is request scoped',{timeout:15000},async()=>{
+  const held=Promise.withResolvers(),gate={entered:Promise.withResolvers(),release:Promise.withResolvers()};
+  let armed=false;
+  try{
+    await sessionCloseCase('C30R9-rpc',async({store,fx,send,create,close,load,remote,journal,enteredClose})=>{
+      const id=await create(),other=await create(),controller=new AbortController();
+      // Keep another session active across the native abort.
+      const peer=send(other,'peer','peer');peer.catch(()=>{});
+      await held.promise;
+      const peerOp=fx.invocations[0].operationId,peerBefore=await store.load(peerOp);
+      armed=true;
+      const old=send(id,mode==='early'?'ordinary':'hold','old',controller.signal);old.catch(()=>{});
+      await gate.entered.promise;
+      controller.abort();
+      let closing;
+      if(mode==='close-race'){
+        closing=close(id);closing.catch(()=>{});
+        await enteredClose.promise;
+        await remote.agent.notify(a.session.cancel,{sessionId:id});
+      }
+      gate.release.resolve();
+      const answer=await old.catch(error=>error);
+      if(mode==='early')assert.ok(answer.code===-32800||answer.data?.code==='CANCELLED');
+      else assert.equal(answer.stopReason,'cancelled');
+      if(closing)assert.deepEqual(await closing,{});
+      const saved=await journal(id);
+      if(mode==='early'){
+        assert.equal(saved.operations.length,0);
+        assert.equal(fx.invocations.length,1);
+      }else{
+        const operation=await store.load(saved.operations[0]);
+        assert.equal(operation.cancellation,'client');
+        assert.equal(operation.events.filter(e=>e.kind==='operation.cancelled').length,1);
+        await store.assertOperationIdle(operation.operationId);
+      }
+      assert.deepEqual(await store.load(peerOp),peerBefore);
+      if(closing)await load(id);
+      assert.equal((await send(id,'next','new')).stopReason,'end_turn');
+      assert.deepEqual(await store.load(peerOp),peerBefore);
+      await close(other);await peer;
+    },{
+      wrapApi:(api,settings)=>({async settings(...args){
+        if(armed&&mode==='early'){armed=false;gate.entered.resolve();await gate.release.promise;}
+        return settings(...args);
+      }}),
+      respond:async inv=>{
+        const text=inv.context[0].value;
+        if(text==='peer'||text==='hold'){
+          if(text==='peer')held.resolve();else gate.entered.resolve();
+          await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
+          return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
+        }
+        return (await import('../fixtures/application.js')).final(inv);
+      },
+    });
+  }finally{gate.release.resolve();}
+});
