@@ -3523,13 +3523,16 @@ async function sessionCloseCase(name,run,options={}){
     await store.open();
     const gates=[],gate=()=>{const value={entered:Promise.withResolvers(),release:Promise.withResolvers()};gates.push(value);return value;};
     const enteredClose=Promise.withResolvers(),logs=[],messages=[];
-    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open,maxInvocations:options.maxInvocations??3,maxConcurrentInvocations:3,invocationTimeoutMs:null});
+    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open,close:options.providerClose,lookupStatus:options.lookupStatus,capabilities:options.capabilities,maxInvocations:options.maxInvocations??3,maxConcurrentInvocations:3,invocationTimeoutMs:null});
     const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
     const api={...fx.api,configurationRef:'test-config',settings,ownsOperation:store.ownsOperation,
       lifecycle(event,reason,level,details){logs.push({event,reason,level,details});if(event==='acp.session_close_received')enteredClose.resolve(details.sessionId);},
       ...options.wrapApi?.(fx.api,settings)};
     const out=new TransformStream(),input=new TransformStream();
-    const host=serveAcp(api,directory,ndJsonStream(out.writable,input.readable));
+    const frames=[],server=ndJsonStream(out.writable,input.readable);
+    const host=serveAcp(api,directory,{...server,readable:server.readable.pipeThrough(new TransformStream({transform(frame,controller){
+      frames.push(frame);controller.enqueue(frame);
+    }}))});
     const remote=client().onNotification(c.session.update,({params})=>messages.push(params)).connect(ndJsonStream(input.writable,out.readable));
     const send=(id,text,requestId,signal)=>remote.agent.request(a.session.prompt,{sessionId:id,prompt:[{type:'text',text}],_meta:{roleOrchestrator:{requestId}}},signal?{cancellationSignal:signal,stopWaitingOnCancel:false}:undefined);
     const create=async()=> (await remote.agent.request(a.session.new,{cwd,mcpServers:[]})).sessionId;
@@ -3538,7 +3541,7 @@ async function sessionCloseCase(name,run,options={}){
     const journal=async id=>JSON.parse(await readFile(join(directory,'sessions-v2',id,'journal.json'),'utf8'));
     try{
       await initialize(remote.agent);
-      await run({cwd,directory,store,fx,api,remote,host,send,create,load,close,journal,gate,enteredClose,logs,messages,final});
+      await run({cwd,directory,store,fx,api,remote,host,send,create,load,close,journal,gate,enteredClose,logs,messages,frames,final});
     }finally{
       for(const value of gates)value.release.resolve();
       options.cleanup?.();
@@ -4013,16 +4016,14 @@ for(const fault of ['error','drain'])test('C30-R9.1 M02-M04 accepted B cancels i
     cleanup:()=>{fail=false;release.resolve();cleanup.resolve();},
     wrapApi:api=>({async closeOwnedOperation(id,associated){
       calls.push(id);
-      if(id===A&&fail){
-        started.resolve();
-        if(fault==='error')throw Object.assign(Error('A cancellation unavailable'),{code:'STORE_UNAVAILABLE'});
-        await cleanup.promise;
-      }
+      if(id===A&&fail)started.resolve();
       const result=await api.closeOwnedOperation(id,associated);
       if(id===B)cancelledB.resolve();
       return result;
     }}),
+    providerClose:async()=>{if(A&&fail&&fault==='drain')await cleanup.promise;},
     wrapStore:store=>({...store,async commit(id,revision,next,payloads){
+      if(id===A&&fail&&fault==='error'&&next.events.at(-1)?.kind==='operation.cancelled')return {kind:'unavailable'};
       const result=await store.commit(id,revision,next,payloads);
       if(armed&&revision===null){armed=false;B=id;accept.resolve();await release.promise;}
       return result;
@@ -4082,4 +4083,285 @@ for(const boundary of ['settings','pending','accepted','dispatch'])test('C30-R9.
       return result;
     }}),
   });
+});
+
+
+for(const recovery of ['newer-ack','released-unconfirmed','foreign-owner'])test('C30-R9.1 D02/D05-D09 real cancellation directory sync fault followed by '+recovery,{timeout:15000},async()=>{
+  const {default:fs}=await import('node:fs');
+  const {syncBuiltinESMExports}=await import('node:module');
+  const originalOpen=fs.promises.open,originalRename=fs.promises.rename;
+  const held=Promise.withResolvers(),release=Promise.withResolvers();
+  let op,target,fail=false,renamed=false,syncFailures=0,acquisitions=0;
+  const restore=()=>{fail=false;fs.promises.open=originalOpen;fs.promises.rename=originalRename;syncBuiltinESMExports();release.resolve();};
+  try{
+    await sessionCloseCase('C30R91-durable-close',async({directory,store,fx,send,create,close,load,journal,logs})=>{
+      const id=await create(),pending=send(id,'hold','old');pending.catch(()=>{});
+      await held.promise;
+      op=fx.invocations[0].operationId;target=operationDirectory(directory,op);
+      fs.promises.open=async(path,...args)=>{
+        const handle=await originalOpen(path,...args);
+        if(String(path)===target&&typeof args[0]==='number'){
+          const sync=handle.sync.bind(handle);
+          handle.sync=async()=>{
+            if(fail&&renamed){syncFailures++;throw Object.assign(Error('directory sync failure'),{code:'EIO'});}
+            return sync();
+          };
+        }
+        return handle;
+      };
+      fs.promises.rename=async(from,to)=>{
+        await originalRename(from,to);
+        if(String(to).startsWith(target+'/')&&String(to).endsWith('.json'))renamed=true;
+      };
+      syncBuiltinESMExports();fail=true;
+      await assert.rejects(close(id),e=>e.data?.code==='STORE_UNAVAILABLE');
+      const visible=await store.load(op);
+      assert.equal(visible.status,'cancelled');assert.equal(visible.cancellation,'client');
+      assert.equal(syncFailures,1);
+      assert.equal(store.ownsOperation(op),true);
+      assert.equal(fx.invocations[0].signal.aborted,false);
+      assert.ok(logs.some(l=>l.event==='acp.session_close_failed'));
+      if(recovery==='newer-ack')fail=false;
+      release.resolve();
+      if(recovery==='newer-ack')assert.equal((await pending).stopReason,'cancelled');
+      else await assert.rejects(pending,e=>e.data?.code==='STORE_UNAVAILABLE');
+      assert.equal(store.ownsOperation(op),false);
+      await store.assertOperationIdle(op);
+      const completed=await store.load(op);
+      if(recovery==='newer-ack')assert.ok(completed.revision>visible.revision);
+      else assert.ok(syncFailures>1);
+      const count=syncFailures,acquired=acquisitions;
+      let peer;
+      try{
+        if(recovery==='foreign-owner'){
+          peer=createOperationStateStore(directory);await peer.open();
+          await peer.acquireOperation(op,false,false);
+          assert.equal(peer.ownsOperation(op),true);
+        }
+        // An explicitly retried detach acknowledges only current attachment
+        // cleanup. It does not repair or retroactively confirm the failed
+        // historical publication, or acquire a new writer.
+        assert.deepEqual(await close(id),{});
+        assert.equal(syncFailures,count);assert.equal(acquisitions,acquired);
+        assert.deepEqual(await store.load(op),completed);
+        if(peer)assert.equal(peer.ownsOperation(op),true);
+      }finally{await peer?.close();}
+      fail=false;
+      assert.deepEqual(await close(id),{});
+      await load(id);
+      assert.deepEqual(await close(id),{});
+      assert.equal(acquisitions,acquired);
+      assert.equal(fx.invocations.length,1);
+      assert.equal((await journal(id)).requests[0].operationId,op);
+    },{
+      cleanup:restore,
+      wrapStore:store=>({...store,async acquireOperation(id,...args){if(id===op)acquisitions++;return store.acquireOperation(id,...args);}}),
+      respond:async inv=>{held.resolve();await release.promise;return (await import('../fixtures/application.js')).final(inv);},
+    });
+  }finally{restore();}
+});
+
+for(const mode of ['close-pending','close-accepted','stop-pending','rpc-accepted'])test('C30-R9.1 C01-C02/C06-C10 continuation cancellation at '+mode,{timeout:15000},async()=>{
+  const gate={entered:Promise.withResolvers(),release:Promise.withResolvers()};
+  let armed=false;
+  await sessionCloseCase('C30R91-continuation',async({store,fx,send,create,close,load,journal,enteredClose,remote})=>{
+    const id=await create();
+    assert.equal((await send(id,'clarify','initial')).stopReason,'end_turn');
+    const original=await journal(id),op=original.operations[0],before=await store.load(op);
+    assert.equal(before.waiting.kind,'question');
+    const ctrl=new AbortController();
+    armed=true;
+    const pending=send(id,'answer','next',mode.startsWith('rpc')?ctrl.signal:undefined);pending.catch(()=>{});
+    await gate.entered.promise;
+    let closing;
+    if(mode.startsWith('close')){
+      closing=close(id);closing.catch(()=>{});await enteredClose.promise;
+    }else{
+      if(mode.startsWith('stop'))await remote.agent.notify(a.session.cancel,{sessionId:id});
+      else ctrl.abort();
+      await remote.agent.request(a.session.close,{sessionId:'unknown-session'});
+    }
+    gate.release.resolve();
+    if(closing)assert.deepEqual(await closing,{});
+    const reply=await pending.catch(error=>error);
+    if(mode==='close-pending')assert.ok(reply.code===-32800||reply.data?.code==='CANCELLED');
+    else assert.equal(reply.stopReason,'cancelled');
+    const saved=await journal(id),after=await store.load(op);
+    assert.deepEqual(saved.requests[0],original.requests[0]);
+    assert.equal(saved.requests[1].targetOperationId,op);
+    assert.equal(saved.requests[1].questionId,before.waiting.questionId);
+    if(mode.endsWith('accepted')){
+      assert.equal(after.status,'cancelled');assert.equal(after.cancellation,'client');
+      const continued=after.events.find(e=>e.kind==='operation.continued');
+      assert.equal(continued.input.questionId,before.waiting.questionId);
+      assert.deepEqual(after.events.slice(0,before.events.length),before.events);
+      assert.equal(saved.requests[1].operationId,op);
+    }else{
+      assert.deepEqual(after,before);
+      assert.equal(saved.requests[1].operationId,undefined);
+    }
+    assert.equal(fx.invocations.length,1);
+    await store.assertOperationIdle(op);
+    if(closing)await load(id);
+    assert.equal((await send(id,'clarify','initial')).stopReason,'end_turn');
+    assert.equal(fx.invocations.length,1);
+    assert.equal((await send(id,'fresh','fresh')).stopReason,'end_turn');
+    assert.equal(fx.invocations.length,2);
+  },{
+    cleanup:()=>gate.release.resolve(),
+    wrapApi:api=>({async resume(...args){
+      if(armed&&mode.endsWith('pending')){armed=false;gate.entered.resolve();await gate.release.promise;}
+      return api.resume(...args);
+    }}),
+    wrapStore:store=>({...store,async commit(id,revision,next,payloads){
+      const result=await store.commit(id,revision,next,payloads);
+      if(armed&&mode.endsWith('accepted')&&next.events.at(-1)?.kind==='operation.continued'){
+        armed=false;gate.entered.resolve();await gate.release.promise;
+      }
+      return result;
+    }}),
+    respond:async(inv,count)=>{const {final}=await import('../fixtures/application.js');return count===1?final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}}):final(inv);},
+  });
+});
+
+test('C30-R9.1 C03-C04 close during negotiated read-only status lookup aborts recovery without new invocation',{timeout:15000},async()=>{
+  const lookup=Promise.withResolvers(),released=Promise.withResolvers(),aborted=Promise.withResolvers();
+  await sessionCloseCase('C30R91-lookup',async({store,fx,send,create,close,load,journal})=>{
+    const id=await create();await send(id,'unknown','initial');
+    const original=await journal(id),op=original.operations[0],before=await store.load(op);
+    assert.equal(before.status,'waiting');
+    assert.ok(before.attempts.some(a=>a.outcome?.terminal==='unknown'));
+    const pending=send(id,'recover','next');pending.catch(()=>{});
+    const request=await lookup.promise;
+    assert.equal(request.operationId,op);
+    const closing=close(id);
+    await aborted.promise;
+    assert.deepEqual(await closing,{});
+    assert.equal((await pending).stopReason,'cancelled');
+    released.resolve();
+    const saved=await store.load(op);
+    assert.equal(saved.cancellation,'client');assert.equal(fx.invocations.length,1);
+    assert.deepEqual(saved.events.slice(0,before.events.length),before.events);
+    assert.deepEqual((await journal(id)).requests[0],original.requests[0]);
+    await store.assertOperationIdle(op);
+    await load(id);assert.equal((await send(id,'fresh','fresh')).stopReason,'end_turn');
+  },{
+    cleanup:()=>released.resolve(),
+    capabilities:{'attempt.status':{source:'negotiated',support:'supported'}},
+    lookupStatus:async request=>{
+      request.signal.addEventListener('abort',()=>aborted.resolve(),{once:true});
+      lookup.resolve(request);await released.promise;
+    },
+    respond:async(inv,count)=>count===1?{dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})}:(await import('../fixtures/application.js')).final(inv),
+  });
+});
+
+test('C30-R9.1 S02 Stop during skill resolution neither accepts input nor launches a provider',{timeout:15000},async()=>{
+  const gate={entered:Promise.withResolvers(),release:Promise.withResolvers()};
+  await sessionCloseCase('C30R91-skill-stop',async({fx,send,create,journal,remote})=>{
+    const id=await create();
+    const pending=send(id,'/skill work','old');pending.catch(()=>{});
+    await gate.entered.promise;
+    await remote.agent.notify(a.session.cancel,{sessionId:id});
+    await remote.agent.request(a.session.close,{sessionId:'unknown-session'});
+    gate.release.resolve();
+    assert.equal((await pending).stopReason,'cancelled');
+    assert.equal((await journal(id)).requests.length,0);
+    assert.equal(fx.invocations.length,0);
+    assert.equal((await send(id,'fresh','fresh')).stopReason,'end_turn');
+  },{
+    cleanup:()=>gate.release.resolve(),
+    wrapApi:()=>({async selectSkill(){gate.entered.resolve();await gate.release.promise;return undefined;}}),
+  });
+});
+
+test('C30-R9.1 S03 Stop after started orphan settlement preserves mutation and fences dependent admission',{timeout:15000},()=>orphanAcpCase('C30R91-orphan-stop',async({connect,send,journal,gate,id,sessionId})=>{
+  const barrier=gate();
+  const A=await connect('r91-orphan-stop-',{wrapApi:api=>({async settleOrphan(...args){
+    const result=await api.settleOrphan(...args);barrier.entered.resolve();await barrier.release.promise;return result;
+  }})});
+  const pending=send(A,'next','new');pending.catch(()=>{});
+  await barrier.entered.promise;
+  await A.remote.agent.notify(a.session.cancel,{sessionId});
+  await A.remote.agent.request(a.session.close,{sessionId:'unknown-session'});
+  barrier.release.resolve();
+  assert.equal((await pending).stopReason,'cancelled');
+  assert.equal((await A.store.load(id)).cancellation,'orphaned');
+  assert.equal((await journal()).requests.length,1);
+  assert.equal(A.fx.invocations.length,0);
+  assert.equal((await send(A,'next','new')).stopReason,'end_turn');
+  assert.equal(A.fx.invocations.length,1);
+},{dispatched:true}));
+
+test('C30-R9.1 stale native wire cancellation of completed RPC cannot stop later Turn',{timeout:15000},async()=>{
+  const held=Promise.withResolvers(),release=Promise.withResolvers();
+  await sessionCloseCase('C30R91-stale-rpc',async({store,fx,send,create,remote,frames,journal})=>{
+    const id=await create();
+    assert.equal((await send(id,'first','first')).stopReason,'end_turn');
+    const first=frames.find(f=>f.method===a.session.prompt&&f.params._meta.roleOrchestrator.requestId==='first');
+    assert.ok(first&&first.id!==undefined);
+    // A native Stop for a completed Turn has no live cancellation target.
+    await remote.agent.notify(a.session.cancel,{sessionId:id});
+    const pending=send(id,'hold','second');pending.catch(()=>{});
+    await held.promise;
+    const op=fx.invocations.at(-1).operationId,before=await store.load(op);
+    await remote.agent.notify(methods.protocol.cancelRequest,{requestId:first.id});
+    await remote.agent.request(a.session.close,{sessionId:'unknown-session'});
+    assert.equal(fx.invocations.at(-1).signal.aborted,false);
+    assert.deepEqual(await store.load(op),before);
+    assert.ok(frames.some(f=>f.method==='$/cancel_request'&&f.params.requestId===first.id));
+    release.resolve();
+    assert.equal((await pending).stopReason,'end_turn');
+    assert.equal((await store.load(op)).status,'finished');
+    assert.equal((await journal(id)).requests.length,2);
+  },{
+    cleanup:()=>release.resolve(),
+    respond:async(inv,count)=>{if(count===2){held.resolve();await release.promise;}return (await import('../fixtures/application.js')).final(inv);},
+  });
+});
+
+for(const scenario of ['load-discovery','settings-discovery','load-publication','settings-publication'])test('C30-R9.1 L01/L03/L05-L07/L09 close during '+scenario,{timeout:15000},async()=>{
+  const {default:fs}=await import('node:fs');
+  const {syncBuiltinESMExports}=await import('node:module');
+  const gate={entered:Promise.withResolvers(),release:Promise.withResolvers()};
+  const originalRename=fs.promises.rename;
+  let armed=false,sessionPath,alt;
+  const restore=()=>{armed=false;fs.promises.rename=originalRename;syncBuiltinESMExports();gate.release.resolve();};
+  try{
+    await sessionCloseCase('C30R91-load-settings',async({cwd,directory,send,create,load,close,enteredClose,journal,remote})=>{
+      const id=await create(),peer=await create();
+      alt=join(cwd,'changed');await mkdir(alt);
+      const before=await journal(id);
+      sessionPath=join(directory,'sessions-v2',id,'journal.json');
+      fs.promises.rename=async(from,to)=>{
+        if(armed&&scenario.endsWith('publication')&&String(to)===sessionPath){armed=false;gate.entered.resolve();await gate.release.promise;}
+        return originalRename(from,to);
+      };syncBuiltinESMExports();
+      armed=true;
+      const change=scenario.startsWith('load')?remote.agent.request(a.session.load,{sessionId:id,cwd:alt,mcpServers:[]}):
+        remote.agent.request(a.session.setConfigOption,{sessionId:id,configId:'controllerProfile',value:'secondary'});
+      change.catch(()=>{});
+      await gate.entered.promise;
+      const closing=close(id);closing.catch(()=>{});
+      await enteredClose.promise;
+      // Other attachments can still publish settings while this one closes.
+      await remote.agent.request(a.session.setConfigOption,{sessionId:peer,configId:'controllerProfile',value:'secondary'});
+      gate.release.resolve();
+      await change.catch(()=>{});
+      assert.deepEqual(await closing,{});
+      const saved=await journal(id);
+      if(scenario.endsWith('discovery'))assert.deepEqual(saved,before);
+      else if(scenario.startsWith('load'))assert.equal(saved.cwd,alt);
+      else assert.equal(saved.controllerProfile,'secondary');
+      assert.equal((await journal(peer)).controllerProfile,'secondary');
+      await load(id);
+      assert.equal((await send(id,'fresh','fresh')).stopReason,'end_turn');
+    },{
+      cleanup:restore,
+      wrapApi:()=>({async settings(workspace,selected){
+        if(armed&&scenario.endsWith('discovery')){armed=false;gate.entered.resolve();await gate.release.promise;}
+        return {controllerProfile:{current:selected??'primary',options:[{id:'primary',name:'Primary'},{id:'secondary',name:'Secondary'}]},overrides:{}};
+      }}),
+    });
+  }finally{restore();}
 });
