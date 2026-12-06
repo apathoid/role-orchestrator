@@ -3385,3 +3385,74 @@ test('C30-R8.1 confirmed orphan without unknown effects does not claim uncertain
   assert.equal(notices[0].description,undefined);
   assert.equal(notices[0]._meta.roleOrchestratorSource.operationId,id);
 }));
+
+
+test('C30-R9 T01-T14 close one active ACP session without stopping its shared runtime',{timeout:30000},()=>withOwnedRun('C30R9-close',async cwd=>{
+  const config=await fixture(cwd),directory=join(cwd,'state'),reader=createOperationStateStore(directory),links=[];
+  const launchLink=()=>{const link=launch(cwd,config);links.push(link);return link;};
+  const journal=async id=>JSON.parse(await readFile(join(directory,'sessions-v2',id,'journal.json'),'utf8'));
+  async function held(link,sessionId,requestId){
+    const pending=prompt(link.agent,sessionId,'hold unknown effect',{roleOrchestrator:{requestId,newOperation:true}});
+    pending.catch(()=>{});
+    for(let i=0;i<500;i++){
+      const record=(await journal(sessionId)).requests.find(r=>r.requestId===requestId);
+      if(record?.operationId){
+        const state=await reader.load(record.operationId);
+        if(state?.status==='active'&&state.attempts.some(a=>a.status==='dispatched')&&link.messages.some(m=>m.sessionId===sessionId&&m.update.sessionUpdate==='agent_thought_chunk'))return {state,pending};
+      }
+      await delay(10);
+    }
+    assert.fail('No admitted provider dispatch for '+requestId);
+  }
+  try{
+    await reader.open();
+    const A=launchLink(),B=launchLink();
+    const [init]=await Promise.all([initialize(A.agent),initialize(B.agent)]);
+    const {sessionId:s1}=await A.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const {sessionId:s2}=await A.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const {sessionId:independent}=await B.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const [one,two,peer]=await Promise.all([held(A,s1,'one'),held(A,s2,'two'),held(B,independent,'peer')]);
+    // A second runtime may detach its historical view, never cancel A.
+    await B.agent.request(a.session.load,{sessionId:s1,cwd,mcpServers:[]});
+    assert.deepEqual(await B.agent.request(a.session.close,{sessionId:s1}),{});
+    assert.deepEqual(await reader.load(one.state.operationId),one.state);
+    assert.deepEqual(await A.agent.request(a.session.close,{sessionId:s1}),{});
+    assert.deepEqual(init.agentCapabilities.sessionCapabilities?.close,{});
+    assert.equal((await one.pending).stopReason,'cancelled');
+    const saved=await reader.load(one.state.operationId);
+    assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'client');
+    assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+    await reader.assertOperationIdle(saved.operationId);
+    assert.deepEqual(await A.agent.request(a.session.close,{sessionId:s1}),{});
+    assert.deepEqual(await A.agent.request(a.session.close,{sessionId:'unknown-session'}),{});
+    assert.deepEqual(await reader.load(saved.operationId),saved);
+    await assert.rejects(prompt(A.agent,s1,'closed'),/Create or load|closed/);
+    assert.deepEqual(await reader.load(two.state.operationId),two.state);
+    assert.deepEqual(await reader.load(peer.state.operationId),peer.state);
+    await B.agent.request(a.session.load,{sessionId:s1,cwd,mcpServers:[]});
+    assert.equal((await prompt(B.agent,s1,'after reload')).stopReason,'end_turn');
+    const finished=await reader.load((await journal(s1)).requests.at(-1).operationId);
+    assert.equal(finished.status,'finished');
+    assert.deepEqual(await B.agent.request(a.session.close,{sessionId:s1}),{});
+    assert.deepEqual(await reader.load(finished.operationId),finished);
+    await B.agent.request(a.session.load,{sessionId:s1,cwd,mcpServers:[]});
+    assert.equal((await prompt(B.agent,s1,'continued')).stopReason,'end_turn');
+    assert.deepEqual(await reader.load(two.state.operationId),two.state);
+    await A.agent.notify(a.session.cancel,{sessionId:s2});await two.pending;
+    assert.equal((await prompt(A.agent,s2,'second chat still works')).stopReason,'end_turn');
+    await B.agent.notify(a.session.cancel,{sessionId:independent});await peer.pending;
+    await Promise.all([A.close(),B.close()]);
+    const logDir=join(directory,'diagnostics');
+    const logs=(await Promise.all((await readdir(logDir)).filter(n=>n.endsWith('.ndjson')).map(n=>readFile(join(logDir,n),'utf8'))))
+      .flatMap(body=>body.trim().split('\n').filter(Boolean).map(JSON.parse));
+    assert.ok(logs.some(e=>e.eventName==='acp.session_close_received'&&e.details?.sessionId===s1));
+    assert.ok(logs.some(e=>e.eventName==='acp.session_close_completed'&&e.details?.sessionId===s1));
+  }finally{
+    await Promise.allSettled(links.map(async link=>{
+      if(link.child.exitCode!==null||link.child.signalCode!==null)return;
+      const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;
+    }));
+    await reader.close();
+  }
+}));
