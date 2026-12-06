@@ -3964,3 +3964,122 @@ test('C30-R9 accepted input fenced before dispatch retains retryable ownership a
     }}),
   });
 });
+
+
+for(const fault of ['error','drain'])test('C30-R9.1 M02-M04 accepted B cancels independently of A '+fault,{timeout:15000},async()=>{
+  const ready=Promise.withResolvers(),accept=Promise.withResolvers(),release=Promise.withResolvers(),cleanup=Promise.withResolvers(),started=Promise.withResolvers(),cancelledB=Promise.withResolvers();
+  let A,B,armed=false,fail=true;
+  const calls=[];
+  await sessionCloseCase('C30R91-multi',async({store,fx,send,create,close,enteredClose,journal,remote})=>{
+    const id=await create(),peer=await create();
+    assert.equal((await send(id,'first','a')).stopReason,'end_turn');
+    await ready.promise;
+    A=(await journal(id)).operations[0];
+    const before=await store.load(A);
+    assert.equal(before.status,'waiting');
+    assert.ok(before.attempts.some(a=>a.status==='dispatched'));
+    const independent=await send(peer,'peer','peer');
+    assert.equal(independent.stopReason,'end_turn');
+    const peerBefore=await store.load((await journal(peer)).operations[0]);
+    armed=true;
+    const pending=prompt(remote.agent,id,'second',{roleOrchestrator:{requestId:'b',newOperation:true}});
+    pending.catch(()=>{});
+    await accept.promise;
+    const closing=close(id);closing.catch(()=>{});
+    await enteredClose.promise;
+    release.resolve();
+    await started.promise;
+    // The timer is only a bounded failure witness, not an interleaving.
+    await Promise.race([cancelledB.promise,delay(2000).then(()=>assert.fail('B cancellation blocked by A '+fault))]);
+    assert.equal((await pending).stopReason,'cancelled');
+    const saved=await store.load(B);
+    assert.equal(saved.cancellation,'client');
+    assert.equal(saved.attempts.length,0);
+    await store.assertOperationIdle(B);
+    assert.equal(fx.invocations.filter(inv=>inv.operationId===B).length,0);
+    assert.deepEqual(await store.load(peerBefore.operationId),peerBefore);
+    assert.equal(calls.filter(x=>x===B).length,1);
+    if(fault==='error'){
+      await assert.rejects(closing,e=>e.data?.code==='STORE_UNAVAILABLE');
+      fail=false;
+      assert.deepEqual(await close(id),{});
+    }else{
+      cleanup.resolve();assert.deepEqual(await closing,{});
+    }
+    assert.equal((await store.load(A)).cancellation,'client');
+    assert.equal((await store.load(B)).events.filter(e=>e.kind==='operation.cancelled').length,1);
+  },{
+    maxInvocations:6,
+    cleanup:()=>{fail=false;release.resolve();cleanup.resolve();},
+    wrapApi:api=>({async closeOwnedOperation(id,associated){
+      calls.push(id);
+      if(id===A&&fail){
+        started.resolve();
+        if(fault==='error')throw Object.assign(Error('A cancellation unavailable'),{code:'STORE_UNAVAILABLE'});
+        await cleanup.promise;
+      }
+      const result=await api.closeOwnedOperation(id,associated);
+      if(id===B)cancelledB.resolve();
+      return result;
+    }}),
+    wrapStore:store=>({...store,async commit(id,revision,next,payloads){
+      const result=await store.commit(id,revision,next,payloads);
+      if(armed&&revision===null){armed=false;B=id;accept.resolve();await release.promise;}
+      return result;
+    }}),
+    respond:async(inv,count)=>{
+      const {final}=await import('../fixtures/application.js');
+      if(inv.kind==='controller'&&count===1){
+        const additions=['fast','slow'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
+        return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
+      }
+      if(inv.kind==='delegate'&&inv.objective==='slow'){
+        ready.resolve();
+        await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
+        return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
+      }
+      if(inv.kind==='delegate')return {dispatchCertainty:'sent',outcome:coreOutcome(inv.attemptId),output:'fast done'};
+      if(inv.context[0].value==='first')return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
+      return final(inv);
+    },
+  });
+});
+
+for(const boundary of ['settings','pending','accepted','dispatch'])test('C30-R9.1 S01-S06 ordinary Stop fences '+boundary+' and leaves attachment usable',{timeout:15000},async()=>{
+  const gate={entered:Promise.withResolvers(),release:Promise.withResolvers()};
+  let armed=false;
+  async function pause(){gate.entered.resolve();await gate.release.promise;}
+  await sessionCloseCase('C30R91-stop',async({store,fx,send,create,journal,remote})=>{
+    const id=await create(),other=await create();
+    armed=true;
+    const pending=send(id,'work','old');pending.catch(()=>{});
+    await gate.entered.promise;
+    await remote.agent.notify(a.session.cancel,{sessionId:id});
+    // A following request on the same stream witnesses receipt of Stop.
+    await remote.agent.request(a.session.close,{sessionId:'unknown-session'});
+    gate.release.resolve();
+    assert.equal((await pending).stopReason,'cancelled');
+    assert.equal(fx.invocations.length,0);
+    const saved=await journal(id);
+    if(boundary==='accepted'||boundary==='dispatch'){
+      const old=await store.load(saved.operations[0]);
+      assert.equal(old.cancellation,'client');
+      assert.equal(old.events.filter(e=>e.kind==='operation.cancelled').length,1);
+      await store.assertOperationIdle(old.operationId);
+    }else assert.equal(saved.operations.length,0);
+    assert.equal((await send(other,'peer','peer')).stopReason,'end_turn');
+    assert.equal((await send(id,'next','next')).stopReason,'end_turn');
+    assert.equal(fx.invocations.length,2);
+  },{
+    cleanup:()=>gate.release.resolve(),
+    wrapApi:(api,settings)=>({
+      async settings(...args){if(armed&&boundary==='settings'){armed=false;await pause();}return settings(...args);},
+      async submit(...args){if(armed&&boundary==='pending'){armed=false;await pause();}return api.submit(...args);},
+    }),
+    wrapStore:store=>({...store,async commit(id,revision,next,payloads){
+      const result=await store.commit(id,revision,next,payloads);
+      if(armed&&((boundary==='accepted'&&revision===null)||(boundary==='dispatch'&&next.events.at(-1)?.kind==='attempt.dispatched'))){armed=false;await pause();}
+      return result;
+    }}),
+  });
+});
