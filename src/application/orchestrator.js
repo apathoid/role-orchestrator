@@ -172,21 +172,6 @@ export function createOrchestrator(deps) {
     requireRunning();
     if(admission?.aborted)throw new OrchestrationError('CANCELLED','Work admission was closed');
   }
-  /** Already accepted input can race close during its durable publication.
-   * Finish its existing cancellation transition instead of launching work.
-   * @param {Operation} state @param {Execution} execution @param {boolean} recover
-   * @param {string} workRequestId @param {AbortSignal} [admission]
-   * @returns {Promise<Submission>}
-   */
-  async function launchAccepted(state,execution,recover,workRequestId,admission){
-    if(admission?.aborted){
-      const cancelled=await transition(state,{kind:'operation.cancelled',source:'client'});
-      stopOperation(state.operationId,cancelled.cancellation??'client');
-      const settled=await settleOrphans(cancelled);
-      return {operation:state,completion:Promise.resolve(settled)};
-    }
-    return launch(state,admission?{...execution,dispatchAdmission:admission}:execution,recover,workRequestId);
-  }
   /** @type {{promise: Promise<void>, resolve: () => void}} */
   let slot = Promise.withResolvers();
 
@@ -411,6 +396,14 @@ export function createOrchestrator(deps) {
     const pending = workers.get(state.operationId) ?? new Map();
     workers.set(state.operationId, pending);
     const completion = (async () => {
+      // The input can commit concurrently with attachment/request close.
+      // Keep the accepted lifecycle and its writer until ordinary correlated
+      // cancellation is acknowledged; never launch a provider just to stop it.
+      // A failed cancellation leaves this genuine obligation retryable.
+      if(execution.dispatchAdmission?.aborted){
+        await new Promise(resolve=>signal.signal.aborted?resolve(undefined):signal.signal.addEventListener('abort',()=>resolve(undefined),{once:true}));
+        return inspect(state.operationId);
+      }
       const lookups = recover ? await recoverAttempts(state.operationId, signal.signal, execution) : undefined;
       if (recover && !signal.signal.aborted) {
         const restored = await inspect(state.operationId);
@@ -513,7 +506,7 @@ export function createOrchestrator(deps) {
         if (failure) throw failure.error;
         trace(state, 'operation.accepted', 'ACCEPTED');
         notifyAccepted(accepted, state.operationId);
-        return await launchAccepted(state,execution,false,request.requestId,admission);
+        return launch(state,admission?{...execution,dispatchAdmission:admission}:execution);
       }finally{if(!reserved||won)await releaseIfIdle(state.operationId);}
     });
   }
@@ -592,7 +585,7 @@ export function createOrchestrator(deps) {
       requireAdmission(admission);
       const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },prepared.payloads);
       notifyAccepted(accepted, operationId);
-      return launchAccepted(next,execution,true,workRequestId??follow.requestId,admission);
+      return launch(next,admission?{...execution,dispatchAdmission:admission}:execution,true,workRequestId??follow.requestId);
       },ownedOnly);
     });
   }

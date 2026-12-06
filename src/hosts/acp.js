@@ -19,7 +19,7 @@ import { createBoundedDelivery } from '../application/delivery.js';
 /** @import {Session} from './acp-history.js' */
 /** @import {HostApi} from './commands.js' */
 /** @typedef {HostApi & {settleOrphan?:import('./commands.js').Coordinator['settleOrphan'],closeOwnedOperation?:import('./commands.js').Coordinator['closeOwnedOperation'],lifecycle?:(event:string,reason:string,level?:'info'|'error',details?:Readonly<Record<string,string|number|boolean|null>>)=>void,ownsOperation?:(id:string)=>boolean,settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
-/** @typedef {{operationId?: string, requestId:string, cancelled: boolean, cancelRequested?:boolean, admission:AbortController, failure?:unknown, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
+/** @typedef {{operationId?: string, requestId:string, cancelled: boolean, cancelRequested?:boolean, admission:AbortController, admitted:Promise<void>, failure?:unknown, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
 
 const a = methods.agent;
 const c = methods.client;
@@ -365,11 +365,14 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       };
       try{
         await closeRoutes();
+        // A close before acceptance may race durable input publication.
+        // Wait only for that admission decision before cancelling any newly
+        // associated work. Waiting for full Turn completion here would
+        // deadlock the accepted but dispatch-fenced lifecycle.
+        await turn?.admitted;
+        await closeRoutes();
         await Promise.all([turn?.settled,load?.settled,settings]);
         if(turn?.operationId&&turn.failure)throw turn.failure;
-        // An authoritative acceptance may have completed while close was
-        // pending; the admission signal prevents dispatch from that input.
-        await closeRoutes();
         for(const [id,attached] of admittedRoutes)if(attached===sessionId)admittedRoutes.delete(id);
         sessions.delete(sessionId);legacySessions.delete(sessionId);attachmentAdmissions.delete(sessionId);
         report('acp.session_close_completed','COMPLETED');
@@ -598,8 +601,9 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         throw invalid('Supersession requires a named active operation in this session');
       }
       const settled = Promise.withResolvers();
+      const admitted=Promise.withResolvers();
       /** @type {Turn} */
-      const turn = { cancelled: false, settled: settled.promise,requestId:durableRequestId,admission:new AbortController() };
+      const turn = { cancelled: false, settled: settled.promise,admitted:admitted.promise,requestId:durableRequestId,admission:new AbortController() };
       const admission=AbortSignal.any([turn.admission.signal,attachmentAdmissions.get(sessionId)?.signal??connection.signal]);
       turns.set(sessionId, turn);
       /** @type {(() => void) & {finish?:()=>Promise<number>}} */
@@ -739,6 +743,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             turn.operationId = id;
             admittedRoutes.set(id,sessionId);
             attach(session, delivery, id);
+            admitted.resolve(undefined);
             delivery.progressDisplay=progressDisplay;
             if (subscribed||!displaying||turn.cancelled||connection.signal.aborted) return;
             subscribed = true;
@@ -849,6 +854,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         connection.signal.removeEventListener('abort',stopDisplay);
         signal.removeEventListener('abort',requestAborted);
         if(turns.get(sessionId)===turn)turns.delete(sessionId);
+        admitted.resolve(undefined);
         settled.resolve(undefined);
       }
     })

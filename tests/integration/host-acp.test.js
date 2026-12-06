@@ -3929,3 +3929,38 @@ test('C30-R9 T36 SIGKILL during session close uses existing addressed orphan rec
     await exit;
   }
 }));
+
+
+test('C30-R9 accepted input fenced before dispatch retains retryable ownership after cancellation failure',{timeout:15000},async()=>{
+  const gate={entered:Promise.withResolvers(),release:Promise.withResolvers()};
+  let armed=true,fail=true,operationId;
+  await sessionCloseCase('C30R9-accepted-fault',async({store,fx,send,create,close,enteredClose,journal})=>{
+    const id=await create(),pending=send(id,'work','old');pending.catch(()=>{});
+    await gate.entered.promise;
+    const closing=close(id);closing.catch(()=>{});
+    await enteredClose.promise;
+    gate.release.resolve();
+    await assert.rejects(closing,e=>e.data?.code==='STORE_UNAVAILABLE');
+    assert.equal(fx.invocations.length,0);
+    assert.equal((await store.load(operationId)).status,'active');
+    assert.equal(store.ownsOperation(operationId),true);
+    fail=false;
+    assert.deepEqual(await close(id),{});
+    assert.equal((await pending).stopReason,'cancelled');
+    const saved=await store.load(operationId);
+    assert.equal(saved.cancellation,'client');
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+    assert.equal(saved.attempts.length,0);
+    assert.equal((await journal(id)).requests[0].operationId,operationId);
+    await store.assertOperationIdle(operationId);
+    assert.equal(fx.invocations.length,0);
+  },{
+    cleanup:()=>gate.release.resolve(),
+    wrapStore:store=>({...store,async commit(id,revision,next,payloads){
+      if(fail&&next.events.at(-1)?.kind==='operation.cancelled')return {kind:'unavailable'};
+      const result=await store.commit(id,revision,next,payloads);
+      if(armed&&revision===null){armed=false;operationId=id;gate.entered.resolve();await gate.release.promise;}
+      return result;
+    }}),
+  });
+});
