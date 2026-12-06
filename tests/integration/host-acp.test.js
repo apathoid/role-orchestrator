@@ -2868,3 +2868,73 @@ test('C30-R7 T04 concurrent EOF and SIGTERM use one shutdown',{timeout:15000},()
     if(!closed&&link.child.exitCode===null&&link.child.signalCode===null){const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;}
   }
 }));
+
+
+test('C30-R8 T01 actual crashed ACP owner no longer blocks ordinary prompt after reload',{timeout:30000},()=>withOwnedRun('C30R8-crash',async cwd=>{
+  const config=await fixture(cwd),directory=join(cwd,'state');
+  const reader=createOperationStateStore(directory);
+  const links=[];
+  const launchLink=()=>{const link=launch(cwd,config);links.push(link);return link;};
+  let opened=false;
+  async function terminate(link){
+    if(link.child.exitCode!==null||link.child.signalCode!==null)return;
+    const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;
+  }
+  const journal=async id=>JSON.parse(await readFile(join(directory,'sessions-v2',id,'journal.json'),'utf8'));
+  async function held(link,id,requestId){
+    void prompt(link.agent,id,'hold unknown effect',{roleOrchestrator:{requestId,newOperation:true}}).catch(()=>{});
+    for(let i=0;i<500;i++){
+      const saved=await journal(id),record=saved.requests.find(r=>r.requestId===requestId);
+      if(record?.operationId){
+        const state=await reader.load(record.operationId);
+        if(state?.status==='active'&&state.attempts.some(a=>a.status==='dispatched')&&
+          link.messages.some(m=>m.sessionId===id&&m.update.sessionUpdate==='agent_thought_chunk'))return state;
+      }
+      await delay(10);
+    }
+    assert.fail('No admitted provider dispatch for '+requestId);
+  }
+  try{
+    let first=launchLink();
+    const peer=launchLink();
+    await Promise.all([initialize(first.agent),initialize(peer.agent)]);
+    await reader.open();opened=true;
+    const {sessionId}=await first.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const {sessionId:other}=await peer.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const unrelated=await held(peer,other,'peer');
+    for(let round=0;round<2;round++){
+      const requestId='crash-'+round;
+      const before=await held(first,sessionId,requestId);
+      const oldJournal=await journal(sessionId);
+      const exited=once(first.child,'close');first.child.kill('SIGKILL');
+      assert.deepEqual(await exited,[null,'SIGKILL']);
+      assert.deepEqual(await reader.load(before.operationId),before);
+      await reader.assertOperationIdle(before.operationId);
+      first=launchLink();await initialize(first.agent);
+      await first.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+      assert.deepEqual(await reader.load(before.operationId),before,'load is not recovery');
+      assert.deepEqual(await journal(sessionId),oldJournal);
+      const duplicate={roleOrchestrator:{requestId,newOperation:true}};
+      await assert.rejects(prompt(first.agent,sessionId,'different',duplicate),/Request id reused/);
+      await prompt(first.agent,sessionId,'hold unknown effect',duplicate).catch(()=>{});
+      assert.deepEqual(await reader.load(before.operationId),before,'redelivery is not recovery');
+      assert.equal((await prompt(first.agent,sessionId,'after crash '+round)).stopReason,'end_turn');
+      const saved=await reader.load(before.operationId);
+      assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'orphaned');
+      assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+      assert.equal(saved.attempts.length,before.attempts.length);
+      assert.ok(saved.attempts.every(a=>a.status==='terminal'));
+      assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
+      assert.deepEqual(saved.events.slice(0,before.events.length),before.events);
+      assert.equal((await journal(sessionId)).operations.length,oldJournal.operations.length+1);
+      await reader.assertOperationIdle(before.operationId);
+      assert.deepEqual(await reader.load(unrelated.operationId),unrelated);
+    }
+    await first.close();
+    await peer.agent.notify(a.session.cancel,{sessionId:other});
+    await peer.close();
+  }finally{
+    await Promise.allSettled(links.map(terminate));
+    if(opened)await reader.close();
+  }
+}));
