@@ -4681,7 +4681,7 @@ test('C30-R9.1 C05 close during recovered reserved Worker dispatch fences provid
 for(const mode of ['finished','background','redelivery','failed-cancel'])test('C30-R9.2 R01-R09 final response and exact cancellation authority: '+mode,{timeout:15000},async()=>{
   const boundary=Promise.withResolvers(),release=Promise.withResolvers(),cancelled=Promise.withResolvers(),workerOpen=Promise.withResolvers(),workerRelease=Promise.withResolvers(),workerDone=Promise.withResolvers(),peerHeld=Promise.withResolvers(),peerRelease=Promise.withResolvers(),providerHeld=Promise.withResolvers(),providerRelease=Promise.withResolvers();
   let armed=false,op,opens=0,fail=false,controllerCount=0;
-  const errors=[],calls=[];
+  const errors=[],calls=[],acquisitions=[];
   await sessionCloseCase('C30R92',async({store,fx,send,create,journal,remote,messages})=>{
     const id=await create(),peer=await create();
     const independent=send(peer,'peer','peer');independent.catch(()=>{});
@@ -4701,7 +4701,7 @@ for(const mode of ['finished','background','redelivery','failed-cancel'])test('C
       await boundary.promise;
       if(mode==='background')await workerOpen.promise;
     }
-    const before=await store.load(op),identity=await journal(id),count=fx.invocations.length;
+    const before=await store.load(op),identity=await journal(id),count=fx.invocations.length,acquired=acquisitions.length;
     assert.equal(before.status,mode==='background'?'waiting':mode==='failed-cancel'?'active':'finished');
     if(mode==='finished'||mode==='redelivery')assert.equal(store.ownsOperation(op),false);
     await remote.agent.notify(a.session.cancel,{sessionId:id});
@@ -4720,15 +4720,21 @@ for(const mode of ['finished','background','redelivery','failed-cancel'])test('C
       await workerDone.promise;
       const after=await store.load(op),worker=after.attempts.find(a=>a.actionId==='slow');
       assert.equal(worker.outcome?.terminal,'completed','stale Stop must not suppress authorized Worker');
-      assert.ok(after.events.some(e=>(e.observations??[]).some(o=>o.artifact)));
+      const artifact=after.events.flatMap(e=>e.observations??[]).find(o=>o.artifact)?.artifact;
+      assert.ok(artifact);
+      const retained=await store.readArtifact(artifact,artifact.size,op);
+      assert.equal(retained.kind,'available');
+      assert.deepEqual(Buffer.from(retained.bytes),Buffer.from('stale stop retained artifact'));
       assert.equal(fx.invocations.filter(inv=>inv.kind==='delegate'&&inv.objective==='slow').length,1);
       assert.equal(after.events.filter(e=>e.kind==='operation.cancelled').length,0);
     }
     fail=false;providerRelease.resolve();release.resolve();
     const reply=await pending;
     const chunks=messages.slice(start).filter(m=>m.sessionId===id&&m.update.sessionUpdate==='agent_message_chunk').map(m=>m.update.content?.text);
-    if(mode==='redelivery'&&reply.stopReason==='cancelled'){
+    if(mode==='redelivery'){
+      assert.equal(reply.stopReason,'cancelled');
       assert.ok(!chunks.includes('Direct answer'));
+      assert.equal(acquisitions.length,acquired);
     }else{
       assert.equal(reply.stopReason,'end_turn');
       assert.ok(chunks.includes(mode==='background'?'Scope?':'Direct answer'),'final response text was lost');
@@ -4772,7 +4778,10 @@ for(const mode of ['finished','background','redelivery','failed-cancel'])test('C
       }
     }),
     open:async()=>{if(mode==='background'&&++opens===4){workerOpen.resolve();await workerRelease.promise;}},
-    wrapStore:store=>({...store,async commit(id,revision,next,payloads){
+    wrapStore:store=>({...store,async acquireOperation(id,...args){
+      if(id===op)acquisitions.push(id);
+      return store.acquireOperation(id,...args);
+    },async commit(id,revision,next,payloads){
       if(fail&&id===op&&next.events.at(-1)?.kind==='operation.cancelled')return {kind:'unavailable'};
       const result=await store.commit(id,revision,next,payloads);
       const event=next.events.at(-1);

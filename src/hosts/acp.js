@@ -745,7 +745,8 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         }
         if(request.operationId!==undefined&&!operation)throw invalid('Accepted turn is unavailable; original work was not replayed');
         if(operation&&!turnRange(operation,durableRequestId))throw invalid('Stored turn has no accepted input');
-        let duplicate=operation!==undefined;
+        const historical=operation!==undefined;
+        let duplicate=historical;
         if (!operation) {
           if(typeof request.targetOperationId==='string'&&request.questionId===undefined)throw invalid('Pending continuation question correlation is unknown; send a new request');
           const target=request.targetOperationId;
@@ -858,9 +859,11 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         }
         // A dispatch fence is not a cancellation acknowledgement. Preserve
         // the actual result after stale or failed correlated cancellation.
-        // A historical redelivery has no execution authority; Stop cancels
-        // only its current delivery. RPC abort and close retain their scope.
-        if(duplicate&&turn.cancelRequested&&!signal.aborted&&!closingSessions.has(sessionId))
+        // Stop during direct historical delivery cancels only that delivery.
+        // A raced submission that resolved to existing work retains its
+        // established redelivery result (and no cancellation authority).
+        // RPC abort and close retain their own presentation scope.
+        if(historical&&turn.cancelRequested&&!signal.aborted&&!closingSessions.has(sessionId))
           return {stopReason:'cancelled'};
         const reply=recovered?.reply??operationReply(operation);
         if (reply.text !== undefined&&!closingSessions.has(sessionId)&&!signal.aborted&&!turn.cancelled) await message(client, sessionId, reply.text);
