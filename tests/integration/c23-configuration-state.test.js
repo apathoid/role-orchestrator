@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { readDescriptor, openControl, callControl } from '../../src/hosts/local-control.js';
 import { withOwnedRun } from '../../scripts/owned-run.mjs';
 import { createLocalStateStore, probeLocalStore } from '../../src/adapters/state/local-store.js';
+import { operationDirectory } from '../../src/adapters/state/operation-store.js';
+import { snapshotFiles } from '../fixtures/state-layout.js';
 
 const entry = fileURLToPath(new URL('../../src/main/cli.js', import.meta.url));
 const plugin = fileURLToPath(new URL('../fixtures/host-plugin.js', import.meta.url));
@@ -136,8 +138,8 @@ test('C23 A127 two CLI processes on identical configurations have overlapping Op
         let observed = [];
         for (let poll = 0; poll < 160; poll++) {
           observed = await Promise.all(stores.map(async (directory,index) => {
-            const files = await readdir(directory).catch(error => { if (error.code !== 'ENOENT') throw error; return []; });
-            const operations = await Promise.all(files.filter(name => /^[a-f0-9]{64}.*\.json$/u.test(name))
+            const files = await snapshotFiles(directory);
+            const operations = await Promise.all(files
               .map(name => readFile(join(directory,name),'utf8').then(JSON.parse)));
             return operations.find(item => item.request.requestId === 'held-' + index &&
               item.attempts.some(attempt => attempt.status === 'dispatched'));
@@ -147,8 +149,8 @@ test('C23 A127 two CLI processes on identical configurations have overlapping Op
         }
         assert.ok(observed.every(Boolean), 'both Operations must have dispatched attempts');
         assert.notEqual(stores[0], stores[1]);
-        assert.equal((await readDescriptor(stores[0])).pid, children[0].child.pid);
-        assert.equal((await readDescriptor(stores[1])).pid, children[1].child.pid);
+        assert.equal((await readDescriptor(operationDirectory(stores[0],observed[0].operationId))).pid, children[0].child.pid);
+        assert.equal((await readDescriptor(operationDirectory(stores[1],observed[1].operationId))).pid, children[1].child.pid);
         for (let i=0;i<2;i++) {
           const cancelled = invoke(cwd, sync, ['cancel', observed[i].operationId, '--state-dir', stores[i]]);
           assert.equal(cancelled.status, 'cancelled');
@@ -176,8 +178,8 @@ function start(cwd, args, env = {}) {
 }
 async function dispatched(directory, requestId) {
   for (let poll = 0; poll < 200; poll++) {
-    const files = await readdir(directory).catch(error => { if (error.code !== 'ENOENT') throw error; return []; });
-    for (const name of files.filter(name => /^[a-f0-9]{64}.*\.json$/u.test(name))) {
+    const files = await snapshotFiles(directory);
+    for (const name of files) {
       const operation = JSON.parse(await readFile(join(directory, name), 'utf8'));
       if (operation.request.requestId === requestId &&
           operation.attempts.some(attempt => attempt.status === 'dispatched')) return operation;
@@ -243,14 +245,15 @@ test('C23 A128 compatible execution attaches, equal JSON with different relative
     const held=start(cwd,['run','hold','--config',ownerConfig,'--state-dir',directory,'--request-id','owner'],{C23_VALUE:secret});
     try {
       const operation=await dispatched(directory,'owner');
-      const descriptor=await readDescriptor(directory);
+      const descriptor=await readDescriptor(operationDirectory(directory,operation.operationId));
       assert.equal(descriptor.pid,held.child.pid);
-      const attached=invoke(cwd,sync,['run','compatible','--config',alias,'--state-dir',directory]);
+      const attached=invoke(cwd,sync,['run','compatible','--config',alias,'--state-dir',directory],{C23_VALUE:secret});
       assert.equal(attached.assessment.answer,'Ответ: compatible');
-      failed(cwd,sync,['run','incompatible','--config',other,'--state-dir',directory],'CONTROL_CONFIGURATION_MISMATCH');
+      assert.equal(invoke(cwd,sync,['run','independent','--config',other,'--state-dir',directory],{C23_VALUE:secret}).status,'finished');
+      failed(cwd,sync,['run','hold','--request-id','owner','--config',other,'--state-dir',directory],'CONTROL_CONFIGURATION_MISMATCH');
       failed(cwd,sync,['resume',operation.operationId,'--config',other,'--state-dir',directory],'CONTROL_CONFIGURATION_MISMATCH');
       await writeFile(ownerConfig,JSON.stringify(value,null,2));
-      failed(cwd,sync,['run','incompatible','--config',ownerConfig,'--state-dir',directory],'CONTROL_CONFIGURATION_MISMATCH');
+      failed(cwd,sync,['run','hold','--request-id','owner','--config',ownerConfig,'--state-dir',directory],'CONTROL_CONFIGURATION_MISMATCH');
       assert.equal(invoke(cwd,sync,['inspect',operation.operationId,'--config',other,'--state-dir',directory]).operationId,operation.operationId);
       await rm(ownerConfig);
       const admin=['--config',ownerConfig,'--state-dir',directory];
@@ -302,7 +305,7 @@ test('C23 A129 offline known-value masking is optional, explicit about missing/h
     }
     const absent=join(cwd,'absent');
     failed(cwd,sync,['inspect',operation.operationId,'--state-dir',absent],'STORE_UNAVAILABLE');
-    assert.deepEqual(invoke(cwd,sync,['cancel',operation.operationId,'--state-dir',absent]),{operationId:operation.operationId,status:'no_live_execution'});
+    failed(cwd,sync,['cancel',operation.operationId,'--state-dir',absent],'STORE_UNAVAILABLE');
     await assert.rejects(readdir(absent),{code:'ENOENT'});
   }));
 
@@ -322,18 +325,18 @@ test('C23 A129/A130 writer probe cannot mistake busy/unreachable or corrupt stor
       await assert.rejects(probeLocalStore(alias),{code:'STATE_STORE_IN_USE'});
       const stale=join(directory,'.control-v1.json');
       await writeFile(stale,JSON.stringify({path:join(cwd,'missing-socket'),token:'stale',pid:1}));
-      const failure=failed(cwd,sync,['cancel','unknown','--state-dir',alias],'STATE_STORE_IN_USE');
+      const failure=failed(cwd,sync,['cancel','unknown','--state-dir',alias],'INVALID_PROPOSAL');
       assert.ok(failure.stderr.includes(alias));
       assert.equal(JSON.parse(await readFile(stale,'utf8')).token,'stale');
     } finally { await store.close(); }
     const before=await readFile(join(directory,'.writer.sqlite'));
     assert.equal(await probeLocalStore(alias),'idle');
     assert.deepEqual(await readFile(join(directory,'.writer.sqlite')),before);
-    assert.deepEqual(invoke(cwd,sync,['cancel','unknown','--state-dir',alias]),{operationId:'unknown',status:'no_live_execution'});
+    failed(cwd,sync,['cancel','unknown','--state-dir',alias],'INVALID_PROPOSAL');
     const corrupt=join(cwd,'corrupt');
     await mkdir(corrupt); await writeFile(join(corrupt,'.writer.sqlite'),'not a sqlite database');
     await assert.rejects(probeLocalStore(corrupt),{code:'STORE_UNAVAILABLE'});
-    failed(cwd,sync,['cancel','unknown','--state-dir',corrupt],'STORE_UNAVAILABLE');
+    failed(cwd,sync,['cancel','unknown','--state-dir',corrupt],'INVALID_PROPOSAL');
     const file=join(cwd,'file');
     await writeFile(file,'not directory');
     failed(cwd,sync,['cancel','unknown','--state-dir',file],'STORE_UNAVAILABLE');
@@ -354,16 +357,16 @@ test('C23 A127 default retention and crashed sibling do not affect an active nes
     try {
       const [a,b]=await Promise.all([dispatched(root,'shared-request'),dispatched(nested,'shared-request')]);
       assert.notEqual(a.operationId,b.operationId);
-      assert.equal((await readDescriptor(root)).pid,defaultOwner.child.pid);
-      assert.equal((await readDescriptor(nested)).pid,sibling.child.pid);
-      const nestedDescriptor=await readFile(join(nested,'.control-v1.json'),'utf8');
+      assert.equal((await readDescriptor(operationDirectory(root,a.operationId))).pid,defaultOwner.child.pid);
+      assert.equal((await readDescriptor(operationDirectory(nested,b.operationId))).pid,sibling.child.pid);
+      const nestedDescriptor=await readFile(join(operationDirectory(nested,b.operationId),'.control-v1.json'),'utf8');
       defaultOwner.child.kill('SIGKILL'); await defaultOwner.closed;
       assert.equal(invoke(cwd,sync,['cancel',a.operationId,'--state-dir',root]).status,'no_live_execution');
       const old=invoke(cwd,sync,['inspect',a.operationId,'--state-dir',root]);
       assert.ok(old.attempts.some(attempt=>attempt.effect==='unknown'));
       const fresh=invoke(cwd,sync,['run','after crash','--config',standard]);
       assert.equal(fresh.status,'finished');
-      assert.equal(await readFile(join(nested,'.control-v1.json'),'utf8'),nestedDescriptor);
+      assert.equal(await readFile(join(operationDirectory(nested,b.operationId),'.control-v1.json'),'utf8'),nestedDescriptor);
       assert.equal((await dispatched(nested,'shared-request')).operationId,b.operationId);
       assert.equal(invoke(cwd,sync,['cancel',b.operationId,'--state-dir',nested]).status,'cancelled');
       assert.equal((await sibling.closed).code,0);
@@ -380,23 +383,24 @@ test('C23-R A129 saved snapshot remains readable with a writer and an unreachabl
     const operation=invoke(cwd,sync,['run','private fixture body','--config',config,'--state-dir',directory]);
     const id=operation.operationId, args=['--state-dir',directory];
     await rm(config);
-    const store=createLocalStateStore(directory);
+    const opDir=operationDirectory(directory,id);
+    const store=createLocalStateStore(opDir);
     await store.open();
     try {
-      const stale=join(directory,'.control-v1.json');
+      const stale=join(opDir,'.control-v1.json');
       await writeFile(stale,JSON.stringify({path:join(cwd,'missing-socket'),token:'stale',pid:1}));
-      const names=(await readdir(directory)).sort();
+      const names=(await readdir(opDir)).sort();
       const snapshots=names.filter(name=>/^[a-f0-9]{64}.*\.json$/u.test(name));
       assert.ok(snapshots.length>0);
-      const before=await Promise.all(snapshots.map(name=>readFile(join(directory,name))));
+      const before=await Promise.all(snapshots.map(name=>readFile(join(opDir,name))));
       const output=join(cwd,'export.json');
       // Execute all three read commands on RED as well as GREEN.
       const results=[['inspect',id,...args],['trace',id,...args],['export-diagnostics',id,...args,'--output',output]]
         .map(command=>sync(process.execPath,[entry,...command,'--format','json'],{cwd,env:environment(cwd)}));
       failed(cwd,sync,['cancel',id,...args],'STATE_STORE_IN_USE');
-      await assert.rejects(probeLocalStore(directory),{code:'STATE_STORE_IN_USE'});
-      assert.deepEqual((await readdir(directory)).sort(),names);
-      assert.deepEqual(await Promise.all(snapshots.map(name=>readFile(join(directory,name)))),before);
+      await assert.rejects(probeLocalStore(opDir),{code:'STATE_STORE_IN_USE'});
+      assert.deepEqual((await readdir(opDir)).sort(),names);
+      assert.deepEqual(await Promise.all(snapshots.map(name=>readFile(join(opDir,name)))),before);
       assert.equal(await readFile(stale,'utf8'),JSON.stringify({path:join(cwd,'missing-socket'),token:'stale',pid:1}));
       assert.deepEqual(results.map(result=>result.status),[0,0,0],results.map(result=>result.stderr).join('\n'));
       assert.equal(JSON.parse(results[0].stdout).operationId,id);
@@ -418,12 +422,13 @@ test('C23-R A128 changed config retains automatic Store and can cancel the origi
       const held=start(cwd,['run','hold',...args,'--request-id','original']);
       try {
         const operation=await dispatched(directory,'original'), id=operation.operationId;
-        assert.equal((await readDescriptor(directory)).pid,held.child.pid);
+        assert.equal((await readDescriptor(operationDirectory(directory,id))).pid,held.child.pid);
         await configuration(config,{...base(),profiles:{primary:{provider:'test',model:'changed'}}});
         assert.equal(invoke(cwd,sync,['diagnose',...args]).stateDirectory,directory);
         assert.equal(invoke(cwd,sync,['inspect',id,...args]).operationId,id);
         assert.equal(invoke(cwd,sync,['trace',id,...args]).redacted,true);
-        failed(cwd,sync,['run','incompatible',...args],'CONTROL_CONFIGURATION_MISMATCH');
+        assert.equal(invoke(cwd,sync,['run','independent',...args]).status,'finished');
+        failed(cwd,sync,['run','hold','--request-id','original',...args],'CONTROL_CONFIGURATION_MISMATCH');
         failed(cwd,sync,['resume',id,...args],'CONTROL_CONFIGURATION_MISMATCH');
         assert.equal(invoke(cwd,sync,['cancel',id,...args]).status,'cancelled');
         const result=await held.closed;
@@ -442,11 +447,12 @@ test('C23-R A129 snapshot errors remain distinct and reads ignore the writer fil
     const operation=invoke(cwd,sync,['run','snapshot','--config',config,'--state-dir',directory]);
     const id=operation.operationId, args=['--state-dir',directory];
     const slot=createHash('sha256').update(id,'utf16le').digest('hex');
-    const names=await readdir(directory);
+    const opDir=operationDirectory(directory,id);
+    const names=await readdir(opDir);
     const name=names.find(name=>name.startsWith(slot));
     assert.ok(name);
-    const path=join(directory,name), original=await readFile(path,'utf8');
-    const lock=join(directory,'.writer.sqlite');
+    const path=join(opDir,name), original=await readFile(path,'utf8');
+    const lock=join(opDir,'.writer.sqlite');
     await rm(lock);
     assert.equal(invoke(cwd,sync,['inspect',id,...args]).operationId,id);
     await assert.rejects(readFile(lock),{code:'ENOENT'});
@@ -471,7 +477,8 @@ test('C23-R A129 snapshot errors remain distinct and reads ignore the writer fil
     }
     await writeFile(path,original);
     const other='wrong-operation-id', otherSlot=createHash('sha256').update(other,'utf16le').digest('hex');
-    await writeFile(join(directory,otherSlot+name.slice(64)),original);
+    await mkdir(operationDirectory(directory,other));
+    await writeFile(join(operationDirectory(directory,other),otherSlot+name.slice(64)),original);
     failed(cwd,sync,['inspect',other,...args],'corrupt_snapshot');
     failed(cwd,sync,['cancel',other,...args],'corrupt_snapshot');
     failed(cwd,sync,['inspect','missing-operation',...args],'INVALID_PROPOSAL');
@@ -500,7 +507,7 @@ test('C23-R A129 explicit Store never discovers Operations in the default Store'
       assert.ok(result.stderr.includes(b));
       await assert.rejects(readFile(output),{code:'ENOENT'});
     }
-    assert.deepEqual(invoke(cwd,sync,['cancel',id,'--state-dir',b]),{operationId:id,status:'no_live_execution'});
+    failed(cwd,sync,['cancel',id,'--state-dir',b],'INVALID_PROPOSAL');
     assert.deepEqual(await readdir(b),[]);
     assert.deepEqual((await readdir(a,{recursive:true})).sort(),names);
     assert.deepEqual(await Promise.all(files.map(name=>readFile(join(a,name)))),before);
@@ -517,11 +524,12 @@ test('C23-R A130 simultaneous first CLI launch preserves one writer and one Requ
       const children=[start(cwd,args),start(cwd,args)];
       try {
         const operation=await dispatched(directory,'same-request');
-        const descriptor=await readDescriptor(directory);
+        const opDir=operationDirectory(directory,operation.operationId);
+        const descriptor=await readDescriptor(opDir);
         assert.ok(children.some(({child})=>child.pid===descriptor.pid));
-        const store=createLocalStateStore(directory);
+        const store=createLocalStateStore(opDir);
         await assert.rejects(store.open(),{code:'STATE_STORE_IN_USE'});
-        assert.equal((await readDescriptor(directory)).token,descriptor.token);
+        assert.equal((await readDescriptor(opDir)).token,descriptor.token);
         assert.equal(invoke(cwd,sync,['cancel',operation.operationId,'--config',config]).status,'cancelled');
         const results=await Promise.all(children.map(item=>item.closed));
         assert.ok(results.some(result=>result.code===0));
@@ -531,10 +539,10 @@ test('C23-R A130 simultaneous first CLI launch preserves one writer and one Requ
             assert.equal(value.operationId,operation.operationId);
             assert.equal(value.status,'cancelled');
           } else {
-            assert.match(result.stderr,/STATE_STORE_IN_USE|CONTROL_RESPONSE_LOST/u);
+            assert.match(result.stderr,/STATE_STORE_IN_USE|STORE_UNAVAILABLE|CONTROL_RESPONSE_LOST|CONTROL_OPERATION_NOT_OWNED/u);
           }
         }
-        const files=(await readdir(directory)).filter(name=>/^[a-f0-9]{64}.*\.json$/u.test(name));
+        const files=await snapshotFiles(directory);
         assert.equal(files.length,1);
         const saved=JSON.parse(await readFile(join(directory,files[0]),'utf8'));
         assert.equal(saved.operationId,operation.operationId);

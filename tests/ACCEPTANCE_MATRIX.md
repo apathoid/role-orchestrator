@@ -517,7 +517,7 @@ Synthetic regression source: `tests/integration/c16-controller-reliability.test.
 | A124 | R03,R15,R16,R21,R23,R24 | Parser/decoder/admission errors keep actual stage and bounded technical fields; 5 identical / 10 total invalid Decisions stop Controller via local technical wait without free extra budget, survive crash/duplicates/restart; accepted Decision and new user input reset only respective series/period; independent accepted Workers, native capabilities and unknown-effect policy unchanged. | U/I engineering PASS at C16 final `8e8f5521` and C16R code `d930af08`; docs-SHA check pending; native UNVERIFIED |
 | A125 | R03,R11,R13,R20,R27 | Controlled same-provider/model/settings baseline vs C16 Host-only vs C16 prompt comparison includes Decision acceptance, task quality, native tools/skills, delegation, user-turn understanding, resource usage and unknown effects. | N UNVERIFIED; actual OpenCode ACP/llamacpp-small and stronger control required |
 | A126 | R15,R17,R24,R27 | C23: deterministic logical config path, identical JSON/different paths, default unchanged, explicit override/relative paths/XDG/symlinks, API contract, old Store direct access without migration/discovery | U/I C23/C23-R PASS at 0c519ebf (native UNVERIFIED where applicable) |
-| A127 | R09,R10,R15,R18,R19,R23 | C23: overlapping CLI/ACP/ACP operations, same workspace, separate RO-owned resources, physical single writer/compatible attach, same-process API lifecycle, close/crash/partial cleanup, nested default retention | I/SDK C23/C23-R PASS at 0c519ebf (native UNVERIFIED where applicable) |
+| A127 | R09,R10,R15,R18,R19,R23 | C23: overlapping CLI/ACP/ACP operations, same workspace, separate RO-owned resources, physical single writer/compatible attach (scope superseded by C30 A180–A184/A188), same-process API lifecycle, close/crash/partial cleanup, nested default retention | I/SDK C23/C23-R PASS at 0c519ebf (native UNVERIFIED where applicable) |
 | A128 | R08,R14,R15,R19,R23,R28 | C23: live cancel/inspect/trace/export independent of client config with explicit Store or unchanged automatic Store after config edit; token/request/answer/reconnect scope preserved; run/resume execution compatibility includes relative configuration context; no authority/recovery change | I C23/C23-R PASS at 0c519ebf (native UNVERIFIED where applicable) |
 | A129 | R15,R21,R22,R23,R27 | C23: offline administrative access without writer reservation/runtime/provider initialization or maintenance, including active writer with unreachable endpoint; validated snapshots and identity/errors, no cross-Store discovery, truthful no-live cancellation after ownership observation, base redaction + optional current known-secret masking/coverage, atomic export | I C23/C23-R PASS at 0c519ebf (native UNVERIFIED where applicable) |
 | A130 | R14,R15,R18,R19,R21,R23,R27,R28 | C23: ownership races/stale descriptor/no replay, ACP restart with modified config and saved session, static diagnose and unchanged machine/PTY/ACP presentation | I/SDK/PTY C23/C23-R PASS at 0c519ebf (native UNVERIFIED where applicable) |
@@ -570,6 +570,23 @@ Synthetic regression source: `tests/integration/c16-controller-reliability.test.
 | A177 | R11,R12,R16,R21,R25,R27,R29,R30,R31 | C28: exact same-snapshot serialized prompt and Host cost comparison with original refs/values/relations/scope; distinguish excluded/budget/unavailable; no proportional standard prompt growth with intermediate activity at fixed knowledge/state; no fixed token target | PASS — existing C27/C28/C28-R and four targeted R2 comparisons; no native token inference; CI 46690865077 |
 | A178 | R02,R03,R07,R09,R10,R13,R18,R20,R25,R27,R30,R31 | C28: engineering behavior invariants: direct answer, bare continue, no findings/retrieval, independent ordinary/native/Worker path, no new model obligation or auto fallback; exact-SHA engineering regressions | PASS — exact-code-SHA engineering invariants; final R3 review pending; CI 46700827553 |
 | A179 | R02,R03,R07,R09,R10,R13,R18,R20,R27,R31 | C28: separate native comparative quality/efficiency (C27 vs C28, applicable direct provider control); natural voluntary handoff, no-findings and native subagent cases; task-level outcomes, cost and uncertainty; PASS/FAIL/UNVERIFIED independent of engineering | NATIVE UNVERIFIED — real models/client N1–N12 not run; protocol fixtures only; CI 46700827553 |
+| A180 | R15,R19,R23,R26 | C30: Independent runtime/chat opens and runs concurrently using same configuration-scoped Store; CLI/API coexist; no store-wide writer or artificial count limit | C30-R4 targeted engineering PASS at fa151a5c: same-Store actual ACP/CLI subprocess regression and open-peer shared-session load. See STATUS for final SHA CI |
+| A181 | R11,R15,R22,R23,R26 | C30: Operation-local snapshot/artifact/temp persistence and independent writes; safe IDs and no foreign startup cleanup | C30-R2 targeted engineering PASS at 2a30051a: same digest/local cleanup, deterministic losing initial reservation and UUID collision. See STATUS for follow-up CI |
+| A182 | R05,R14,R15,R23,R26 | C30: Exclusive Operation ownership including pending commits, Workers and late callback paths; same-operation conflicts and release/reacquire/crash | C30-R5 targeted engineering PASS at cbc76ee5: actual held local work remains cancellable after membership failure; no new authority on duplicate; prior Operation ownership evidence retained. See STATUS for final SHA CI |
+| A183 | R05,R15,R22,R24 | C30: Atomic publication, revision CAS and truthful confirmed/unconfirmed outcomes; no lost or foreign mutation | C30-R5 targeted engineering PASS at cbc76ee5: actual SQLite contention and before/after rename membership errors, completion-boundary recovery or truthful warning; earlier pending/cancellation faults retained. See STATUS for final SHA CI |
+| A184 | R05,R08,R15,R19,R23,R24 | C30: Scoped continuation/ACP request identity, initial redelivery/conflict, exact addressability and no foreign active false completion or unknown replay | C30-R5 targeted engineering PASS at cbc76ee5: accepted initial target order independent of membership recovery, missing accepted pending identity, exact redelivery and unknown binding refusal; existing question/settings correlation retained. See STATUS for final SHA CI |
+| A185 | R01,R08,R11,R12,R15,R22 | C30: Scoped artifacts, retention, protected accepted user bytes, hash/ranges/provenance and authorized cross-operation retrieval | C30-R2 targeted engineering PASS at 2a30051a: artifact source isolation and protected input, rejected transition retention and actual capture interruption, exact foreign/historical range bytes; legacy embedded replay specific fixture UNVERIFIED. See STATUS for follow-up CI |
+| A186 | R05,R15,R19,R23,R28 | C30: Independent session journals, independent same-session reads and short addressed mutation protection, durable turn association and load/history without replay | C30-R5 targeted engineering PASS at cbc76ee5: stable default across reload recovery, addressed journal association and no skill state writes, actual same-session independent load retained. See STATUS for final SHA CI |
+| A187 | R17,R18,R19,R27,R28 | C30: Independent accepted/session settings and native selectors, config changes without forced restart of other chats | C30-R5 targeted engineering PASS at cbc76ee5: existing accepted settings and question correlation retained; initial target stable; post-fix native retest UNVERIFIED. See STATUS for final SHA CI |
+| A188 | R08,R14,R15,R19,R21,R23,R24 | C30: Addressed CLI/local control and authorized reconnect; offline management without provider/runtime/maintenance; stale owner/lost response | C30-R5 targeted engineering PASS at cbc76ee5: existing local control and stale tokens retained, no foreign route or takeover; ordinary peer prompt refuses active unassociated Operation. See STATUS for final SHA CI |
+| A189 | R14,R15,R16,R23,R26 | C30: Isolated cancellation/shutdown/crash recovery, preserved unknown effects and per-runtime/per-Operation resource boundaries | C30-R5 targeted engineering PASS at cbc76ee5: held-provider membership failure and cancellation, independent runtime, unchanged R3 cancellation; actual EOF follow-up fixture verification on final SHA, journal-specific SIGKILL UNVERIFIED. See STATUS for final SHA CI |
+| A190 | R07,R08,R18,R19,R20 | C30: Authority, native tool/permission/interaction/client capability correlation preserved without new global broker | C30-R5 targeted engineering PASS at cbc76ee5: full post-response skill lists including clearing under contention with no mutation; existing Worker native authority and progress tests retained. See STATUS for final SHA CI |
+| A191 | R21,R22,R23,R27 | C30: Independent diagnostic writers/rotation and truthful export/redaction; owned resource cleanup | C30-R4 targeted engineering PASS at fa151a5c: existing diagnostic suites plus structured session lock contention/non-contention error test and release. See STATUS for final SHA CI |
+| A192 | R11,R15,R17,R25,R27,R29,R30 | C30: Historical read-only data retained; deferred legacy resume, safe historical redelivery, public API and package/platform boundaries | C30-R5 targeted engineering PASS at cbc76ee5: legacy read-only history and old skillsAdvertised field readable without migration; exact redelivery preserved. See STATUS for final SHA CI |
+| A193 | R02,R03,R07,R09,R10,R11,R12,R13,R16,R18,R20,R25,R26,R31 | C30: Focused comparative infrastructure cost and model-facing preservation, existing C24–C28 capabilities and no additional semantic/workspace gates or invocation obligations | C30-R5 targeted engineering PASS at cbc76ee5: five interleaved exact R3/R4/R5 samples C30R5_SESSION_COMPARISON, unchanged prompt journal writes/FD; severe outlier not reproduced, no new performance machinery. See STATUS for final SHA CI |
+| A194 | R18,R19,R26,R27,R31 | C30: Separate actual Zed multi-chat, parallel progress/cancel, independent settings, native capability and recovery acceptance, including R4 slash-command suggestions and Reload Agent | OPEN: user-observed R3 new chats/IDs/settings/ordinary prompts PASS; slash suggestions and Reload Agent NATIVE FAIL. Post-fix N-R4.1–4 and actual parallel tasks UNVERIFIED; see NATIVE_ACCEPTANCE |
+
+C30 approved scope: [detailed plan](../docs/roadmap/C30_OPERATION_SCOPED_PERSISTENCE.md). A03 duplicate protection remains within approved identity scopes; A127's physical Store-wide writer and automatic Store-owner attach are superseded by A180–A184/A188, not its other guarantees. Prior results remain historical at their recorded SHAs. C30 focused regression: `operation-store.test.js`, `host-acp.test.js`, `c23-configuration-state.test.js`, `local-control.test.js`, `runtime.test.js`, existing PTY, diagnostics/retention/context suites and `c20-scale-probe.mjs`. Final exact-SHA evidence is recorded in STATUS; native N1–N5 remain UNVERIFIED. Earlier criteria retain their existing unsuperseded scope.
 
 **C16R (reuses A124; no new IDs):** `tests/integration/c16-controller-reliability.test.js` adds **six** Node24 integration scenarios: reserved unsent Worker restart with reused attempt ID and retained budget; dispatched unknown-effect Worker without lookup (no replay); dispatched unknown-effect Worker with permitted negotiated lookup (same attempt settled); parser `non_object` and `depth` through actual `parseDecisionText()`, Application rejection, durable snapshot, lost-ACK/restart correction and valid Decision; provider invocation failure without a declared Decision does not count. They exercise model-accepted Action provenance via reducer-valid journal and actual local StateStore close/reopen; no physical external Worker continuation is asserted. Existing C16 5/10, crash-gap, counter reset, A→B and concurrent Worker regressions retained. Initial [CI #44628672064](https://github.com/apathoid/role-orchestrator/actions/runs/44628672064) failed two overstrict test assertions about original provider evidence; no production defect. Corrected [full CI #44629076306](https://github.com/apathoid/role-orchestrator/actions/runs/44629076306) passed on `d930af08`. No production code/Decision v1 change, final docs SHA requires its own CI; A125 remains native UNVERIFIED.
 
@@ -774,3 +791,111 @@ C28-R correction: review baseline 5296dc76, code 63b2fe32476ff2d851a69d6c6cc0c5c
 C28-R2: review baseline 2c0fe4fc, code edf54a24091f15bc81eb74aaae1344ef4ec818a5, CI 46690865077. Prior C28/C28-R evidence is historical for its exact SHAs; current findings, measured comparisons and residual cases in C28 §17/STATUS. FULL CI PASS. A179 separately UNVERIFIED; repeat independent review pending.
 
 C28-R3: review baseline f20d102a, code 78ee502bab79052f193f4a39b1dc8b1fe4404e9e, CI 46700827553. R3-P2.1 reproduced and corrected; R3-P3.1 INFORMATIONAL / NO CHANGE to production. Prior R2 architecture approved, final R3 independent review pending. FULL CI PASS. A179 separately UNVERIFIED. See C28 §18 and STATUS.
+
+## C30-R6 — Scoped durable C28 knowledge exchange (engineering verification pending)
+
+Existing acceptance IDs only: A165–A178, A182, A185, A193. Reviewed parent `b8b08c591a050cee41936e3eb6ed3099d27ab058`; new exact-SHA CI UNVERIFIED. See [STATUS](../docs/roadmap/STATUS.md).
+
+| Review assertions | Added or retained evidence |
+| --- | --- |
+| T01–T08 | C28-R2 LA original and scoped variants: actual late Worker/live Controller, exact report/ref/receivedSequence, budget, canonical/positional/range fetch, reopen, distinct and duplicate reducer receipts, actual addressed ownership and peer reacquisition. |
+| T09–T12 | C28-R2 AB original and scoped variants: full 96-receipt workload, exact selected handoff, optional attribution bounds, independent equal-content denial. |
+| T13–T17 | C28-R2 SL scoped variants: complete and oversized status, exact explicit retrieval and reopened state, unknown terminal/effect, one continuation dispatch. |
+| T18–T20 | LA/AB exact dispatch transcript, retrieval and encoded final state equality across layouts; original LA/AB/SL assertions retained. Existing C30_SCOPE and resource/regression suites unchanged. |
+| A182/A185 supporting evidence | Existing C30 Operation ownership, late finding, protected accepted input, retention isolation, scoped/legacy/authorized cross-Operation ranges and external tool receipt tests retained; no redundant artifact mechanism. |
+
+No new acceptance IDs or native PASS: A179/A194 remain separate. Test-only scope; evidence pending actual execution.
+
+## C30-R7 — ACP disconnect lifecycle (verification pending)
+
+Existing IDs A180, A182, A183, A186, A188–A190, A193, A194; no new acceptance IDs.
+
+| Review assertions | Evidence scope |
+| --- | --- |
+| T01/T02/T03/T04 | New successful-membership held EOF and completed-state preservation, concurrent EOF/SIGTERM, existing idle subprocess exits. Tests-only baseline `055c3a1b557cdd3b5eac33daa6fafdbfc96c9dca`; RED pending. |
+| T05–T09 | New background Worker after clarification (completed Worker retained), existing application shutdown, late ownership fences and C28 scoped knowledge regressions; simultaneous foreground Controller plus held Worker not independently isolated. |
+| T10–T13 | Existing R5 actual failed membership EOF strengthened to assert association and response event; pending and mutation fault coverage retained; no exhaustive disconnect fault matrix. |
+| T14–T17 | New two ACP processes and multiple local sessions with shared Store, peer snapshot/journal/descriptor equality, old ownership released; existing ACP/CLI concurrency and application scoped cancellation checks retained. |
+| T18–T22 | New overlapping peer load before EOF, active refusal, exact cancelled redelivery and subsequent prompt; completed history retained, existing native permission fixture checks truthful durable result/cancellation without redispatch. No actual Zed, separate held form not newly isolated. |
+
+Engineering exact-SHA CI pending. A194 N-R7.1–4 UNVERIFIED; actual old Zed connection closure unknown. See STATUS and NATIVE_ACCEPTANCE.
+
+## C30-R8 — Addressed orphan settlement and shutdown evidence
+
+Existing A180, A182–A184, A186, A188–A194. Tests-only RED `5c29c1d7bf7ff9c9f13754aa5716421b474fd8be` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47654770111/job/146098544887); initial implementation `6603b7a6ac310419c2bb722b3a4d94fb0aa2a8d3` [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/47654973531) passed including actual repeated ACP crash/reload. Engineering checkpoint `5c2cdd63e62de426900576d0d76f845baa312e93`: all five workflows/14 jobs SUCCESS, 1003 root, 820 integration, 15 PTY (links in STATUS). Documentation follow-up exact-SHA CI separate.
+
+| Assertions | Evidence and limits |
+| --- | --- |
+| T01–T04, T17, T20 | Actual two sequential SIGKILL/reload cycles and independent active ACP peer; same-runtime active and foreign owner guards in scoped Store test. |
+| T05–T08, T16 | Authoritative status/generation checks, actual reducer generation increment, same-generation added revision, competing scoped writers. Finished/waiting acquisition interleavings not separately isolated. |
+| T09–T14, T31 | Actual crash boundary reserved/dispatched/terminal, preserved known usage and unknown outcomes, interrupted publication before/after cancellation; cancellation last prevents new partial-cancelled Attempt records. Earlier partial cancellation remains represented by existing unresolved/unknown-effect and retention rules. |
+| T15, T18–T21, T28, T37, T40 | Existing corrupt/legacy, background finding, late callback and control-token fences; new maintenance-only hook exclusion and same-runtime background guard. |
+| T22–T27 | Actual crash fixture load/redelivery/fingerprint checks, prior journal and original events preserved, no new pending before settlement; existing R5 canonical publication/redelivery races. No cross-Store atomic guarantee or exhaustive concurrent identity/settlement crash fault injection. |
+| T29–T30 | Original captured orphan artifact, protected retention/reopen, authorized/denied new Operation retrieval; existing accepted embedded payload and C28 scoped knowledge coverage retained. |
+| T32–T35 | Existing R7 EOF, membership, background, EOF/SIGTERM regressions; separate SIGINT/SIGTERM and existing diagnostic stream. |
+| T36, T38–T41 | Existing admission closure and scoped write drain; no added healthy-path probe, startup scan, provider dispatch or model payload by code inspection and existing comparisons. Disconnect specifically inside orphan mutation not separately isolated. |
+
+A194 N-R8.1–5 UNVERIFIED; actual native cause not established, no active reconnect. See STATUS.
+
+## C30-R8.1 — Orphan durability, authority and admission regressions
+
+Applicable A180, A182–A184, A186, A188–A194. Tests-only RED `5e698d1881fac4d37f67fdd1b76857957e42f189` [integration rerun](https://github.com/apathoid/role-orchestrator/actions/runs/47658152156/job/146110588101) reproduces actual directory sync failure followed by invalid admission and retired execution-profile denial. Initial fix `99bfd6bcb340d54fbf089a1d7cf7922bb57cc1bb` all five workflows SUCCESS (822 integration tests). Expanded engineering checkpoint `00aefcbc41761a23894bf6fa5142b7e67b513a27`: 5/5 workflows, 14/14 jobs, 1022 root, 839 integration, 15 PTY SUCCESS; see STATUS for exact-SHA links. Documentation follow-up CI separate.
+
+| IDs | Regression evidence / boundary |
+| --- | --- |
+| D01–D09 | Preserve prior before/after ACK fixture; real addressed directory-sync failure after rename, repeat across runtime restart, same-revision no extra rename and no invocation, explicit independent and normal cancelled default bypass. |
+| A01–A09 | Retired profile and provider via actual ACP subprocess restart, old redelivery authorization, replacement grant admission, foreign and revoked and custom restrictions, prior maintenance-only control-hook coverage. |
+| C01–C04/C07 | Deterministic canonical-before and conflict-after last advisory read; competing runtime/identity and changed default. No cross-Store transaction; canonical identity remains authoritative. |
+| C05–C06/T36 | Graceful disconnect during attempt outcome, after settlement and pending publication; actual SIGKILL at settled/pending boundaries; actual partial orphan outcome SIGKILL before cancellation. |
+| C08–C09 | Active to finished/waiting under real Coordinator recovery before acquisition; continuation and question ID retained. |
+| R8.1.4/R8.1.6–7 | Actual implicit and explicit crash redelivery, unavailable selected settings before settlement, negotiated notice grounded in durable facts with/without unknown effects. |
+
+Native A194 UNVERIFIED; preserve existing scoped knowledge/resource and comparative checks.
+
+## C30-R9 — Native ACP session lifecycle
+
+Applicable A180–A194 (native A194 remains UNVERIFIED). Tests-only RED `c9f4abae1e8c0e3c166ab0d7a1700dcc5edb1140` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47663727956/job/146126868971) fails -32601 session/close. Initial GREEN `8d5833d9880a82434a4dda20c20e890c13489e32` all five workflows SUCCESS; actual shared-runtime and independent peer test passes. Expanded engineering checkpoint `6b043176c4d47ef7453300721d23da70e8ea45af`: all five workflows SUCCESS (14/14 jobs), 1042/1042 root, 859/859 integration and 15/15 PTY. See STATUS for exact-SHA links; documentation follow-up CI separate.
+
+| Assertions | Evidence / limits |
+| --- | --- |
+| R9-T01–T07, T09–T15, T18 | Actual ACP subprocess two sessions sharing runtime plus independent peer; foreign-view close, duplicate/unknown, new connection admission and same-connection reload, finished preservation and subsequent prompts. |
+| R9-T17–T19, T29 | Actual nested ACP background Worker after clarification; concurrent closes, unchanged historical journal, idle waiting continuation. |
+| R9-T23–T27, T32 | Deterministic settings, pending, accepted, dispatch-record and orphan settlement boundaries; same-session load/prompt refused during close. |
+| R9-T34–T35 | Before/after cancellation publication acknowledgement fault; explicit retry, no false success. Existing actual directory sync tests cover the underlying Store contract. |
+| R9-T41–T45 | SDK cancellationSignal early/active and concurrent close/cancel; independent peer. |
+| R9-T08, T16, T20–T22, T28, T31, T33, T36–T40 | Historical close/reload preserves journal; concurrent Controller and multiple Workers, retained artifact bytes, real native held permissions and forms, terminal publication race, close plus SDK EOF/shutdown, late reply after reattachment, actual subprocess SIGKILL before cancellation commit and ordinary recovery. Accepted membership and historical response boundary assertions. |
+| R9-T27/T34–T35 combined | Close during durable acceptance retains a dispatch-fenced running obligation; failed cancellation is an error and explicit retry confirms it with zero invocations. |
+| Remaining scenario boundaries | Direct stale wire abort after a later Turn starts, close during already-running settings mutation/load, and membership publication fault during close are not separately isolated. Existing request correlation, mutation and C30-R2–R8.1 durability/late-writer coverage retained. Close-specific after-publication fault models lost acknowledgement after actual commit; R8.1 separately injects actual directory sync failure. |
+
+Native N-R9.1–4 OPEN; see STATUS and NATIVE_ACCEPTANCE.
+
+## C30-R9.1 — Session close reliability and cancellation boundary hardening
+
+Applicable A180–A194. Tests-only RED `c16fc2d142af0b6c1a64ab608bc599bbe26dd45a` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47667934380/job/146140091898) confirms five failures; initial GREEN `e22b4fd2c8a00419e3c16e568b03178c069a897c` all five workflows SUCCESS. Load-normalization RED `b4de631e4b532794e46379306ff3103c6fe8c712` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47668780461/job/146142778244); fix `1db7c6844e13a82557d69d4c0aa01cba13537ffe` all workflows SUCCESS. Engineering checkpoint `e80c9673eef198000e19d023eb96fbf69881a987` 5/5 workflows, 14/14 jobs, 1074 root, 891 integration, 15 PTY SUCCESS; see STATUS for exact-SHA links. Documentation follow-up CI separate.
+
+| IDs | Regression evidence / boundary |
+| --- | --- |
+| M01–M10 | Real shared-session accepted B vs A actual Store failure, held provider cleanup, two failures, duplicate close, explicit retry, active independent peer and partial close + EOF. Terminal-state race covered by retained R9 T28; no duplicate cancellation events or dispatch of B. |
+| D01–D09 | R9 before-publication, lost-ACK and held-writer retry retained. Actual directory handle sync failure after rename, independent provider completion, newer acknowledged revision, subsequent failed outcome publication and writer release, foreign owner before explicit detach retry, historical no-probe. NO CHANGE to Store/Coordinator; explicit retry after release is detach-only, not retrospective acknowledgement. |
+| S01–S12 | SDK Stop at settings, skill discovery, orphan mutation, pending, acceptance, dispatch publication; ordinary cancelled response for unaccepted input, no provider call, next prompt without load, retained active Stop and combined RPC abort/Stop/close, stale completed Turn and independent peer. |
+| C01–C10 | Pending and committed question continuation, Stop/RPC abort, actual negotiated read-only status lookup, actual SIGKILL with reserved Worker then close during recovered dispatch. Exact question, original response boundary, subsequent load/redelivery retained. |
+| L01–L10 | Close during settings and recovered membership discovery, started load/settings publication, replay + EOF, independent setting change, stale skills advertisement and subsequent load. Load discovery RED; existing accepted mutation contract retained. |
+| J01–J08 | Real membership pre-rename and post-rename sync faults, repeated boundary failure, EOF, exact peer recovery/redelivery, contradictory canonical identity refusal with unchanged journal. Recoverable history warning distinct from close cleanup acknowledgement. |
+| Adjacent contracts | Delayed actual `$/cancel_request` frame addressed to completed RPC cannot cancel later active Turn. Existing bounded delivery and presentation-transport checks pass; no separate blocked-renderer close-specific fixture. |
+
+Native A194 and N-R9.1–5 remain UNVERIFIED. See NATIVE_ACCEPTANCE.
+
+## C30-R9.2 — Stale cancellation and final response integrity
+
+Applicable A180–A194. RED `eae48b90aaff16a8ddb399b3b9f07f0af154d8b3` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47673777636/job/146158735418) reproduces all four defects. Initial fix passes the four new cases but fails retained R5 raced-redelivery result; correction `b0a25cccb539f997f1e517ee397ccc3a628debf7` passes 5/5 workflows, 14/14 jobs, 1078 root, 895 integration, 15 PTY. See STATUS for exact checkpoint links; documentation follow-up CI separate.
+
+| IDs | Evidence |
+| --- | --- |
+| R01–R02, R06–R08 | Real stale correlated cancellation after durable finish and foreground completion before response; repeated Stop, unchanged finished snapshot and assessment, end_turn with actual final text, released writer, active independent peer unchanged, later prompt accepted. |
+| R03–R04 | Real foreground clarification with pending Worker provider open. Stale Stop does not suppress authorized dispatch, completed Worker outcome and actual retained artifact bytes; no cancellation event; clarification delivered. Existing Worker findings regression coverage retained. |
+| R05 | Direct exact historical lookup held during Stop; cancelled delivery without text, unchanged journal/request/response boundary and Operation, no invocation or writer acquisition. Existing R5 raced submission preserves end_turn and no foreground authority. |
+| R09 | Actual cancellation commit failure before publication during held execution; unconfirmed warning, unchanged active snapshot, later actual final answer and finished state, no cancellation event. |
+| Related guarantees | Retained R9/R9.1 ordinary Stop at acceptance and durable dispatch, continuation/recovery, multi-Operation close, background cancellation, exact RPC abort, terminal race, transport EOF, separate session independence, unknown effects and C28 evidence regressions all pass. |
+
+A194 remains native UNVERIFIED. No new blocked-renderer fixture or broader C30 changes.
+

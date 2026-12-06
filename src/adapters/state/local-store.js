@@ -167,12 +167,15 @@ export async function probeLocalStore(directory) {
 
 /**
  * The caller provisions a directory on a filesystem with atomic replacement
- * and directory sync. The adapter acquires writer ownership on open.
+ * and directory sync. The adapter acquires writer ownership on open unless
+ * explicitly opened as a read-only view. Read-only views never maintain files.
  * @param {string} directory
  * @param {Pick<typeof fs, 'open' | 'readFile' | 'readdir' | 'rename' | 'unlink'>} [io]
- * @returns {StateStore & ArtifactStore}
+ * @param {boolean} [readOnly]
+ * @param {boolean} [deferMaintenance]
+ * @returns {StateStore & ArtifactStore & {maintain:(retention?:ArtifactRetention)=>Promise<void>}}
  */
-export function createLocalStateStore(directory, io = fs) {
+export function createLocalStateStore(directory, io = fs, readOnly = false, deferMaintenance = false) {
   const root = resolve(directory);
   /** @type {import('node:fs/promises').FileHandle | undefined} */
   let directoryHandle;
@@ -351,8 +354,27 @@ export function createLocalStateStore(directory, io = fs) {
     }
   }
 
+  /** @param {import('node:fs/promises').FileHandle} handle @param {ArtifactRetention} [retention] */
+  async function maintainOwned(handle,retention){
+    const names = await io.readdir(root);
+    pendingUserHashes.clear();
+    for(const name of names){const hash=pendingUserName.exec(name)?.[1];if(hash)pendingUserHashes.add(hash);}
+    for (const name of names) {
+      if (temporaryName.test(name)) await io.unlink(join(root, name)).catch(() => {});
+    }
+    await cleanPendingUserPayloads(handle,names);
+    if (retention) await retainArtifacts(handle, names, retention);
+  }
+
   return {
     supportsUserPayloadCommit:true,
+    maintain(retention){
+      return serialize(async()=>{
+        const handle=requireOpen();
+        if(readOnly||!owner)throw new LocalStoreError('in_use');
+        await maintainOwned(handle,retention);
+      });
+    },
     open(retention) {
       return serialize(async () => {
         if (directoryHandle) return;
@@ -363,17 +385,11 @@ export function createLocalStateStore(directory, io = fs) {
         let lock;
         try {
           handle = await io.open(root, constants.O_RDONLY | constants.O_DIRECTORY);
+          if (readOnly) { directoryHandle = handle; return; }
           // SQLite owns the interprocess lock. This connection never writes
           // an operation or removes the shared lock file.
           lock = acquireWriter(root);
-          const names = await io.readdir(root);
-          pendingUserHashes.clear();
-          for(const name of names){const hash=pendingUserName.exec(name)?.[1];if(hash)pendingUserHashes.add(hash);}
-          for (const name of names) {
-            if (temporaryName.test(name)) await io.unlink(join(root, name)).catch(() => {});
-          }
-          await cleanPendingUserPayloads(handle,names);
-          if (retention) await retainArtifacts(handle, names, retention);
+          if(!deferMaintenance)await maintainOwned(handle,retention);
         } catch (error) {
           lock?.close();
           await handle?.close().catch(() => {});
@@ -395,7 +411,14 @@ export function createLocalStateStore(directory, io = fs) {
       const duplicates = new Set(names.filter((name, index) => index > 0 &&
         name.slice(0, 64) === names[index - 1].slice(0, 64)).map(name => name.slice(0, 64)));
       const requested = requestId === undefined ? undefined : key(requestId);
-      const entries = await Promise.all(names.map(async name => {
+      // Historical initial-only lookup can trust the validated filename
+      // identity format to exclude unrelated slots before decoding bodies.
+      // Preserve the full legacy list(requestId) contract for writable callers.
+      const candidates=readOnly&&requested?names.filter(name=>{
+        const [, , requestKey]=snapshotName.exec(name)??[];
+        return !requestKey||requestKey===requested;
+      }):names;
+      const entries = await Promise.all(candidates.map(async name => {
         /** @type {SnapshotUnavailableReason} */
         let reason = 'corrupt_snapshot';
         const [, slot, requestKey] = snapshotName.exec(name) ?? [];
@@ -422,6 +445,7 @@ export function createLocalStateStore(directory, io = fs) {
         const unavailable = { kind: 'unavailable' };
         try {
           const handle = requireOpen();
+          if (readOnly) return unavailable;
           const slot = key(operationId);
           const existing = await locate(slot);
           const previous = existing ? await read(existing) : undefined;
@@ -457,13 +481,14 @@ export function createLocalStateStore(directory, io = fs) {
           for(const {reference} of payloads){const hash=reference.ref.slice(7);if(pendingUserHashes.has(hash))await io.unlink(join(root,'artifact-'+hash+'.user-pending')).then(()=>{pendingUserHashes.delete(hash);return handle.sync();}).catch(()=>{});}
           return { kind: 'committed' };
         } catch {
-          if(payloads.length&&directoryHandle)await cleanPendingUserPayloads(directoryHandle,await io.readdir(root).catch(()=>[])).catch(()=>{});
+          if(!readOnly&&payloads.length&&directoryHandle)await cleanPendingUserPayloads(directoryHandle,await io.readdir(root).catch(()=>[])).catch(()=>{});
           return unavailable;
         }
       });
     },
 
     async writeArtifact(bytes, maxBytes) {
+      if (readOnly) throw new LocalStoreError('io');
       checkBound(maxBytes);
       const originalSize = bytes.byteLength;
       const data = Buffer.from(bytes.subarray(0, maxBytes));

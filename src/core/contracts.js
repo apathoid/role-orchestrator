@@ -176,7 +176,7 @@ export const outcome = record({
 /** @typedef {ReturnType<typeof usage>} Usage */
 /** @typedef {ReturnType<typeof outcome>} Outcome */
 /** @typedef {ReturnType<typeof reasonCode>} ReasonCode */
-/** @typedef {'client' | 'user' | 'shutdown' | 'superseded' | 'provider'} CancellationSource */
+/** @typedef {'client' | 'user' | 'shutdown' | 'superseded' | 'provider' | 'orphaned'} CancellationSource */
 
 /** @param {unknown} input */
 export const decodeRequest = input => decode(request, input);

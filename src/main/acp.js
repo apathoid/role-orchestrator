@@ -11,6 +11,7 @@ import { controlStreams } from '../hosts/control-streams.js';
 import { userContentFrameBytes, maximumUserContentMaxBytes } from '../application/user-content.js';
 import { renderOrderedTurn } from '../adapters/acp/input.js';
 import { openRuntime } from './runtime.js';
+import { operationDirectory, readInitialOperationId } from '../adapters/state/operation-store.js';
 
 /** @param {string[]} args */
 export async function runAcpStdio(args) {
@@ -30,30 +31,34 @@ export async function runAcpStdio(args) {
     /** @type {ReturnType<typeof serveAcp> | undefined} */
     let host;
     const relay = createAcpRelay(id => host?.route(id), values['relay-client-extension']);
+    /** @type {Awaited<ReturnType<typeof openControl>> | undefined} */
+    let owner;
     const runtime = await openRuntime({
       ...options, permissions: { handleRequest: relay.handleRequest },
+      operationOwnership:{
+        acquired:async id=>{try{await owner?.bindOperation(id);}catch{process.stderr.write('CONTROL_UNAVAILABLE: Operation descriptor could not be published\n');}},
+        released:async id=>{try{await owner?.unbindOperation(id);}catch{/* stale address is not ownership */}},
+      },
       interactions: { available: relay.supportsInput, handleRequest: relay.handleInteraction },
       acp: {
         ...(values['relay-client-tools'] && { bridge: relay.bridge, bridgeCapabilities: relay.bridgeCapabilities }),
         ...(values['relay-client-extension']?.length && { extensionRelay: relay.extensionRelay }),
       },
     });
-    /** @type {Awaited<ReturnType<typeof openControl>> | undefined} */
-    let owner;
     /** @type {Promise<void> | undefined} */
     let stopping;
     function shutdown() {
       return stopping ??= (async () => {
-        try { await owner?.close(); } finally { await runtime.close(); }
+        try { await runtime.close(); } finally { await owner?.close(); }
       })();
     }
     try {
-      owner = await openControl(runtime.directory, executionControlRef(options.configuration, options.configurationDirectory), command => {
+      owner = await openControl(runtime.directory, executionControlRef(options.configuration, options.configurationDirectory), (command,_accepted,stillOwned) => {
         if (command.action === 'run' || command.action === 'resume') {
           throw new HostError('CONTROL_ACP_SESSION_REQUIRED', 'Use the owning ACP session to submit or continue work');
         }
-        return dispatchCommand(runtime.api, command);
-      }, undefined, controlStreams(() => runtime.api)).catch(error => {
+        return dispatchCommand(runtime.api, command,undefined,stillOwned??true);
+      }, undefined, controlStreams(() => runtime.api),{directoryForOperation:id=>operationDirectory(runtime.directory,id),initialOperation:id=>readInitialOperationId(runtime.directory,id)}).catch(error => {
         if (!['EPERM', 'EAFNOSUPPORT', 'ENOSYS'].includes(error?.code)) throw error;
         return undefined;
       });
@@ -65,15 +70,27 @@ export async function runAcpStdio(args) {
         ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin), { maxMessageBytes: userContentFrameBytes(maximumUserContentMaxBytes) }), mode, progressDisplay,
         (operationId,turn,signal,onOmitted)=>renderOrderedTurn(turn,ref=>runtime.api.readUserPayload(operationId,ref),undefined,signal,onOmitted),await runtime.api.inputCapabilities());
       const { connection } = host;
-      const interrupt = () => {
+      /** @param {NodeJS.Signals} signal */
+      const interrupt = signal => {
+        runtime.lifecycle('acp.signal_received',signal);
         connection.close();
         void shutdown().catch(() => {});
       };
       process.once('SIGINT', interrupt);
       process.once('SIGTERM', interrupt);
       try {
-        await connection.closed;
-        await host.drain();
+        try {
+          await connection.closed;
+        } finally {
+          runtime.lifecycle('acp.transport_closed','DISCONNECTED');
+          // A Turn may be waiting for a provider that only stops on
+          // cancellation. Initiate the same shutdown as a signal before
+          // waiting for its completion. Journal publication is independent
+          // of the runtime Store and can drain accepted records concurrently.
+          const results=await Promise.allSettled([shutdown(),host.drain()]);
+          const failure=results.find(result=>result.status==='rejected');
+          if(failure?.status==='rejected')throw failure.reason;
+        }
       } finally {
         process.removeListener('SIGINT', interrupt);
         process.removeListener('SIGTERM', interrupt);

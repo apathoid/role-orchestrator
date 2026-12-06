@@ -11,7 +11,7 @@ role-orchestrator resume OPERATION_ID
 role-orchestrator resume OPERATION_ID "Investigate the remaining issue"
 ```
 
-Plain resume is technical recovery, not a new user turn. Explicit continuation may carry new accepted settings; a question response can identify its question with `--question ID`. Use the same State Store. The Controller determines whether work requires delegation or additional context.
+Each new run starts independently, even while ACP/CLI runtimes use the same Store. Repeating an initial request ID addresses the original accepted work, not a new task; an incomplete address or incompatible live owner is rejected rather than replayed. A continuation ID belongs to its Operation. Exact redelivery and returning a stored terminal result are read-only, including artifacts and temporary cleanup. Plain resume is technical recovery, not a new user turn. Explicit continuation may carry new accepted settings; a question response can identify its question with `--question ID`. Use the same State Store. Historical-layout operations can be inspected but cannot be resumed or continued. The Controller determines whether work requires delegation or additional context.
 
 Run and explicit continuation support logical profile/settings selection: `--profile ID`, `--reasoning-effort ID`, `--collaboration-mode ID`, `--approval-mode ID`, `--agent-skill NAME_OR_ABSOLUTE_PATH`, and repeatable `--attachment PATH`. The latter passes a file URI, not a copied/read file; native support is provider-dependent. Registered `--skill ID` (run only) and Agent Skill shortcuts are distinct. See [configuration](CONFIGURATION.md).
 
@@ -49,7 +49,7 @@ role-orchestrator trace OPERATION_ID
 role-orchestrator export-diagnostics OPERATION_ID --output trace.json
 ```
 
-Select `--config FILE` or `--state-dir DIR` as appropriate. Administrative commands with an explicit State Store can access historical work without valid current config. If no live control endpoint is accessible, inspect/trace/export can read a stored snapshot without taking a writer lock; it may not be the latest revision. Offline cancellation has separate ownership checks. Do not blindly replay work with unknown external effects.
+Select `--config FILE` or `--state-dir DIR` as appropriate. Administrative commands with an explicit State Store can access historical work without valid current config. If no live control endpoint is accessible, inspect/trace/export can read a stored snapshot without taking a writer lock; it may not be the latest revision. Offline cancellation has separate ownership checks. Foreground Ctrl-C only addresses its running accepted request; a stale control descriptor or reconnect after ownership change is rejected. Inspect saved state instead of replaying an uncertain request. Do not blindly replay work with unknown external effects.
 
 Trace/export applies base redaction and accessible known current secret values, reports redaction coverage and cannot detect arbitrary secrets in every body. Inspect the exported data before sharing. See [diagnostics](DIAGNOSTICS.md).
 

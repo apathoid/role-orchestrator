@@ -30,6 +30,9 @@ export function createProvider({ providerId }) {
           if (invocation.signal.aborted) resolve();
           else invocation.signal.addEventListener('abort', resolve, { once: true });
         });
+        if(invocation.context[0].value==='hold unknown effect'){
+          return {dispatchCertainty:'unknown',outcome:outcome(invocation.attemptId,{terminal:'unknown',effect:'unknown'})};
+        }
       }
       const latest = invocation.context.findLast(item => item.provenance?.kind === 'user')?.value ?? invocation.context[0].value;
       const original = invocation.context[0].value;

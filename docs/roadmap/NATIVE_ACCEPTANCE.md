@@ -1,6 +1,6 @@
 # Native acceptance — open verification
 
-**Status: UNVERIFIED.** Engineering fixtures, actual SDK transport fixtures, Linux PTY tests, locked npm/Nix distribution and NixOS configuration evaluation verify only their stated technical boundaries. They do not establish native model task quality, client compatibility, actual native permission behavior or operation on an installed NixOS host.
+**Status: OPEN — C30 native failures observed; post-fix retest UNVERIFIED.** Engineering fixtures, actual SDK transport fixtures, Linux PTY tests, locked npm/Nix distribution and NixOS configuration evaluation verify only their stated technical boundaries. They do not establish native model task quality, client compatibility, actual native permission behavior or operation on an installed NixOS host.
 
 ## Required native coverage
 
@@ -9,6 +9,43 @@
 - **NixOS:** actual installation/use on the supported system remains separate from build, packaging and module evaluation.
 - **Earlier comparisons:** F4, A61, A66 and other existing native obligations remain open as recorded in the [matrix](../../tests/ACCEPTANCE_MATRIX.md) and original [native acceptance records](NATIVE_ACCEPTANCE_HISTORY.md). No retrospective PASS inferred from later engineering.
 - **C28 / A179, N1–N12:** use the detailed [C28 plan](C28_MODEL_OWNED_KNOWLEDGE_EXCHANGE.md) §11.2. Compare actual C27 baseline `4c04f6799cf41bd752a82a603d890d2dbbef2c1e` and final C28 implementation under matched model, configuration, task, workspace and native conditions, with direct-provider control under D27 when available. Observe actual model decisions, ordinary/parallel Worker reports, user continuation, technical correction, evidence availability and retrieval only when chosen. Record actual tokens/cache, retrieval payloads, wall time, outcome quality and failure provenance. Do not prescribe reporting, finding, retrieval, continuation or delegation. A178 engineering evidence is distinct from A179 real-model acceptance.
+
+- **C30 / A194:** [approved C30 native scenarios](C30_OPERATION_SCOPED_PERSISTENCE.md), N1–N5. Actual Zed: second and several independent chats using one config, simultaneous tasks and cancellation, independent Controller settings, permissions/history/resume of new-format Operations, concurrent CLI and real tools/skills/workspace. Record exact versions and provider/client constraints. Historical resume deferred; no native PASS from SDK fixtures. User-observed R3 native evidence: Zed Nightly `1.31.0+nightly.45c1fa29c1912702ac82cdfd55cdeed7deecd3bb`, reviewed HEAD `74d71b84996b51a7a2c099aaa0d5c10da2766627`. New chats via +, independent IDs, available native settings and ordinary prompts: observed PASS for those scenarios. Slash suggestions before first prompt: NATIVE FAIL (commands update before new response). Reload Agent: NATIVE FAIL (initialize succeeds, session/load returns -32602 ownership error). Simultaneous real tasks, cancellation isolation and remaining N1–N5: UNVERIFIED. C30-R4/R5 engineering RED/GREEN is recorded separately in STATUS. R5 preserves the wire/reload fixes and removes persisted advertisement state; native retest on the final corrected version is still required. Post-fix N-R4.1: open first and second new chat and type / before any prompt; verify suggestions. N-R4.2: change profile, Reload Agent with two chats, verify history, settings, suggestions and another prompt; repeat. N-R4.3: run two actual tasks with distinct settings, cancel one and verify the other continues. N-R4.4: Reload Agent during active Operation; record previous owner behavior, no duplicate dispatch, native routing and truthful recovery. All post-fix N-R4.1–4 UNVERIFIED; no real Zed/provider available in the execution environment. Do not equate SDK PASS with native PASS.
+
+## C30-R7 — Native disconnect retest (OPEN)
+
+User observation after R6: Reload Agent during active work can load the session but progress is no longer visible; the old Operation continues, the next prompt is refused while active, and a response boundary may be unavailable. Actual old connection EOF/SIGTERM timing is not established. R7 fixes actual connection-loss shutdown; session.load itself never cancels foreign work.
+
+- **N-R7.1:** start long actual work, Reload Agent, observe old connection/process EOF or signal and cancellation provenance, history, next prompt after cleanup and no redispatch. Record if the old connection remains open.
+- **N-R7.2:** run two independent actual runtimes, reload/disconnect one, verify the other continues with unchanged settings and permissions. If the client shares one connection, its local sessions are all in scope.
+- **N-R7.3:** reload during native permission/form request; verify no auto-approval or stuck interaction, old work cancellation and no new native authority.
+- **N-R7.4:** recheck multiple chats, initial slash suggestions, idle reload, settings, explicit cancel and continuation.
+
+All four remain UNVERIFIED on R7; a temporary active-target refusal during overlapping connection cleanup is allowed. No real Zed/provider available to the implementation environment.
+
+## C30-R8 — Orphaned Operation recovery retest (OPEN)
+
+The reported R7 native behavior leaves an active Operation after the old runtime disappears. Source investigation at previously recorded Zed Nightly revision `45c1fa29c1912702ac82cdfd55cdeed7deecd3bb` shows that connection restart can preserve older views and that Unix child drop can use SIGKILL (see STATUS). Actual installed RO revision, client version and observed shutdown path in the latest failure are not established.
+
+- **N-R8.1:** install a pinned R8 build; run RO directly without vpn-route; create a chat, start long work, Reload Agent, send an ordinary prompt, repeat including a second reload. A live previous owner may refuse admission; after its lock is released the active orphan must not permanently block the chat.
+- **N-R8.2:** compare previous Operation ID and original snapshot/events, cancellation source and unknown effects, lock release, evidence and absence of replay. Do not infer external process termination.
+- **N-R8.3:** run independent tasks in two runtimes, reload one; verify the other remains live. Shared connection cancellation retains R7 scope.
+- **N-R8.4:** verify multiple chats, initial slash suggestions, history, settings, permissions, explicit cancel and continuation.
+- **N-R8.5:** correlate per-runtime diagnostic records for signal, transport close, shutdown request, application shutdown, cancellation and cleanup with actual process observation. Missing records are not proof of no shutdown.
+
+All remain native UNVERIFIED; see engineering tests and exact-SHA status separately. C30-R8.1 additionally retest repeated Reload Agent during settlement/admission and retired Controller profile after restart with a newly selected available profile. Confirm old effect uncertainty, exact redelivery, independent chat and absence of replay. Native notices are only applicable when negotiated and configured for notices mode.
+
+## C30-R9 — Native session close (OPEN)
+
+The reported native failure is specific to two chats sharing a connection: Reload Agent can leave the old connection live for the other chat. RO now advertises standard sessionCapabilities.close; actual Zed use of it is still UNVERIFIED. Do not infer native success from SDK subprocess fixtures.
+
+- **N-R9.1:** use a pinned RO SHA directly without vpn-route. Start long tasks in two chats on one connection, Reload Agent in the first, submit an ordinary prompt without waiting for the old task. Verify the second task continues; cancel it and submit another. Both chats remain available.
+- **N-R9.2:** repeat reload during new work, directly after prompt, and with one chat. No accumulating blocking active Operations; no replay or ownership transfer.
+- **N-R9.3:** Stop immediately after sending a prompt, Stop an active Controller, submit another prompt without reload, and close a session with background Workers.
+- **N-R9.4:** independent settings, slash suggestions, history, ordinary continuation and native permissions.
+- **N-R9.5:** correlate old runtime acp.session_close_received, existing client cancellation, provider cleanup/writer release, acp.session_close_completed or truthful error; acp.session_close_operation_failed identifies any failed local Operation. No new old dispatches and no effect on the second chat. If Zed does not send close despite capability, record that fact separately rather than introduce foreign cancellation.
+
+All remain native UNVERIFIED.
 
 ## How to verify
 

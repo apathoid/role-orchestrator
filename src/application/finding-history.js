@@ -37,7 +37,7 @@ export async function findingHistory(operation, findingRef, store) {
       ref, item,
       attempt: item?.attemptId ? attempts.get(item.attemptId) : undefined,
       recordedOutcome: event?.kind === 'attempt.outcome' ? event.outcome : undefined,
-      artifactPresence: item?.artifact ? await store.artifactPresence?.(item.artifact).catch(() => undefined) : undefined,
+      artifactPresence: item?.artifact ? await store.artifactPresence?.(item.artifact, operation.operationId).catch(() => undefined) : undefined,
     });
   }
   return entries;

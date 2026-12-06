@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { emitDiagnostic } from '../core/diagnostics.js';
 import { mkdir } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
-import { createLocalStateStore } from '../adapters/state/local-store.js';
+import { createOperationStateStore } from '../adapters/state/operation-store.js';
 import { loadProjectPreferences } from '../adapters/configuration/project-file.js';
 import { createAuthorityGrant } from '../application/configuration/authority.js';
 import { decodeConfiguration } from '../application/configuration/decode-config.js';
@@ -28,6 +29,7 @@ import { discoverAgentSkills, selectAgentSkill } from '../adapters/configuration
  *   configuration: string, configurationDirectory?: string, stateDirectory?: string,
  *   project?: {cwd?: string, path?: string}, launch?: unknown,
  *   diagnostics?: DiagnosticPort, authority?: AuthorityPort,
+ *   operationOwnership?: NonNullable<Parameters<typeof createOperationStateStore>[1]>,
  *   acp?: NonNullable<Parameters<typeof loadExtensions>[1]['acp']>,
  *   permissions?: Omit<Parameters<typeof createPermissionBroker>[0], 'authority' | 'ids'>,
  *   interactions?: Omit<Parameters<typeof createInteractionBroker>[0], 'ids'>
@@ -58,7 +60,7 @@ export async function openRuntime(options, onStoreOpen) {
   if (config.value.diagnostics?.captureBodies) {
     try { process.stderr.write('Warning: diagnostic prompt capture is enabled; arbitrary prompt text may contain sensitive data.\n'); } catch { /* Best effort warning. */ }
   }
-  const store = createLocalStateStore(directory);
+  const store = createOperationStateStore(directory,options.operationOwnership);
   const clock = { now: Date.now, monotonicNow: () => performance.now() };
   const ids = { newId: randomUUID };
   const configurationRef = 'config:' + createHash('sha256').update(options.configuration).digest('hex');
@@ -158,22 +160,38 @@ export async function openRuntime(options, onStoreOpen) {
         maxConcurrentInvocations: base.resources.maxConcurrentInvocations,
       },
     });
+    // Runtime-local technical diagnostics, independent of Operation
+    // revisions. No bodies, synchronous flush or extra lifecycle hooks.
+    let lifecycleSequence=0;
+    /** @param {string} eventName @param {string} reasonCode @param {'info'|'error'} [level] @param {Readonly<Record<string,string|number|boolean|null>>} [details] */
+    function lifecycle(eventName,reasonCode,level='info',details){
+      emitDiagnostic(diagnostics,{schemaVersion:1,eventId:ids.newId(),receivedAt:clock.now(),
+        sequence:++lifecycleSequence,level,component:'runtime',eventName,reasonCode,...(details&&{details})});
+    }
     /** @type {Promise<void> | undefined} */
     let closing;
     function close() {
-      return closing ??= coordinator.close().finally(async () => {
-        try { await registry.close(); }
-        finally {
+      return closing ??= (async()=>{
+        lifecycle('runtime.shutdown_requested','SHUTDOWN');
+        try{
+          lifecycle('application.shutdown_started','SHUTDOWN');
+          try{await coordinator.close();}
+          finally{try{await registry.close();}finally{await store.close();}}
+          lifecycle('runtime.cleanup_completed','COMPLETED');
+        }catch(error){
+          lifecycle('runtime.cleanup_failed','SHUTDOWN_FAILED','error');
+          throw error;
+        }finally{
           try { await diagnostics.flush(); } catch { /* Best effort. */ }
           diagnostics.close();
-          await store.close();
         }
-      });
+      })();
     }
-    const { submit, resume, inspect, inspectFinding, findRequest, cancel, subscribeActivity } = coordinator;
+    const { submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, closeOwnedOperation, subscribeActivity } = coordinator;
     /** @param {string} operationId */
     const trace = async operationId => operationTrace(await inspect(operationId), redaction);
-    const api = Object.freeze({ submit, resume, inspect, inspectFinding, findRequest, cancel, settings,
+    const api = Object.freeze({ submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, closeOwnedOperation, lifecycle, settings,
+      ownsOperation:store.ownsOperation,
       async inputCapabilities(){
         const entries=await catalog.list();
         const candidates=entries.flatMap(entry=>{
@@ -192,7 +210,7 @@ export async function openRuntime(options, onStoreOpen) {
         const operation=await inspect(operationId);
         const item=userAttachments(operation).find(item=>item.ref===ref);
         if(!item||!('payload' in item)||!item.payload)return;
-        const result=await store.readArtifact(item.payload,item.payload.size);
+        const result=await store.readArtifact(item.payload,item.payload.size,operationId);
         if(result.kind==='available')return result.bytes;
       },
       skills: (/** @type {string} */ cwd) => discoverAgentSkills(cwd),
@@ -200,7 +218,7 @@ export async function openRuntime(options, onStoreOpen) {
       trace,
       subscribe: diagnostics.subscribe, subscribeExecution: (/** @type {import('../core/ports.js').ActivityScope} */ scope, /** @type {import('../application/events.js').EventListener} */ listener) => diagnostics.subscribe(listener, scope), subscribeActivity, pendingInteractions: interactions.pending,
       respondInteraction: interactions.respond, configurationRef, close });
-    return { api, coordinator, permissions, interactions, configurationRef, directory, catalog, close };
+    return { api, coordinator, permissions, interactions, configurationRef, directory, catalog, close, lifecycle };
   } catch (error) {
     try { await extensions?.close(); }
     finally {

@@ -15,6 +15,8 @@ import { cliPresentation } from '../../src/hosts/cli-presentation.js';
 import { pollAttachedInputs } from '../../src/hosts/attached-input.js';
 import { callControl, openControl, readDescriptor } from '../../src/hosts/local-control.js';
 import { withOwnedRun } from '../../scripts/owned-run.mjs';
+import { operationDirectory } from '../../src/adapters/state/operation-store.js';
+import { snapshotFiles } from '../fixtures/state-layout.js';
 
 const entry = fileURLToPath(new URL('../../src/main/cli.js', import.meta.url));
 const localSocketCheck = process.env.C10_SOCKET_UNAVAILABLE === '1' ? 'UNVERIFIED: host denies Unix-domain sockets' : false;
@@ -59,7 +61,7 @@ test('control validates token/version and shares an in-flight result after lost 
     assert.equal(await readDescriptor(directory), undefined);
   }));
 
-test('separate CLI processes share one owner and cancel only the foreground operation', { timeout: 15_000, skip: localSocketCheck }, () =>
+test('C30 independent CLI owners share one Store and cancel only the addressed Operation', { timeout: 15_000, skip: localSocketCheck }, () =>
   withOwnedRun('C10-control-cli', async cwd => {
     const config = join(cwd, 'config.json');
     const directory = join(cwd, 'state');
@@ -90,7 +92,7 @@ test('separate CLI processes share one owner and cancel only the foreground oper
     try {
       let operations = [];
       for (let attempt = 0; attempt < 120; attempt++) {
-        const files = (await readdir(directory)).filter(name => /^[a-f0-9]{64}.*\.json$/u.test(name));
+        const files = await snapshotFiles(directory);
         operations = (await Promise.all(files.map(name => readFile(join(directory, name), 'utf8').then(JSON.parse)
           .catch(error => { if (error.code !== 'ENOENT') throw error; })))).filter(Boolean);
         if (operations.filter(item => item.attempts.some(attempt => attempt.status === 'dispatched')).length === 2) break;
@@ -98,15 +100,20 @@ test('separate CLI processes share one owner and cancel only the foreground oper
       }
       assert.equal(operations.length, 2);
       const secondId = operations.find(item => item.request.requestId === 'second').operationId;
-      const descriptor = await readDescriptor(directory);
-      assert.ok([first.process.pid, second.process.pid].includes(descriptor?.pid));
+      const firstId=operations.find(item=>item.request.requestId==='held').operationId;
+      assert.equal((await readDescriptor(operationDirectory(directory,firstId))).pid,first.process.pid);
+      const descriptor=await readDescriptor(operationDirectory(directory,secondId));
+      assert.equal(descriptor.pid,second.process.pid);
+      await assert.rejects(callControl(descriptor,undefined,{action:'cancel',operationId:firstId,requestId:'foreign'}),{code:'CONTROL_OPERATION_NOT_OWNED'});
       first.process.kill('SIGINT');
       assert.equal((await call('cancel', secondId).completed).status, 'cancelled');
       const [cancelled, unrelated] = await Promise.all([first.completed, second.completed]);
       assert.equal(cancelled.status, 'cancelled');
       assert.equal(cancelled.cancellation, 'client');
       assert.equal(unrelated.cancellation, 'user');
-      assert.equal(await readDescriptor(directory), undefined);
+      assert.equal(await readDescriptor(operationDirectory(directory,firstId)),undefined);
+      assert.equal(await readDescriptor(operationDirectory(directory,secondId)),undefined);
+      assert.equal((await readDescriptor(directory)).token,'stale');
       assert.equal((await call('cancel', cancelled.operationId).completed).status, 'no_live_execution');
     } finally { first.process.kill('SIGKILL'); second.process.kill('SIGKILL'); }
   }));
@@ -152,7 +159,7 @@ test('shutdown rejects new work while inspect, cancel and redelivery can drain a
     }
   }));
 
-test('a peer waits for slow CLI initialization and uses its own workspace configuration',
+test('C30 peer initializes independently of a slow CLI and uses its own workspace configuration',
   { timeout: 15_000, skip: localSocketCheck }, () => withOwnedRun('C10-control-startup', async cwd => {
     const config = join(cwd, 'config.json');
     const directory = join(cwd, 'state');
@@ -166,7 +173,7 @@ test('a peer waits for slow CLI initialization and uses its own workspace config
       import { createProvider as fixture } from ${JSON.stringify(fixture)};
       export { manifest } from ${JSON.stringify(fixture)};
       export async function createProvider(options) {
-        await writeFile(${JSON.stringify(started)}, '');
+        await writeFile(${JSON.stringify(started)}+'.'+process.pid, '');
         while (true) {
           try { await access(${JSON.stringify(release)}); break; }
           catch (error) { if (error.code !== 'ENOENT') throw error; await delay(10); }
@@ -200,7 +207,7 @@ test('a peer waits for slow CLI initialization and uses its own workspace config
     const owner = launch('run', '--cwd', join(cwd, 'a'), 'hold');
     try {
       for (let i = 0; ; i++) {
-        if (await readFile(started, 'utf8').then(() => true, error => {
+        if (await readFile(started+'.'+owner.child.pid, 'utf8').then(() => true, error => {
           if (error.code === 'ENOENT') return false;
           throw error;
         })) break;
@@ -208,10 +215,12 @@ test('a peer waits for slow CLI initialization and uses its own workspace config
         await delay(10);
       }
       const peer = launch('run', '--cwd', join(cwd, 'b'), 'settings');
-      // The startup hold exceeds the previous retry window.
-      await delay(1700);
-      assert.equal(peer.child.exitCode, null);
-      assert.equal((await readDescriptor(directory)).pid, owner.child.pid);
+      for(let i=0;;i++){
+        if(await readFile(started+'.'+peer.child.pid,'utf8').then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;}))break;
+        assert.ok(i<200,'peer factory must start without waiting for the owner');await delay(10);
+      }
+      assert.equal(peer.child.exitCode,null);
+      assert.equal(await readDescriptor(directory),undefined);
       await writeFile(release, '');
       const result = await peer.done;
       assert.equal(result.code, 0, result.stderr);
@@ -362,18 +371,20 @@ test('C13R.1 polling failure is explicit and detaches pending input',async()=>{
   assert.match(notices.join(' '),/polling stopped.*pending reply state unknown/);
 });
 
-test('C13R.2 original binding reconnects future input without granting a duplicate observer ownership', {timeout:10000,skip:localSocketCheck},()=>withOwnedRun('C13R-reconnect',async directory=>{
+for(const scoped of [false,true])test('C13R.2 original binding reconnects future input without granting a duplicate observer ownership'+(scoped?' (C30 scoped)':''), {timeout:10000,skip:localSocketCheck},()=>withOwnedRun('C13R-reconnect',async directory=>{
   const gate=Promise.withResolvers(), ready=Promise.withResolvers(), detached=Promise.withResolvers();
   const cli=cliOwner(createCliInput(new PassThrough(),new PassThrough(),false,()=>{}));
   let calls=0, registrations=0;
+  const opDir=join(directory,'op');await mkdir(opDir);
   const server=await openControl(directory,'config',async(_command,accepted)=>{calls++;accepted('op');await gate.promise;return {done:true};},undefined,{
     subscribe:()=>()=>{},pending:cli.pending,respond:cli.respond,
     ownerAccepted:(id,requestId,interactive)=>{registrations++;return cli.accept(id,requestId,true,interactive);},
     ownerDetached:(id,requestId)=>{cli.detach(id,requestId);detached.resolve();}
-  });
+  },scoped?{directoryForOperation:()=>opDir,initialOperation:async()=> 'op'}:undefined);
   const firstStop=new AbortController();
   try {
-    const descriptor=await readDescriptor(directory), command={action:'run',requestId:'work',text:'task'};
+    if(scoped)await server.bindOperation('op');
+    const descriptor=await readDescriptor(scoped?opDir:directory), command={action:'run',requestId:'work',text:'task'};
     const first=callControl(descriptor,'config',command,(id,key)=>ready.resolve({id,key}),undefined,{interactive:true,signal:firstStop.signal});
     const lost=assert.rejects(first,{code:'CONTROL_RESPONSE_LOST'});
     const {key}=await ready.promise;assert.ok(key);assert.equal(cli.available('op'),true);
@@ -395,7 +406,7 @@ test('C13R.2 original binding reconnects future input without granting a duplica
     assert.equal((await reply).kind,'answered');
     assert.equal((await callControl(descriptor,'config',{...answer,requestId:'old-answer',reply:{...answer.reply,requestId:'old',providerRequestId:'old-native'}})).kind,'rejected');
     gate.resolve();await Promise.all([observer,reconnect]);assert.equal(calls,1);
-  }finally{firstStop.abort();gate.resolve();await server.close();}
+  }finally{firstStop.abort();gate.resolve();if(scoped)await server.unbindOperation('op');await server.close();}
 }));
 
 test('C14R.4 measured representative full snapshot transport cost versus committed finding facts', {timeout:15000,skip:localSocketCheck},()=>withOwnedRun('C14R-snapshot-cost',async directory=>{
@@ -513,3 +524,31 @@ test('C25-R2 deep structured permission survives actual attached CLI pending wir
       gate.resolve();assert.deepEqual(await work,{done:true});
     }finally{bound.close();stop.abort();gate.resolve();await work?.catch(()=>{});await server.close();}
   }));
+
+test('C30-R T34/T35/T39 stale token on the same live endpoint cannot address a new ownership', {timeout:5000,skip:localSocketCheck},()=>withOwnedRun('C30R-control-token',async directory=>{
+  const opDir=join(directory,'op');await mkdir(opDir);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  let executions=0;
+  const server=await openControl(directory,'config',async(command,_accepted,stillOwned)=>{
+    if(command.requestId==='delayed'){entered.resolve();await release.promise;}
+    if(!stillOwned())throw Object.assign(new Error('stale writer'),{code:'STORE_UNAVAILABLE'});
+    executions++;return {done:true};
+  },undefined,undefined,{directoryForOperation:()=>opDir,initialOperation:async()=> 'op'});
+  try{
+    await server.bindOperation('op');
+    const old=await readDescriptor(opDir);
+    const command={action:'resume',operationId:'op',requestId:'delayed',text:'follow'};
+    const pending=callControl(old,'config',command);pending.catch(()=>{});
+    await entered.promise;
+    await server.unbindOperation('op');await server.bindOperation('op');
+    const current=await readDescriptor(opDir);
+    assert.equal(old.path,current.path);assert.notEqual(old.token,current.token);
+    await assert.rejects(callControl(old,'config',{...command,requestId:'stale'}),{code:'CONTROL_OPERATION_NOT_OWNED'});
+    release.resolve();
+    await assert.rejects(pending,{code:'STORE_UNAVAILABLE'});
+    assert.equal(executions,0);
+    assert.deepEqual(await callControl(current,'config',command),{done:true});
+    assert.equal(executions,1);
+    assert.equal((await readDescriptor(opDir)).token,current.token);
+  }finally{release.resolve();await server.unbindOperation('op');await server.close();}
+}));

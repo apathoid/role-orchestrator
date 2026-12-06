@@ -56,10 +56,18 @@ the journal. `inspect` shows waiting, limits, outcomes and pending
 dependencies. The summary is not proof of model correctness.
 
 Technical event files are created in
-`<state directory>/diagnostics/diagnostics.ndjson` on first write.
-Default file size limit is 1 MiB, retaining up to three
-numbered archives; `diagnostics.maxFileBytes` and
+`<state directory>/diagnostics/diagnostics-<stream UUID>.ndjson` on first write.
+Each default runtime sink has its own stream; rotation touches only its
+numbered archives. The default file size limit is 1 MiB, retaining up to
+three numbered archives **per stream**; `diagnostics.maxFileBytes` and
 `diagnostics.retainedFiles` are configurable in trusted config v1.
+Older streams (including the historical `diagnostics.ndjson` and its archives)
+remain readable as files and are not rotated by new sinks. Closed-runtime logs
+accumulate; these settings are not an aggregate disk quota. Users may remove
+closed streams explicitly. For manual collection include all relevant stream
+files and archives; sequence numbers are stream-local and do not establish
+cross-runtime causal ordering. Existing journal-based trace/export boundaries
+remain unchanged.
 Queue is bounded to 128 events and the byte limit described below; close flush is 1000 ms.
 Overflow, write failures and flush timeout do not alter
 operation outcome; losses and errors are counted. When stderr is available,
@@ -104,6 +112,10 @@ are never described as read. Literal
 user requests and constraints remain available to the executor.
 A large historical StateStore journal does not itself imply
 delivery of all history in the prompt. See [current context contract](CONTEXT_AND_RECOVERY.md).
+
+### Runtime shutdown boundaries (C30-R8)
+
+The existing per-runtime diagnostic stream includes best-effort technical events `acp.signal_received` (actual signal), `acp.transport_closed`, `runtime.shutdown_requested`, `application.shutdown_started`, and `runtime.cleanup_completed` or `runtime.cleanup_failed`. These events have a runtime-local sequence independent of Operation revisions and contain no prompt bodies. Application cancellation commits and unconfirmed writes use existing Operation diagnostics. Cleanup records cover the Coordinator, extension registry and Store, before the existing final diagnostic flush; the ACP control endpoint closes separately. No new signal handlers or forced flush at each boundary. An abrupt kill, sink failure or buffering may leave no final record; absence does not prove which lifecycle boundary was reached.
 
 ## CLI and operational diagnosis
 

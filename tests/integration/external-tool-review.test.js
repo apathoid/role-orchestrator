@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'node:test';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
+import { createOperationStateStore } from '../../src/adapters/state/operation-store.js';
 import { compileExternalTool, createExternalToolPort } from '../../src/application/configuration/external-tools.js';
 import { createAuthorityGrant, createPermissionBroker } from '../../src/main/index.js';
 import { final, setup } from '../fixtures/application.js';
@@ -57,11 +58,12 @@ test('the actual permission request shows opted-in arguments with explicit redac
   assert.doesNotMatch(JSON.stringify(events), /v9\.0|production|private/);
 });
 
-for (const cancelled of [true, false]) {
-  test('a late tool result survives ' + (cancelled ? 'user cancellation' : 'provider detachment'),
+for (const [cancelled,scoped] of [[true,false],[false,false],[true,true]]) {
+  test('a late tool result survives ' + (cancelled ? 'user cancellation' : 'provider detachment')+(scoped?' (C30 scoped ownership)':''),
     { timeout: 5000 }, () => withOwnedRun('C09-tool-late', async directory => {
-      const store = createLocalStateStore(directory);
-      await store.open();
+      const store = scoped?createOperationStateStore(directory):createLocalStateStore(directory);
+      const peer=scoped?createOperationStateStore(directory):undefined;
+      await store.open();await peer?.open();
       const started = Promise.withResolvers();
       const settled = Promise.withResolvers();
       const finishProvider = Promise.withResolvers();
@@ -104,6 +106,7 @@ for (const cancelled of [true, false]) {
         assert.equal(initialReply.status, 'unknown');
         assert.equal(initialReply.effect, 'unknown');
         const before = await task.completion;
+        if(peer)await assert.rejects(peer.acquireOperation(operationId),{code:'STATE_STORE_IN_USE'});
         const status = cancelled ? 'cancelled' : 'finished';
         assert.equal(before.status, status);
         assert.equal(closed.length, 1);
@@ -139,6 +142,11 @@ for (const cancelled of [true, false]) {
         assert.deepEqual(after.attempts, before.attempts);
         assert.equal(executions, 1);
         assert.equal(invocations.length, 1);
+        if(peer){
+          for(let i=0;i<100&&store.ownsOperation(operationId);i++)await sleep(10);
+          assert.equal(store.ownsOperation(operationId),false);
+          await peer.acquireOperation(operationId);await peer.releaseOperation(operationId);
+        }
         await store.close();
         await store.open();
         assert.deepEqual(receipts(await api.inspect(operationId)), records);
@@ -152,6 +160,7 @@ for (const cancelled of [true, false]) {
       } finally {
         finishProvider.resolve();
         settled.resolve({});
+        await api.close();await peer?.close();
         await store.close();
       }
     }));

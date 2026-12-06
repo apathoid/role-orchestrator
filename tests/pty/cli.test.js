@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { withOwnedRun } from '../../scripts/owned-run.mjs';
 import { readDescriptor } from '../../src/hosts/local-control.js';
+import { operationDirectory, readInitialOperationId } from '../../src/adapters/state/operation-store.js';
+async function ownerReady(cwd){const directory=join(cwd,'state'),id=await readInitialOperationId(directory,'pty-owner');return id&&await readDescriptor(operationDirectory(directory,id));}
 
 const entry=fileURLToPath(new URL('../../src/main/cli.js',import.meta.url));
 const fixture=fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url));
@@ -53,11 +55,11 @@ test('actual PTY direct CLI permission and native ACP form', {timeout:30000},()=
 }));
 test('actual PTY attached CLI answers its own permission, not the writer stdin', {timeout:25000},()=>withOwnedRun('C14-pty-attached',async cwd=>{
   const path=await config(cwd);
-  const owner=spawn(process.execPath,[entry,'run','hold','--config',path,'--format','json'],{cwd,stdio:['ignore','pipe','pipe']});
+  const owner=spawn(process.execPath,[entry,'run','hold','--request-id','pty-owner','--config',path,'--format','json'],{cwd,stdio:['ignore','pipe','pipe']});
   owner.stdout.resume();owner.stderr.resume();
   const closed=once(owner,'close');
   try {
-    for(let i=0;!await readDescriptor(join(cwd,'state'));i++){
+    for(let i=0;!await ownerReady(cwd);i++){
       assert.ok(i<500,'writer did not start');await delay(10);
     }
     await tty(cwd,['run','permission','--config',path,'--presentation','debug'],'id:deny',/(?:\r?\n) {0,2}deny\r?\n/);
@@ -133,11 +135,11 @@ test('C15R actual PTY full transcript tool correlation and final before summary'
 
 test('C15R actual attached PTY uses same rich native transcript while owner remains independent',{timeout:25000},()=>withOwnedRun('C15R-pty-attached',async cwd=>{
   const path=await config(cwd,true,'c15r-transcript');
-  const owner=spawn(process.execPath,[entry,'run','hold','--config',path,'--format','json'],{cwd,stdio:['ignore','pipe','pipe']});
+  const owner=spawn(process.execPath,[entry,'run','hold','--request-id','pty-owner','--config',path,'--format','json'],{cwd,stdio:['ignore','pipe','pipe']});
   owner.stdout.resume();owner.stderr.resume();
   const closed=once(owner,'close');
   try{
-    for(let i=0;!await readDescriptor(join(cwd,'state'));i++){assert.ok(i<500);await delay(10);}
+    for(let i=0;!await ownerReady(cwd);i++){assert.ok(i<500);await delay(10);}
     for(let i=0;;i++){try{await access(join(cwd,'c15r-hold-ready'));break;}catch{assert.ok(i<500);await delay(10);}}
     const output=(await tty(cwd,['run','transcript','--config',path,'--presentation','compact'],undefined,/Version updated\./,{...process.env,NO_COLOR:'1',TERM:'xterm-256color'},52)).replace(/\r\n/g,'\n');
     assertTranscript(output,'primary');assert.equal(owner.exitCode,null);
@@ -196,12 +198,12 @@ test('C15R.6 actual SDK/PTY permission and titled form preserve identity and Mar
 }));
 test('C15R.6 attached SDK/PTY retains authoritative input route',{timeout:30000},()=>withOwnedRun('C15R6-pty-attached',async cwd=>{
   const configPath=await config(cwd,true,'c15r6-interaction');
-  const owner=spawn(process.execPath,[entry,'run','hold','--config',configPath,'--format','json'],
+  const owner=spawn(process.execPath,[entry,'run','hold','--request-id','pty-owner','--config',configPath,'--format','json'],
     {cwd,stdio:['ignore','pipe','pipe']});
   owner.stdout.resume();owner.stderr.resume();
   const closed=once(owner,'close');
   try{
-    for(let i=0;!await readDescriptor(join(cwd,'state'));i++){assert.ok(i<500);await delay(10);}
+    for(let i=0;!await ownerReady(cwd);i++){assert.ok(i<500);await delay(10);}
     for(let i=0;;i++){try{await access(join(cwd,'c15r6-hold-ready'));break;}
       catch{assert.ok(i<500);await delay(10);}}
     const output=await ttyDialogue(cwd,['run','native','--config',configPath,'--presentation','compact'],c15r6Replies);
@@ -318,12 +320,12 @@ test('C17 actual Linux PTY compact cancellation progress and one summary, direct
     assert.match(output,/source: client|source=client/);
   };
   await exercise();
-  const owner=spawn(process.execPath,[entry,'run','hold','--config',path,'--format','json'],
+  const owner=spawn(process.execPath,[entry,'run','hold','--request-id','pty-owner','--config',path,'--format','json'],
     {cwd,stdio:['ignore','pipe','pipe']});
   owner.stdout.resume();owner.stderr.resume();
   const closed=once(owner,'close');
   try{
-    for(let i=0;!await readDescriptor(join(cwd,'state'));i++){assert.ok(i<500);await delay(10);}
+    for(let i=0;!await ownerReady(cwd);i++){assert.ok(i<500);await delay(10);}
     await exercise();
     assert.equal(owner.exitCode,null);
   }finally{owner.kill('SIGINT');await closed;}

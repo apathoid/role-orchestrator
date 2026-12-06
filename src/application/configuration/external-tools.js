@@ -66,13 +66,16 @@ export async function compileExternalTool(raw) {
 /** @param {ReadonlyMap<string, RegisteredTool>} tools @returns {ToolPort} */
 export function createExternalToolPort(tools) {
   return {
-    bind({ attemptId, operationId, signal, isActive, permissions, newId, receive, maxBytes }) {
+    bind({ attemptId, operationId, signal, isActive, permissions, newId, receive, maxBytes, retainWrite }) {
       return {
         list: () => isActive() && !signal.aborted ? [...tools.values()].map(tool => structuredClone(tool.metadata)) : [],
         async call(id, input) {
           if (!isActive() || signal.aborted) return { status: 'closed', effect: 'none' };
           const tool = tools.get(id);
           if (!tool) return { status: 'unavailable', effect: 'none' };
+          const release=retainWrite?.()??(()=>{});
+          let deferredRelease=false;
+          try{
           const callId = newId();
           const { metadata: { resource, description, effect }, validate, invoke, cancel, previewFields } = tool;
           const scope = { attemptId, operationId, callId, signal };
@@ -130,13 +133,15 @@ export function createExternalToolPort(tools) {
               const initial = record({ status: 'unknown', effect: 'unknown' });
               // The reply channel is closed. The owned invocation can still
               // report what it returned to the journal, without settling effect.
-              void call.then(late => record({ ...late, effect: 'unknown' }, true));
+              deferredRelease=true;
+              void call.then(late => record({ ...late, effect: 'unknown' }, true)).finally(release).catch(()=>{});
               return initial;
             }
             return record(result ?? { status: 'closed', effect: 'none' });
           } finally {
             signal.removeEventListener('abort', abort);
           }
+          }finally{if(!deferredRelease)release();}
         },
       };
     },
