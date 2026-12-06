@@ -49,7 +49,7 @@ const evidenceFetchArgs = (input,path) => {
 };
 const countSchema = { type: 'integer', minimum: 0 };
 const listTool = {
-  name: 'context_list', description: 'Optionally list visible historical records by page. Copy nextCursor exactly to continue the same journal-prefix traversal; omit cursor or use 0 to start a fresh traversal. A directory page describes its traversal, not all later records. Capture completeness is independent of projection omissions.',
+  name: 'context_list', annotations: { readOnlyHint: true }, description: 'Optionally list visible historical records by page. Copy nextCursor exactly to continue the same journal-prefix traversal; omit cursor or use 0 to start a fresh traversal. A directory page describes its traversal, not all later records. Capture completeness is independent of projection omissions.',
   inputSchema: { type: 'object', properties: { cursor: { anyOf: [{type:'integer',enum:[0]}, { type: 'object',
     properties: { revision: countSchema, index: countSchema }, required: ['revision','index'], additionalProperties: false }] } }, additionalProperties: false },
 };
@@ -63,7 +63,7 @@ const decisionTool = {
 };
 const fetchShortDescription = 'Fetch a visible historical record by string ref or current-operation position. Another operation requires a string ref and trusted sharing permission. offset reads bounded base64 chunks of saved UTF-8/JSON or binary data; nextOffset locates more. A complete chunk or exhaustion does not restore missing source data.';
 const fetchTool = {
-  name: 'context_fetch', description: fetchShortDescription + ' sourceOperationId defaults to the current operation; an explicit current ID also accepts positional refs. Source completeness and truncation remain as recorded; maxBytes limits a range response only when offset is supplied.',
+  name: 'context_fetch', annotations: { readOnlyHint: true }, description: fetchShortDescription + ' sourceOperationId defaults to the current operation; an explicit current ID also accepts positional refs. Source completeness and truncation remain as recorded; maxBytes limits a range response only when offset is supplied.',
   inputSchema: { type: 'object', properties: {
     ref: { anyOf: [{ type: 'string', minLength: 1 }, { type: 'object',
       properties: { revision: countSchema, index: countSchema }, required: ['revision', 'index'], additionalProperties: false }] },
@@ -75,13 +75,13 @@ const fetchTool = {
 
 const evidenceListShortDescription = 'Optional accepted current-invocation observations. total is all accepted records at request time; cursor/index are absolute positions (default 0, tail starts latest 12). pass resumeCursor as cursor to read later, even after an empty/exhausted page; nextCursor signals unexamined positions within total. Rows include canonical refs or explicit budget gaps. nativeToolCallId exact filter requires scoped native identity and numeric cursor; absence of matches is not absence of native calls. Capture completeness is not tool success.';
 const evidenceListTool = {
-  name:'evidence_list',
+  name:'evidence_list', annotations: { readOnlyHint: true },
   description:evidenceListShortDescription + '\nIdentity: canonical ref identifies a record, not proof; source/provenance attribute the report. Native title/kind are provider-reported; inheritedFields marks earlier same-call values.\nAvailability: completeness describes capture, not tool success. hasCapturedValue, if present, indicates a stored value, not guaranteed fetch access. native.omittedFields marks capture-metadata omissions; omittedMetadataFields marks projection omissions. Positional unavailable entries are budget gaps, not tool failures.',
   inputSchema:{type:'object',properties:{cursor:{anyOf:[countSchema,{type:'string',enum:['tail']}]},nativeToolCallId:{type:'string',minLength:1}},additionalProperties:false},
 };
 const evidenceFetchShortDescription = 'Read an accepted current-invocation observation by canonical ref or {index} (live position, not a durable citation). Default: kind:value with exact saved value if deliverable, otherwise first chunk. Explicit value never falls back and forbids offset/maxBytes. representation:chunk or offset/maxBytes reads kind:chunk saved byte ranges (offset defaults to 0). Chunk fields: base64, format (utf8/json), offset, totalBytes, nextOffset (byte offset for the next chunk). Missing ref, unavailable payload, closed scope and budget are access outcomes, not capture completeness or tool status. Full value or exhausted bytes do not establish full source capture or durable commit.';
 const evidenceFetchTool = {
-  name:'evidence_fetch',
+  name:'evidence_fetch', annotations: { readOnlyHint: true },
   description:evidenceFetchShortDescription + ' Optional maxBytes limits saved bytes in a chunk; maxBytes alone reads from offset 0.',
   inputSchema:{type:'object',properties:{ref:{anyOf:[{type:'string',minLength:1},{type:'object',properties:{index:countSchema},required:['index'],additionalProperties:false}]},representation:{type:'string',enum:['value','chunk']},offset:countSchema,maxBytes:countSchema},required:['ref'],additionalProperties:false},
 };

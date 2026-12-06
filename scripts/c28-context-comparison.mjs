@@ -293,6 +293,35 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   execFileSync('tar',['-x','-C',reviewedR],{input:execFileSync('git',['archive',r2Baseline],{cwd:root,maxBuffer:64*1024*1024})});
   await symlink(resolve(root,'node_modules'),join(reviewedR,'node_modules'),'dir');
   const before=await load(old),review=await load(previous),reviewR=await load(reviewedR),after=await load(root);
+  // C31 uses the exact merged C30 baseline, without replacing historical pins.
+  const c31dir=join(directory,'c31-baseline');await mkdir(c31dir,{recursive:true});
+  execFileSync('tar',['-x','-C',c31dir],{input:execFileSync('git',['archive','5540a291d638871ed483e8983b1199d90498f8f8'],{cwd:root,maxBuffer:64*1024*1024})});
+  await symlink(resolve(root,'node_modules'),join(c31dir,'node_modules'),'dir');
+  const c31base=await load(c31dir);
+  for(const settings of [{turns:1,findings:0},{turns:12,findings:12,mode:'intent_mcp'}]){
+    const {snapshot,invocation}=await controllerFixture(settings);
+    for(const budget of [8192,65536,1048576]){
+      const b=measure(c31base,snapshot,invocation,budget,[],undefined);
+      const c=measure(after,snapshot,invocation,budget,[],undefined);
+      const projected=c.context.filter(i=>i.value?.findingsPresentation);
+      const restored=c.context.map(i=>{
+        if(!i.value?.findingsPresentation)return i;
+        const {findingsPresentation,...decision}=i.value;
+        return {...i,value:{...decision,findings:decision.findings.map(f=>{
+          if(!f.inlineFindingRef)return f;
+          const target=c.context.find(t=>t.ref===f.inlineFindingRef);
+          assert.equal(target.completeness,'complete');
+          assert.equal(target.excerpt,undefined);
+          assert.equal(target.receivedSequence.revision,i.receivedSequence.revision);
+          return target.value;
+        })}};
+      });
+      assert.deepEqual(restored,b.context);
+      assert.ok(c.metrics.contextBytes<=b.metrics.contextBytes);
+      if(settings.findings&&budget===1048576)assert.ok(projected.length>0&&c.metrics.contextBytes<b.metrics.contextBytes);
+      console.log('C31_COMPARISON '+JSON.stringify({settings,budget,projected:projected.length,before:b.metrics,after:c.metrics}));
+    }
+  }
   // R3 targeted actual ACP SDK RED/GREEN; no new quantitative scenarios.
   const reviewedR2=join(directory,'review-r2');await mkdir(reviewedR2,{recursive:true});
   execFileSync('tar',['-x','-C',reviewedR2],{input:execFileSync('git',['archive','f20d102a91e2b9a8667d5bca1c16fbbf09daa151'],{cwd:root,maxBuffer:64*1024*1024})});
