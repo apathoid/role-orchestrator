@@ -3523,7 +3523,7 @@ async function sessionCloseCase(name,run,options={}){
     await store.open();
     const gates=[],gate=()=>{const value={entered:Promise.withResolvers(),release:Promise.withResolvers()};gates.push(value);return value;};
     const enteredClose=Promise.withResolvers(),logs=[],messages=[];
-    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open,maxConcurrentInvocations:3,invocationTimeoutMs:null});
+    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open,maxInvocations:options.maxInvocations??3,maxConcurrentInvocations:3,invocationTimeoutMs:null});
     const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
     const api={...fx.api,configurationRef:'test-config',settings,ownsOperation:store.ownsOperation,
       lifecycle(event,reason,level,details){logs.push({event,reason,level,details});if(event==='acp.session_close_received')enteredClose.resolve(details.sessionId);},
@@ -3800,6 +3800,7 @@ test('C30-R9 T16/T39-T40 closes active Controller and multiple Workers without l
     assert.equal(artifact.kind,'available');
     assert.deepEqual(Buffer.from(artifact.bytes),Buffer.from('retained close artifact'));
   },{
+    maxInvocations:6,
     respond:async(inv,count)=>{
       const {final}=await import('../fixtures/application.js');
       if(inv.kind==='controller'&&count===1){
@@ -3888,8 +3889,9 @@ test('C30-R9 T22/T33 late provider reply cannot mutate a reloaded attachment or 
       const {final}=await import('../fixtures/application.js');
       if(inv.context[0].value!=='hold')return final(inv);
       held.resolve();await late.promise;
+      const {assessment}=await import('../fixtures/core.js');
       returned.resolve();
-      return final(inv,{finalAssessment:{schemaVersion:1,author:'primary',overall:'complete',requirements:[],observationRefs:[],findingRefs:[],unresolvedQuestions:[],answer:'late old answer'}});
+      return final(inv,{finalAssessment:assessment({author:'primary',overall:'complete',answer:'late old answer'})});
     },
   });
 });
