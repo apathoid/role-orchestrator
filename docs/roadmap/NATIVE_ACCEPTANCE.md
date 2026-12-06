@@ -41,8 +41,9 @@ The reported native failure is specific to two chats sharing a connection: Reloa
 
 - **N-R9.1:** use a pinned RO SHA directly without vpn-route. Start long tasks in two chats on one connection, Reload Agent in the first, submit an ordinary prompt without waiting for the old task. Verify the second task continues; cancel it and submit another. Both chats remain available.
 - **N-R9.2:** repeat reload during new work, directly after prompt, and with one chat. No accumulating blocking active Operations; no replay or ownership transfer.
-- **N-R9.3:** independent settings, slash suggestions, history, ordinary continuation, Stop, native permissions and background Workers.
-- **N-R9.4:** correlate old runtime acp.session_close_received, existing client cancellation, provider cleanup/writer release, acp.session_close_completed or truthful error. No new old dispatches and no effect on the second chat. If Zed does not send close despite capability, record that fact separately rather than introduce foreign cancellation.
+- **N-R9.3:** Stop immediately after sending a prompt, Stop an active Controller, submit another prompt without reload, and close a session with background Workers.
+- **N-R9.4:** independent settings, slash suggestions, history, ordinary continuation and native permissions.
+- **N-R9.5:** correlate old runtime acp.session_close_received, existing client cancellation, provider cleanup/writer release, acp.session_close_completed or truthful error; acp.session_close_operation_failed identifies any failed local Operation. No new old dispatches and no effect on the second chat. If Zed does not send close despite capability, record that fact separately rather than introduce foreign cancellation.
 
 All remain native UNVERIFIED.
 

@@ -868,3 +868,19 @@ Applicable A180–A194 (native A194 remains UNVERIFIED). Tests-only RED `c9f4aba
 | Remaining scenario boundaries | Direct stale wire abort after a later Turn starts, close during already-running settings mutation/load, and membership publication fault during close are not separately isolated. Existing request correlation, mutation and C30-R2–R8.1 durability/late-writer coverage retained. Close-specific after-publication fault models lost acknowledgement after actual commit; R8.1 separately injects actual directory sync failure. |
 
 Native N-R9.1–4 OPEN; see STATUS and NATIVE_ACCEPTANCE.
+
+## C30-R9.1 — Session close reliability and cancellation boundary hardening
+
+Applicable A180–A194. Tests-only RED `c16fc2d142af0b6c1a64ab608bc599bbe26dd45a` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47667934380/job/146140091898) confirms five failures; initial GREEN `e22b4fd2c8a00419e3c16e568b03178c069a897c` all five workflows SUCCESS. Load-normalization RED `b4de631e4b532794e46379306ff3103c6fe8c712` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47668780461/job/146142778244); fix `1db7c6844e13a82557d69d4c0aa01cba13537ffe` all workflows SUCCESS. Engineering checkpoint `e80c9673eef198000e19d023eb96fbf69881a987` 5/5 workflows, 14/14 jobs, 1074 root, 891 integration, 15 PTY SUCCESS; see STATUS for exact-SHA links. Documentation follow-up CI separate.
+
+| IDs | Regression evidence / boundary |
+| --- | --- |
+| M01–M10 | Real shared-session accepted B vs A actual Store failure, held provider cleanup, two failures, duplicate close, explicit retry, active independent peer and partial close + EOF. Terminal-state race covered by retained R9 T28; no duplicate cancellation events or dispatch of B. |
+| D01–D09 | R9 before-publication, lost-ACK and held-writer retry retained. Actual directory handle sync failure after rename, independent provider completion, newer acknowledged revision, subsequent failed outcome publication and writer release, foreign owner before explicit detach retry, historical no-probe. NO CHANGE to Store/Coordinator; explicit retry after release is detach-only, not retrospective acknowledgement. |
+| S01–S12 | SDK Stop at settings, skill discovery, orphan mutation, pending, acceptance, dispatch publication; ordinary cancelled response for unaccepted input, no provider call, next prompt without load, retained active Stop and combined RPC abort/Stop/close, stale completed Turn and independent peer. |
+| C01–C10 | Pending and committed question continuation, Stop/RPC abort, actual negotiated read-only status lookup, actual SIGKILL with reserved Worker then close during recovered dispatch. Exact question, original response boundary, subsequent load/redelivery retained. |
+| L01–L10 | Close during settings and recovered membership discovery, started load/settings publication, replay + EOF, independent setting change, stale skills advertisement and subsequent load. Load discovery RED; existing accepted mutation contract retained. |
+| J01–J08 | Real membership pre-rename and post-rename sync faults, repeated boundary failure, EOF, exact peer recovery/redelivery, contradictory canonical identity refusal with unchanged journal. Recoverable history warning distinct from close cleanup acknowledgement. |
+| Adjacent contracts | Delayed actual `$/cancel_request` frame addressed to completed RPC cannot cancel later active Turn. Existing bounded delivery and presentation-transport checks pass; no separate blocked-renderer close-specific fixture. |
+
+Native A194 and N-R9.1–5 remain UNVERIFIED. See NATIVE_ACCEPTANCE.
