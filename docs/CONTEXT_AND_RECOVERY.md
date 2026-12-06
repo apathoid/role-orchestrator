@@ -217,6 +217,12 @@ C12R.4: ContextPort directory metadata includes the technical unavailable reason
 
 Status lookup may wait indefinitely when the provider does not reply; explicit user/shutdown cancellation races the existing lookup even if the provider ignores its signal. No independent recovery deadline, watchdog, automatic replay or new lifecycle owner. Persisted finite cumulative and concurrent limits cannot be enlarged by new defaults, even if a project preference narrows the new default. Explicit trusted user/launch reconfiguration retains the existing resume authority semantics. Existing unknown effects are not reclassified as none merely because the operator cancelled a lookup.
 
+### Addressed orphan settlement (C30-R8)
+
+An orphaned Operation is a durably unfinished Operation without a valid RO execution owner. This says nothing about external provider execution or effects. Only a new ordinary ACP prompt blocked by its active default target triggers addressed settlement. The Coordinator shares the existing running/Worker/late-writer predicate with ownership release. Acquire the scoped writer without preparation, recheck status, authority and generation, then prepare only a validated mutation without publishing local-control execution authority. Settle reserved Attempts with existing not-sent semantics, dispatched Attempts without a confirmed outcome as unknown, and leave terminal outcomes intact. Commit the existing cancellation event with source `orphaned` after attempt settlement, so an interruption before that event leaves the active target addressable. No automatic provider lookup, replay, recovery invocation or native routing. An unconfirmed commit reports a storage failure; a later fresh read is not proof of the prior acknowledgement. Previously cancelled snapshots with unsettled Attempts retain existing unknown-effect projection and protection; no global or cancelled-history sweep.
+
+The original snapshot, prior events, findings, observations, usage and artifact provenance remain authoritative. Existing retention protects active/unknown-effect evidence and accepted user payloads; a new Operation does not automatically inherit earlier context. Existing explicitly authorized historical ContextPort reads remain the access boundary. No automatic import or summary. CLI offline cancel remains no_live_execution. Legacy history remains read-only.
+
 ## Controller invocation and correction lifecycle
 
 <a name="c16--последовательность-пользовательских-turns-и-восстановление-controller-decision"></a>

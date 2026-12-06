@@ -467,7 +467,9 @@ test('C30-R2 T34-T35 background Worker finding after Controller clarification re
     const id=waiting.operationId;
     assert.equal(waiting.status,'waiting');assert.equal(waiting.waiting.kind,'question');
     assert.ok(workerId);
-    assert.deepEqual(await first.api.settleOrphan(id,waiting.generation),waiting);
+    const beforeRecovery=await a.load(id);
+    assert.deepEqual(await first.api.settleOrphan(id,waiting.generation),beforeRecovery);
+    assert.deepEqual(await a.load(id),beforeRecovery);
     assert.equal(a.ownsOperation(id),true);
     await assert.rejects(b.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
     release.resolve();await findingCommitted.promise;

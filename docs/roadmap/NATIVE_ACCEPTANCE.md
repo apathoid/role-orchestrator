@@ -23,6 +23,18 @@ User observation after R6: Reload Agent during active work can load the session 
 
 All four remain UNVERIFIED on R7; a temporary active-target refusal during overlapping connection cleanup is allowed. No real Zed/provider available to the implementation environment.
 
+## C30-R8 — Orphaned Operation recovery retest (OPEN)
+
+The reported R7 native behavior leaves an active Operation after the old runtime disappears. Source investigation at previously recorded Zed Nightly revision `45c1fa29c1912702ac82cdfd55cdeed7deecd3bb` shows that connection restart can preserve older views and that Unix child drop can use SIGKILL (see STATUS). Actual installed RO revision, client version and observed shutdown path in the latest failure are not established.
+
+- **N-R8.1:** install a pinned R8 build; run RO directly without vpn-route; create a chat, start long work, Reload Agent, send an ordinary prompt, repeat including a second reload. A live previous owner may refuse admission; after its lock is released the active orphan must not permanently block the chat.
+- **N-R8.2:** compare previous Operation ID and original snapshot/events, cancellation source and unknown effects, lock release, evidence and absence of replay. Do not infer external process termination.
+- **N-R8.3:** run independent tasks in two runtimes, reload one; verify the other remains live. Shared connection cancellation retains R7 scope.
+- **N-R8.4:** verify multiple chats, initial slash suggestions, history, settings, permissions, explicit cancel and continuation.
+- **N-R8.5:** correlate per-runtime diagnostic records for signal, transport close, shutdown request, application shutdown, cancellation and cleanup with actual process observation. Missing records are not proof of no shutdown.
+
+All remain native UNVERIFIED; see engineering tests and exact-SHA status separately.
+
 ## How to verify
 
 Use a pinned installed binary, actual authorized providers and client versions, trusted config and explicit permissions. Preserve native settings, skill version, workspace/task, resource limits and provider-specific capabilities across comparisons. Keep independent private runs and exact provenance; no mandatory native tools or prescribed decision strategy. Capture actual commands, exit status, Operation and Attempt identity, output correctness, observed evidence, limitations and model/provider usage (unknown is not zero). Do not log secrets or commit private source/prompts/traces. Check actual cleanup and effect certainty independently of logical cancellation. A single stochastic run is not proof of general reliability.

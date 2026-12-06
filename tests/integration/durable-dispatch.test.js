@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
 import { createOperationStateStore } from '../../src/adapters/state/operation-store.js';
 import { applyEvent, resourceSnapshot } from '../../src/core/operation.js';
-import { setup } from '../fixtures/application.js';
+import { encodeSnapshot } from '../../src/core/snapshot.js';
+import { setup, final } from '../fixtures/application.js';
 import { request } from '../fixtures/core.js';
 
 for (const [boundary, status, effects] of [
@@ -274,7 +275,9 @@ for(const [boundary,status,effects] of [
   const store=createOperationStateStore(directory,{
     acquired:id=>hooks.push(['acquired',id]),released:id=>hooks.push(['released',id]),
   });
-  const peer=createOperationStateStore(directory);
+  const peer=createOperationStateStore(directory,{
+    acquired:id=>hooks.push(['peer acquired',id]),released:id=>hooks.push(['peer released',id]),
+  });
   await Promise.all([store.open({maxBytes:0}),peer.open()]);
   const first=setup({store,idPrefix:'orphan-a-'}),second=setup({store:peer,idPrefix:'orphan-b-'});
   try{
@@ -296,16 +299,44 @@ for(const [boundary,status,effects] of [
     assert.equal(extra.kind,'applied');
     assert.deepEqual(await peer.commit(operationId,before.revision,extra.state),{kind:'committed'});
     await peer.releaseOperation(operationId);
-    const saved=await first.api.settleOrphan(operationId,before.generation);
+    let revised=await store.load(operationId);
+    assert.equal(revised.generation,before.generation);
+    if(status==='terminal'){
+      // An actual reducer-approved generation change under another writer.
+      // No new provider invocation is fabricated by the fixture.
+      await peer.acquireOperation(operationId,false,false);
+      const newer=applyEvent(revised,{kind:'operation.recovered',eventId:'new-generation',operationId,receivedAt:102});
+      assert.equal(newer.kind,'applied');
+      assert.deepEqual(await peer.commit(operationId,revised.revision,newer.state),{kind:'committed'});
+      await peer.releaseOperation(operationId);
+      revised=await store.load(operationId);
+      assert.equal(revised.generation,before.generation+1);
+      await assert.rejects(first.api.settleOrphan(operationId,before.generation),{code:'STORE_CONFLICT'});
+      assert.deepEqual(await store.load(operationId),revised);
+    }
+    const contenders=await Promise.allSettled([
+      first.api.settleOrphan(operationId,revised.generation),
+      second.api.settleOrphan(operationId,revised.generation),
+    ]);
+    assert.ok(contenders.some(r=>r.status==='fulfilled'));
+    for(const result of contenders)if(result.status==='rejected')assert.equal(result.reason.code,'STATE_STORE_IN_USE');
+    const saved=await store.load(operationId);
     assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'orphaned');
-    assert.deepEqual(saved.events.slice(0,extra.state.events.length),extra.state.events);
-    assert.equal(saved.generation,before.generation);
-    assert.deepEqual(resourceSnapshot(saved),resourceSnapshot(extra.state));
+    assert.deepEqual(saved.events.slice(0,revised.events.length),revised.events);
+    assert.equal(saved.generation,revised.generation);
+    const after=resourceSnapshot(saved),prior=resourceSnapshot(revised);
+    assert.equal(after.active,0);
+    assert.equal(after.charged,prior.charged);
+    assert.equal(after.remaining,prior.remaining);
+    for(const key of ['inputTokens','outputTokens','cost']){
+      assert.equal(after.usage[key].known,prior.usage[key].known);
+      assert.equal(after.usage[key].unknown,prior.usage[key].unknown+(status==='terminal'?0:1));
+    }
     const attempt=saved.attempts[0];assert.equal(attempt.status,'terminal');
     if(status==='reserved'){assert.equal(attempt.dispatchCertainty,'not_sent');assert.equal(attempt.outcome.effect,'none');}
     if(status==='dispatched'){assert.equal(attempt.dispatchCertainty,'unknown');assert.equal(attempt.outcome.effect,'unknown');assert.equal(attempt.outcome.terminal,'unknown');}
     if(status==='terminal')assert.deepEqual(attempt,before.attempts[0]);
-    assert.deepEqual(await second.api.settleOrphan(operationId,before.generation),saved);
+    assert.equal(encodeSnapshot(await second.api.settleOrphan(operationId,revised.generation)),encodeSnapshot(saved));
     assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
     assert.equal(first.invocations.length+second.invocations.length,0);
     assert.deepEqual(hooks,[],'maintenance-only writer has no execution descriptor hooks');
@@ -320,6 +351,23 @@ for(const [boundary,status,effects] of [
       assert.equal(read.kind,'available');
       assert.deepEqual(Buffer.from(read.bytes),Buffer.from('orphan artifact 🧪'));
       await store.releaseOperation(operationId);
+      // A new Operation does not inherit authority from session proximity.
+      // Check the existing ContextPort against the orphan's original ref.
+      let allowed=false,foreign;
+      const receiver=setup({store:peer,idPrefix:'orphan-receiver-',allowContextShare:()=>allowed,
+        async respond(inv){
+          foreign=await inv.contextAccess.fetch(observation.ref,operationId,{offset:0});
+          return final(inv);
+        }});
+      try{
+        await(await receiver.api.submit(request({requestId:'orphan-denied'}))).completion;
+        assert.deepEqual(foreign,{kind:'unavailable',reason:'denied'});
+        allowed=true;
+        await(await receiver.api.submit(request({requestId:'orphan-allowed'}))).completion;
+        assert.equal(foreign.kind,'chunk');
+        assert.equal(foreign.sourceOperationId,operationId);
+        assert.deepEqual(Buffer.from(foreign.base64,'base64'),Buffer.from('orphan artifact 🧪'));
+      }finally{await receiver.api.close();}
     }
     const recorded=await fs.readFile(join(directory,'external-effects'),'utf8').catch(error=>{
       if(error.code!=='ENOENT')throw error;return '';

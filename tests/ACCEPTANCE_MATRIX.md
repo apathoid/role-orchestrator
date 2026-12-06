@@ -819,3 +819,20 @@ Existing IDs A180, A182, A183, A186, A188–A190, A193, A194; no new acceptance 
 | T18–T22 | New overlapping peer load before EOF, active refusal, exact cancelled redelivery and subsequent prompt; completed history retained, existing native permission fixture checks truthful durable result/cancellation without redispatch. No actual Zed, separate held form not newly isolated. |
 
 Engineering exact-SHA CI pending. A194 N-R7.1–4 UNVERIFIED; actual old Zed connection closure unknown. See STATUS and NATIVE_ACCEPTANCE.
+
+## C30-R8 — Addressed orphan settlement and shutdown evidence
+
+Existing A180, A182–A184, A186, A188–A194. Tests-only RED `5c29c1d7bf7ff9c9f13754aa5716421b474fd8be` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47654770111/job/146098544887); initial implementation `6603b7a6ac310419c2bb722b3a4d94fb0aa2a8d3` [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/47654973531) passed including actual repeated ACP crash/reload. Final exact-SHA verification pending.
+
+| Assertions | Evidence and limits |
+| --- | --- |
+| T01–T04, T17, T20 | Actual two sequential SIGKILL/reload cycles and independent active ACP peer; same-runtime active and foreign owner guards in scoped Store test. |
+| T05–T08, T16 | Authoritative status/generation checks, actual reducer generation increment, same-generation added revision, competing scoped writers. Finished/waiting acquisition interleavings not separately isolated. |
+| T09–T14, T31 | Actual crash boundary reserved/dispatched/terminal, preserved known usage and unknown outcomes, interrupted publication before/after cancellation; cancellation last prevents new partial-cancelled Attempt records. Earlier partial cancellation remains represented by existing unresolved/unknown-effect and retention rules. |
+| T15, T18–T21, T28, T37, T40 | Existing corrupt/legacy, background finding, late callback and control-token fences; new maintenance-only hook exclusion and same-runtime background guard. |
+| T22–T27 | Actual crash fixture load/redelivery/fingerprint checks, prior journal and original events preserved, no new pending before settlement; existing R5 canonical publication/redelivery races. No cross-Store atomic guarantee or exhaustive concurrent identity/settlement crash fault injection. |
+| T29–T30 | Original captured orphan artifact, protected retention/reopen, authorized/denied new Operation retrieval; existing accepted embedded payload and C28 scoped knowledge coverage retained. |
+| T32–T35 | Existing R7 EOF, membership, background, EOF/SIGTERM regressions; separate SIGINT/SIGTERM and existing diagnostic stream. |
+| T36, T38–T41 | Existing admission closure and scoped write drain; no added healthy-path probe, startup scan, provider dispatch or model payload by code inspection and existing comparisons. Disconnect specifically inside orphan mutation not separately isolated. |
+
+A194 N-R8.1–5 UNVERIFIED; actual native cause not established, no active reconnect. See STATUS.

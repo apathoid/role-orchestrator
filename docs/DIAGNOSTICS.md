@@ -113,6 +113,10 @@ user requests and constraints remain available to the executor.
 A large historical StateStore journal does not itself imply
 delivery of all history in the prompt. See [current context contract](CONTEXT_AND_RECOVERY.md).
 
+### Runtime shutdown boundaries (C30-R8)
+
+The existing per-runtime diagnostic stream includes best-effort technical events `acp.signal_received` (actual signal), `acp.transport_closed`, `runtime.shutdown_requested`, `application.shutdown_started`, and `runtime.cleanup_completed` or `runtime.cleanup_failed`. These events have a runtime-local sequence independent of Operation revisions and contain no prompt bodies. Application cancellation commits and unconfirmed writes use existing Operation diagnostics. Cleanup records cover the Coordinator, extension registry and Store, before the existing final diagnostic flush; the ACP control endpoint closes separately. No new signal handlers or forced flush at each boundary. An abrupt kill, sink failure or buffering may leave no final record; absence does not prove which lifecycle boundary was reached.
+
 ## CLI and operational diagnosis
 
 <a name="команды-целевого-интерфейса"></a>
