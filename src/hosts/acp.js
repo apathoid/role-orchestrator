@@ -315,6 +315,9 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   async function cancel(sessionId, source = /** @type {const} */ ('client')) {
     const turn = turns.get(sessionId);
     if (!turn) return;
+    // Stop fences the exact foreground Turn, not the attachment. Acceptance
+    // may already be publishing; retain cancelRequested for its callback.
+    if(source==='client')turn.admission.abort('client');
     if (!turn.operationId) { turn.cancelRequested = true; return; }
     try {
       await api.cancel(turn.operationId, source,true,turn.requestId);
@@ -355,22 +358,27 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     const task=(async()=>{
       // Only associations created by a local accepted callback are candidates.
       // No durable session-history scan and no foreign ownership acquisition.
-      const closeRoutes=async()=>{
-        const results=await Promise.allSettled([...admittedRoutes].filter(([,attached])=>attached===sessionId).map(async([id])=>{
+      const started=new Set();
+      const closeRoutes=()=>Promise.allSettled([...admittedRoutes].filter(([id,attached])=>attached===sessionId&&!started.has(id)).map(async([id])=>{
+        started.add(id);
+        try{
           if(!api.closeOwnedOperation)throw storageIssue('STORE_UNAVAILABLE','Session execution close is unavailable');
           await api.closeOwnedOperation(id,()=>closingSessions.has(sessionId)&&admittedRoutes.get(id)===sessionId);
-        }));
+        }catch(error){
+          try{api.lifecycle?.('acp.session_close_operation_failed',journalIssue(error),'error',{sessionId,operationId:id});}catch{/* best effort */}
+          throw error;
+        }
+      }));
+      try{
+        // Start all known obligations without waiting for their cleanup.
+        // Concurrent durable acceptance can add a new route; its own close
+        // must not depend on either success or completion of an older one.
+        const first=closeRoutes();
+        await turn?.admitted;
+        const second=closeRoutes();
+        const results=(await Promise.all([first,second])).flat();
         const failed=results.find(result=>result.status==='rejected');
         if(failed?.status==='rejected')throw failed.reason;
-      };
-      try{
-        await closeRoutes();
-        // A close before acceptance may race durable input publication.
-        // Wait only for that admission decision before cancelling any newly
-        // associated work. Waiting for full Turn completion here would
-        // deadlock the accepted but dispatch-fenced lifecycle.
-        await turn?.admitted;
-        await closeRoutes();
         await Promise.all([turn?.settled,load?.settled,settings]);
         if(turn?.operationId&&turn.failure)throw turn.failure;
         for(const [id,attached] of admittedRoutes)if(attached===sessionId)admittedRoutes.delete(id);
@@ -847,6 +855,12 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       } catch (error) {
         if(turn.operationId)turn.failure=error;
         const issue = hostError(error);
+        // ACP session/cancel is an ordinary cancelled prompt response even
+        // if no Operation was accepted. Do not mask storage/identity errors
+        // or change the SDK's request-abort response semantics.
+        if(!turn.operationId&&turn.cancelRequested&&!signal.aborted&&!connection.signal.aborted&&
+          (issue.code==='CANCELLED'||(error instanceof RequestError&&error.code===-32800)))
+          return {stopReason:'cancelled'};
         if (error instanceof RequestError) throw error;
         throw new RequestError(-32000, issue.message, { code: issue.code, path: issue.path });
       } finally {
