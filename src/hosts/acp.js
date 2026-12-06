@@ -590,7 +590,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               if(api.settleOrphan){
                 try{
                   prior=await api.settleOrphan(prior.operationId,prior.generation);
-                  if(notices&&prior.status==='cancelled'&&prior.cancellation==='orphaned'){
+                  if(progressDisplay==='notices'&&notices&&prior.status==='cancelled'&&prior.cancellation==='orphaned'){
                     const unknown=prior.attempts.some(a=>a.status==='dispatched'||a.outcome?.effect==='unknown'||a.outcome?.effect==='possible');
                     void sendUpdate(client,sessionId,{sessionUpdate:'notice',
                       title:'Previous interrupted operation was settled',

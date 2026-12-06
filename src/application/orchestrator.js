@@ -713,7 +713,13 @@ export function createOrchestrator(deps) {
     if(state.authorityRef!==authority.reference)throw new OrchestrationError('PERMISSION_DENIED','Operation belongs to another authority');
     // Existing custom ports without an explicit management contract keep
     // the original authorization, including their profile restrictions.
-    if(!authority.authorizeOperationManagement)return authorizeRedelivery(state);
+    if(!authority.authorizeOperationManagement){
+      // A custom port without management authorization cannot prove its
+      // grant is live when no historical profile is known.
+      if(!(acceptedSettingsFor(state)?.profileId??controllerProfileFor(state)??state.attempts.findLast(a=>a.actionId===a.attemptId)?.route?.profileId))
+        throw new OrchestrationError('PERMISSION_DENIED','Operation management authorization is unavailable');
+      return authorizeRedelivery(state);
+    }
     const allowed=authority.authorizeOperationManagement(state.authorityRef,state.operationId);
     if(allowed!=='ALLOWED')throw new OrchestrationError(allowed,'Operation management is outside the active grant');
   }

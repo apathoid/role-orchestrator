@@ -2881,8 +2881,8 @@ test('C30-R8 T01 actual crashed ACP owner no longer blocks ordinary prompt after
     const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;
   }
   const journal=async id=>JSON.parse(await readFile(join(directory,'sessions-v2',id,'journal.json'),'utf8'));
-  async function held(link,id,requestId){
-    void prompt(link.agent,id,'hold unknown effect',{roleOrchestrator:{requestId,newOperation:true}}).catch(()=>{});
+  async function held(link,id,requestId,explicit=true){
+    void prompt(link.agent,id,'hold unknown effect',{roleOrchestrator:{requestId,...(explicit&&{newOperation:true})}}).catch(()=>{});
     for(let i=0;i<500;i++){
       const saved=await journal(id),record=saved.requests.find(r=>r.requestId===requestId);
       if(record?.operationId){
@@ -2904,7 +2904,8 @@ test('C30-R8 T01 actual crashed ACP owner no longer blocks ordinary prompt after
     const unrelated=await held(peer,other,'peer');
     for(let round=0;round<2;round++){
       const requestId='crash-'+round;
-      const before=await held(first,sessionId,requestId);
+      const explicit=round!==0;
+      const before=await held(first,sessionId,requestId,explicit);
       const oldJournal=await journal(sessionId);
       const exited=once(first.child,'close');first.child.kill('SIGKILL');
       assert.deepEqual(await exited,[null,'SIGKILL']);
@@ -2914,10 +2915,11 @@ test('C30-R8 T01 actual crashed ACP owner no longer blocks ordinary prompt after
       await first.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
       assert.deepEqual(await reader.load(before.operationId),before,'load is not recovery');
       assert.deepEqual(await journal(sessionId),oldJournal);
-      const duplicate={roleOrchestrator:{requestId,newOperation:true}};
+      const duplicate={roleOrchestrator:{requestId,...(explicit&&{newOperation:true})}};
       await assert.rejects(prompt(first.agent,sessionId,'different',duplicate),/Request id reused/);
       await prompt(first.agent,sessionId,'hold unknown effect',duplicate).catch(()=>{});
       assert.deepEqual(await reader.load(before.operationId),before,'redelivery is not recovery');
+      assert.deepEqual(await journal(sessionId),oldJournal,'redelivery does not rewrite journal');
       assert.equal((await prompt(first.agent,sessionId,'after crash '+round)).stopReason,'end_turn');
       const saved=await reader.load(before.operationId);
       assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'orphaned');
@@ -2974,7 +2976,7 @@ for(const signal of ['SIGINT','SIGTERM'])test('C30-R8 graceful '+signal+' persis
 
 // Exercise the real scoped Store, Coordinator and SDK session path. Only
 // the provider and the addressed filesystem fault are test doubles.
-test('C30-R8.1 D02-D09 implicit admission requires actual directory-sync acknowledgement after orphan publication',{timeout:15000},()=>withOwnedRun('C30R81-durability',async cwd=>{
+for(const independent of [false,true])test('C30-R8.1 D02-D09 implicit admission requires actual directory-sync acknowledgement after orphan publication'+(independent?' (independent bypass)':''),{timeout:15000},()=>withOwnedRun('C30R81-durability',async cwd=>{
   const {serveAcp}=await import('../../src/hosts/acp.js');
   const {setup}=await import('../fixtures/application.js');
   const {default:fs}=await import('node:fs');
@@ -3048,11 +3050,15 @@ test('C30-R8.1 D02-D09 implicit admission requires actual directory-sync acknowl
     assert.equal(third.fx.invocations.length,0);
     assert.deepEqual(await journal(),beforeJournal);
     assert.deepEqual(await third.store.load(id),visible);
-    // Explicit independent admission bypasses orphan acknowledgement.
-    // Use a different session for this check, so its successful initial turn
-    // does not change the default of the primary test.
-    fail=false;
-    assert.equal((await send(third,'next','new')).stopReason,'end_turn');
+    // Keep the fault armed for explicit independent work; a new request
+    // must not depend on durability of the previous orphan.
+    if(independent){
+      assert.equal((await send(third,'independent','independent',{newOperation:true})).stopReason,'end_turn');
+      assert.equal(syncFailures,2);
+    }else{
+      fail=false;
+      assert.equal((await send(third,'next','new')).stopReason,'end_turn');
+    }
     assert.equal(renames,1);
     assert.deepEqual(await third.store.load(id),visible);
     assert.equal(third.fx.invocations.length,1);
@@ -3060,5 +3066,262 @@ test('C30-R8.1 D02-D09 implicit admission requires actual directory-sync acknowl
   }finally{
     fs.promises.open=originalOpen;fs.promises.rename=originalRename;syncBuiltinESMExports();
     await Promise.allSettled(links.map(link=>link.close()));
+  }
+}));
+
+
+// Real scoped stores and SDK connections, with test-side barriers only.
+// The seed fails after initial admission, leaving an active ownerless target.
+async function orphanAcpCase(name,run,{dispatched=false}={}){
+  return withOwnedRun(name,async cwd=>{
+    const {serveAcp}=await import('../../src/hosts/acp.js');
+    const {setup,final}=await import('../fixtures/application.js');
+    const directory=join(cwd,'state'),links=[],gates=[];
+    const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
+    const gate=()=>{const value={entered:Promise.withResolvers(),release:Promise.withResolvers()};gates.push(value);return value;};
+    let sessionId;
+    async function connect(prefix,options={}){
+      const store=createOperationStateStore(directory);await store.open();
+      const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:prefix,respond:options.respond});
+      const api={...fx.api,configurationRef:'test-config',settings,...options.wrapApi?.(fx.api)};
+      const out=new TransformStream(),input=new TransformStream(),messages=[];
+      const host=serveAcp(api,directory,ndJsonStream(out.writable,input.readable),'compact',options.notices?'notices':'inline');
+      const remote=client().onNotification(c.session.update,({params})=>messages.push(params)).connect(ndJsonStream(input.writable,out.readable));
+      let closing;
+      const link={store,fx,api,host,remote,messages,close(){
+        if(closing)return closing;
+        remote.close();host.connection.close();
+        closing=(async()=>{
+          await Promise.all([fx.api.close(),host.drain()]);
+          await Promise.allSettled([remote.closed,host.connection.closed]);
+          await store.close();
+        })();
+        return closing;
+      }};
+      links.push(link);
+      await remote.agent.request(a.initialize,{protocolVersion:PROTOCOL_VERSION,clientCapabilities:options.notices?{session:{notices:{}}}:{}});
+      if(sessionId)await remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+      return link;
+    }
+    const send=(link,text,id,extra={})=>prompt(link.remote.agent,sessionId,text,{roleOrchestrator:{requestId:id,...extra}});
+    const journal=async()=>JSON.parse(await readFile(join(directory,'sessions-v2',sessionId,'journal.json'),'utf8'));
+    try{
+      const first=await connect('seed-',{wrapStore:store=>({...store,async commit(id,revision,next,payloads){
+        if(!dispatched&&next.events.at(-1)?.kind==='attempt.reserved')return {kind:'unavailable'};
+        const result=await store.commit(id,revision,next,payloads);
+        if(dispatched&&next.events.at(-1)?.kind==='attempt.dispatched')return {kind:'unavailable'};
+        return result;
+      }})});
+      ({sessionId}=await first.remote.agent.request(a.session.new,{cwd,mcpServers:[]}));
+      await assert.rejects(send(first,'initial','old'),e=>e.data?.code==='STORE_UNAVAILABLE');
+      const original=await journal(),id=original.requests[0].operationId;
+      assert.ok(id);const before=await first.store.load(id);
+      assert.equal(before.status,'active');
+      assert.equal(first.fx.invocations.length,0);
+      if(dispatched)assert.ok(before.attempts.some(a=>a.status==='dispatched'));
+      await first.close();
+      await run({connect,send,journal,gate,id,before,original,settings,final,sessionId});
+    }finally{
+      for(const value of gates)value.release.resolve();
+      await Promise.allSettled(links.map(link=>link.close()));
+    }
+  });
+}
+
+for(const scenario of ['canonical-before','conflict-after','contenders','default-changed'])test('C30-R8.1 C01-C04/C07 ACP orphan identity race: '+scenario,{timeout:15000},()=>orphanAcpCase('C30R81-race',async({connect,send,journal,gate,id,before,settings})=>{
+  const barrier=gate();let armed=false,settlements=0;
+  const A=await connect('race-a-',{wrapApi:api=>({
+    async settings(...args){
+      if(armed&&(scenario==='canonical-before'||scenario==='default-changed')){
+        barrier.entered.resolve();await barrier.release.promise;
+      }
+      return settings(...args);
+    },
+    async settleOrphan(...args){
+      settlements++;
+      if(scenario==='conflict-after'||scenario==='contenders'){
+        barrier.entered.resolve();await barrier.release.promise;
+      }
+      return api.settleOrphan(...args);
+    },
+  })});
+  const B=await connect('race-b-');
+  armed=true;
+  const pending=send(A,'ordinary','next');pending.catch(()=>{});
+  await barrier.entered.promise;
+  if(scenario==='canonical-before'){
+    assert.equal((await send(B,'ordinary','next')).stopReason,'end_turn');
+    const confirmed=await journal();
+    barrier.release.resolve();
+    assert.equal((await pending).stopReason,'end_turn');
+    assert.equal(settlements,0);assert.equal(A.fx.invocations.length,0);assert.equal(B.fx.invocations.length,1);
+    assert.deepEqual(await journal(),confirmed);
+  }else if(scenario==='conflict-after'){
+    assert.equal((await send(B,'different','next',{newOperation:true})).stopReason,'end_turn');
+    const confirmed=await journal();
+    barrier.release.resolve();
+    await assert.rejects(pending,/Request id reused/);
+    assert.equal(settlements,1);assert.equal(A.fx.invocations.length,0);assert.equal(B.fx.invocations.length,1);
+    assert.deepEqual(await journal(),confirmed);
+  }else if(scenario==='default-changed'){
+    assert.equal((await send(B,'other default','other',{newOperation:true})).stopReason,'end_turn');
+    barrier.release.resolve();
+    await assert.rejects(pending,e=>e.data?.code==='STORE_CONFLICT');
+    assert.equal(settlements,0);assert.equal(A.fx.invocations.length,0);assert.deepEqual(await A.store.load(id),before);
+    return;
+  }else{
+    // B competes while A has reached the last advisory read. Let both
+    // proceed and accept a busy refusal as long as identity remains unique.
+    const other=send(B,'ordinary','next');other.catch(()=>{});
+    barrier.release.resolve();
+    const results=await Promise.allSettled([pending,other]);
+    assert.ok(results.some(r=>r.status==='fulfilled'&&r.value.stopReason==='end_turn'));
+    assert.equal(A.fx.invocations.length+B.fx.invocations.length,1);
+    assert.equal((await journal()).requests.filter(r=>r.requestId==='next').length,1);
+    const count=A.fx.invocations.length+B.fx.invocations.length;
+    assert.equal((await send(B,'ordinary','next')).stopReason,'end_turn');
+    assert.equal(A.fx.invocations.length+B.fx.invocations.length,count);
+  }
+  const saved=await A.store.load(id);
+  assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'orphaned');
+  assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+  await B.store.assertOperationIdle(id);
+}));
+
+for(const mode of ['finished','waiting'])test('C30-R8.1 C08-C09 authoritative '+mode+' transition retains continuation correlation',{timeout:15000},()=>orphanAcpCase('C30R81-transition',async({connect,send,journal,gate,id,final})=>{
+  const barrier=gate();
+  const A=await connect('transition-a-',{wrapApi:api=>({async settleOrphan(...args){
+    barrier.entered.resolve();await barrier.release.promise;return api.settleOrphan(...args);
+  }})});
+  const B=await connect('transition-b-',{respond:inv=>final(inv,mode==='waiting'?{finalAssessment:undefined,clarification:{question:'Scope?'}}:{})});
+  const pending=send(A,'continue','next');pending.catch(()=>{});
+  await barrier.entered.promise;
+  const resolved=await(await B.fx.api.resume(id)).completion;
+  assert.equal(resolved.status,mode);
+  barrier.release.resolve();
+  assert.equal((await pending).stopReason,'end_turn');
+  const current=await A.store.load(id),record=(await journal()).requests.at(-1);
+  assert.equal(current.status,'finished');
+  assert.equal(record.targetOperationId,id);
+  assert.equal(record.questionId,resolved.waiting?.questionId??null);
+  assert.equal(current.events.filter(e=>e.kind==='operation.cancelled').length,0);
+  assert.equal(A.fx.invocations.length,1);
+}));
+
+for(const boundary of ['outcome','settled','pending'])test('C30-R8.1 C05-C06/T36 disconnect at '+boundary+' boundary',{timeout:15000},()=>orphanAcpCase('C30R81-disconnect',async({connect,send,journal,gate,id,before,original})=>{
+  const barrier=gate();let armed=true;
+  const A=await connect('disconnect-a-',{
+    wrapStore:store=>({...store,async commit(op,revision,next,payloads){
+      const result=await store.commit(op,revision,next,payloads);
+      if(armed&&boundary==='outcome'&&op===id&&next.events.at(-1)?.kind==='attempt.outcome'){
+        armed=false;barrier.entered.resolve();await barrier.release.promise;
+      }
+      return result;
+    }}),
+    wrapApi:api=>({
+      async settleOrphan(...args){
+        const result=await api.settleOrphan(...args);
+        if(armed&&boundary==='settled'){armed=false;barrier.entered.resolve();await barrier.release.promise;}
+        return result;
+      },
+      async submit(...args){
+        if(armed&&boundary==='pending'){armed=false;barrier.entered.resolve();await barrier.release.promise;}
+        return api.submit(...args);
+      },
+    }),
+  });
+  const pending=send(A,'next','next');pending.catch(()=>{});
+  await barrier.entered.promise;
+  const atBoundary=await A.store.load(id),journalAtBoundary=await journal();
+  if(boundary==='outcome'){
+    assert.equal(atBoundary.status,'active');
+    assert.ok(atBoundary.attempts.every(a=>a.status==='terminal'));
+  }else assert.equal(atBoundary.status,'cancelled');
+  assert.equal(journalAtBoundary.requests.length,boundary==='pending'?2:1);
+  const closed=A.close();
+  barrier.release.resolve();
+  await closed;await pending.catch(()=>{});
+  assert.equal(A.fx.invocations.length,0);
+  const B=await connect('disconnect-b-');
+  const old=await B.store.load(id);
+  assert.equal(old.status,'cancelled');
+  assert.ok(old.attempts.some(a=>a.outcome?.effect==='unknown'));
+  assert.deepEqual(old.events.slice(0,before.events.length),before.events);
+  await B.store.assertOperationIdle(id);
+  assert.equal((await send(B,'next','next')).stopReason,'end_turn');
+  assert.equal(B.fx.invocations.length,1);
+  const accepted=await journal();
+  assert.equal(accepted.requests.length,2);
+  assert.equal(accepted.requests[0].operationId,original.requests[0].operationId);
+  if(boundary==='pending'){
+    for(const key of ['fingerprint','targetOperationId','questionId','controllerProfile','userSettings'])
+      assert.deepEqual(accepted.requests[1][key],journalAtBoundary.requests[1][key]);
+  }
+  assert.deepEqual(await B.store.load(id),old);
+},{dispatched:true}));
+
+test('C30-R8.1 unavailable selected Controller is checked before orphan mutation; durable notice uses existing capability',{timeout:15000},()=>orphanAcpCase('C30R81-settings',async({connect,send,journal,id,before,original,settings})=>{
+  let available=true,settlements=0;
+  const A=await connect('settings-a-',{notices:true,wrapApi:api=>({
+    settings:async()=>available?settings():{controllerProfile:{options:[],unavailable:'primary'},overrides:{}},
+    async settleOrphan(...args){settlements++;return api.settleOrphan(...args);}
+  })});
+  available=false;
+  await assert.rejects(send(A,'next','next'),/Selected Controller profile is unavailable/);
+  assert.equal(settlements,0);
+  assert.deepEqual(await A.store.load(id),before);
+  assert.deepEqual(await journal(),original);
+  assert.equal(A.fx.invocations.length,0);
+  available=true;
+  assert.equal((await send(A,'next','next')).stopReason,'end_turn');
+  const notices=A.messages.map(m=>m.update).filter(u=>u.sessionUpdate==='notice'&&u.title==='Previous interrupted operation was settled');
+  assert.equal(notices.length,1);
+  assert.equal(notices[0].description,'Some external effects may remain unknown.');
+  assert.equal(notices[0]._meta.roleOrchestratorSource.operationId,id);
+  assert.equal((await A.store.load(id)).cancellation,'orphaned');
+  assert.equal(A.fx.invocations.length,1);
+},{dispatched:true}));
+
+
+test('C30-R8.1 A01-A03/A08 actual ACP restart after retiring previous Controller profile',{timeout:15000},()=>withOwnedRun('C30R81-retired-profile',async cwd=>{
+  const config=await fixture(cwd),directory=join(cwd,'state'),reader=createOperationStateStore(directory),links=[];
+  try{
+    await reader.open();
+    const first=launch(cwd,config);links.push(first);await initialize(first.agent);
+    const {sessionId}=await first.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const meta={roleOrchestrator:{requestId:'old'}};
+    void prompt(first.agent,sessionId,'hold unknown effect',meta).catch(()=>{});
+    await first.progress;
+    const journal=async()=>JSON.parse(await readFile(join(directory,'sessions-v2',sessionId,'journal.json'),'utf8'));
+    let id;
+    for(let i=0;i<500;i++){
+      id=(await journal()).requests[0]?.operationId;
+      if(id)break;
+      await delay(10);
+    }
+    assert.ok(id);
+    const before=await reader.load(id);
+    assert.equal(before.status,'active');
+    const exited=once(first.child,'close');first.child.kill('SIGKILL');assert.deepEqual(await exited,[null,'SIGKILL']);
+    await fixture(cwd,{controllerProfile:'replacement',profiles:{replacement:{provider:'new-test',model:'new'}},providers:{'new-test':{adapter:'host-fixture'}}});
+    const second=launch(cwd,config);links.push(second);await initialize(second.agent);
+    await second.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    assert.deepEqual(await reader.load(id),before);
+    await assert.rejects(prompt(second.agent,sessionId,'hold unknown effect',meta),e=>e.data?.code==='PERMISSION_DENIED');
+    assert.equal((await prompt(second.agent,sessionId,'settings')).stopReason,'end_turn');
+    const saved=await reader.load(id),current=await reader.load((await journal()).requests.at(-1).operationId);
+    assert.equal(saved.cancellation,'orphaned');
+    assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
+    assert.notEqual(current.operationId,id);
+    assert.equal(current.attempts[0].route.profileId,'replacement');
+    assert.equal(current.attempts[0].route.providerId,'new-test');
+    assert.equal(current.status,'finished');
+    await second.close();
+  }finally{
+    await Promise.allSettled(links.map(async link=>{
+      if(link.child.exitCode!==null||link.child.signalCode!==null)return;
+      const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;
+    }));
+    await reader.close();
   }
 }));
