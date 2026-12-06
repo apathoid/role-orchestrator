@@ -64,8 +64,9 @@ async function fixture(count,workers){
 // Accepted Controller-only scenarios independently vary activity, Decisions,
 // findings and ordinary reports. These are engineering fixtures, not a model
 // strategy or a demand that actual models publish findings.
-async function controllerFixture({turns=1,raw=0,findings=0,mode='legacy',reports=true,correction=false,followup=false,unknownTool=false}={}){
+async function controllerFixture({turns=1,raw=0,findings=0,mode='legacy',reports=true,correction=false,followup=false,unknownTool=false,captureInvocations=false}={}){
   let count=0,snapshot,invocation;
+  const matchedInvocations=[];
   const declarations=new Set(),ordinaryReports=new Set();
   const authority=createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary']});
   let tools,permissions;
@@ -80,6 +81,7 @@ async function controllerFixture({turns=1,raw=0,findings=0,mode='legacy',reports
   const fixture=setup({authority,tools,permissions,maxInvocations:turns+5,context:{controllerMaxBytes:1048576},
     async respond(call,_,observe){
       const turn=++count;
+      if(captureInvocations)matchedInvocations.push({snapshot:await fixture.api.inspect(call.operationId),invocation:call});
       if(turn>turns+(correction?1:0)){
         snapshot=await fixture.api.inspect(call.operationId);invocation=call;
         return final(call);
@@ -142,7 +144,7 @@ async function controllerFixture({turns=1,raw=0,findings=0,mode='legacy',reports
       done=await resumed.completion;assert.equal(done.status,'finished',fixture.respondErrors.map(String).join('\n'));
     }
     const decoded=decodeSnapshot(encodeSnapshot(snapshot));assert.equal(decoded.kind,'accepted');
-    return {snapshot:decoded.value,invocation,declarations,ordinaryReports};
+    return {snapshot:decoded.value,invocation,declarations,ordinaryReports,matchedInvocations};
   }finally{await fixture.api.close();}
 }
 // Deterministic admitted concurrency: the second Worker completes after
@@ -298,8 +300,21 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   execFileSync('tar',['-x','-C',c31dir],{input:execFileSync('git',['archive','5540a291d638871ed483e8983b1199d90498f8f8'],{cwd:root,maxBuffer:64*1024*1024})});
   await symlink(resolve(root,'node_modules'),join(c31dir,'node_modules'),'dir');
   const c31base=await load(c31dir);
-  for(const settings of [{turns:1,findings:0},{turns:12,findings:12,mode:'intent_mcp'}]){
-    const {snapshot,invocation}=await controllerFixture(settings);
+  for(const settings of [{turns:0,findings:0},{turns:1,findings:0,followup:true},{turns:12,findings:12,mode:'intent_mcp'}]){
+    const {snapshot,invocation,matchedInvocations}=await controllerFixture({...settings,captureInvocations:true});
+    const totals={before:0,after:0};
+    for(const row of matchedInvocations){
+      for(const [key,version] of [['before',c31base],['after',after]]){
+        const context=version.controllerContext(row.snapshot,hostOf(row.invocation.context).catalog,undefined,undefined,1048576);
+        const start=performance.now();
+        const prompt=version.renderInvocationPrompt({...row.invocation,controllerDelivery:settings.mode==='intent_mcp'?'intent_mcp':undefined,
+          context,instructions:version.controllerInstructions},'synthetic transport');
+        totals[key]+=Buffer.byteLength(prompt);
+        // Measure renderer time separately; samples are not native latency.
+        console.log('C31_RENDER '+JSON.stringify({settings,key,bytes:Buffer.byteLength(prompt),ms:performance.now()-start}));
+      }
+    }
+    console.log('C31_OPERATION '+JSON.stringify({settings,invocations:matchedInvocations.length,totals,scope:'same synthetic accepted invocation snapshots; RO renderer bytes only'}));
     for(const budget of [8192,65536,1048576]){
       const b=measure(c31base,snapshot,invocation,budget,[],undefined);
       const c=measure(after,snapshot,invocation,budget,[],undefined);

@@ -2,9 +2,11 @@
 
 Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
 
-## Unreleased
+## Unreleased — C31 — Orchestration efficiency and native capability utilization
 
-- C31: conservative same-Invocation presentation of duplicated accepted Finding bodies, read-only MCP discovery metadata and explicit Worker namespace guidance; original history and permissions unchanged. Engineering and native verification tracked separately. — C30 — Operation-scoped persistence and independent runtimes
+- Conservative same-Invocation presentation of duplicated accepted Finding bodies, bounded read-only MCP discovery metadata and explicit Worker namespace guidance; original history and permissions unchanged. Engineering and native verification tracked separately.
+
+## C30 — Operation-scoped persistence and independent runtimes
 
 - Give each default diagnostic sink its own rotating NDJSON stream. Earlier logs remain intact; file and archive limits are per stream, not aggregate.
 - Allow independent ACP/CLI/API runtimes to share one configuration-scoped Store. Use Operation-local snapshots, artifacts, retention, writer locks and addressed control descriptors; retain exact initial redelivery and scope continuation IDs to their Operation.

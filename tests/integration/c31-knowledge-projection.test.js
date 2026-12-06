@@ -79,3 +79,23 @@ test('C31 full accepted Finding bodies share presentation, not identity or origi
     }
   }finally{await fx.api.close();}
 });
+
+// Final Assessment and Decision are separate original identities. Equal answers
+// in independent continuation generations are not evidence for merging them.
+test('C31 leaves complete equal assessments and their Decisions across continuations unchanged',async()=>{
+  const fx=setup({maxInvocations:5,context:{controllerMaxBytes:65536}});
+  try{
+    let state=await(await fx.api.submit(request())).completion;
+    for(const id of ['followup-1','followup-2'])
+      state=await(await fx.api.resume(state.operationId,{requestId:id,text:'Continue'})).completion;
+    assert.equal(state.status,'finished');
+    assert.deepEqual(fx.respondErrors,[]);
+    const history=operationHistory(state);
+    const last=fx.invocations.at(-1);
+    const originals=history.filter(i=>i.ref.startsWith('decision:')||i.ref.startsWith('assessment:'));
+    const delivered=last.context.filter(i=>originals.some(o=>o.ref===i.ref));
+    assert.equal(delivered.filter(i=>i.ref.startsWith('decision:')).length,2);
+    assert.equal(delivered.filter(i=>i.ref.startsWith('assessment:')).length,2);
+    for(const item of delivered) assert.deepEqual(item.value,originals.find(o=>o.ref===item.ref).value);
+  }finally{await fx.api.close();}
+});
