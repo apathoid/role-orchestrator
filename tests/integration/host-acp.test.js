@@ -3969,11 +3969,11 @@ test('C30-R9 accepted input fenced before dispatch retains retryable ownership a
 });
 
 
-for(const fault of ['error','drain'])test('C30-R9.1 M02-M04 accepted B cancels independently of A '+fault,{timeout:15000},async()=>{
-  const ready=Promise.withResolvers(),accept=Promise.withResolvers(),release=Promise.withResolvers(),cleanup=Promise.withResolvers(),started=Promise.withResolvers(),cancelledB=Promise.withResolvers();
+for(const fault of ['error','drain','both','eof'])test('C30-R9.1 M01-M10 accepted B closes independently of A '+fault,{timeout:15000},async()=>{
+  const ready=Promise.withResolvers(),accept=Promise.withResolvers(),release=Promise.withResolvers(),cleanup=Promise.withResolvers(),started=Promise.withResolvers(),cancelledB=Promise.withResolvers(),peerHeld=Promise.withResolvers(),peerRelease=Promise.withResolvers();
   let A,B,armed=false,fail=true,draining=false;
   const calls=[];
-  await sessionCloseCase('C30R91-multi',async({store,fx,send,create,close,enteredClose,journal,remote})=>{
+  await sessionCloseCase('C30R91-multi',async({store,fx,send,create,close,enteredClose,journal,remote,host,logs})=>{
     const id=await create(),peer=await create();
     assert.equal((await send(id,'first','a')).stopReason,'end_turn');
     await ready.promise;
@@ -3981,49 +3981,70 @@ for(const fault of ['error','drain'])test('C30-R9.1 M02-M04 accepted B cancels i
     const before=await store.load(A);
     assert.equal(before.status,'waiting');
     assert.ok(before.attempts.some(a=>a.status==='dispatched'));
-    const independent=await send(peer,'peer','peer');
-    assert.equal(independent.stopReason,'end_turn');
-    const peerBefore=await store.load((await journal(peer)).operations[0]);
+    const independent=send(peer,'peer','peer');independent.catch(()=>{});
+    const peerId=await peerHeld.promise;
+    const peerBefore=await store.load(peerId);
+    assert.equal(peerBefore.status,'active');
     armed=true;
     const pending=prompt(remote.agent,id,'second',{roleOrchestrator:{requestId:'b',newOperation:true}});
     pending.catch(()=>{});
     await accept.promise;
     const closing=close(id);closing.catch(()=>{});
     await enteredClose.promise;
+    const duplicate=close(id);duplicate.catch(()=>{});
     release.resolve();
     await started.promise;
     // The timer is only a bounded failure witness, not an interleaving.
     await Promise.race([cancelledB.promise,delay(2000).then(()=>assert.fail('B cancellation blocked by A '+fault))]);
-    assert.equal((await pending).stopReason,'cancelled');
+    assert.equal(fx.invocations.filter(inv=>inv.operationId===B).length,0);
+    assert.deepEqual(await store.load(peerId),peerBefore);
+    assert.equal(calls.filter(x=>x===B).length,1);
+    if(fault==='error'||fault==='both'){
+      await assert.rejects(closing,e=>e.data?.code==='STORE_UNAVAILABLE');
+      await assert.rejects(duplicate,e=>e.data?.code==='STORE_UNAVAILABLE');
+      assert.ok(logs.some(l=>l.event==='acp.session_close_operation_failed'&&l.details.operationId===A));
+      if(fault==='both'){
+        assert.ok(logs.some(l=>l.event==='acp.session_close_operation_failed'&&l.details.operationId===B));
+        assert.equal((await store.load(B)).status,'active');
+        assert.equal(store.ownsOperation(B),true);
+      }else{
+        assert.equal((await store.load(B)).cancellation,'client');
+        await store.assertOperationIdle(B);
+      }
+      fail=false;
+      assert.deepEqual(await close(id),{});
+    }else if(fault==='eof'){
+      remote.close();host.connection.close();
+      const shutdown=fx.api.close();
+      cleanup.resolve();
+      await Promise.allSettled([closing,duplicate,pending,independent,shutdown,host.drain()]);
+      assert.equal((await store.load(peerId)).cancellation,'shutdown');
+    }else{
+      cleanup.resolve();assert.deepEqual(await Promise.all([closing,duplicate]),[{},{}]);
+    }
+    if(fault!=='eof'){
+      assert.equal((await pending).stopReason,'cancelled');
+      peerRelease.resolve();assert.equal((await independent).stopReason,'end_turn');
+    }
     const saved=await store.load(B);
     assert.equal(saved.cancellation,'client');
     assert.equal(saved.attempts.length,0);
     await store.assertOperationIdle(B);
-    assert.equal(fx.invocations.filter(inv=>inv.operationId===B).length,0);
-    assert.deepEqual(await store.load(peerBefore.operationId),peerBefore);
-    assert.equal(calls.filter(x=>x===B).length,1);
-    if(fault==='error'){
-      await assert.rejects(closing,e=>e.data?.code==='STORE_UNAVAILABLE');
-      fail=false;
-      assert.deepEqual(await close(id),{});
-    }else{
-      cleanup.resolve();assert.deepEqual(await closing,{});
-    }
     assert.equal((await store.load(A)).cancellation,'client');
-    assert.equal((await store.load(B)).events.filter(e=>e.kind==='operation.cancelled').length,1);
+    assert.equal((await store.load(A)).events.filter(e=>e.kind==='operation.cancelled').length,1);
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
   },{
     maxInvocations:6,
-    cleanup:()=>{fail=false;release.resolve();cleanup.resolve();},
+    cleanup:()=>{fail=false;release.resolve();cleanup.resolve();peerRelease.resolve();},
     wrapApi:api=>({async closeOwnedOperation(id,associated){
       calls.push(id);
       if(id===A&&fail){draining=true;started.resolve();}
-      const result=await api.closeOwnedOperation(id,associated);
-      if(id===B)cancelledB.resolve();
-      return result;
+      try{return await api.closeOwnedOperation(id,associated);}
+      finally{if(id===B)cancelledB.resolve();}
     }}),
-    providerClose:async()=>{if(draining&&fail&&fault==='drain')await cleanup.promise;},
+    providerClose:async()=>{if(draining&&fail&&(fault==='drain'||fault==='eof'))await cleanup.promise;},
     wrapStore:store=>({...store,async commit(id,revision,next,payloads){
-      if(id===A&&fail&&fault==='error'&&next.events.at(-1)?.kind==='operation.cancelled')return {kind:'unavailable'};
+      if(fail&&((id===A&&fault==='error')||((id===A||id===B)&&fault==='both'))&&next.events.at(-1)?.kind==='operation.cancelled')return {kind:'unavailable'};
       const result=await store.commit(id,revision,next,payloads);
       if(armed&&revision===null){armed=false;B=id;accept.resolve();await release.promise;}
       return result;
@@ -4041,6 +4062,10 @@ for(const fault of ['error','drain'])test('C30-R9.1 M02-M04 accepted B cancels i
       }
       if(inv.kind==='delegate')return {dispatchCertainty:'sent',outcome:coreOutcome(inv.attemptId),output:'fast done'};
       if(inv.context[0].value==='first')return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
+      if(inv.context[0].value==='peer'){
+        peerHeld.resolve(inv.operationId);
+        await Promise.race([peerRelease.promise,new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}))]);
+      }
       return final(inv);
     },
   });
@@ -4594,5 +4619,60 @@ test('C30-R9.1 L08 stale skill advertisement is fenced by attachment identity',{
       return {commands:[{name:'new-skill',description:'new'}]};
     }}),
     onUpdate:params=>{if(params.update.sessionUpdate==='available_commands_update'&&params.update.availableCommands.some(c=>c.name==='new-skill'))advertised.resolve();},
+  });
+});
+
+
+test('C30-R9.1 C05 close during recovered reserved Worker dispatch fences provider invocation',{timeout:20000},async()=>{
+  const gate={entered:Promise.withResolvers(),release:Promise.withResolvers()};let reserved;
+  await sessionCloseCase('C30R91-worker-recovery',async({cwd,directory,store,fx,load,send,close,enteredClose,journal})=>{
+    const child=fork(new URL('../fixtures/session-close-crash.js',import.meta.url),[directory,'waiting-worker'],{cwd,silent:true});
+    const exit=once(child,'close');
+    const remote=client().connect(ndJsonStream(Writable.toWeb(child.stdin),Readable.toWeb(child.stdout)));
+    let id,original,before;
+    try{
+      await initialize(remote.agent);
+      ({sessionId:id}=await remote.agent.request(a.session.new,{cwd,mcpServers:[]}));
+      assert.equal((await Promise.race([prompt(remote.agent,id,'initial',{roleOrchestrator:{requestId:'old'}}),exit.then(()=>assert.fail('Child exited before clarification'))])).stopReason,'end_turn');
+      original=await journal(id);before=await store.load(original.operations[0]);
+      assert.equal(before.status,'waiting');assert.equal(before.waiting.kind,'question');
+      reserved=before.attempts.find(a=>a.status==='reserved'&&a.actionId!==a.attemptId);
+      assert.ok(reserved,'Actual Worker remains reserved before dispatch');
+      child.kill('SIGKILL');assert.deepEqual(await exit,[null,'SIGKILL']);
+    }finally{
+      remote.close();if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');await exit;
+    }
+    await store.assertOperationIdle(before.operationId);
+    await load(id);
+    const pending=send(id,'answer','next');pending.catch(()=>{});
+    await gate.entered.promise;
+    const count=fx.invocations.length;
+    const closing=close(id);closing.catch(()=>{});
+    await enteredClose.promise;
+    gate.release.resolve();
+    assert.deepEqual(await closing,{});
+    assert.equal((await pending).stopReason,'cancelled');
+    assert.equal(fx.invocations.length,count);
+    assert.ok(!fx.invocations.some(inv=>inv.attemptId===reserved.attemptId));
+    const saved=await store.load(before.operationId);
+    assert.equal(saved.cancellation,'client');
+    assert.deepEqual(saved.events.slice(0,before.events.length),before.events);
+    assert.equal(saved.events.find(e=>e.kind==='operation.continued').input.questionId,before.waiting.questionId);
+    assert.deepEqual((await journal(id)).requests[0],original.requests[0]);
+    await store.assertOperationIdle(before.operationId);
+  },{
+    maxInvocations:6,
+    cleanup:()=>gate.release.resolve(),
+    wrapStore:store=>({...store,async commit(id,revision,next,payloads){
+      const result=await store.commit(id,revision,next,payloads),event=next.events.at(-1);
+      if(reserved&&event?.kind==='attempt.dispatched'&&event.attemptId===reserved.attemptId){
+        gate.entered.resolve();await gate.release.promise;
+      }
+      return result;
+    }}),
+    respond:async inv=>{
+      await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
+      return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
+    },
   });
 });
