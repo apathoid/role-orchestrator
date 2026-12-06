@@ -2970,3 +2970,95 @@ for(const signal of ['SIGINT','SIGTERM'])test('C30-R8 graceful '+signal+' persis
     if(!closed&&link.child.exitCode===null&&link.child.signalCode===null){const exited=once(link.child,'close');link.child.kill('SIGKILL');await exited;}
   }
 }));
+
+
+// Exercise the real scoped Store, Coordinator and SDK session path. Only
+// the provider and the addressed filesystem fault are test doubles.
+test('C30-R8.1 D02-D09 implicit admission requires actual directory-sync acknowledgement after orphan publication',{timeout:15000},()=>withOwnedRun('C30R81-durability',async cwd=>{
+  const {serveAcp}=await import('../../src/hosts/acp.js');
+  const {setup}=await import('../fixtures/application.js');
+  const {default:fs}=await import('node:fs');
+  const {syncBuiltinESMExports}=await import('node:module');
+  const directory=join(cwd,'state'),links=[];
+  const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
+  async function connect(prefix,failReservation=false){
+    const store=createOperationStateStore(directory);await store.open();
+    const fx=setup({store:failReservation?{...store,async commit(id,revision,next,payloads){
+      if(next.events.at(-1)?.kind==='attempt.reserved')return {kind:'unavailable'};
+      return store.commit(id,revision,next,payloads);
+    }}:store,idPrefix:prefix});
+    const out=new TransformStream(),input=new TransformStream(),messages=[];
+    const host=serveAcp({...fx.api,configurationRef:'test-config',settings},directory,ndJsonStream(out.writable,input.readable));
+    const remote=client().onNotification(c.session.update,({params})=>messages.push(params)).connect(ndJsonStream(input.writable,out.readable));
+    const link={store,fx,host,remote,messages,async close(){
+      if(this.closed)return;this.closed=true;
+      remote.close();host.connection.close();
+      await Promise.allSettled([remote.closed,host.connection.closed]);await host.drain();
+      await fx.api.close();await store.close();
+    }};
+    links.push(link);await initialize(remote.agent);return link;
+  }
+  const originalOpen=fs.promises.open,originalRename=fs.promises.rename;
+  let target,fail=false,renamed=false,syncFailures=0,renames=0;
+  try{
+    const first=await connect('r81-old-',true);
+    const {sessionId}=await first.remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const send=(link,text,id,extra={})=>prompt(link.remote.agent,sessionId,text,{roleOrchestrator:{requestId:id,...extra}});
+    const journal=async()=>JSON.parse(await readFile(join(directory,'sessions-v2',sessionId,'journal.json'),'utf8'));
+    await assert.rejects(send(first,'initial','old'),e=>e.data?.code==='STORE_UNAVAILABLE');
+    const beforeJournal=await journal(),id=beforeJournal.requests[0].operationId;
+    assert.ok(id);const before=await first.store.load(id);
+    assert.equal(before.status,'active');
+    await first.close();
+    const second=await connect('r81-second-');
+    await second.remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    await send(second,'initial','old').catch(()=>{});
+    assert.deepEqual(await second.store.load(id),before);
+    assert.deepEqual(await journal(),beforeJournal);
+    assert.equal(second.fx.invocations.length,0);
+    target=operationDirectory(directory,id);
+    fs.promises.open=async(path,...args)=>{
+      const handle=await originalOpen(path,...args);
+      if(String(path)===target&&typeof args[0]==='number'){
+        const sync=handle.sync.bind(handle);
+        handle.sync=async()=>{
+          if(fail&&renamed){syncFailures++;throw Object.assign(Error('directory sync fault'),{code:'EIO'});}
+          return sync();
+        };
+      }
+      return handle;
+    };
+    fs.promises.rename=async(from,to)=>{
+      await originalRename(from,to);
+      if(String(to).startsWith(target+'/')&&String(to).endsWith('.json')){
+        renames++;renamed=true;
+      }
+    };
+    syncBuiltinESMExports();fail=true;
+    await assert.rejects(send(second,'next','new'),e=>e.data?.code==='STORE_UNAVAILABLE');
+    const visible=await second.store.load(id);
+    assert.equal(visible.status,'cancelled');assert.equal(visible.cancellation,'orphaned');
+    assert.equal(syncFailures,1);assert.equal(renames,1);
+    assert.deepEqual(await journal(),beforeJournal);
+    await second.close();
+    const third=await connect('r81-third-');
+    await third.remote.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    await assert.rejects(send(third,'next','new'),e=>e.data?.code==='STORE_UNAVAILABLE');
+    assert.equal(syncFailures,2);assert.equal(renames,1);
+    assert.equal(third.fx.invocations.length,0);
+    assert.deepEqual(await journal(),beforeJournal);
+    assert.deepEqual(await third.store.load(id),visible);
+    // Explicit independent admission bypasses orphan acknowledgement.
+    // Use a different session for this check, so its successful initial turn
+    // does not change the default of the primary test.
+    fail=false;
+    assert.equal((await send(third,'next','new')).stopReason,'end_turn');
+    assert.equal(renames,1);
+    assert.deepEqual(await third.store.load(id),visible);
+    assert.equal(third.fx.invocations.length,1);
+    assert.equal((await journal()).requests.length,2);
+  }finally{
+    fs.promises.open=originalOpen;fs.promises.rename=originalRename;syncBuiltinESMExports();
+    await Promise.allSettled(links.map(link=>link.close()));
+  }
+}));

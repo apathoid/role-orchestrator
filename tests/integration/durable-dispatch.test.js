@@ -420,3 +420,44 @@ for(const mode of ['before','after'])test('C30-R8 unconfirmed orphan cancellatio
     assert.equal(recovery.invocations.length+old.invocations.length,0);
   }finally{await recovery.api.close();}
 });
+
+
+test('C30-R8.1 A01-A09 orphan management is independent of retired execution profile but preserves authority',async t=>{
+  const {createAuthorityGrant}=await import('../../src/main/index.js');
+  const directory=await fs.mkdtemp(join(tmpdir(),'ro-orphan-authority-'));
+  const store=createOperationStateStore(directory);
+  await store.open();t.after(async()=>{await store.close();await fs.rm(directory,{recursive:true,force:true});});
+  const old=setup({store:{...store,async commit(id,revision,next,payloads){
+    if(next.events.at(-1)?.kind==='attempt.reserved')return {kind:'unavailable'};
+    return store.commit(id,revision,next,payloads);
+  }}});
+  const input=request({controllerProfile:'primary'});
+  const submitted=await old.api.submit(input);
+  await assert.rejects(submitted.completion,{code:'STORE_UNAVAILABLE'});
+  await old.api.close();
+  const id=submitted.operation.operationId,before=await store.load(id);
+  const grant=(reference='fixture-authority')=>createAuthorityGrant({reference,origin:'user',profileIds:['replacement']});
+  const revoked=grant();revoked.revoke();
+  const profile={profileId:'replacement',providerId:'different',model:'new'};
+  const fixtures=[
+    setup({store,profile,authority:grant('other')}),
+    setup({store,profile,authority:revoked}),
+    setup({store,profile,authority:{reference:'fixture-authority',authorize:()=> 'PERMISSION_DENIED'}}),
+    setup({store,profile,authority:grant(),idPrefix:'replacement-'}),
+  ];
+  try{
+    for(const [i,code] of ['PERMISSION_DENIED','REVOKED','PERMISSION_DENIED'].entries()){
+      await assert.rejects(fixtures[i].api.settleOrphan(id,before.generation),{code});
+      assert.deepEqual(await store.load(id),before);
+      assert.equal(fixtures[i].invocations.length,0);
+    }
+    const next=fixtures.at(-1);
+    await assert.rejects(next.api.submit(input),{code:'PERMISSION_DENIED'});
+    const saved=await next.api.settleOrphan(id,before.generation);
+    assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'orphaned');
+    assert.equal(next.invocations.length,0);
+    assert.equal((await(await next.api.submit(request({requestId:'new',controllerProfile:'replacement'}))).completion).status,'finished');
+    assert.equal(next.invocations.length,1);
+    assert.equal(next.invocations[0].profile.profileId,'replacement');
+  }finally{await Promise.allSettled(fixtures.map(f=>f.api.close()));}
+});
