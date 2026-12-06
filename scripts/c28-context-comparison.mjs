@@ -300,24 +300,35 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   execFileSync('tar',['-x','-C',c31dir],{input:execFileSync('git',['archive','5540a291d638871ed483e8983b1199d90498f8f8'],{cwd:root,maxBuffer:64*1024*1024})});
   await symlink(resolve(root,'node_modules'),join(c31dir,'node_modules'),'dir');
   const c31base=await load(c31dir);
-  for(const settings of [{turns:0,findings:0},{turns:1,findings:0,followup:true},{turns:12,findings:12,mode:'intent_mcp'}]){
+  const c31remediationDir=join(directory,'c31-remediation');await mkdir(c31remediationDir,{recursive:true});
+  execFileSync('tar',['-x','-C',c31remediationDir],{input:execFileSync('git',['archive','64b890b3334838d99e4a1710fb9db975a2be4dce'],{cwd:root,maxBuffer:64*1024*1024})});
+  await symlink(resolve(root,'node_modules'),join(c31remediationDir,'node_modules'),'dir');
+  const c31remediation=await load(c31remediationDir);
+  assert.equal(after.defaultContextBudgets.controllerMaxBytes,262144);
+  const c31versions=[['before',c31base],['remediation',c31remediation],['after',after]];
+  for(const settings of [{turns:0,findings:0},{turns:1,findings:0,followup:true},{turns:5,findings:2,mode:'intent_mcp'},{turns:12,findings:12,mode:'intent_mcp'}]){
     const {snapshot,invocation,matchedInvocations}=await controllerFixture({...settings,captureInvocations:true});
-    const totals={before:0,after:0};
+    for(const budget of [262144,1048576]){
+    const totals={before:0,remediation:0,after:0};
     for(const row of matchedInvocations){
-      for(const [key,version] of [['before',c31base],['after',after]]){
-        const context=version.controllerContext(row.snapshot,hostOf(row.invocation.context).catalog,undefined,undefined,1048576);
+      for(const [key,version] of c31versions){
+        const context=version.controllerContext(row.snapshot,hostOf(row.invocation.context).catalog,undefined,undefined,budget);
         const start=performance.now();
         const prompt=version.renderInvocationPrompt({...row.invocation,controllerDelivery:settings.mode==='intent_mcp'?'intent_mcp':undefined,
           context,instructions:version.controllerInstructions},'synthetic transport');
         totals[key]+=Buffer.byteLength(prompt);
         // Measure renderer time separately; samples are not native latency.
-        console.log('C31_RENDER '+JSON.stringify({settings,key,bytes:Buffer.byteLength(prompt),ms:performance.now()-start}));
+        console.log('C31_RENDER '+JSON.stringify({settings,budget,key,bytes:Buffer.byteLength(prompt),ms:performance.now()-start}));
       }
     }
-    console.log('C31_OPERATION '+JSON.stringify({settings,invocations:matchedInvocations.length,totals,scope:'same synthetic accepted invocation snapshots; RO renderer bytes only'}));
-    for(const budget of [8192,65536,1048576]){
+    console.log('C31_OPERATION '+JSON.stringify({settings,budget,invocations:matchedInvocations.length,totals,scope:'same synthetic accepted invocation snapshots; RO renderer bytes only'}));
+    }
+    for(const budget of [8192,65536,262144,1048576]){
       const b=measure(c31base,snapshot,invocation,budget,[],undefined);
+      const previousC31=measure(c31remediation,snapshot,invocation,budget,[],undefined);
       const c=measure(after,snapshot,invocation,budget,[],undefined);
+      // R1 changes only guidance; final context/coverage must be identical.
+      assert.deepEqual(c.context,previousC31.context);
       const projected=c.context.filter(i=>i.value?.findingsPresentation);
       const restored=c.context.map(i=>{
         if(!i.value?.findingsPresentation)return i;
@@ -333,8 +344,8 @@ await withOwnedRun('c28-context-comparison',async directory=>{
       });
       assert.deepEqual(restored,b.context);
       assert.ok(c.metrics.contextBytes<=b.metrics.contextBytes);
-      if(settings.findings&&budget===1048576)assert.ok(projected.length>0&&c.metrics.contextBytes<b.metrics.contextBytes);
-      console.log('C31_COMPARISON '+JSON.stringify({settings,budget,projected:projected.length,before:b.metrics,after:c.metrics}));
+      if(settings.findings&&budget>=262144)assert.ok(projected.length>0&&c.metrics.contextBytes<b.metrics.contextBytes);
+      console.log('C31_COMPARISON '+JSON.stringify({settings,budget,projected:projected.length,before:b.metrics,remediation:previousC31.metrics,after:c.metrics}));
     }
   }
   // R3 targeted actual ACP SDK RED/GREEN; no new quantitative scenarios.
