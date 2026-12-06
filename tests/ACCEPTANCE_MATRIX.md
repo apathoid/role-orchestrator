@@ -884,3 +884,18 @@ Applicable A180–A194. Tests-only RED `c16fc2d142af0b6c1a64ab608bc599bbe26dd45a
 | Adjacent contracts | Delayed actual `$/cancel_request` frame addressed to completed RPC cannot cancel later active Turn. Existing bounded delivery and presentation-transport checks pass; no separate blocked-renderer close-specific fixture. |
 
 Native A194 and N-R9.1–5 remain UNVERIFIED. See NATIVE_ACCEPTANCE.
+
+## C30-R9.2 — Stale cancellation and final response integrity
+
+Applicable A180–A194. RED `eae48b90aaff16a8ddb399b3b9f07f0af154d8b3` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47673777636/job/146158735418) reproduces all four defects. Initial fix passes the four new cases but fails retained R5 raced-redelivery result; correction `b0a25cccb539f997f1e517ee397ccc3a628debf7` passes 5/5 workflows, 14/14 jobs, 1078 root, 895 integration, 15 PTY. See STATUS for exact checkpoint links; documentation follow-up CI separate.
+
+| IDs | Evidence |
+| --- | --- |
+| R01–R02, R06–R08 | Real stale correlated cancellation after durable finish and foreground completion before response; repeated Stop, unchanged finished snapshot and assessment, end_turn with actual final text, released writer, active independent peer unchanged, later prompt accepted. |
+| R03–R04 | Real foreground clarification with pending Worker provider open. Stale Stop does not suppress authorized dispatch, completed Worker outcome and actual retained artifact bytes; no cancellation event; clarification delivered. Existing Worker findings regression coverage retained. |
+| R05 | Direct exact historical lookup held during Stop; cancelled delivery without text, unchanged journal/request/response boundary and Operation, no invocation or writer acquisition. Existing R5 raced submission preserves end_turn and no foreground authority. |
+| R09 | Actual cancellation commit failure before publication during held execution; unconfirmed warning, unchanged active snapshot, later actual final answer and finished state, no cancellation event. |
+| Related guarantees | Retained R9/R9.1 ordinary Stop at acceptance and durable dispatch, continuation/recovery, multi-Operation close, background cancellation, exact RPC abort, terminal race, transport EOF, separate session independence, unknown effects and C28 evidence regressions all pass. |
+
+A194 remains native UNVERIFIED. No new blocked-renderer fixture or broader C30 changes.
+
