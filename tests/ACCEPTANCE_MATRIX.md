@@ -854,7 +854,7 @@ Native A194 UNVERIFIED; preserve existing scoped knowledge/resource and comparat
 
 ## C30-R9 — Native ACP session lifecycle
 
-Applicable A180–A194 (native A194 remains UNVERIFIED). Tests-only RED `c9f4abae1e8c0e3c166ab0d7a1700dcc5edb1140` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47663727956/job/146126868971) fails -32601 session/close. Initial GREEN `8d5833d9880a82434a4dda20c20e890c13489e32` all five workflows SUCCESS; actual shared-runtime and independent peer test passes. Expanded verification pending.
+Applicable A180–A194 (native A194 remains UNVERIFIED). Tests-only RED `c9f4abae1e8c0e3c166ab0d7a1700dcc5edb1140` [integration](https://github.com/apathoid/role-orchestrator/actions/runs/47663727956/job/146126868971) fails -32601 session/close. Initial GREEN `8d5833d9880a82434a4dda20c20e890c13489e32` all five workflows SUCCESS; actual shared-runtime and independent peer test passes. Expanded engineering checkpoint `6b043176c4d47ef7453300721d23da70e8ea45af`: all five workflows SUCCESS (14/14 jobs), 1042/1042 root, 859/859 integration and 15/15 PTY. See STATUS for exact-SHA links; documentation follow-up CI separate.
 
 | Assertions | Evidence / limits |
 | --- | --- |
@@ -863,6 +863,8 @@ Applicable A180–A194 (native A194 remains UNVERIFIED). Tests-only RED `c9f4aba
 | R9-T23–T27, T32 | Deterministic settings, pending, accepted, dispatch-record and orphan settlement boundaries; same-session load/prompt refused during close. |
 | R9-T34–T35 | Before/after cancellation publication acknowledgement fault; explicit retry, no false success. Existing actual directory sync tests cover the underlying Store contract. |
 | R9-T41–T45 | SDK cancellationSignal early/active and concurrent close/cancel; independent peer. |
-| Remaining scenario boundaries | Existing C30-R2–R8.1, permission/elicitation, late writer, history/artifact and EOF coverage retained; direct close-specific cases not all isolated. |
+| R9-T08, T16, T20–T22, T28, T31, T33, T36–T40 | Historical close/reload preserves journal; concurrent Controller and multiple Workers, retained artifact bytes, real native held permissions and forms, terminal publication race, close plus SDK EOF/shutdown, late reply after reattachment, actual subprocess SIGKILL before cancellation commit and ordinary recovery. Accepted membership and historical response boundary assertions. |
+| R9-T27/T34–T35 combined | Close during durable acceptance retains a dispatch-fenced running obligation; failed cancellation is an error and explicit retry confirms it with zero invocations. |
+| Remaining scenario boundaries | Direct stale wire abort after a later Turn starts, close during already-running settings mutation/load, and membership publication fault during close are not separately isolated. Existing request correlation, mutation and C30-R2–R8.1 durability/late-writer coverage retained. Close-specific after-publication fault models lost acknowledgement after actual commit; R8.1 separately injects actual directory sync failure. |
 
 Native N-R9.1–4 OPEN; see STATUS and NATIVE_ACCEPTANCE.
