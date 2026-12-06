@@ -3523,7 +3523,7 @@ async function sessionCloseCase(name,run,options={}){
     await store.open();
     const gates=[],gate=()=>{const value={entered:Promise.withResolvers(),release:Promise.withResolvers()};gates.push(value);return value;};
     const enteredClose=Promise.withResolvers(),logs=[],messages=[];
-    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open,close:options.providerClose,lookupStatus:options.lookupStatus,capabilities:options.capabilities,maxInvocations:options.maxInvocations??3,maxConcurrentInvocations:3,invocationTimeoutMs:null});
+    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open,close:options.providerClose,lookupStatus:options.lookupStatus,capabilities:options.capabilities,maxInvocations:options.maxInvocations??3,maxConcurrentInvocations:options.maxConcurrentInvocations??3,invocationTimeoutMs:null});
     const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
     const api={...fx.api,configurationRef:'test-config',settings,ownsOperation:store.ownsOperation,
       lifecycle(event,reason,level,details){logs.push({event,reason,level,details});if(event==='acp.session_close_received')enteredClose.resolve(details.sessionId);},
@@ -4673,6 +4673,128 @@ test('C30-R9.1 C05 close during recovered reserved Worker dispatch fences provid
     respond:async inv=>{
       await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
       return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
+    },
+  });
+});
+
+
+for(const mode of ['finished','background','redelivery','failed-cancel'])test('C30-R9.2 R01-R09 final response and exact cancellation authority: '+mode,{timeout:15000},async()=>{
+  const boundary=Promise.withResolvers(),release=Promise.withResolvers(),cancelled=Promise.withResolvers(),workerOpen=Promise.withResolvers(),workerRelease=Promise.withResolvers(),workerDone=Promise.withResolvers(),peerHeld=Promise.withResolvers(),peerRelease=Promise.withResolvers(),providerHeld=Promise.withResolvers(),providerRelease=Promise.withResolvers();
+  let armed=false,op,opens=0,fail=false,controllerCount=0;
+  const errors=[],calls=[];
+  await sessionCloseCase('C30R92',async({store,fx,send,create,journal,remote,messages})=>{
+    const id=await create(),peer=await create();
+    const independent=send(peer,'peer','peer');independent.catch(()=>{});
+    const peerId=await peerHeld.promise;
+    const peerBefore=await store.load(peerId);
+    if(mode==='redelivery'){
+      assert.equal((await send(id,'work','old')).stopReason,'end_turn');
+      op=(await journal(id)).operations[0];
+    }
+    armed=true;
+    const start=messages.length,pending=send(id,'work','old');pending.catch(()=>{});
+    if(mode==='failed-cancel'){
+      await providerHeld.promise;
+      op=fx.invocations.find(inv=>inv.operationId!==peerId).operationId;
+      fail=true;
+    }else{
+      await boundary.promise;
+      if(mode==='background')await workerOpen.promise;
+    }
+    const before=await store.load(op),identity=await journal(id),count=fx.invocations.length;
+    assert.equal(before.status,mode==='background'?'waiting':mode==='failed-cancel'?'active':'finished');
+    if(mode==='finished'||mode==='redelivery')assert.equal(store.ownsOperation(op),false);
+    await remote.agent.notify(a.session.cancel,{sessionId:id});
+    if(mode==='redelivery')await remote.agent.request(a.session.close,{sessionId:'unknown-session'});
+    else await cancelled.promise;
+    await remote.agent.notify(a.session.cancel,{sessionId:id});
+    await remote.agent.request(a.session.close,{sessionId:'unknown-session'});
+    assert.deepEqual(await store.load(op),before);
+    assert.deepEqual(await store.load(peerId),peerBefore);
+    assert.equal(fx.invocations.length,count);
+    if(mode==='redelivery')assert.equal(calls.length,0);
+    else assert.ok(errors.includes(mode==='failed-cancel'?'STORE_UNAVAILABLE':'STALE_CANCELLATION'));
+    if(mode==='background'){
+      workerRelease.resolve();
+      // Observe the actual durable outcome, even if the provider was fenced.
+      await workerDone.promise;
+      const after=await store.load(op),worker=after.attempts.find(a=>a.actionId==='slow');
+      assert.equal(worker.outcome?.terminal,'completed','stale Stop must not suppress authorized Worker');
+      assert.ok(after.events.some(e=>(e.observations??[]).some(o=>o.artifact)));
+      assert.equal(fx.invocations.filter(inv=>inv.kind==='delegate'&&inv.objective==='slow').length,1);
+      assert.equal(after.events.filter(e=>e.kind==='operation.cancelled').length,0);
+    }
+    fail=false;providerRelease.resolve();release.resolve();
+    const reply=await pending;
+    const chunks=messages.slice(start).filter(m=>m.sessionId===id&&m.update.sessionUpdate==='agent_message_chunk').map(m=>m.update.content?.text);
+    if(mode==='redelivery'&&reply.stopReason==='cancelled'){
+      assert.ok(!chunks.includes('Direct answer'));
+    }else{
+      assert.equal(reply.stopReason,'end_turn');
+      assert.ok(chunks.includes(mode==='background'?'Scope?':'Direct answer'),'final response text was lost');
+    }
+    const saved=await store.load(op);
+    assert.equal(saved.status,mode==='background'?'waiting':'finished');
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,0);
+    if(mode==='finished'||mode==='redelivery')assert.deepEqual(saved,before);
+    const current=await journal(id);
+    assert.equal(current.requests[0].requestId,identity.requests[0].requestId);
+    assert.equal(current.requests[0].fingerprint,identity.requests[0].fingerprint);
+    if(mode==='redelivery')assert.deepEqual(current,identity);
+    if(mode==='failed-cancel')assert.ok(chunks.some(t=>t?.includes('Cancellation not confirmed')));
+    await store.assertOperationIdle(op);
+    peerRelease.resolve();assert.equal((await independent).stopReason,'end_turn');
+    assert.equal((await send(id,'next','next')).stopReason,'end_turn');
+  },{
+    maxInvocations:8,maxConcurrentInvocations:4,
+    cleanup:()=>{fail=false;release.resolve();workerRelease.resolve();peerRelease.resolve();providerRelease.resolve();},
+    wrapApi:api=>({
+      async submit(...args){
+        const result=await api.submit(...args);
+        if(args[0].text==='work'&&mode!=='redelivery'){
+          op=result.operation.operationId;
+          return {...result,completion:result.completion.then(async state=>{
+            if(mode!=='failed-cancel'){boundary.resolve();await release.promise;}
+            return state;
+          })};
+        }
+        return result;
+      },
+      async findRequest(...args){
+        const result=await api.findRequest(...args);
+        if(mode==='redelivery'&&armed&&result?.operationId===op){armed=false;boundary.resolve();await release.promise;}
+        return result;
+      },
+      async cancel(...args){
+        calls.push(args);
+        try{return await api.cancel(...args);}
+        catch(error){errors.push(error.code);cancelled.resolve();throw error;}
+      }
+    }),
+    open:async()=>{if(mode==='background'&&++opens===4){workerOpen.resolve();await workerRelease.promise;}},
+    wrapStore:store=>({...store,async commit(id,revision,next,payloads){
+      if(fail&&id===op&&next.events.at(-1)?.kind==='operation.cancelled')return {kind:'unavailable'};
+      const result=await store.commit(id,revision,next,payloads);
+      const event=next.events.at(-1);
+      if(mode==='background'&&event?.kind==='attempt.outcome'&&next.attempts.some(a=>a.actionId==='slow'&&a.attemptId===event.outcome.attemptId))workerDone.resolve();
+      return result;
+    }}),
+    respond:async inv=>{
+      const {final}=await import('../fixtures/application.js');
+      if(inv.context[0].value==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
+      if(mode==='failed-cancel'&&inv.context[0].value==='work'){providerHeld.resolve();await providerRelease.promise;return final(inv);}
+      if(mode==='background'&&inv.kind==='controller'&&inv.context[0].value==='work'){
+        if(++controllerCount===1){
+          const additions=['fast','slow'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
+          return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
+        }
+        return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
+      }
+      if(inv.kind==='delegate'){
+        if(inv.objective==='slow')await inv.contextAccess.captureArtifact(Buffer.from('stale stop retained artifact'));
+        return {dispatchCertainty:'sent',outcome:coreOutcome(inv.attemptId),output:inv.objective+' done'};
+      }
+      return final(inv);
     },
   });
 });
