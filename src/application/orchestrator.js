@@ -167,6 +167,26 @@ export function createOrchestrator(deps) {
   function requireRunning() {
     if (closing) throw new OrchestrationError('CANCELLED', 'Orchestrator is closing');
   }
+  /** @param {AbortSignal} [admission] */
+  function requireAdmission(admission){
+    requireRunning();
+    if(admission?.aborted)throw new OrchestrationError('CANCELLED','Work admission was closed');
+  }
+  /** Already accepted input can race close during its durable publication.
+   * Finish its existing cancellation transition instead of launching work.
+   * @param {Operation} state @param {Execution} execution @param {boolean} recover
+   * @param {string} workRequestId @param {AbortSignal} [admission]
+   * @returns {Promise<Submission>}
+   */
+  async function launchAccepted(state,execution,recover,workRequestId,admission){
+    if(admission?.aborted){
+      const cancelled=await transition(state,{kind:'operation.cancelled',source:'client'});
+      stopOperation(state.operationId,cancelled.cancellation??'client');
+      const settled=await settleOrphans(cancelled);
+      return {operation:state,completion:Promise.resolve(settled)};
+    }
+    return launch(state,execution,recover,workRequestId);
+  }
   /** @type {{promise: Promise<void>, resolve: () => void}} */
   let slot = Promise.withResolvers();
 
@@ -424,8 +444,8 @@ export function createOrchestrator(deps) {
     }
   }
 
-  /** @param {unknown} input @param {(id: string) => void} [accepted] @param {string} [namespace] @returns {Promise<Submission>} */
-  async function submit(input, accepted,namespace) {
+  /** @param {unknown} input @param {(id: string) => void} [accepted] @param {string} [namespace] @param {AbortSignal} [admission] @returns {Promise<Submission>} */
+  async function submit(input, accepted,namespace,admission) {
     const initial=prepareUserContent(input,userContentMaxBytes);
     if(initial.kind==='rejected'&&!initial.limitExceeded)throw new OrchestrationError('INVALID_PROPOSAL',initial.reason,initial.path);
     const decoded=initial.kind==='accepted'?decodeRequest(initial.input):undefined;
@@ -469,7 +489,7 @@ export function createOrchestrator(deps) {
         throw new OrchestrationError('STORE_UNAVAILABLE', 'An unreadable snapshot lacks a request reference');
       }
       const execution = await resolveExecution(request.workspaceContext, request.controllerProfile, {explicit:request.userSettings});
-      requireRunning();
+      requireAdmission(admission);
       const state = createOperation(ids.newId(), request, authority.reference, execution.limits, clock.now(), execution.settings);
       // Reserve the unique slot before binding. The local adapter can
       // discard a definite losing empty reservation without touching locks.
@@ -493,13 +513,13 @@ export function createOrchestrator(deps) {
         if (failure) throw failure.error;
         trace(state, 'operation.accepted', 'ACCEPTED');
         notifyAccepted(accepted, state.operationId);
-        return launch(state, execution);
+        return await launchAccepted(state,execution,false,request.requestId,admission);
       }finally{if(!reserved||won)await releaseIfIdle(state.operationId);}
     });
   }
 
-  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] @returns {Promise<Submission>} */
-  async function resume(operationId, input, accepted,ownedOnly=false,workRequestId) {
+  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] @param {AbortSignal} [admission] @returns {Promise<Submission>} */
+  async function resume(operationId, input, accepted,ownedOnly=false,workRequestId,admission) {
     if (input === undefined) {
       return serialize(async () => {
         requireRunning();
@@ -569,10 +589,10 @@ export function createOrchestrator(deps) {
       const execution = await resolveExecution(follow.workspaceContext ?? workspaceContextFor(state), follow.controllerProfile ?? controllerProfileFor(state), {
         explicit:follow.userSettings, inherited:follow.replaceSettings ? undefined : acceptedSettingsFor(state)?.overrides,
       });
-      requireRunning();
+      requireAdmission(admission);
       const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },prepared.payloads);
       notifyAccepted(accepted, operationId);
-      return launch(next, execution, true,workRequestId??follow.requestId);
+      return launchAccepted(next,execution,true,workRequestId??follow.requestId,admission);
       },ownedOnly);
     });
   }
@@ -769,7 +789,14 @@ export function createOrchestrator(deps) {
 
   /** @param {string} operationId @param {CancellationSource} [source] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] */
   async function cancel(operationId, source = 'user',ownedOnly=false,workRequestId) {
-    return serialize(async()=>{
+    return serialize(()=>cancelAtBoundary(operationId,source,ownedOnly,workRequestId));
+  }
+
+  /** Called only inside existing mutation serialization.
+   * @param {string} operationId @param {CancellationSource} source @param {boolean|(()=>boolean)} ownedOnly
+   * @param {string} [workRequestId] @param {boolean} [attachmentClose]
+   */
+  async function cancelAtBoundary(operationId,source,ownedOnly,workRequestId,attachmentClose=false){
       if(source!=='shutdown')requireRunning();
       // Foreground cancellation is a capability of the accepted work, not
       // permission to reacquire the Operation or cancel a subsequent turn.
@@ -783,13 +810,37 @@ export function createOrchestrator(deps) {
       if(workRequestId!==undefined&&(running.get(operationId)?.requestId!==workRequestId||
         (state.status!=='active'&&state.status!=='cancelled'&&!workers.get(operationId)?.size)))
         throw new OrchestrationError('STALE_CANCELLATION','The addressed work request has completed');
-      if (source === 'shutdown' && state.status === 'finished') return state;
+      if ((source === 'shutdown'||attachmentClose) && state.status === 'finished') return state;
       const next = await transition(state, { kind: 'operation.cancelled', source }).finally(() => {
         if (source === 'shutdown') stopOperation(operationId, source);
       });
       if (source !== 'shutdown') stopOperation(operationId, next.cancellation??source);
       return settleOrphans(next);
       },ownedOnly||workRequestId!==undefined);
+  }
+
+  /** Close only current locally associated execution, including background
+   * Workers. Never acquire a historical or foreign writer. Capture completion
+   * promises under the existing queue, then drain outside it.
+   * @param {string} operationId @param {()=>boolean} associated
+   */
+  async function closeOwnedOperation(operationId,associated){
+    const completions=await serialize(async()=>{
+      if(!associated()||store.ownsOperation?.(operationId)===false)return [];
+      const current=running.get(operationId),pending=[...workers.get(operationId)?.values()??[]];
+      if(current||pending.length)await cancelAtBoundary(operationId,'client',associated,undefined,true);
+      return [...(current?[current.completion]:[]),...pending.map(worker=>worker.completion)];
+    });
+    const results=await Promise.allSettled(completions);
+    const failed=results.find(result=>result.status==='rejected');
+    if(failed?.status==='rejected')throw failed.reason;
+    await serialize(async()=>{
+      if(!associated()||store.ownsOperation?.(operationId)===false)return;
+      // Detached late writers retain existing ownership until their real
+      // obligations end. Do not force release or wait for external effects.
+      if(hasLocalExecutionObligations(operationId))
+        throw new OrchestrationError('STORE_UNAVAILABLE','Local execution cleanup is not yet confirmed');
+      await releaseIfIdle(operationId);
     });
   }
 
@@ -1925,5 +1976,5 @@ export function createOrchestrator(deps) {
     return inspect(operationId);
   }
 
-  return { submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, subscribeActivity: activity.subscribe, close };
+  return { submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, closeOwnedOperation, subscribeActivity: activity.subscribe, close };
 }

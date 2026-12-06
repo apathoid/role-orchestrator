@@ -18,8 +18,8 @@ import { createBoundedDelivery } from '../application/delivery.js';
 /** @import {PresentationMode, ProgressDisplay} from './presentation.js' */
 /** @import {Session} from './acp-history.js' */
 /** @import {HostApi} from './commands.js' */
-/** @typedef {HostApi & {settleOrphan?:import('./commands.js').Coordinator['settleOrphan'],ownsOperation?:(id:string)=>boolean,settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
-/** @typedef {{operationId?: string, requestId:string, cancelled: boolean, cancelRequested?:boolean, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
+/** @typedef {HostApi & {settleOrphan?:import('./commands.js').Coordinator['settleOrphan'],closeOwnedOperation?:import('./commands.js').Coordinator['closeOwnedOperation'],lifecycle?:(event:string,reason:string,level?:'info'|'error',details?:Readonly<Record<string,string|number|boolean|null>>)=>void,ownsOperation?:(id:string)=>boolean,settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
+/** @typedef {{operationId?: string, requestId:string, cancelled: boolean, cancelRequested?:boolean, admission:AbortController, failure?:unknown, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
 
 const a = methods.agent;
 const c = methods.client;
@@ -38,8 +38,14 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   const sessions = new Map();
   /** @type {Map<string, Turn>} */
   const turns = new Map();
-  const loading = new Set();
-  const changingSettings = new Set();
+  /** @type {Map<string,{settled:Promise<void>,abort:AbortController}>} */
+  const loading = new Map();
+  /** @type {Map<string,Promise<void>>} */
+  const changingSettings = new Map();
+  // Presence fences admission. Undefined means a failed close can be
+  // explicitly retried; concurrent duplicates share the same promise.
+  /** @type {Map<string,Promise<void>|undefined>} */
+  const closingSessions=new Map();
   // Failed reload publication fences the old object for mutations, not its
   // already established native association. No new persisted session state.
   /** @type {WeakSet<Session>} */
@@ -327,6 +333,53 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       {source:'cancellation',reasonCode:issue.code,operationId:turn.operationId,requestId:turn.requestId}));
   }
 
+  /** @param {string} sessionId */
+  async function closeSession(sessionId){
+    const existing=closingSessions.get(sessionId);
+    if(existing)return existing;
+    const session=sessions.get(sessionId),load=loading.get(sessionId),settings=changingSettings.get(sessionId);
+    if(!session&&!load&&!settings&&!closingSessions.has(sessionId))return;
+    closingSessions.set(sessionId,undefined);
+    const turn=turns.get(sessionId);
+    turn?.admission.abort('client');
+    turn?.stopDisplay?.();
+    load?.abort.abort('client');
+    const report=(/** @type {string} */ name,/** @type {string} */ code,/** @type {'info'|'error'} */ level='info')=>{
+      try{api.lifecycle?.(name,code,level,{sessionId});}catch{/* best effort */}
+    };
+    report('acp.session_close_received','CLIENT');
+    const task=(async()=>{
+      // Only associations created by a local accepted callback are candidates.
+      // No durable session-history scan and no foreign ownership acquisition.
+      const closeRoutes=async()=>{
+        for(const [id,attached] of admittedRoutes){
+          if(attached!==sessionId)continue;
+          if(!api.closeOwnedOperation)throw storageIssue('STORE_UNAVAILABLE','Session execution close is unavailable');
+          await api.closeOwnedOperation(id,()=>closingSessions.has(sessionId)&&admittedRoutes.get(id)===sessionId);
+        }
+      };
+      try{
+        await closeRoutes();
+        await Promise.all([turn?.settled,load?.settled,settings]);
+        if(turn?.operationId&&turn.failure)throw turn.failure;
+        // An authoritative acceptance may have completed while close was
+        // pending; the admission signal prevents dispatch from that input.
+        await closeRoutes();
+        for(const [id,attached] of admittedRoutes)if(attached===sessionId)admittedRoutes.delete(id);
+        sessions.delete(sessionId);legacySessions.delete(sessionId);
+        report('acp.session_close_completed','COMPLETED');
+      }catch(error){
+        const issue=hostError(error);
+        report('acp.session_close_failed',issue.code,'error');
+        if(error instanceof RequestError)throw error;
+        throw new RequestError(-32000,issue.message,{code:issue.code,path:issue.path});
+      }
+    })();
+    closingSessions.set(sessionId,task);
+    try{await task;closingSessions.delete(sessionId);}
+    catch(error){closingSessions.set(sessionId,undefined);throw error;}
+  }
+
   /** @param {unknown} error */
   function journalIssue(error){
     const data=error instanceof RequestError?error.data:undefined;
@@ -345,7 +398,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     if(!api.skills||legacySessions.has(session.sessionId))return;
     try {
       const {commands}=await api.skills(session.cwd);
-      if(connection.signal.aborted||sessions.get(session.sessionId)!==session||mutationUnavailable.has(session))return;
+      if(connection.signal.aborted||closingSessions.has(session.sessionId)||sessions.get(session.sessionId)!==session||mutationUnavailable.has(session))return;
       // Full replacement, including an empty successfully discovered list.
       // Advertisement belongs to this connection, not the shared journal.
       await sendUpdate(client,session.sessionId,{sessionUpdate:'available_commands_update',availableCommands:commands.map(item=>({name:item.name,description:item.description,input:{hint:'Optional instruction'}}))});
@@ -361,7 +414,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       declarations.clear();
       return {
         protocolVersion: PROTOCOL_VERSION, agentInfo: { name: 'role-orchestrator', version: '0.1.0-dev.0' },
-        agentCapabilities: { loadSession: true, promptCapabilities: replayContent&&inputCapabilities?inputCapabilities:{image:false,audio:false,embeddedContext:false} },
+        agentCapabilities: { loadSession: true, sessionCapabilities:{close:{}}, promptCapabilities: replayContent&&inputCapabilities?inputCapabilities:{image:false,audio:false,embeddedContext:false} },
       };
     })
     .onRequest(a.session.new, async ({ params,client,requestId }) => {
@@ -383,8 +436,10 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     .onRequest(a.session.load, async ({ params, client,requestId }) => {
       const { sessionId, cwd } = params;
       checkSession(cwd, params.mcpServers);
-      if (turns.has(sessionId) || loading.has(sessionId) || changingSettings.has(sessionId)) throw invalid('Session is busy');
-      loading.add(sessionId);
+      if (closingSessions.has(sessionId)||turns.has(sessionId) || loading.has(sessionId) || changingSettings.has(sessionId)) throw invalid('Session is busy');
+      const done=Promise.withResolvers();
+      const abort=new AbortController();
+      loading.set(sessionId,{settled:done.promise,abort});
       try {
         const file = sessionPath(sessionId);
         const present=await stat(dirname(file)).then(value=>{if(!value.isDirectory())throw invalid('Invalid session directory');return true;}).catch(error=>{if(error.code==='ENOENT')return false;if(error instanceof RequestError)throw error;throw sessionStorageError(error);});
@@ -444,22 +499,24 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             throw error;
           }
         }
-        if(connection.signal.aborted)throw invalid('ACP connection closed');
+        if(connection.signal.aborted||abort.signal.aborted)throw invalid('ACP session closed');
         sessions.set(sessionId, session);
-        await replayHistory(session,id=>api.inspect(id),update=>sendUpdate(client,sessionId,update),mode,progressDisplay,connection.signal,replayContent);
+        await replayHistory(session,id=>api.inspect(id),update=>sendUpdate(client,sessionId,update),mode,progressDisplay,AbortSignal.any([connection.signal,abort.signal]),replayContent);
+        if(abort.signal.aborted)throw invalid('ACP session closed');
         if(changed.length)await sendUpdate(client,sessionId,acpOwnMessage('Stored settings no longer available for future prompts: '+changed.join('; '),{source:'history',recovered:true},sessionId));
         afterResponse.set(requestId,()=>publishSkills(client,session));
         return { configOptions: options };
       } catch(error){if(!sessions.has(sessionId))legacySessions.delete(sessionId);throw error;}
-      finally { loading.delete(sessionId); }
+      finally { loading.delete(sessionId);done.resolve(undefined); }
     })
     .onRequest(a.session.setConfigOption, async ({ params }) => {
       const { sessionId, configId, value } = params;
       const session = sessions.get(sessionId);
-      if (!session || mutationUnavailable.has(session) || loading.has(sessionId) || changingSettings.has(sessionId)) throw invalid('Session is unavailable or settings are busy; reload the session');
+      if (!session || closingSessions.has(sessionId)||mutationUnavailable.has(session) || loading.has(sessionId) || changingSettings.has(sessionId)) throw invalid('Session is unavailable or settings are busy; reload the session');
       if(legacySessions.has(sessionId))throw invalid('Historical session is read-only; open a new chat');
       if (typeof value !== 'string') throw invalid('Unknown logical setting value');
-      changingSettings.add(sessionId);
+      const done=Promise.withResolvers();
+      changingSettings.set(sessionId,done.promise);
       try {
         const base=await readSession(sessionId);
         const view=await settingsView(base);
@@ -476,18 +533,20 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         const updated=await settingsView({...base,...preferences});
         if(updated.controllerProfile.current===undefined)throw invalid('Unavailable Controller profile');
         preferences.userSettings=updated.overrides;
+        if(closingSessions.has(sessionId)||connection.signal.aborted)throw invalid('ACP session closed');
         await mutate(sessionId,latest=>{
           if(latest.cwd!==base.cwd||latest.controllerProfile!==base.controllerProfile||!sameRecord(latest.userSettings??{},base.userSettings??{}))throw storageIssue('STORE_CONFLICT','Session settings changed; reload again');
           Object.assign(latest,preferences);
         });
         Object.assign(session,preferences);
         return {configOptions:configOptions(updated)};
-      } finally { changingSettings.delete(sessionId); }
+      } finally { changingSettings.delete(sessionId);done.resolve(undefined); }
     })
-    .onRequest(a.session.prompt, async ({ params, client }) => {
+    .onRequest(a.session.close,async({params})=>{await closeSession(params.sessionId);return {};})
+    .onRequest(a.session.prompt, async ({ params, client,signal }) => {
       const { sessionId, prompt } = params;
       const session = sessions.get(sessionId);
-      if (!session || mutationUnavailable.has(session) || loading.has(sessionId)) throw invalid('Create or load the session before prompting');
+      if (!session || closingSessions.has(sessionId)||mutationUnavailable.has(session) || loading.has(sessionId)) throw invalid('Create or load the session before prompting');
       const ordered=prompt.some(block=>block.type!=='text'||block.annotations!==undefined||block._meta!==undefined)||prompt.length>1;
       if(ordered&&!replayContent)throw invalid('Ordered content transport is unavailable');
       if(!prompt.length)throw invalid('A nonempty prompt is required');
@@ -527,13 +586,13 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         if (request || !supersedeOperationId || previous.operationId !== supersedeOperationId) throw invalid('Session has an active prompt');
         await cancel(sessionId, 'superseded');
         await previous.settled;
-        if (turns.has(sessionId) || loading.has(sessionId) || sessions.get(sessionId)!==session || mutationUnavailable.has(session)) throw invalid('Session is busy or requires reload');
+        if (closingSessions.has(sessionId)||turns.has(sessionId) || loading.has(sessionId) || sessions.get(sessionId)!==session || mutationUnavailable.has(session)) throw invalid('Session is busy or requires reload');
       } else if (!request && supersedeOperationId) {
         throw invalid('Supersession requires a named active operation in this session');
       }
       const settled = Promise.withResolvers();
       /** @type {Turn} */
-      const turn = { cancelled: false, settled: settled.promise,requestId:durableRequestId };
+      const turn = { cancelled: false, settled: settled.promise,requestId:durableRequestId,admission:new AbortController() };
       turns.set(sessionId, turn);
       /** @type {(() => void) & {finish?:()=>Promise<number>}} */
       let unsubscribe = () => {};
@@ -549,7 +608,21 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       const stopDisplay = () => { displaying = false; unsubscribe(); unsubscribeExecution(); transport?.close(); };
       turn.stopDisplay=stopDisplay;
       connection.signal.addEventListener('abort',stopDisplay,{once:true});
+      const requestAborted=()=>{
+        // Connection loss remains the runtime shutdown path (not client
+        // cancellation). RPC abort is scoped to this exact Turn.
+        if(connection.signal.aborted||turns.get(sessionId)!==turn)return;
+        turn.admission.abort('client');
+        void cancel(sessionId).catch(()=>{});
+      };
+      signal.addEventListener('abort',requestAborted,{once:true});
+      if(signal.aborted)requestAborted();
+      const checkAdmission=()=>{
+        if(connection.signal.aborted||turn.admission.signal.aborted||closingSessions.has(sessionId))
+          throw new RequestError(-32800,'ACP prompt admission cancelled');
+      };
       try {
+        checkAdmission();
         if(legacySessions.has(sessionId))throw invalid('Historical session is read-only; open a new chat');
         const latest=await readSession(sessionId);
         const existing=latest.requests.find(item=>item.requestId===requestId);
@@ -586,7 +659,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               if(target?.operation.operationId!==prior.operationId)
                 throw storageIssue('STORE_CONFLICT','Default Operation changed; send a new request');
               if(view.controllerProfile.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
-              if(connection.signal.aborted)throw invalid('ACP connection closed');
+              checkAdmission();
               if(api.settleOrphan){
                 try{
                   prior=await api.settleOrphan(prior.operationId,prior.generation);
@@ -605,7 +678,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
                 throw storageIssue('STORE_UNAVAILABLE','Orphan acknowledgement is unavailable');
               }
               if(prior.status==='active')throw invalid('Previous Operation is active; explicitly choose a new Operation or wait for completion');
-              if(connection.signal.aborted)throw invalid('ACP connection closed');
+              checkAdmission();
             }
           }
           if(!request){
@@ -626,6 +699,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             view??=await api.settings({cwd:session.cwd},selectedProfile,selectedSettings);
             const selection=view.controllerProfile;
             if(selection.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
+            checkAdmission();
             request={requestId,fingerprint,targetOperationId,questionId,controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
             session.requests.push(request);
           }
@@ -638,6 +712,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           // Confirm pending publication and re-read canonical identity if
           // another connection won the race. Never hold a session lock during
           // Operation inspection or execution.
+          checkAdmission();
           request=await recordPending(session,request);
           operation=await storedTurn(sessionId,request,session);
         }
@@ -683,14 +758,14 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               for(const update of progressDisplay==='inline'?acpExecutionInline(event,findings,mode,fact):acpExecutionNotices(event,findings,mode,fact))enqueue(update);
             });
           };
-          if(connection.signal.aborted)throw invalid('ACP connection closed');
+          checkAdmission();
           const submission = prior
             ? await api.resume(prior.operationId, { requestId: durableRequestId, ...userInput, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill, replaceSettings:true,
-              questionId: request.questionId??undefined }, accepted)
+              questionId: request.questionId??undefined }, accepted,false,undefined,turn.admission.signal)
             : await api.submit({
               schemaVersion: 1, requestId: durableRequestId, ...userInput, attachments: [], userConstraints: [],
               configurationRef: api.configurationRef, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill,
-            }, accepted,sessionId);
+            }, accepted,sessionId,turn.admission.signal);
           // A raced redelivery may return an existing submission without
           // local admission. Do not acquire a native route or cancellation
           // capability, and use the exact historical response boundary.
@@ -754,16 +829,18 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           return {stopReason:'refusal'};
         }
         const reply=recovered?.reply??operationReply(operation);
-        if (reply.text !== undefined) await message(client, sessionId, reply.text);
+        if (reply.text !== undefined&&!closingSessions.has(sessionId)&&!turn.admission.signal.aborted) await message(client, sessionId, reply.text);
         return { stopReason: reply.stopReason };
       } catch (error) {
+        if(turn.operationId)turn.failure=error;
         const issue = hostError(error);
         if (error instanceof RequestError) throw error;
         throw new RequestError(-32000, issue.message, { code: issue.code, path: issue.path });
       } finally {
         stopDisplay();
         connection.signal.removeEventListener('abort',stopDisplay);
-        turns.delete(sessionId);
+        signal.removeEventListener('abort',requestAborted);
+        if(turns.get(sessionId)===turn)turns.delete(sessionId);
         settled.resolve(undefined);
       }
     })
@@ -788,6 +865,8 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   async function drain(){
     while(turns.size)await Promise.allSettled([...turns.values()].map(turn=>turn.settled));
     if(connection.signal.aborted){
+      while(closingSessions.size&&[...closingSessions.values()].some(Boolean))
+        await Promise.allSettled([...closingSessions.values()].filter(Boolean));
       while(sessionWrites.size)await Promise.allSettled([...sessionWrites.values()]);
       afterResponse.clear();admittedRoutes.clear();
     }
@@ -800,7 +879,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     route(operationId) {
       if (!operationId || connection.signal.aborted || api.ownsOperation?.(operationId)===false) return undefined;
       const sessionId=admittedRoutes.get(operationId);
-      if(!sessionId||!sessions.get(sessionId)?.operations.includes(operationId))return undefined;
+      if(!sessionId||closingSessions.has(sessionId)||!sessions.get(sessionId)?.operations.includes(operationId))return undefined;
       const turn=turns.get(sessionId);
       if(turn?.operationId===operationId&&turn.cancelled)return undefined;
       return {sessionId,client:connection.client,signal:connection.signal,capabilities,rawCapabilities};

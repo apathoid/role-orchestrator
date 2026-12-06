@@ -163,10 +163,10 @@ export async function openRuntime(options, onStoreOpen) {
     // Runtime-local technical diagnostics, independent of Operation
     // revisions. No bodies, synchronous flush or extra lifecycle hooks.
     let lifecycleSequence=0;
-    /** @param {string} eventName @param {string} reasonCode @param {'info'|'error'} [level] */
-    function lifecycle(eventName,reasonCode,level='info'){
+    /** @param {string} eventName @param {string} reasonCode @param {'info'|'error'} [level] @param {Readonly<Record<string,string|number|boolean|null>>} [details] */
+    function lifecycle(eventName,reasonCode,level='info',details){
       emitDiagnostic(diagnostics,{schemaVersion:1,eventId:ids.newId(),receivedAt:clock.now(),
-        sequence:++lifecycleSequence,level,component:'runtime',eventName,reasonCode});
+        sequence:++lifecycleSequence,level,component:'runtime',eventName,reasonCode,...(details&&{details})});
     }
     /** @type {Promise<void> | undefined} */
     let closing;
@@ -187,10 +187,10 @@ export async function openRuntime(options, onStoreOpen) {
         }
       })();
     }
-    const { submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, subscribeActivity } = coordinator;
+    const { submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, closeOwnedOperation, subscribeActivity } = coordinator;
     /** @param {string} operationId */
     const trace = async operationId => operationTrace(await inspect(operationId), redaction);
-    const api = Object.freeze({ submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, settings,
+    const api = Object.freeze({ submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, closeOwnedOperation, lifecycle, settings,
       ownsOperation:store.ownsOperation,
       async inputCapabilities(){
         const entries=await catalog.list();
