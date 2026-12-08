@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, writeFile, readFile, symlink } from 'node:fs/promises';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { root, withOwnedRun } from './owned-run.mjs';
+import { root, withOwnedRun, installHistoricalDependencies } from './owned-run.mjs';
 
 const baseline=process.argv[2]??'a8888fdaaf6990d16c259ae511f16edf607395ec';
 assert.match(baseline,/^[a-f0-9]{40}$/);
@@ -14,10 +14,8 @@ function checked(command,args,options={}){
 await withOwnedRun('C24-text-only',async directory=>{
   const old=join(directory,'baseline');await mkdir(old);
   checked('tar',['-x','-C',old],{input:checked('git',['archive',baseline])});
-  await symlink(join(root,'node_modules'),join(old,'node_modules'),'dir');
-  const baselineLock=JSON.parse(await readFile(join(old,'package-lock.json'),'utf8'));
-  const currentLock=JSON.parse(await readFile(join(root,'package-lock.json'),'utf8'));
-  for(const [key,value] of Object.entries(baselineLock.packages))if(key!=='')assert.deepEqual(currentLock.packages[key],value);
+  const baselineSdk=await installHistoricalDependencies(old);
+  const currentSdk=JSON.parse(await readFile(join(root,'node_modules/@agentclientprotocol/sdk/package.json'),'utf8')).version;
   const results={baseline:[],current:[]};
   for(let round=0;round<3;round++)for(const [name,entry] of [['baseline',join(old,'src/main/cli.js')],['current',join(root,'src/main/cli.js')]]){
     const cwd=join(directory,name+'-'+round);await mkdir(cwd);
@@ -35,5 +33,5 @@ await withOwnedRun('C24-text-only',async directory=>{
     assert.deepEqual(rpcs,['initialize','session/new','session/prompt']);
     results[name].push({elapsedMs:Math.round(elapsedMs),promptBytes:wire[0].promptBytes,rpcs});
   }
-  console.log('C24_TEXT_ONLY '+JSON.stringify({baseline,current:String(checked('git',['rev-parse','HEAD'])).trim(),node:process.version,results,scope:'same ACP SDK subprocess fixture, no features, no real LLM or client quality inference'}));
+  console.log('C24_TEXT_ONLY '+JSON.stringify({baseline,current:String(checked('git',['rev-parse','HEAD'])).trim(),node:process.version,sdk:{baseline:baselineSdk,current:currentSdk,fixture:currentSdk},results,scope:'same ACP subprocess fixture; revision-specific locked dependencies; timing includes SDK differences; no real LLM or client quality inference'}));
 });

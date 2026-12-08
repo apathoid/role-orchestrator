@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, writeFile, symlink, rm, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { root, withOwnedRun } from './owned-run.mjs';
+import { root, withOwnedRun, installHistoricalDependencies } from './owned-run.mjs';
 
 const baseline='6d3da730b49dfec77bcb12cce3bbbfe007fc16fd';
 const fixture=join(root,'tests/fixtures/acp-contract-agent.js');
@@ -26,17 +26,9 @@ async function run(entry,cwd,mode){
 }
 await withOwnedRun('C15R-transcript',async cwd=>{
   const old=join(cwd,'baseline');await mkdir(old);checked('tar',['-x','-C',old],{input:checked('git',['archive',baseline])});
-  await symlink(join(root,'node_modules'),join(old,'node_modules'),'dir');
+  const baselineSdk=await installHistoricalDependencies(old);
+  const currentSdk=JSON.parse(await readFile(join(root,'node_modules/@agentclientprotocol/sdk/package.json'),'utf8')).version;
   const work=join(cwd,'work');await mkdir(work);
-  // Historical code shares the installed dependency tree. Every dependency it
-  // actually locked must remain byte-identical in resolution and metadata.
-  // C24 adds YAML; additional current-only packages do not change that baseline.
-  const baselineLock=JSON.parse(await readFile(join(old,'package-lock.json'),'utf8'));
-  const currentLock=JSON.parse(await readFile(join(root,'package-lock.json'),'utf8'));
-  for(const [key,value] of Object.entries(baselineLock.packages)){
-    if(key==='')continue;
-    assert.deepEqual(currentLock.packages[key],value,'Historical dependency changed: '+key);
-  }
   const cases=[['baseline',join(old,'src/main/cli.js'),'compact'],
     ...(!process.argv.includes('--baseline-only')?['compact','detailed','debug'].map(mode=>[mode,join(root,'src/main/cli.js'),mode]):[])];
   const results=new Map(cases.map(([name])=>[name,[]]));
@@ -57,5 +49,5 @@ await withOwnedRun('C15R-transcript',async cwd=>{
   }
   const median=values=>[...values].sort((a,b)=>a-b)[1];
   const report=Object.fromEntries([...results].map(([name,samples])=>[name,Object.fromEntries(['firstMs','totalMs','bytes','lines'].map(key=>[key,Math.round(median(samples.map(s=>s[key]))*100)/100]))]));
-  console.log('C15R_BENCHMARK '+JSON.stringify({baseline,current:String(checked('git',['rev-parse','HEAD'])).trim(),node:process.version,rounds:3,report}));
+  console.log('C15R_BENCHMARK '+JSON.stringify({baseline,current:String(checked('git',['rev-parse','HEAD'])).trim(),node:process.version,sdk:{baseline:baselineSdk,current:currentSdk,fixture:currentSdk},scope:'revision-specific locked dependencies; timing includes SDK differences',rounds:3,report}));
 });

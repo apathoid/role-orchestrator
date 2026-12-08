@@ -1,5 +1,9 @@
 # Current engineering status
 
+## ACP dependency refresh — CI correction
+
+- At `c995685da3050969a19d6f7fa5922298a6c3be63`, [comparative](https://github.com/apathoid/role-orchestrator/actions/runs/48124563890) and [resources](https://github.com/apathoid/role-orchestrator/actions/runs/48124563594) failed on historical dependency equality assertions. [Static](https://github.com/apathoid/role-orchestrator/actions/runs/48124563558) and [distribution](https://github.com/apathoid/role-orchestrator/actions/runs/48124563946) passed, including Nix. Correct C15 presentation/transcript, C24 text-only and C30 session comparison to install archived runtime locks separately before measurement; preserve historical revisions and semantic assertions, report SDK versions and qualify timing. No provider dependency reintroduced; current package and Nix hash unchanged. New HEAD CI and native acceptance remain UNVERIFIED.
+
 ## ACP dependency refresh — provisional checkpoint
 
 - Baseline `ce883fe80fde6c705cd9a3c65dbc1bf5d65f6ddf` (C31 merged). Target: ACP SDK 2.12.1, remove codex-acp 2.5.0 and its unused transitive Codex binaries from runtime and development dependencies. Existing provider launch configuration and ACP v1 semantics remain unchanged.

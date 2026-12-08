@@ -11,6 +11,8 @@ npm run check:package
 npm run check:removal
 ```
 
+Historical ACP comparisons with strict dependency checks (C15 presentation/transcript, C24 text-only, C30 session comparison in C20 scale) install the archived revision's own locked runtime dependencies in the existing temporary run directory, before measurement, with lifecycle scripts disabled. The current side and shared protocol fixtures use the current SDK. Reports identify both SDK versions; cross-version timings are not source-only causal measurements. Historical red/green assertions and revision pins remain unchanged. Other source-only probes deliberately share the current dependency tree.
+
 The engineering scripts are not part of the installed product. They use actual source, historical Git revisions, subprocesses or fixtures as appropriate. Do not equate synthetic comparison or actual SDK fixtures with native model/client acceptance.
 
 | Category | Entrypoints and modes |
