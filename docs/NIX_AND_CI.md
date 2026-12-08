@@ -8,7 +8,7 @@ Root npm/checkJs/regression suites and Nix packaging are independent of the hist
 
 Production source uses JavaScript .js with ESM (type: module), Node.js 24. Use JSDoc @typedef, @template, import(...) and checkJs, strict, noEmit for port types. TypeScript compiler is static-check tooling only; runtime requires neither TypeScript/tsx nor generation of dist/. External JSON/protocols still require runtime validation: JSDoc does not validate received data.
 
-package.json retains the user-provided @agentclientprotocol/codex-acp 2.5.0 and @agentclientprotocol/sdk 2.4.0 versions. Their presence does not make Codex a required executor or an allowed core dependency. Specific imports and native distinctions remain in adapters. package-lock.json fixes the actual dependency tree.
+package.json pins @agentclientprotocol/sdk 2.12.1 for ACP v1. Codex ACP and Codex CLI are external, user-configured executors, not runtime or development dependencies of RO. Contract fixtures use the SDK directly; install checks verify the SDK without bundled Codex. Specific imports and native distinctions remain in adapters. package-lock.json fixes the actual dependency tree, including the SDK's required Zod peer.
 
 The manifest contains ESM, Node engines, metadata and distribution allowlist. private: true prevents accidental npm publication during development, not local/Nix installation. It exports the implemented JavaScript contracts through src/main/index.js. The role-orchestrator executable entrypoint is declared in bin. JavaScript import and execution need no compilation.
 

@@ -18,7 +18,10 @@ for required in LICENSE docs/README.md docs/GETTING_STARTED.md docs/CONFIGURATIO
   test -f "$product/$required"
 done
 node "$checkout/scripts/check-document-links.mjs" "$product"
-node "$package/lib/node_modules/role-orchestrator/node_modules/@openai/codex/bin/codex.js" --version | grep "codex-cli"
+test ! -e "$product/node_modules/@agentclientprotocol/codex-acp"
+test ! -e "$product/node_modules/@openai/codex"
+# Verify the installed ACP SDK is independently usable without a bundled agent.
+(cd "$product" && node --input-type=module -e 'import assert from "node:assert/strict"; import { PROTOCOL_VERSION, client, agent } from "@agentclientprotocol/sdk"; assert.equal(PROTOCOL_VERSION, 1); assert.equal(typeof client, "function"); assert.equal(typeof agent, "function");')
 nix profile add --profile "$temporary/profile" "$checkout#role-orchestrator"
 
 cat > "$temporary/bin/fixture-path-command" <<'COMMAND'

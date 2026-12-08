@@ -2,6 +2,10 @@
 
 Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
 
+## Unreleased — ACP dependency refresh
+
+- Update the pinned ACP v1 SDK to 2.12.1 and remove bundled Codex ACP and its transitive Codex CLI. External executor selection remains user-owned; distribution checks cover installation without bundled Codex.
+
 ## Unreleased — C31 — Orchestration efficiency and native capability utilization
 
 - Conservative same-Invocation presentation of duplicated accepted Finding bodies, bounded read-only MCP discovery metadata and explicit Worker namespace guidance; original history and permissions unchanged. Engineering and native verification tracked separately.

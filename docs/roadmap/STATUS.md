@@ -1,5 +1,11 @@
 # Current engineering status
 
+## ACP dependency refresh — provisional checkpoint
+
+- Baseline `ce883fe80fde6c705cd9a3c65dbc1bf5d65f6ddf` (C31 merged). Target: ACP SDK 2.12.1, remove codex-acp 2.5.0 and its unused transitive Codex binaries from runtime and development dependencies. Existing provider launch configuration and ACP v1 semantics remain unchanged.
+- Static inspection: no codex-acp import or test fixture requirement found; the old Nix distribution probe directly invoked the bundled transitive Codex CLI. Replace it with absence and SDK import checks, retaining the existing external executable fixture and installed CLI checks (A37/A42/M03).
+- The SDK tag package metadata and two independent npm lock records agree on the SDK 2.12.1 metadata/integrity; preserve remaining locked versions, including required Zod peer 4.6.7. Local npm registry DNS is unavailable, Node is 22 rather than 24, and Nix is absent. Lock regeneration against npm, all regression checks and native ACP acceptance are UNVERIFIED. The existing npmDepsHash is stale until a successful Nix prefetch or build reports its replacement. This checkpoint is not merge-ready.
+
 ## C31-R1 — Conservative Optimization Verification & Interface Clarity
 
 - Remediation baseline `64b890b3334838d99e4a1710fb9db975a2be4dce` equals branch HEAD before work; all 5 workflows and 14 jobs SUCCESS, 1082/1082 root, 899/899 integration, 15/15 PTY. [Static](https://github.com/apathoid/role-orchestrator/actions/runs/47689881871), [regression](https://github.com/apathoid/role-orchestrator/actions/runs/47689881861), [comparative](https://github.com/apathoid/role-orchestrator/actions/runs/47689881872), [resources](https://github.com/apathoid/role-orchestrator/actions/runs/47689881980), [distribution](https://github.com/apathoid/role-orchestrator/actions/runs/47689881866).
