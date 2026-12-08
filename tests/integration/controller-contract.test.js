@@ -329,6 +329,27 @@ test('C27 actual ControllerIntent example follows the selected transport and neg
   }finally{await api.close();}
 });
 
+ 
+test('C32 final with optional findings needs no additional Invocation', async () => {
+  for(const mode of ['legacy','intent']){
+    const claim={findingId:'final',claim:'A reusable conclusion',subject:'fixture',supports:[],uncertainties:[]};
+    const fx=setup({maxInvocations:1,respond(inv){
+      const contextCursor=inv.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+      if(mode==='legacy')return final(inv,{contextCursor,findings:[{...claim,author:inv.profile.profileId}]});
+      const intent={finalAssessment:{overall:'complete',answer:'Direct answer'},findings:[claim]};
+      return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:intent,controllerDeclaration:{kind:'intent',value:intent}};
+    }});
+    try{
+      const state=await(await fx.api.submit(request())).completion;
+      assert.deepEqual(fx.respondErrors,[]);
+      assert.equal(state.status,'finished');
+      assert.equal(state.assessment.answer,'Direct answer');
+      assert.equal(fx.invocations.length,1);
+      const accepted=state.events.find(event=>event.kind==='controller.responded');
+      assert.deepEqual(accepted.decision.findings,[{...claim,author:'primary',supersedes:undefined}]);
+    }finally{await fx.api.close();}
+  }
+});
 
 test('C32 selected Worker knowledge uses shared guidance without changing ordinary output or scope', async () => {
   const role = {kind:'role',value:{id:'fixture-role',instructions:'Literal role: author (your profileId), Set the assessment author to your profileId.'}};

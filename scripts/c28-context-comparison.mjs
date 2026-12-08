@@ -147,6 +147,54 @@ async function controllerFixture({turns=1,raw=0,findings=0,mode='legacy',reports
     return {snapshot:decoded.value,invocation,declarations,ordinaryReports,matchedInvocations};
   }finally{await fixture.api.close();}
 }
+// Match actual Worker Invocation inputs from independent deterministic Operations.
+async function c32WorkerFixture(version,selected){
+  let turns=0,snapshot,invocation,action,catalog;
+  const role={kind:'role',value:{id:'fixture-role',instructions:'Literal role: author (your profileId), Set the assessment author to your profileId.'}};
+  const skill={kind:'skill',value:{id:'fixture-skill',instructions:'Literal skill 🧪'}};
+  const known={findingId:'known',author:'primary',claim:'Reusable claim',subject:'fixture',supports:[],uncertainties:[]};
+  const fx=version.setup({maxInvocations:5,extraCatalog:[role,skill],async respond(call){
+    if(call.kind==='delegate'){
+      snapshot=await fx.api.inspect(call.operationId);invocation=call;
+      return {dispatchCertainty:'sent',outcome:outcome(call.attemptId),output:'Ordinary report'};
+    }
+    const host=hostOf(call.context);
+    if(++turns===1)return version.final(call,{contextCursor:host.contextCursor,finalAssessment:undefined,
+      findings:[known],nextController:{continue:true}});
+    if(turns===2){
+      catalog=host.catalog;
+      action={actionId:'selected',kind:'delegate',profileId:'primary',roleId:'fixture-role',skills:['fixture-skill'],
+        objective:'Read selected material',expectedResult:'ordinary report',contextRefs:selected?['finding:known']:[],dependsOn:[]};
+      return version.final(call,{contextCursor:host.contextCursor,finalAssessment:undefined,additions:[action],
+        waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:action.actionId}]}});
+    }
+    assert.ok(call.context.some(item=>item.value==='Ordinary report'));
+    return version.final(call,{contextCursor:host.contextCursor});
+  }});
+  try {
+    const done=await(await fx.api.submit(request({text:'Literal task 🧪',userConstraints:['exact']}))).completion;
+    assert.deepEqual(fx.respondErrors,[]);
+    assert.equal(done.status,'finished');
+    assert.equal(turns,3);
+    assert.equal(fx.invocations.filter(call=>call.kind==='delegate').length,1);
+    return {snapshot,invocation,action,catalog};
+  }finally{await fx.api.close();}
+}
+function c32WorkerMeasure(version,fixture){
+  const {snapshot,invocation,action,catalog}=fixture;
+  const render=()=>version.renderInvocationPrompt(invocation,'synthetic transport');
+  const prompt=render(),samples=[],handoffSamples=[];
+  for(let i=0;i<5;i++){
+    let start=performance.now();const rendered=render();samples.push(performance.now()-start);
+    assert.equal(rendered,prompt);
+    start=performance.now();const prepared=version.prepareHandoff(snapshot,action,catalog);
+    handoffSamples.push(performance.now()-start);
+    assert.equal(prepared.kind,'accepted');
+    assert.deepEqual(prepared.handoff.instructions,invocation.instructions);
+  }
+  return {bytes:Buffer.byteLength(prompt),instructionBytes:bytes(invocation.instructions),
+    contextBytes:bytes(invocation.context),samples,handoffSamples,scope:'actual fixture Invocation; same selected context; no native inference'};
+}
 // Deterministic admitted concurrency: the second Worker completes after
 // the previous Controller's dispatch and before its Decision commit.
 async function boundaryFixture(){
@@ -311,6 +359,19 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   assert.deepEqual(await readFile(join(c32dir,'package-lock.json')),await readFile(join(root,'package-lock.json')));
   await symlink(resolve(root,'node_modules'),join(c32dir,'node_modules'),'dir');
   const c32base=await load(c32dir);
+  for(const selected of [false,true]){
+    const b=await c32WorkerFixture(c32base,selected),c=await c32WorkerFixture(after,selected);
+    for(const field of ['kind','operationId','attemptId','actionId','profile','objective','expectedResult',
+      'userConstraints','skillInstructions','context','authorityRef','workspaceContext','requiredCapabilities']){
+      assert.deepEqual(c.invocation[field],b.invocation[field],field);
+    }
+    assert.deepEqual(c.action,b.action);
+    assert.deepEqual(c.catalog,b.catalog);
+    assert.deepEqual(c.invocation.instructions,selected?[...b.invocation.instructions,after.findingUseGuidance]:b.invocation.instructions);
+    const before=c32WorkerMeasure(c32base,b),current=c32WorkerMeasure(after,c);
+    if(!selected)assert.equal(current.bytes,before.bytes);
+    console.log('C32_WORKER '+JSON.stringify({selected,baseline:c32sha,before,after:current}));
+  }
   assert.equal(after.defaultContextBudgets.controllerMaxBytes,262144);
   const c31versions=[['before',c31base],['remediation',c31remediation],['after',after]];
   for(const settings of [{turns:0,findings:0},{turns:1,findings:0,followup:true},{turns:5,findings:2,mode:'intent_mcp'},{turns:12,findings:12,mode:'intent_mcp'}]){
