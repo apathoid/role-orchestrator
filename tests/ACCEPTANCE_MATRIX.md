@@ -596,20 +596,46 @@ Synthetic regression source: `tests/integration/c16-controller-reliability.test.
 | A203 | R03,R11,R12,R16,R21,R25,R29,R31 | C31: Matched final Invocation comparisons: net bytes, unique information, completeness/coverage, construction time/resource cost, no-duplicate and long histories; no disproportionate new complexity or claim of native savings from bytes. | ENGINEERING PASS — B/C/R, 256 KiB and moderate/heavy/direct scenarios; information/coverage equal, native quality and efficiency UNVERIFIED |
 | A204 | R05,R07,R08,R09,R10,R11,R14,R15,R16,R18,R19,R20,R21,R22,R23,R24,R25,R26,R28,R29,R30,R31 | C31: Preserve C28/C30 contracts and existing native/ordinary paths, actual scoped payload and independent runtimes; mandatory exact-SHA CI, package/Nix/PTy and existing suites; no new runtime state or gates. | ENGINEERING PASS at C31-R1 implementation SHA — 5/5 workflows, 14/14 jobs; final evidence-only HEAD CI separate; see STATUS |
 | A205 | R02,R03,R04,R07,R08,R09,R11,R12,R13,R16,R18,R19,R20,R26,R27,R31 | C31: Separate native matched whole-Operation quality and efficiency comparisons, direct-provider control where applicable, actual approval evidence/optional Worker chain, local/cloud where available; no preference/usage quota; UNVERIFIED without native evidence. | OPEN — native UNVERIFIED |
-| A206 | R03,R04,R11,R12,R17,R18,R20,R24,R32,R33 | C32: Audit actual Controller/Worker payloads, native delivery modes, fallback, structured plugin and selected contexts. Distinguish internal contract, adapter support, model-facing read/use/publication/evidence availability and actual native usability. | ENGINEERING AUDIT — native availability UNVERIFIED |
+| A206 | R03,R04,R11,R12,R17,R18,R20,R24,R32,R33 | C32: Audit actual Controller/Worker payloads, native delivery modes, fallback, structured plugin and selected contexts. Distinguish internal contract, adapter support, model-facing read/use/publication/evidence availability and actual native usability. | ENGINEERING PASS — R1 delivery audit; native availability UNVERIFIED |
 | A207 | R03,R11,R12,R13,R24 | C32: Explain practical value of model-selected reusable claims, provenance and uncertainty; recommendation conditional on model judgment. Separate reading/using existing findings from ability to publish; no mandatory reporting or false publication promise. | ENGINEERING PASS — implementation SHA in STATUS |
 | A208 | R04,R11,R12,R15,R16,R21,R24 | C32: Explain Operation/Invocation lifecycle; distinguish persistence, availability, bounded delivery, scope, retrieval and actual use; no guaranteed full native history, freshness or verification. | ENGINEERING PASS — implementation SHA in STATUS |
 | A209 | R02,R03,R05,R11,R12,R13,R16,R23,R24 | C32: No findings or Workers required; final with findings requires no extra Invocation; optional findings-channel absence/error alone does not invalidate successful ordinary output, require retry or alter native outcome semantics. | ENGINEERING PASS — implementation SHA in STATUS |
 | A210 | R03,R04,R05,R13,R16,R17,R18,R20 | C32: Explain actual RO Worker profile/role/context, potential specialization/concurrency/assessment and coordination costs; no guaranteed isolation, savings or native capability. | ENGINEERING PASS — implementation SHA in STATUS |
 | A211 | R02,R03,R07,R08,R09,R10,R13,R17,R18,R20,R24,R32,R33 | C32: Preserve autonomy, native environment and mechanisms; discoverability follows availability, not usage history/model identity; no preference, mandatory workflow, new required transport capability or environment control. | ENGINEERING PASS — implementation SHA in STATUS |
 | A212 | R03,R12,R18,R20,R24 | C32: Mode-correct Decision/ControllerIntent author rules, actual alias/envelope and fallback, without prose-dependent replacements; preserve arbitrary role/profile/skill/custom instruction content and structured provider path; examples valid if changed. | ENGINEERING PASS — implementation SHA in STATUS |
-| A213 | R04,R08,R11,R12,R17,R18,R20,R24 | C32: Establish actual read/use, publication and live evidence paths per adapter/version; distinguish scoped read authority, reference integrity and admission; record uncertainty. | ENGINEERING AUDIT — native availability UNVERIFIED |
+| A213 | R04,R08,R11,R12,R17,R18,R20,R24 | C32: Establish actual read/use, publication and live evidence paths per adapter/version; distinguish scoped read authority, reference integrity and admission; record uncertainty. | ENGINEERING PASS — R1 delivery audit; native availability UNVERIFIED |
 | A214 | R03,R04,R05,R08,R11,R12,R16,R18,R23,R24 | C32: Justified minimal shared knowledge integration via existing contracts or NO CHANGE/separate proposal; no Controller-specific authority/lifecycle expansion, new public contract, early admission, required submission or parallel store. | RESEARCH COMPLETE — NO CHANGE |
 | A215 | R05,R07,R08,R09,R10,R11,R14,R15,R16,R18,R19,R20,R21,R22,R23,R24,R25,R26,R28,R29,R30,R31 | C32: Preserve C28/C30/C31, original history and native/ordinary paths, trusted authority, scope including no new reference-existence disclosure, resources, cancellation, late/unknown outcome, identity and external plugin compatibility. | ENGINEERING PASS — implementation SHA in STATUS |
 | A216 | R03,R11,R12,R16,R21,R24,R25,R29,R31 | C32: Matched actual rendered prompts and original instruction integrity, discoverability, source/coverage, bytes and construction overhead; retain historical comparisons and mandatory exact-SHA CI. No native savings inferred from bytes. | ENGINEERING PASS — implementation SHA in STATUS |
 | A217 | R02,R03,R04,R07,R08,R09,R11,R12,R13,R16,R18,R19,R20,R26,R27,R31 | C32: Separate matched native N32 scenarios, direct-provider control where applicable, actual context/truncation and inference overhead, independent quality and justified reuse/delegation, no usage quota; UNVERIFIED without sufficient actual evidence. | OPEN — native UNVERIFIED |
 
 C32 approved scope: [detailed plan](../docs/roadmap/C32_CAPABILITY_CLARITY.md). A206–A217 map to existing R requirements. Guidance/renderer changes, matched comparison, exact implementation SHA CI and C32.4 NO CHANGE source audit are recorded in STATUS and DECISIONS. A207–A212/A215/A216 engineering PASS at the implementation checkpoint; A214 research complete NO CHANGE; A206/A213 source/fixture audit with external native versions and availability UNVERIFIED. Evidence-only documentation follow-up requires separate CI. A217 remains separate native acceptance; no synthetic native PASS. Existing prior criteria and evidence remain unchanged.
+
+### C32-R1 — Knowledge Guidance Consistency & Verification
+
+Remediation baseline `934cb77ee8eedccfd019b7a82020cd3ce1fea391`; implementation checkpoint `e317584d65b989b66d0a57da9ad22ba8edfbfeeb`; see STATUS for exact-SHA CI including first failure and successful unchanged rerun, DECISIONS for V01–V10. These supplemental criteria do not replace A206–A217.
+
+| ID | Evidence | Engineering disposition |
+| --- | --- | --- |
+| C32R1-E01 | Actual admitted Finding arrives during reservation/open; baseline loses guidance, remediation retains it. | PASS |
+| C32R1-E02 | Independent common guidance survives complete, truncated and omitted delivery; no false availability promise. | PASS |
+| C32R1-E03 | Actual Invocation rehash matches durable route; changed request differs; existing retry checks pass. | PASS |
+| C32R1-E04 | Independent history scan removed; no additional index/cache. | PASS |
+| C32R1-E05 | Compact knowledge and Worker capability explanations retain unique semantics. | PASS |
+| C32R1-E06 | Literal role/skill and repeated Unicode task constraints preserved at receiving boundaries. | PASS |
+| C32R1-E07 | Scoped retrieval, denied unselected record, ordinary reports and unchanged Invocation count. | PASS |
+| C32R1-E08 | Reservation/open barriers, parallel Workers and queued cancellation exercised. | PASS |
+| C32R1-E09 | B/C/R comparisons on 12/260-event accepted histories; context/coverage equality, bytes and timings. | PASS |
+| C32R1-E10 | V01–V10 actual SDK child/CLI stdin/structured ProviderPort audit. | PASS |
+| C32R1-E11 | Final MCP Finding admitted only after end_turn, correct author/identity and one Invocation. | PASS |
+| C32R1-E12 | C32.4 research extended; NO CHANGE; actual external executor versions/native use unverified. | PASS |
+| C32R1-E13 | C28–C32 contracts unchanged and regression suites passed. | PASS |
+| C32R1-E14 | All five mandatory workflows pass exact implementation SHA; Regression rerun after one intermittent C30 test failure, no test changes. | PASS |
+| C32R1-E15 | STATUS/DECISIONS/matrix/native procedure record actual evidence; docs-only HEAD requires separate CI. | PASS |
+| C32R1-E16 | Engineering results separated from native acceptance; A217 remains OPEN/UNVERIFIED. | PASS |
+
+A206/A213 engineering delivery audit complete; A207–A212/A215/A216 engineering PASS at R; A214 research NO CHANGE; A217 OPEN/UNVERIFIED. No native PASS inferred, no earlier obligation superseded.
+
 
 C31 approved scope: [detailed plan](../docs/roadmap/C31_ORCHESTRATION_EFFICIENCY.md). A195–A205 map to existing R requirements above; planned criteria are not evidence of PASS. Prior criteria, results and native obligations retain their recorded scope. See STATUS for implementation and exact-SHA evidence.
 
