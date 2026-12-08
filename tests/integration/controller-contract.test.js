@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { assessmentAnswerGuidance, decisionContract, decisionCoordinationContract, decisionCoordinationRules, decisionExample } from '../../src/application/decision-instructions.js';
 import { controllerIntentContract, controllerIntentInputDescription } from '../../src/application/controller-intent-instructions.js';
-import { workerRequestHash } from '../../src/application/worker-request-identity.js';
+import {lateFindingFixture} from '../fixtures/c32-r1.js';
 import { controllerInstructions, findingUseGuidance } from '../../src/application/controller-context.js';
 import { decodeDecision } from '../../src/core/contracts.js';
 import { decodeControllerIntent } from '../../src/core/controller-intent.js';
@@ -395,3 +395,12 @@ test('C32 selected Worker knowledge uses shared guidance without changing ordina
     assert.equal(fx.invocations.filter(inv=>inv.kind==='delegate').length,1);
   } finally { await fx.api.close(); }
 });
+
+for(const [boundary,budget] of [['reserve',65536],['open',65536],['open',1024],['open',1]]){
+  test('C32-R1 actual late Finding at '+boundary+' budget '+budget,{timeout:15000},async()=>{
+    const result=await lateFindingFixture(undefined,boundary,budget);
+    assert.ok(result.instructions.includes(findingUseGuidance));
+    assert.equal(result.instructions.filter(i=>i===findingUseGuidance).length,1);
+    assert.equal(result.invocations,4);
+  });
+}

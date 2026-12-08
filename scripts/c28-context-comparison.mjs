@@ -15,6 +15,7 @@ import {randomUUID} from 'node:crypto';
 import {createLocalStateStore} from '../src/adapters/state/local-store.js';
 import {declarationFixture,lateWorkerFixture,attributionFixture,statusLookupFixture} from '../tests/fixtures/c28-r2.js';
 import {fragmentedCorrection,assertCorrectionIdentity} from '../tests/fixtures/c28-r3.js';
+import {lateFindingFixture} from '../tests/fixtures/c32-r1.js';
 
 const baseline='4c04f6799cf41bd752a82a603d890d2dbbef2c1e';
 const reviewBaseline='5296dc766bee57fd59bf17435d2eb8baf537f345';
@@ -370,6 +371,15 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   assert.deepEqual(await readFile(join(c32r1dir,'package-lock.json')),await readFile(join(root,'package-lock.json')));
   await symlink(resolve(root,'node_modules'),join(c32r1dir,'node_modules'),'dir');
   const c32candidate=await load(c32r1dir);
+  for(const boundary of ['reserve','open']){
+    const red=await lateFindingFixture(c32candidate,boundary),green=await lateFindingFixture(after,boundary);
+    assert.ok(!red.instructions.includes(c32candidate.findingUseGuidance));
+    assert.ok(green.instructions.includes(after.findingUseGuidance));
+    assert.deepEqual(green.context,red.context);
+    assert.notEqual(red.hash,green.hash);
+    console.log('C32R1_LATE '+JSON.stringify({boundary,red:{before:red.beforeRevision,dispatch:red.dispatchRevision,guidance:false,invocations:red.invocations},
+      green:{before:green.beforeRevision,dispatch:green.dispatchRevision,guidance:true,invocations:green.invocations},contextEqual:true,hashChanged:true}));
+  }
   for(const selected of [false,true]){
     const b=await c32WorkerFixture(c32base,selected),c=await c32WorkerFixture(c32candidate,selected),r=await c32WorkerFixture(after,selected);
     for(const field of ['kind','operationId','attemptId','actionId','profile','objective','expectedResult',
