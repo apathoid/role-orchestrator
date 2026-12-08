@@ -250,7 +250,7 @@ for (const declined of [false, true]) {
         'exec', '--json', '--skip-git-repo-check', '--model=fixture-model', '--profile=operator-profile', '-',
       ]);
       if (invocation.kind === 'delegate') {
-        assert.deepEqual(invocation.instructions, ['Review and follow operator settings']);
+        assert.deepEqual(invocation.instructions, ['Review and follow operator settings', findingUseGuidance]);
         emit('item.completed', {item: {type: 'command_execution', id: 'check', command: 'git status',
           status: ${declined ? "'declined'" : "'completed'"}, exit_code: ${declined ? 'null' : '0'}}});
         message('Review result');

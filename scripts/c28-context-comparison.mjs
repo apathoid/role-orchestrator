@@ -201,6 +201,60 @@ function c32WorkerMeasure(version,fixture){
   return {bytes:Buffer.byteLength(prompt),instructionBytes:bytes(invocation.instructions),
     contextBytes:bytes(invocation.context),samples,handoffSamples,scope:'actual fixture Invocation; same selected context; no native inference'};
 }
+// Generate a valid accepted history with actual ordinary Worker results and
+// Findings at opposite ends; benchmark the same prospective handoff inputs
+// against each pinned implementation. No invented journal or native inference.
+async function c32r1History(count){
+  const actions=Array.from({length:count},(_,i)=>({actionId:'long-'+i,kind:'delegate',profileId:'primary',
+    objective:'Produce report '+i,expectedResult:'ordinary report',contextRefs:[],dependsOn:[]}));
+  let snapshot,catalog,turns=0;
+  const fx=setup({maxConcurrentInvocations:2,maxInvocations:count+2,context:{controllerMaxBytes:1048576},
+    async respond(inv){
+      if(inv.kind==='delegate'){
+        const i=Number(inv.actionId.slice(5));
+        const findings=i===0||i===count-1?[{findingId:i===0?'early':'late',author:'primary',
+          claim:'Retained knowledge '+ 'x'.repeat(3000),subject:'fixture',supports:[],uncertainties:[]}]:undefined;
+        return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'Long report '+i,findings};
+      }
+      const host=hostOf(inv.context);
+      if(++turns===1)return final(inv,{contextCursor:host.contextCursor,finalAssessment:undefined,additions:actions,
+        waitPolicy:{kind:'all_requested',targets:actions.map(a=>({kind:'action',id:a.actionId}))}});
+      snapshot=await fx.api.inspect(inv.operationId);catalog=host.catalog;
+      assert.ok(inv.context.some(i=>i.value==='Long report '+(count-1)));
+      return final(inv,{contextCursor:host.contextCursor});
+    }});
+  try{
+    const done=await(await fx.api.submit(request())).completion;
+    assert.deepEqual(fx.respondErrors,[]);
+    assert.equal(done.status,'finished');assert.equal(turns,2);
+    assert.equal(fx.invocations.length,count+2);
+    assert.equal(decodeSnapshot(encodeSnapshot(snapshot)).kind,'accepted');
+    return {snapshot,catalog,invocations:fx.invocations.length};
+  }finally{await fx.api.close();}
+}
+function c32r1Measure(version,{snapshot,catalog},refs,budget,repetitions){
+  const action={actionId:'benchmark',kind:'delegate',profileId:'primary',objective:'Inspect',expectedResult:'ordinary report',
+    contextRefs:refs,dependsOn:[]};
+  const handoffSamples=[],contextSamples=[],renderSamples=[];
+  let context,instructions,prompt;
+  for(let trial=0;trial<7;trial++){
+    let h=0,c=0,p=0;
+    for(let i=0;i<repetitions;i++){
+      let start=performance.now();const prepared=version.prepareHandoff(snapshot,action,catalog);h+=performance.now()-start;
+      assert.equal(prepared.kind,'accepted');
+      start=performance.now();const projected=version.handoffContext(snapshot,refs,budget,undefined,true);c+=performance.now()-start;
+      const invocation={...prepared.handoff,attemptId:'benchmark-attempt',context:projected,timeoutMs:null,signal:new AbortController().signal};
+      start=performance.now();const rendered=version.renderInvocationPrompt(invocation,'synthetic transport');p+=performance.now()-start;
+      if(context){
+        assert.deepEqual(projected,context);assert.deepEqual(invocation.instructions,instructions);assert.equal(rendered,prompt);
+      }else{context=projected;instructions=invocation.instructions;prompt=rendered;}
+    }
+    handoffSamples.push(h/repetitions);contextSamples.push(c/repetitions);renderSamples.push(p/repetitions);
+  }
+  return {context,instructions,metrics:{promptBytes:Buffer.byteLength(prompt),instructionBytes:bytes(instructions),
+    contextBytes:bytes(context),coverage:context.map(i=>({ref:i.ref,completeness:i.completeness})),
+    handoffSamples,contextSamples,renderSamples}};
+}
 // Deterministic admitted concurrency: the second Worker completes after
 // the previous Controller's dispatch and before its Decision commit.
 async function boundaryFixture(){
@@ -399,6 +453,35 @@ await withOwnedRun('c28-context-comparison',async directory=>{
     assert.deepEqual(r.invocation.instructions,[...b.invocation.instructions,after.findingUseGuidance]);
     assert.deepEqual(r.action,b.action);assert.deepEqual(r.catalog,b.catalog);
     console.log('C32R1_WORKER '+JSON.stringify({selected,B:before,C:current,R:c32WorkerMeasure(after,r)}));
+  }
+  for(const count of [2,64]){
+    const history=await c32r1History(count);
+    const records=after.operationHistory(history.snapshot);
+    const firstReport=records.find(i=>i.value==='Long report 0').ref;
+    const lastReport=records.find(i=>i.value==='Long report '+(count-1)).ref;
+    const cases=[
+      {name:'empty',refs:[],budget:65536,repetitions:1},
+      {name:'ordinary',refs:[firstReport,lastReport],budget:65536,repetitions:1},
+      {name:'early',refs:['finding:early'],budget:65536,repetitions:1},
+      ...(count===64?[
+        {name:'late',refs:['finding:late'],budget:65536,repetitions:1},
+        {name:'mixed',refs:['finding:early','finding:late',lastReport],budget:65536,repetitions:1},
+        {name:'partial',refs:['finding:late'],budget:1024,repetitions:1},
+        {name:'multiple',refs:[firstReport,lastReport],budget:65536,repetitions:8},
+      ]:[]),
+    ];
+    for(const settings of cases){
+      const {refs,budget,repetitions}=settings;
+      const b=c32r1Measure(c32base,history,refs,budget,repetitions);
+      const c=c32r1Measure(c32candidate,history,refs,budget,repetitions);
+      const r=c32r1Measure(after,history,refs,budget,repetitions);
+      assert.deepEqual(r.context,b.context);assert.deepEqual(r.context,c.context);
+      assert.deepEqual(r.instructions,[...b.instructions,after.findingUseGuidance]);
+      assert.deepEqual(c.instructions,refs.some(ref=>ref.startsWith('finding:'))?[...b.instructions,c32candidate.findingUseGuidance]:b.instructions);
+      if(settings.name==='partial')assert.equal(r.context.find(i=>i.ref==='finding:late')?.completeness,'truncated');
+      console.log('C32R1_HISTORY '+JSON.stringify({count,events:history.snapshot.events.length,historyInvocations:history.invocations,
+        settings,B:b.metrics,C:c.metrics,R:r.metrics,scope:'same accepted snapshot, prospective handoff/context/renderer; timing per handoff, ms'}));
+    }
   }
   assert.equal(after.defaultContextBudgets.controllerMaxBytes,262144);
   const c31versions=[['before',c31base],['remediation',c31remediation],['after',after]];

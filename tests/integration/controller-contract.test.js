@@ -9,7 +9,7 @@ import { decodeDecision } from '../../src/core/contracts.js';
 import { decodeControllerIntent } from '../../src/core/controller-intent.js';
 import { startMcpBridge } from '../../src/adapters/mcp-bridge.js';
 import { parseDecisionText, renderInvocationPrompt } from '../../src/adapters/invocation-prompt.js';
-import { setup, final } from '../fixtures/application.js';
+import { setup, final, abortOnly } from '../fixtures/application.js';
 import { outcome, request } from '../fixtures/core.js';
 
 test('C12R.10 shared Decision example decodes and admits with actual invocation ids', async () => {
@@ -404,3 +404,28 @@ for(const [boundary,budget] of [['reserve',65536],['open',65536],['open',1024],[
     assert.equal(result.invocations,4);
   });
 }
+
+
+test('C32-R1 cancelling an Operation while a Worker waits for a slot never dispatches that Worker',{timeout:15000},async()=>{
+  const waiting=Promise.withResolvers();
+  const actions=['source','queued'].map(actionId=>({actionId,kind:'delegate',profileId:'primary',
+    objective:actionId,expectedResult:'ordinary report',contextRefs:['finding:future'],dependsOn:[]}));
+  const fx=setup({maxConcurrentInvocations:1,maxInvocations:4,
+    emit(event){if(event.eventName==='action.deferred'&&event.actionId==='queued')waiting.resolve();},
+    async respond(inv){
+      if(inv.kind==='controller')return final(inv,{contextCursor:inv.context.find(i=>i.ref==='host:invocation-context').value.contextCursor,
+        finalAssessment:undefined,additions:actions,waitPolicy:{kind:'all_requested',targets:actions.map(a=>({kind:'action',id:a.actionId}))}});
+      assert.equal(inv.actionId,'source');
+      assert.ok(inv.instructions.includes(findingUseGuidance));
+      await abortOnly(inv.signal);
+    }});
+  try{
+    const task=await fx.api.submit(request());
+    await waiting.promise;
+    await fx.api.cancel(task.operation.operationId);
+    const state=await task.completion;
+    assert.equal(state.status,'cancelled');
+    assert.deepEqual(fx.invocations.filter(inv=>inv.kind==='delegate').map(inv=>inv.actionId),['source']);
+    assert.ok(!state.attempts.some(a=>a.actionId==='queued'&&a.dispatchCertainty!=='not_sent'));
+  }finally{waiting.resolve();await fx.api.close();}
+});
