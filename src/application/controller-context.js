@@ -13,7 +13,7 @@ import { pendingControllerDecision, pendingControllerReasoning, acceptedSettings
 
 // Shared meaning of received knowledge; publication and transport rules belong
 // to their actual delivery contracts, not to this read/use guidance.
-export const findingUseGuidance = 'Findings preserve model-selected, reusable claims (model_claim, not Host-confirmed facts) with authors, supporting refs and uncertainties, addressed as finding:<id>. Within an Operation they can carry knowledge across Invocations, profiles and user continuations when native history is unavailable. You decide applicability, reuse and verification. They complement ordinary results, summaries and native context. Retention, bounded delivery and optional retrieval depend on scope, budgets and available interfaces; storage guarantees neither access nor completeness.';
+export const findingUseGuidance = 'Findings preserve model-selected, reusable claims (model_claim, not Host-confirmed facts) with authors, supporting refs and uncertainties, addressed as finding:<id>. Within an Operation they can carry knowledge across Invocations, profiles and user continuations when native history is unavailable, avoiding needless repeat investigation. You decide applicability, reuse and verification. They complement ordinary results, summaries and native context. Retention does not guarantee access or completeness; delivery and optional retrieval depend on scope, budgets and available interfaces.';
 
 export const controllerInstructions = [
   'You own the task approach, coordination, and assessment. A direct answer is valid.',
