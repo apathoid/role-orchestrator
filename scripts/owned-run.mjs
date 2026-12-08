@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { resolve, basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -33,4 +34,24 @@ export async function withOwnedRun(checkId, run) {
       await rm(directory, { recursive: true, force: true });
     }
   }
+}
+
+// Install the archived revision's own runtime lock, not the current checkout's
+// tree. Setup is outside measured samples and confined to the owned run.
+export async function installHistoricalDependencies(directory) {
+  const lockPath = join(directory, 'package-lock.json');
+  const before = await readFile(lockPath);
+  const result = spawnSync('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], {
+    cwd: directory, encoding: 'utf8', timeout: 180_000, killSignal: 'SIGKILL',
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(await readFile(lockPath), before, 'Historical lock changed');
+  const lock = JSON.parse(before.toString('utf8'));
+  const sdk = lock.packages['node_modules/@agentclientprotocol/sdk']?.version;
+  if (sdk) {
+    const installed = JSON.parse(await readFile(join(directory, 'node_modules/@agentclientprotocol/sdk/package.json'), 'utf8'));
+    assert.equal(installed.version, sdk);
+  }
+  return sdk ?? null;
 }

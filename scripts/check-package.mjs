@@ -30,6 +30,15 @@ await withOwnedRun(removal ? 'C00-removal' : 'C00-package', async (directory, ru
     assert.deepEqual(await readFile(join(product, 'package-lock.json')), await readFile(join(root, 'package-lock.json')));
     await assert.rejects(access(join(product,'node_modules','typescript')), {code:'ENOENT'});
     await assert.rejects(access(join(product,'node_modules','@types','node')), {code:'ENOENT'});
+    await assert.rejects(access(join(product, 'node_modules', '@agentclientprotocol', 'codex-acp')), { code: 'ENOENT' });
+    await assert.rejects(access(join(product, 'node_modules', '@openai', 'codex')), { code: 'ENOENT' });
+    checked(process.execPath, ['--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import { PROTOCOL_VERSION, client, agent } from '@agentclientprotocol/sdk';
+      assert.equal(PROTOCOL_VERSION, 1);
+      assert.equal(typeof client, 'function');
+      assert.equal(typeof agent, 'function');
+    `], product, { ...process.env, PATH: '' });
   }
   const [packed] = JSON.parse(checked('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', directory], product));
   assert.ok(packed.files.some(({ path }) => path === pkg.exports.slice(2)));

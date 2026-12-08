@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
-import { root, withOwnedRun } from './owned-run.mjs';
+import { root, withOwnedRun, installHistoricalDependencies } from './owned-run.mjs';
 
 const corrective=process.argv.includes('--c15r');
 const baseline=corrective?'6d3da730b49dfec77bcb12cce3bbbfe007fc16fd':'c5c4fca422b895b1962d7c2521cb168ac50ec655';
@@ -77,16 +77,8 @@ await withOwnedRun('C15-benchmark',async cwd=>{
   const old=join(cwd,'baseline');await mkdir(old);
   const archive=checked('git',['archive',baseline]);
   checked('tar',['-x','-C',old],{input:archive});
-  // Historical code shares the installed dependency tree. Every dependency it
-  // actually locked must remain byte-identical in resolution and metadata.
-  // C24 adds YAML; additional current-only packages do not change that baseline.
-  const baselineLock=JSON.parse(await readFile(join(old,'package-lock.json'),'utf8'));
-  const currentLock=JSON.parse(await readFile(join(root,'package-lock.json'),'utf8'));
-  for(const [key,value] of Object.entries(baselineLock.packages)){
-    if(key==='')continue;
-    assert.deepEqual(currentLock.packages[key],value,'Historical dependency changed: '+key);
-  }
-  await symlink(join(root,'node_modules'),join(old,'node_modules'),'dir');
+  const baselineSdk=await installHistoricalDependencies(old);
+  const currentSdk=JSON.parse(await readFile(join(root,'node_modules/@agentclientprotocol/sdk/package.json'),'utf8')).version;
   const work=join(cwd,'work');await mkdir(work);
   const config=join(work,'config.json');
   const configure=async native=>writeFile(config,JSON.stringify({
@@ -115,5 +107,5 @@ await withOwnedRun('C15-benchmark',async cwd=>{
     results.get(name).push(sample);
   }
   const report=Object.fromEntries([...results].map(([name,samples])=>[name,summarize(samples)]));
-  console.log((corrective?'C15R_HISTORY_BENCHMARK ':'C15_BENCHMARK ')+JSON.stringify({baseline,current:String(checked('git',['rev-parse','HEAD'])).trim(),node:process.version,rounds:3,units:'ms and bytes; median',report}));
+  console.log((corrective?'C15R_HISTORY_BENCHMARK ':'C15_BENCHMARK ')+JSON.stringify({baseline,current:String(checked('git',['rev-parse','HEAD'])).trim(),node:process.version,sdk:{baseline:baselineSdk,current:currentSdk,fixture:currentSdk},scope:'revision-specific locked dependencies; timing includes SDK differences',rounds:3,units:'ms and bytes; median',report}));
 });

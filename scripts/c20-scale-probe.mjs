@@ -8,7 +8,7 @@ import { readdir, stat } from 'node:fs/promises';
 import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
 import { request } from '../tests/fixtures/core.js';
-import { withOwnedRun } from './owned-run.mjs';
+import { withOwnedRun, installHistoricalDependencies } from './owned-run.mjs';
 
 assert.equal(typeof global.gc,'function','run with --expose-gc');
 const profile={profileId:'primary',providerId:'fixture',model:'fixture'};
@@ -207,8 +207,8 @@ await withOwnedRun('C30R2-artifact-ranges',async directory=>{
 });
 
 
-// C30-R4/R5: exact pre-R4 and reviewed R4 ACP Hosts versus current, using the same pinned SDK,
-// Store and deterministic ProviderPort. No production instrumentation.
+// C30-R4/R5: exact pre-R4 and reviewed R4 ACP Hosts versus current, using each
+// revision's locked SDK, the same current Store, client and deterministic ProviderPort.
 await withOwnedRun('C30R4-session-comparison',async directory=>{
   const {execFileSync}=await import('node:child_process');
   const {pathToFileURL,fileURLToPath}=await import('node:url');
@@ -220,11 +220,12 @@ await withOwnedRun('C30R4-session-comparison',async directory=>{
   const baseline='74d71b84996b51a7a2c099aaa0d5c10da2766627';
   const reviewed='54709e364f35466080984e1b47a2e7772795738c';
   const root=dirname(dirname(fileURLToPath(import.meta.url)));
+  const sdk={current:JSON.parse(await fs.readFile(join(root,'node_modules/@agentclientprotocol/sdk/package.json'),'utf8')).version};
+  sdk.client=sdk.current;
   const archiveHost=async(label,sha)=>{
     const old=join(directory,label);await fs.mkdir(old);
     execFileSync('tar',['-xf','-','-C',old],{input:execFileSync('git',['archive',sha],{maxBuffer:64*1024*1024})});
-    assert.deepEqual(JSON.parse(await fs.readFile(join(old,'package-lock.json'),'utf8')),JSON.parse(await fs.readFile(join(root,'package-lock.json'),'utf8')));
-    await fs.symlink(join(root,'node_modules'),join(old,'node_modules'),'dir');
+    sdk[label]=await installHistoricalDependencies(old);
     return (await import(pathToFileURL(join(old,'src/hosts/acp.js')).href)).serveAcp;
   };
   const previous=await archiveHost('baseline-source',baseline),r4=await archiveHost('reviewed-source',reviewed);
@@ -312,5 +313,5 @@ await withOwnedRun('C30R4-session-comparison',async directory=>{
       fdIdle:stats(samples.map(row=>row.fdIdle)),fdAfter:stats(samples.map(row=>row.fdAfter)),
     }];
   }));
-  console.log('C30R5_SESSION_COMPARISON '+JSON.stringify({baseline,reviewed,node:process.version,rows,summary,scope:'five interleaved triplets on same runner, separate equivalent Stores, pinned SDK NDJSON; publication time from actual temp write through directory sync; FD counts include process baseline; no performance threshold or real Zed claim'}));
+  console.log('C30R5_SESSION_COMPARISON '+JSON.stringify({baseline,reviewed,node:process.version,sdk,rows,summary,scope:'five interleaved triplets on same runner, separate equivalent Stores, revision-specific locked SDK NDJSON with common current client; timing includes SDK differences; publication time from actual temp write through directory sync; FD counts include process baseline; no performance threshold or real Zed claim'}));
 });

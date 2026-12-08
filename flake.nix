@@ -22,7 +22,7 @@
         version = "0.1.0-dev.0";
         src = productSource;
         nodejs = pkgs.nodejs_24;
-        npmDepsHash = "sha256-vFthHDWvX8uvkk2RlYjZ+e8JwqvjeV4Av4VO5+Dtba0=";
+        npmDepsHash = "sha256-0m2ni5WVtJkFS7NcO6+HfTsCQPldJHuEeTWhXWuI/eE=";
         npmFlags = [ "--ignore-scripts" ];
         dontNpmBuild = true;
         meta.mainProgram = "role-orchestrator";

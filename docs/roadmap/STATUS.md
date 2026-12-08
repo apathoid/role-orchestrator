@@ -1,5 +1,15 @@
 # Current engineering status
 
+## ACP dependency refresh — CI correction
+
+- At `c995685da3050969a19d6f7fa5922298a6c3be63`, [comparative](https://github.com/apathoid/role-orchestrator/actions/runs/48124563890) and [resources](https://github.com/apathoid/role-orchestrator/actions/runs/48124563594) failed on historical dependency equality assertions. [Static](https://github.com/apathoid/role-orchestrator/actions/runs/48124563558) and [distribution](https://github.com/apathoid/role-orchestrator/actions/runs/48124563946) passed, including Nix. Correct C15 presentation/transcript, C24 text-only and C30 session comparison to install archived runtime locks separately before measurement; preserve historical revisions and semantic assertions, report SDK versions and qualify timing. No provider dependency reintroduced; current package and Nix hash unchanged. New HEAD CI and native acceptance remain UNVERIFIED.
+
+## ACP dependency refresh — provisional checkpoint
+
+- Baseline `ce883fe80fde6c705cd9a3c65dbc1bf5d65f6ddf` (C31 merged). Target: ACP SDK 2.12.1, remove codex-acp 2.5.0 and its unused transitive Codex binaries from runtime and development dependencies. Existing provider launch configuration and ACP v1 semantics remain unchanged.
+- Static inspection: no codex-acp import or test fixture requirement found; the old Nix distribution probe directly invoked the bundled transitive Codex CLI. Replace it with absence and SDK import checks, retaining the existing external executable fixture and installed CLI checks (A37/A42/M03).
+- The SDK tag package metadata and two independent npm lock records agree on the SDK 2.12.1 metadata/integrity; preserve remaining locked versions, including required Zod peer 4.6.7. Local npm registry DNS is unavailable, Node is 22 rather than 24, and Nix is absent. [Distribution CI](https://github.com/apathoid/role-orchestrator/actions/runs/48124349958) at `fecdd8211d9eec99865243dcb3096873c49f51ec` completed locked npm installation on Node 24 in both jobs; the [Nix distribution job](https://github.com/apathoid/role-orchestrator/actions/runs/48124349958/job/147683260414) reported the actual fixed-output hash `sha256-0m2ni5WVtJkFS7NcO6+HfTsCQPldJHuEeTWhXWuI/eE=`, now committed in flake.nix. All mandatory CI on the resulting HEAD and native ACP acceptance remain UNVERIFIED until observed; no merge or release authorization.
+
 ## C31-R1 — Conservative Optimization Verification & Interface Clarity
 
 - Remediation baseline `64b890b3334838d99e4a1710fb9db975a2be4dce` equals branch HEAD before work; all 5 workflows and 14 jobs SUCCESS, 1082/1082 root, 899/899 integration, 15/15 PTY. [Static](https://github.com/apathoid/role-orchestrator/actions/runs/47689881871), [regression](https://github.com/apathoid/role-orchestrator/actions/runs/47689881861), [comparative](https://github.com/apathoid/role-orchestrator/actions/runs/47689881872), [resources](https://github.com/apathoid/role-orchestrator/actions/runs/47689881980), [distribution](https://github.com/apathoid/role-orchestrator/actions/runs/47689881866).
