@@ -162,7 +162,9 @@ async function c32WorkerFixture(version,selected){
     if(++turns===1)return version.final(call,{contextCursor:host.contextCursor,finalAssessment:undefined,
       findings:[known],nextController:{continue:true}});
     if(turns===2){
-      catalog=host.catalog;
+      // The Controller projection intentionally omits skill body text.
+      // Match the actual fixture Catalog used by prepareHandoff, not that projection.
+      catalog=host.catalog.map(entry=>entry.kind==='skill'&&entry.value.id===skill.value.id?skill:entry);
       action={actionId:'selected',kind:'delegate',profileId:'primary',roleId:'fixture-role',skills:['fixture-skill'],
         objective:'Read selected material',expectedResult:'ordinary report',contextRefs:selected?['finding:known']:[],dependsOn:[]};
       return version.final(call,{contextCursor:host.contextCursor,finalAssessment:undefined,additions:[action],
@@ -190,7 +192,10 @@ function c32WorkerMeasure(version,fixture){
     start=performance.now();const prepared=version.prepareHandoff(snapshot,action,catalog);
     handoffSamples.push(performance.now()-start);
     assert.equal(prepared.kind,'accepted');
-    assert.deepEqual(prepared.handoff.instructions,invocation.instructions);
+    // Application prepends its existing selected-skill policy after handoff.
+    assert.match(invocation.instructions[0],/^Apply the selected skill instructions/);
+    assert.deepEqual(prepared.handoff.instructions,invocation.instructions.slice(1));
+    assert.deepEqual(prepared.handoff.skillInstructions,invocation.skillInstructions);
   }
   return {bytes:Buffer.byteLength(prompt),instructionBytes:bytes(invocation.instructions),
     contextBytes:bytes(invocation.context),samples,handoffSamples,scope:'actual fixture Invocation; same selected context; no native inference'};
