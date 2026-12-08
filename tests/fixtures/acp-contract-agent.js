@@ -139,6 +139,14 @@ agent()
     const message = (messageId, text) => client.notify(c.session.update, { sessionId, update: {
       sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text },
     } });
+    if (scenario === 'c31-reopen') {
+      assert.equal(kind,'controller');
+      // Capture the actual session/prompt text on the receiving SDK side,
+      // not a second Host-rendered approximation.
+      await writeFile('c31-provider-prompt.txt',prompt);
+      await message('final',JSON.stringify({finalAssessment:{overall:'complete',answer:'Reopened C31 fixture'}}));
+      return {stopReason:'end_turn'};
+    }
     if (scenario.startsWith('c28r3-')) {
       assert.equal(kind,'controller');
       const mode=scenario.slice('c28r3-'.length);

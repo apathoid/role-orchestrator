@@ -40,4 +40,6 @@ Earlier C00–C11R remain in Git history. Meaningful completed cluster records r
 
 - [C29 repository organization and CI](C29_REPOSITORY_ORGANIZATION_AND_CI_ARCHITECTURE.md) and [implementation record](C29_IMPLEMENTATION_RECORD.md); [last active C29 instructions](https://github.com/apathoid/role-orchestrator/blob/d9b745e04f3eafbfb519e22fd27176b9f129b971/docs/roadmap/IMPLEMENTATION_PLAN.md).
 
+- [C30 operation-scoped persistence](C30_OPERATION_SCOPED_PERSISTENCE.md); [merged baseline and previous active instructions](https://github.com/apathoid/role-orchestrator/blob/5540a291d638871ed483e8983b1199d90498f8f8/docs/roadmap/IMPLEMENTATION_PLAN.md).
+
 New permanent engineering records use English. Retain significant knowledge and provenance, not every intermediate trace indefinitely. See [D16/D28](../DECISIONS.md) and [current status](STATUS.md).

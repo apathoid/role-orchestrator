@@ -380,6 +380,17 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
             return description === undefined ? tool : {...tool,description};
           });
         }
+        // Optional discovery hints must never reduce baseline tool-description
+        // availability, including a page sharing the budget with external tools.
+        const isScopedRead = (/** @type {string | undefined} */ name) =>
+          name === contextListToolName || name === contextFetchToolName ||
+          name === evidenceListToolName || name === evidenceFetchToolName;
+        if (page.tools.some(tool => isScopedRead(tool.name))) {
+          const annotated = page.tools.map(tool => isScopedRead(tool.name)
+            ? {...tool, annotations: {readOnlyHint:true}} : tool);
+          if (Buffer.byteLength(JSON.stringify({jsonrpc:'2.0',id:requestId,
+            result:{...page,tools:annotated}})) <= maxResponseBytes) page.tools = annotated;
+        }
         result = page;
         break;
       }

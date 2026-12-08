@@ -190,3 +190,7 @@ Only available, authorized ordered-content adapters contribute connection-level 
 ### C24-R3 transport correction
 
 The configured decoded input ceiling remains; the external ACP host receive-frame ceiling is independent of the current decoded limit, so lowering admission does not itself block delivery of formerly accepted frames. Provider output reception retains its independent limit. ACP outgoing requests use the actual SDK transport without an estimated frame rejection based on the input ceiling. This permits separately accepted turns, literal objective and model-selected history to coexist; it does not promise that any external provider accepts arbitrary prompt sizes. Optional historical failures preserve per-ref observed cause in the existing delivery report, without failing unrelated native blocks. Canonical typed URI wins over metadata; C24 historical URI compatibility applies when typed URI is absent.
+
+### C31 — Scoped MCP read discovery metadata
+
+When the original bounded tools/list page has room, context_list/context_fetch and evidence_list/evidence_fetch (under their actually advertised aliases) carry MCP `annotations.readOnlyHint: true`. This is optional descriptive metadata, not trusted permission, authorization, an approval exemption, evidence of success or a change to native policy. Preserve original descriptions, schemas, page order and external tool annotations at the transport boundary. The proposal registration tool submit_decision is not read-only; its receipt, admission and native turn completion boundaries remain distinct.

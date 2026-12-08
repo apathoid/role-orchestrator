@@ -18,7 +18,7 @@ export const controllerInstructions = [
   decisionContract,
   'Action.skills selects only Host-managed Catalog skill ids for a Worker. CAPABILITY_UNAVAILABLE with category skill and resource means that explicitly selected ID is not registered in the Host Catalog. tools.bridge describes tool bridging through this integration, not an inventory of native tools. Its supported/unsupported/unknown status does not establish native availability or permissions; those belong to the provider and actual environment. Native tools, skills, project instructions, files, scripts and terminal mechanisms are independent of this catalog and do not require Host registration. Native subagent results are not Host Actions/Attempts and do not require repeating the work through a Host Worker. A registered skill with unavailable source is a distinct condition (see its metadata or Worker skillInstructions). Required provider capability failures report missing capabilities; PERMISSION_DENIED reports actual authorization refusal. Selected skill instructions apply only to that Worker; restrictions on native subagents do not by themselves prohibit orchestration.',
   'A null maxInvocations or remaining means no cumulative invocation limit; actual active and charged counts and concurrent limits still apply.',
-  'Delegation and wait are model-owned choices. acceptedActionIds records your acceptance of specific terminal actions.',
+  'Delegation and wait are model-owned choices. A delegate Action in additions requests a separate RO Worker Invocation: profileId comes from a Catalog profile\'s value.profileId, optional roleId from a role\'s value.id, and contextRefs selects its context. Worker reports follow bounded Controller history and scoped retrieval contracts. acceptedActionIds records your acceptance of specific terminal actions.',
   'Profiles expose logical reasoning levels, not their private native mapping. Different models at the same level are not guaranteed equal. Omit reasoningLevel to use the trusted profile default or native mode.',
   'Retrieval of live observations, history and workMap is optional and reads existing scoped records only. workMap is a derived Host lifecycle view, not dispatch. WorkMap rows are delivered only on request: set nextController.contextRequest.workCursor to 0 for a fresh page or use its returned nextCursor. Where recorded, resultRefs identifies reports received for an attempt, including late reports, not necessarily its authoritative outcome. resultAttribution describes the original receipt(s) and model profile; reported terminal/effect may differ from the current attempt outcome. reportsTotal, when present, counts all linked reports; omittedMetadataFields marks reduced metadata. Status lookup previews may omit outputRefs (outputRefsTotal); fetch the original receipt if needed. Missing links do not establish that no result existed. excludedByDefault counts rows not requested, not rows lost to the byte budget. Missing, omitted or unavailable records do not establish whether an Action exists or what its state is. Host lifecycle facts do not replace native observations or your assessment. Use actual scoped Action/Attempt IDs and refs; never invent references. total counts the original traversal, liveTotal counts current work; lifecycle and refs remain current. Base64 chunks are lossless stored bytes (UTF-8/json/binary), not a promise that truncated capture can be reconstructed. A direct answer does not require a Worker. Original reports may be incomplete or unavailable.',
   'Replanning can add Actions with fresh IDs or cancel existing Actions. Dispatched Actions cannot be replaced under the same ID.',
@@ -184,6 +184,54 @@ export function deduplicateInlineResults(items) {
     const { value: _discardedInlineCopy, excerpt: _excerpt, ...metadata } = item;
     return { ...metadata, completeness: 'unavailable', unavailableReason: 'duplicate_inline',
       duplicateOf: earlier.ref };
+  });
+}
+
+/**
+ * Remove only a repeated accepted Finding body when its complete, separately
+ * addressed record is already in the final automatic Controller context.
+ * Both values originate from the same controller.responded event, including
+ * after a Store reopen. Neither text equality nor an ID alone proves this.
+ * @param {Operation} state
+ * @param {ContextItem[]} items
+ * @returns {ContextItem[]}
+ */
+function projectDeliveredFindings(state, items) {
+  if (!items.some(item => item.kind === 'finding' && item.completeness === 'complete')) return items;
+  const byRef = new Map(items.map(item => [item.ref, item]));
+  /** @param {ContextItem | undefined} item */
+  const full = item => item?.completeness === 'complete' && item.excerpt === undefined &&
+    !item.duplicateOf && !item.omittedMetadataFields;
+  /** @param {unknown} value */
+  const bytes = value => Buffer.byteLength(JSON.stringify(value));
+  const presentation = { findingsPresentation: 'inlineFindingRef identifies the complete Finding body delivered in this invocation' };
+  // The extra object member costs its serialized bytes minus the two braces,
+  // plus one comma. Array membership and all other serialized fields are fixed.
+  const presentationCost = bytes(presentation) - 1;
+  return items.map(item => {
+    if (!item.ref.startsWith('decision:') || !full(item) || item.receivedSequence?.index !== 0) return item;
+    const revision = item.receivedSequence.revision;
+    const event = state.events[revision - 1];
+    if (event?.kind !== 'controller.responded' || item.value !== event.decision ||
+        item.ref !== 'decision:' + event.decision.decisionId || !event.decision.findings?.length) return item;
+    let saved = 0;
+    const findings = event.decision.findings.map((finding, index) => {
+      const ref = findingRef(finding);
+      const target = byRef.get(ref);
+      if (!target || !full(target) || target.kind !== 'finding' ||
+          target.receivedSequence?.revision !== revision ||
+          target.receivedSequence.index !== index + 1 || target.value !== finding ||
+          target.provenance?.kind !== 'model' || target.provenance.sourceId !== finding.author) return finding;
+      const link = { inlineFindingRef: ref };
+      const delta = bytes(finding) - bytes(link);
+      if (delta <= 0) return finding;
+      saved += delta;
+      return link;
+    });
+    if (saved <= presentationCost) return item;
+    // Capture completeness stays true; the explicit presentation marker
+    // distinguishes this from an original full Decision and a budget excerpt.
+    return { ...item, value: { ...event.decision, findings, ...presentation } };
   });
 }
 
@@ -964,7 +1012,12 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   const selectedOrdinary = new Set(selectedHistory);
   const selectedRequests = retained.filter(item => !selectedOrdinary.has(item)).reverse();
   /** @type {ContextItem[]} */
-  const items = [request, host, ...selectedHistory, ...selectedRequests];
+  // Explicit selections (even partial or unavailable materializations) and
+  // active correction keep their baseline presentation. No refill or change
+  // to packing priorities/counters; only already delivered bodies can save bytes.
+  const automatic = requested.length || explicitWorkPage || correctionItem ? selectedHistory :
+    projectDeliveredFindings(state, selectedHistory);
+  const items = [request, host, ...automatic, ...selectedRequests];
   if (correctionItem) items.push(correctionItem);
   return items;
 }

@@ -64,8 +64,9 @@ async function fixture(count,workers){
 // Accepted Controller-only scenarios independently vary activity, Decisions,
 // findings and ordinary reports. These are engineering fixtures, not a model
 // strategy or a demand that actual models publish findings.
-async function controllerFixture({turns=1,raw=0,findings=0,mode='legacy',reports=true,correction=false,followup=false,unknownTool=false}={}){
+async function controllerFixture({turns=1,raw=0,findings=0,mode='legacy',reports=true,correction=false,followup=false,unknownTool=false,captureInvocations=false}={}){
   let count=0,snapshot,invocation;
+  const matchedInvocations=[];
   const declarations=new Set(),ordinaryReports=new Set();
   const authority=createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary']});
   let tools,permissions;
@@ -80,6 +81,7 @@ async function controllerFixture({turns=1,raw=0,findings=0,mode='legacy',reports
   const fixture=setup({authority,tools,permissions,maxInvocations:turns+5,context:{controllerMaxBytes:1048576},
     async respond(call,_,observe){
       const turn=++count;
+      if(captureInvocations)matchedInvocations.push({snapshot:await fixture.api.inspect(call.operationId),invocation:call});
       if(turn>turns+(correction?1:0)){
         snapshot=await fixture.api.inspect(call.operationId);invocation=call;
         return final(call);
@@ -142,7 +144,7 @@ async function controllerFixture({turns=1,raw=0,findings=0,mode='legacy',reports
       done=await resumed.completion;assert.equal(done.status,'finished',fixture.respondErrors.map(String).join('\n'));
     }
     const decoded=decodeSnapshot(encodeSnapshot(snapshot));assert.equal(decoded.kind,'accepted');
-    return {snapshot:decoded.value,invocation,declarations,ordinaryReports};
+    return {snapshot:decoded.value,invocation,declarations,ordinaryReports,matchedInvocations};
   }finally{await fixture.api.close();}
 }
 // Deterministic admitted concurrency: the second Worker completes after
@@ -293,6 +295,59 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   execFileSync('tar',['-x','-C',reviewedR],{input:execFileSync('git',['archive',r2Baseline],{cwd:root,maxBuffer:64*1024*1024})});
   await symlink(resolve(root,'node_modules'),join(reviewedR,'node_modules'),'dir');
   const before=await load(old),review=await load(previous),reviewR=await load(reviewedR),after=await load(root);
+  // C31 uses the exact merged C30 baseline, without replacing historical pins.
+  const c31dir=join(directory,'c31-baseline');await mkdir(c31dir,{recursive:true});
+  execFileSync('tar',['-x','-C',c31dir],{input:execFileSync('git',['archive','5540a291d638871ed483e8983b1199d90498f8f8'],{cwd:root,maxBuffer:64*1024*1024})});
+  await symlink(resolve(root,'node_modules'),join(c31dir,'node_modules'),'dir');
+  const c31base=await load(c31dir);
+  const c31remediationDir=join(directory,'c31-remediation');await mkdir(c31remediationDir,{recursive:true});
+  execFileSync('tar',['-x','-C',c31remediationDir],{input:execFileSync('git',['archive','64b890b3334838d99e4a1710fb9db975a2be4dce'],{cwd:root,maxBuffer:64*1024*1024})});
+  await symlink(resolve(root,'node_modules'),join(c31remediationDir,'node_modules'),'dir');
+  const c31remediation=await load(c31remediationDir);
+  assert.equal(after.defaultContextBudgets.controllerMaxBytes,262144);
+  const c31versions=[['before',c31base],['remediation',c31remediation],['after',after]];
+  for(const settings of [{turns:0,findings:0},{turns:1,findings:0,followup:true},{turns:5,findings:2,mode:'intent_mcp'},{turns:12,findings:12,mode:'intent_mcp'}]){
+    const {snapshot,invocation,matchedInvocations}=await controllerFixture({...settings,captureInvocations:true});
+    for(const budget of [262144,1048576]){
+    const totals={before:0,remediation:0,after:0};
+    for(const row of matchedInvocations){
+      for(const [key,version] of c31versions){
+        const context=version.controllerContext(row.snapshot,hostOf(row.invocation.context).catalog,undefined,undefined,budget);
+        const start=performance.now();
+        const prompt=version.renderInvocationPrompt({...row.invocation,controllerDelivery:settings.mode==='intent_mcp'?'intent_mcp':undefined,
+          context,instructions:version.controllerInstructions},'synthetic transport');
+        totals[key]+=Buffer.byteLength(prompt);
+        // Measure renderer time separately; samples are not native latency.
+        console.log('C31_RENDER '+JSON.stringify({settings,budget,key,bytes:Buffer.byteLength(prompt),ms:performance.now()-start}));
+      }
+    }
+    console.log('C31_OPERATION '+JSON.stringify({settings,budget,invocations:matchedInvocations.length,totals,scope:'same synthetic accepted invocation snapshots; RO renderer bytes only'}));
+    }
+    for(const budget of [8192,65536,262144,1048576]){
+      const b=measure(c31base,snapshot,invocation,budget,[],undefined);
+      const previousC31=measure(c31remediation,snapshot,invocation,budget,[],undefined);
+      const c=measure(after,snapshot,invocation,budget,[],undefined);
+      // R1 changes only guidance; final context/coverage must be identical.
+      assert.deepEqual(c.context,previousC31.context);
+      const projected=c.context.filter(i=>i.value?.findingsPresentation);
+      const restored=c.context.map(i=>{
+        if(!i.value?.findingsPresentation)return i;
+        const {findingsPresentation,...decision}=i.value;
+        return {...i,value:{...decision,findings:decision.findings.map(f=>{
+          if(!f.inlineFindingRef)return f;
+          const target=c.context.find(t=>t.ref===f.inlineFindingRef);
+          assert.equal(target.completeness,'complete');
+          assert.equal(target.excerpt,undefined);
+          assert.equal(target.receivedSequence.revision,i.receivedSequence.revision);
+          return target.value;
+        })}};
+      });
+      assert.deepEqual(restored,b.context);
+      assert.ok(c.metrics.contextBytes<=b.metrics.contextBytes);
+      if(settings.findings&&budget>=262144)assert.ok(projected.length>0&&c.metrics.contextBytes<b.metrics.contextBytes);
+      console.log('C31_COMPARISON '+JSON.stringify({settings,budget,projected:projected.length,before:b.metrics,remediation:previousC31.metrics,after:c.metrics}));
+    }
+  }
   // R3 targeted actual ACP SDK RED/GREEN; no new quantitative scenarios.
   const reviewedR2=join(directory,'review-r2');await mkdir(reviewedR2,{recursive:true});
   execFileSync('tar',['-x','-C',reviewedR2],{input:execFileSync('git',['archive','f20d102a91e2b9a8667d5bca1c16fbbf09daa151'],{cwd:root,maxBuffer:64*1024*1024})});

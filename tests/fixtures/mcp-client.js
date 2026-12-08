@@ -26,6 +26,10 @@ export async function retrieveContext(url, invocation) {
   do {
     const listing=await rpc('tools/list',toolCursor===undefined?{}:{cursor:toolCursor});
     names.push(...listing.tools.map(tool=>tool.name));
+    for (const tool of listing.tools) {
+      if (['context_list','context_fetch','evidence_list','evidence_fetch'].includes(tool.name))
+        assert.equal(tool.annotations?.readOnlyHint,true);
+    }
     toolCursor=listing.nextCursor;
   }while(toolCursor!==undefined);
   assert.ok(names.includes('context_fetch'));

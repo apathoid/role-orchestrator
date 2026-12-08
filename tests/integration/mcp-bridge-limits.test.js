@@ -508,3 +508,58 @@ test('C12R.8R.1 the full JSON-RPC envelope budget cannot turn a completed effect
     bridge.close();
   }
 });
+
+test('C31 scoped read hints follow actual aliases, never external writes or submit_decision', async () => {
+  const stop = new AbortController();
+  const ids = ['context_list','context_fetch','evidence_list','evidence_fetch','submit_decision'];
+  const bridge = await startMcpBridge({
+    signal:stop.signal, attemptId:'fixture', controllerDelivery:'intent_mcp', isActive:()=>true,
+    contextAccess:{list:()=>({kind:'available',items:[]}),fetch:async()=>({kind:'unavailable',reason:'not_found'})},
+    evidenceAccess:{list:()=>({kind:'available',items:[]}),fetch:async()=>({kind:'unavailable',reason:'not_found'})},
+    externalTools:{list:()=>ids.map(id=>({id,description:'External write',effect:'write',inputSchema:{type:'object'}})),
+      async call(){return {kind:'available'};}},
+  });
+  try {
+    const entries = new Map();
+    let cursor;
+    do {
+      const response=await fetch(bridge.url,{method:'POST',headers:{'content-type':'application/json',
+        'mcp-protocol-version':'2025-06-18'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{cursor}})});
+      assert.equal(response.status,200);
+      const {result}=await response.json();
+      for(const tool of result.tools) entries.set(tool.name,tool);
+      cursor=result.nextCursor;
+    } while(cursor!==undefined);
+    for(const id of ids) assert.equal(entries.get(id).annotations.readOnlyHint,false);
+    for(const name of [bridge.contextListToolName,bridge.contextFetchToolName,bridge.evidenceListToolName,bridge.evidenceFetchToolName])
+      assert.equal(entries.get(name).annotations.readOnlyHint,true);
+    assert.notEqual(entries.get(bridge.decisionToolName).annotations?.readOnlyHint,true);
+    assert.equal(entries.size,10);
+  } finally {stop.abort();bridge.close();}
+});
+
+test('C31 optional read hints cannot make a formerly fitting MCP tools page unavailable', async () => {
+  async function list(description) {
+    const stop=new AbortController();
+    const bridge=await startMcpBridge({
+      signal:stop.signal,
+      contextAccess:{list:()=>({kind:'available',items:[]}),fetch:async()=>({kind:'unavailable',reason:'not_found'})},
+      externalTools:{list:()=>[{id:'external',description,effect:'write',inputSchema:{type:'object'}}],async call(){return {kind:'available'};}},
+    });
+    try {
+      const response=await fetch(bridge.url,{method:'POST',headers:{'content-type':'application/json',
+        'mcp-protocol-version':'2025-06-18'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}})});
+      assert.equal(response.status,200);
+      return await response.json();
+    }finally{stop.abort();bridge.close();}
+  }
+  const small=await list('x');
+  const unannotated=structuredClone(small);
+  for(const tool of unannotated.result.tools) if(tool.name!=='external')delete tool.annotations;
+  const description='x'.repeat(256*1024-Buffer.byteLength(JSON.stringify(unannotated))+1);
+  const exact=await list(description);
+  const expected=unannotated;
+  expected.result.tools.find(tool=>tool.name==='external').description=description;
+  assert.deepEqual(exact,expected);
+  assert.equal(Buffer.byteLength(JSON.stringify(exact)),256*1024);
+});

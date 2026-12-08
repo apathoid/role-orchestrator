@@ -732,7 +732,12 @@ test('C26 bounded tools/list keeps complete live access contract and collision a
     }finally{stop.abort();bridge.close();}
   }
   const full=await listing(0);
-  const filler=256*1024-Buffer.byteLength(JSON.stringify(full.data))+1;
+  // C31 optional read hints are fitted after original descriptions. Force
+  // overflow of the original page, not merely of the optional annotations.
+  const original=structuredClone(full.data);
+  delete original.result.tools[2].annotations;
+  delete original.result.tools[3].annotations;
+  const filler=256*1024-Buffer.byteLength(JSON.stringify(original))+1;
   const bounded=await listing(filler);
   assert.ok(Buffer.byteLength(JSON.stringify(bounded.data))<=256*1024);
   for(const i of [2,3]){

@@ -1,6 +1,6 @@
 # Native acceptance — open verification
 
-**Status: OPEN — C30 native failures observed; post-fix retest UNVERIFIED.** Engineering fixtures, actual SDK transport fixtures, Linux PTY tests, locked npm/Nix distribution and NixOS configuration evaluation verify only their stated technical boundaries. They do not establish native model task quality, client compatibility, actual native permission behavior or operation on an installed NixOS host.
+**Status: OPEN — C30 native failures observed; post-fix retest UNVERIFIED in the recorded evidence; C31 native comparison planned.** Engineering fixtures, actual SDK transport fixtures, Linux PTY tests, locked npm/Nix distribution and NixOS configuration evaluation verify only their stated technical boundaries. They do not establish native model task quality, client compatibility, actual native permission behavior or operation on an installed NixOS host.
 
 ## Required native coverage
 
@@ -108,3 +108,7 @@ The following legacy section links are retained for references in existing engin
 - [c13rc14r--corrective-native-and-comparative-probes](NATIVE_ACCEPTANCE_HISTORY.md#c13rc14r--corrective-native-and-comparative-probes)
 <a name="c15r6--native-corrective-re-acceptance-planned"></a>
 - [c15r6--native-corrective-re-acceptance-planned](NATIVE_ACCEPTANCE_HISTORY.md#c15r6--native-corrective-re-acceptance-engineering-verified-real-native-unverified)
+
+## C31 — Native comparative acceptance (A205, OPEN)
+
+Follow [C31 plan](C31_ORCHESTRATION_EFFICIENCY.md) §8, N31-01–N31-07. Compare matched C30 merge baseline `5540a291d638871ed483e8983b1199d90498f8f8` and eventual C31 final SHA, direct native provider where meaningful, and opt-in alternative native approval setting only when explicitly authorized. Evaluate whole-operation task quality and costs, actual native capability/Worker access and real Guardian reviews; use repeated matched runs when feasible and separate controlled functional checks from natural model decisions. No requirement to delegate, retrieve, publish findings or continue. Actual model understanding, total cost, local/cloud behavior and Guardian savings are UNVERIFIED until observed. A179/A194 and earlier native obligations remain separate; reuse evidence only when explicitly applicable. Do not commit private logs or credentials.
