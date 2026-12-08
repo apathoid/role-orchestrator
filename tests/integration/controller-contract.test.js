@@ -273,6 +273,7 @@ test('C27 actual ControllerIntent example follows the selected transport and neg
     const reconstructed=readInvocationPrompt(textPrompt);
     assert.equal(reconstructed.objective,repeated);
     assert.deepEqual(reconstructed.userConstraints,[repeated,repeated]);
+    assert.deepEqual(reconstructed.instructions,enriched.instructions.map(x=>x===decisionContract?controllerIntentContract:x));
     assert.deepEqual(reconstructed.instructions.filter(x=>x===repeated),[repeated,repeated]);
     assert.deepEqual(reconstructed.skillInstructions,enriched.skillInstructions);
     const stop=new AbortController();
@@ -321,6 +322,7 @@ test('C27 actual ControllerIntent example follows the selected transport and neg
     assert.doesNotMatch(reference,/An Assessment requirement reason, if present/);
     const legacy=renderInvocationPrompt(enriched,'fixture');
     assert.ok(legacy.includes(decisionContract));
+    assert.deepEqual(readInvocationPrompt(legacy).instructions,enriched.instructions);
     const worker=renderInvocationPrompt({...enriched,kind:'delegate',instructions:[repeated,repeated]},'fixture');
     assert.deepEqual(readInvocationPrompt(worker).instructions,[repeated,repeated]);
     assert.doesNotMatch(worker,/Shape example ONLY/);
@@ -331,7 +333,7 @@ test('C27 actual ControllerIntent example follows the selected transport and neg
 test('C32 selected Worker knowledge uses shared guidance without changing ordinary output or scope', async () => {
   const role = {kind:'role',value:{id:'fixture-role',instructions:'Literal role: author (your profileId), Set the assessment author to your profileId.'}};
   const skill = {kind:'skill',value:{id:'fixture-skill',instructions:'Literal skill instructions'}};
-  const known = {findingId:'known',author:'primary',claim:'Reusable claim',subject:'fixture',supports:[],uncertainties:['May change']};
+  const known = {findingId:'known',author:'primary',claim:'Reusable claim',subject:'fixture',supports:[],uncertainties:['May change'],supersedes:undefined};
   const other = {...known,findingId:'other',claim:'Unselected claim'};
   let controllers = 0;
   const fx = setup({maxInvocations:6,extraCatalog:[role,skill],async respond(inv){
@@ -350,7 +352,7 @@ test('C32 selected Worker knowledge uses shared guidance without changing ordina
       assert.equal(inv.preflightIntent,undefined);
       const listing = inv.contextAccess.list();
       assert.equal(listing.kind,'available');
-      assert.ok(listing.items.every(item=>item.ref==='finding:known'));
+      assert.deepEqual(listing.items.map(item=>item.ref),['finding:known']);
       return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'Ordinary Worker report'};
     }
     const contextCursor=inv.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;

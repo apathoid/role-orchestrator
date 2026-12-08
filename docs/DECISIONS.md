@@ -245,3 +245,32 @@ Tradeoffs: same bytes may occupy separate Operations; local retention is applied
 
 
 **C30-R4 amendment (supersedes connection-scoped session ownership):** user-observed Reload Agent opens a new connection before the prior one closes, and early skill notification may be discarded by Zed. Keep the existing session-local SQLite lock only for addressed mutations, reread current journal under it, and permit independent reads/unchanged loads. Operation ownership and local native association remain distinct; no invocation takeover or client process management. Publish available commands after the matching successful response crosses the existing SDK transport boundary, not by a client-specific delay; load history keeps its pre-response protocol ordering. No additional database or registry. See the C30 plan and STATUS for RED/GREEN and native retest evidence.
+
+
+## C32 — Shared knowledge presentation without a new publication lifecycle
+
+**Decision: NO CHANGE to C32.4 runtime contracts.** Keep optional canonical `ProviderResult.findings` and existing admission. A model may use received findings independently of whether it can publish. Controller-authored findings can cite Worker ordinary reports with correct provenance, not pretend that the Worker authored those claims.
+
+Source audit at implementation baseline `060fe8468b809bc4d460ac7ed21171c464e78c71` and guidance candidate `00ff7a1c0723e8f4cfa834031a0af5d63d6cfb05`. The actual external executable/model versions and their behavior are unverified. ACP SDK 2.12.1 is pinned; it is not an agent version. The Codex CLI adapter consumes the existing exec JSON stream; no CLI executable version is implied by the package lock.
+
+| Path | Ordinary result / publication | Historical read / live evidence |
+| --- | --- | --- |
+| ACP Controller legacy | Completed final Decision, explicit canonical author | Bounded context; optional negotiated history and own live evidence bridge; continuation context request where applicable |
+| ACP Controller intent_text (including fallback) | Completed ControllerIntent, Host binds author | Same scoped history and available evidence; no unavailable submission tool advertised |
+| ACP Controller intent_mcp | Actual collision-safe submit_decision alias and intent/replaces envelope; pending proposal until native end_turn | Negotiated history and own live evidence; no authority added by tool receipt |
+| ACP Worker | Complete ordinary final text; no separate model-facing RO findings publication | Selected bounded context; history bridge only if configured and negotiated; no Worker live evidence port |
+| Codex CLI Controller | Legacy or opted-in text ControllerIntent; no MCP Decision registration | Bounded history, optional configured context tools; no built-in CLI live evidence tools |
+| Codex CLI Worker | Ordinary final message, including structured-looking text; no implicit extraction or separate findings channel | Selected context, optional configured history tools; no Worker live evidence port |
+| External ProviderPort | Existing structured Decision and optional separate canonical Worker findings; actual model-facing channel plugin-dependent | ContextPort and Controller-only LiveEvidencePort are available to the adapter within existing scope; native exposure is plugin-dependent |
+
+The distinction is enforced at existing owners: `src/core/finding.js` validates canonical batches and reference integrity; `src/application/orchestrator.js` receives normal/late Worker findings separately from output and checks actual attempt/profile attribution; `context-access.js` applies selected refs, trusted cross-Operation sharing and active lifetime; `live-evidence.js` reads current accepted observations; `controller-preflight.js` is advisory and Controller-specific. Valid references do not establish read permission, evidentiary sufficiency or admission. A rejected Worker batch does not replace the ordinary result. No new reference-existence query, preflight or admission rule is added.
+
+| Alternative | Disposition |
+| --- | --- |
+| A: suitable native independent structured channel | Not established for the inspected ACP/Codex paths. ACP final message/stop reason and CLI final output do not provide a separate model-owned findings result. Do not parse ordinary output, create a second turn or change native completion. External plugins may already implement an appropriate channel. |
+| B: reuse existing RO contracts and transport | Reuse canonical Finding and ProviderResult if a suitable channel exists. Controller submit_decision is not such a channel: lineage, correction, coordination and end_turn finalization are Controller-specific. Reusing the whole tool would expand Worker authority/lifecycle; the existing history tools are read-only. |
+| C: minimal internal adaptation | No independent channel demonstrated. Binding live evidence to Worker alone is a different capability, not publication; no demonstrated need justifies it here. A new bridge/tool/registration path introduces startup, approval, bounds and cleanup risks. In particular configured CLI MCP is required at launch; new auxiliary MCP cannot be assumed independent of ordinary success. |
+| D: no change | Selected. Preserve existing adapter differences, separate ordinary result, normal/late admission, scope, cancellation and ownership. No new state, permissions, capability requirement or resource default. |
+| E: separate proposal | If a concrete provider supplies an independent channel, first demonstrate ordinary-result independence through startup, invalid/conflicting input, denial, cancel/late completion and cleanup. Prefer mapping the existing canonical optional batch rather than another schema or store. A new public tool or generalized intent needs separate approval. |
+
+C32.4 research is closed by NO CHANGE, not evidence that built-in Workers can publish. Native behavior remains UNVERIFIED. Existing examples unchanged; mode-specific author rules remain in the existing wire references, not prose transformations. The guidance is presentation only and does not add a strategy, quota or mandatory continuation.

@@ -2,7 +2,7 @@
 // Synthetic fixtures, not a native model run; no token estimation.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdir,symlink} from 'node:fs/promises';
+import {mkdir,symlink,readFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {withOwnedRun,root} from './owned-run.mjs';
@@ -304,6 +304,13 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   execFileSync('tar',['-x','-C',c31remediationDir],{input:execFileSync('git',['archive','64b890b3334838d99e4a1710fb9db975a2be4dce'],{cwd:root,maxBuffer:64*1024*1024})});
   await symlink(resolve(root,'node_modules'),join(c31remediationDir,'node_modules'),'dir');
   const c31remediation=await load(c31remediationDir);
+  // C32 compares the actual merged implementation baseline, independently of C31 pins.
+  const c32sha='060fe8468b809bc4d460ac7ed21171c464e78c71';
+  const c32dir=join(directory,'c32-baseline');await mkdir(c32dir,{recursive:true});
+  execFileSync('tar',['-x','-C',c32dir],{input:execFileSync('git',['archive',c32sha],{cwd:root,maxBuffer:64*1024*1024})});
+  assert.deepEqual(await readFile(join(c32dir,'package-lock.json')),await readFile(join(root,'package-lock.json')));
+  await symlink(resolve(root,'node_modules'),join(c32dir,'node_modules'),'dir');
+  const c32base=await load(c32dir);
   assert.equal(after.defaultContextBudgets.controllerMaxBytes,262144);
   const c31versions=[['before',c31base],['remediation',c31remediation],['after',after]];
   for(const settings of [{turns:0,findings:0},{turns:1,findings:0,followup:true},{turns:5,findings:2,mode:'intent_mcp'},{turns:12,findings:12,mode:'intent_mcp'}]){
@@ -322,11 +329,28 @@ await withOwnedRun('c28-context-comparison',async directory=>{
       }
     }
     console.log('C31_OPERATION '+JSON.stringify({settings,budget,invocations:matchedInvocations.length,totals,scope:'same synthetic accepted invocation snapshots; RO renderer bytes only'}));
+    for(const mode of [undefined,'intent_text','intent_mcp']){
+      const totals={before:0,after:0},samples={before:[],after:[]};
+      for(const row of matchedInvocations){
+        for(const [key,version] of [['before',c32base],['after',after]]){
+          const context=version.controllerContext(row.snapshot,hostOf(row.invocation.context).catalog,undefined,undefined,budget);
+          const input={...row.invocation,controllerDelivery:mode,controllerDecisionToolName:'role_orchestrator_submit_decision_1',context,instructions:version.controllerInstructions};
+          const render=()=>version.renderInvocationPrompt(input,'synthetic transport');
+          const prompt=render();totals[key]+=Buffer.byteLength(prompt);
+          for(let i=0;i<5;i++){const start=performance.now();assert.equal(render(),prompt);samples[key].push(performance.now()-start);}
+        }
+      }
+      console.log('C32_OPERATION '+JSON.stringify({settings,budget,mode:mode??'legacy',invocations:matchedInvocations.length,totals,samples,scope:'same accepted snapshots; renderer plus equality check; no native inference'}));
+    }
     }
     for(const budget of [8192,65536,262144,1048576]){
       const b=measure(c31base,snapshot,invocation,budget,[],undefined);
       const previousC31=measure(c31remediation,snapshot,invocation,budget,[],undefined);
       const c=measure(after,snapshot,invocation,budget,[],undefined);
+      const c32=measure(c32base,snapshot,invocation,budget,[],undefined);
+      assert.deepEqual(c.context,c32.context);
+      assert.deepEqual(after.operationHistory(snapshot),c32base.operationHistory(snapshot));
+      console.log('C32_COMPARISON '+JSON.stringify({settings,budget,baseline:c32sha,before:c32.metrics,after:c.metrics}));
       // R1 changes only guidance; final context/coverage must be identical.
       assert.deepEqual(c.context,previousC31.context);
       const projected=c.context.filter(i=>i.value?.findingsPresentation);
