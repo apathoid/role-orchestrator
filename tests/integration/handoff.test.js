@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { handoffContext, materializeSkillInstructions, prepareHandoff } from '../../src/application/handoff.js';
+import { findingUseGuidance } from '../../src/application/controller-context.js';
 import { createOperation, decodeRequest } from '../../src/main/index.js';
 import { request } from '../fixtures/core.js';
 
@@ -31,7 +32,7 @@ test('delegate handoff retains the chosen profile, trusted authority and only se
   ]);
   assert.equal(result.handoff.objective, action.objective);
   assert.equal(result.handoff.expectedResult, action.expectedResult);
-  assert.deepEqual(result.handoff.instructions, ['Review the result.']);
+  assert.deepEqual(result.handoff.instructions, ['Review the result.', findingUseGuidance]);
   assert.deepEqual(result.handoff.skillInstructions, [{id:'checks',status:'complete',instructions:'Assess recorded checks.'}]);
   assert.deepEqual(result.handoff.userConstraints, ['Read only']);
   assert.equal(result.handoff.profile, profile);
@@ -81,6 +82,7 @@ test('C12R.9.5: native execution needs no Host skill registration; explicit unkn
   const allowed=prepareHandoff(operation,native,entries);
   assert.equal(allowed.kind,'accepted');
   assert.equal(allowed.handoff.skillInstructions,undefined);
+  assert.deepEqual(allowed.handoff.instructions,[findingUseGuidance]);
   assert.match(allowed.handoff.objective,/native project files/);
   const rejected=prepareHandoff(operation,{...native,skills:['catalog-does-not-exist']},entries);
   assert.equal(rejected.kind,'rejected');

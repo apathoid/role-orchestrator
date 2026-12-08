@@ -2,6 +2,10 @@
 
 Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
 
+## Unreleased — C32-R1 — Knowledge guidance consistency
+
+- Present concise shared knowledge guidance independently of selected history, avoiding a stale handoff decision and additional history traversal. Preserve scoped context, ordinary output and existing request identity.
+
 ## Unreleased — C32 — Model-facing capability clarity
 
 - Explain the purpose, limitations and optional lifecycle of Findings and Workers; selected Worker knowledge receives common read/use guidance. Keep arbitrary instructions literal across Controller delivery modes, with authorship in the existing wire reference. No new publication or coordination mechanism.

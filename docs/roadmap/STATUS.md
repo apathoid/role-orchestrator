@@ -1,5 +1,10 @@
 # Current engineering status
 
+## C32-R1 — Knowledge Guidance Consistency & Verification (candidate)
+
+- Remediation baseline `934cb77ee8eedccfd019b7a82020cd3ce1fea391`, all five baseline workflows SUCCESS: [static](https://github.com/apathoid/role-orchestrator/actions/runs/48164486809), [regression](https://github.com/apathoid/role-orchestrator/actions/runs/48164486610), [comparative](https://github.com/apathoid/role-orchestrator/actions/runs/48164486592), [resources](https://github.com/apathoid/role-orchestrator/actions/runs/48164489284), [distribution](https://github.com/apathoid/role-orchestrator/actions/runs/48164486562). Scope R1.1–R1.6 / C32R1-E01–E16; A206/A213/A216 require supplementary evidence.
+- R1.1–R1.3: option A, unconditional concise common knowledge guidance, remove independent history scan; preserve request hashing, delivery scope, native contracts and ordinary results. C32.4 remains NO CHANGE. Candidate verification, extended dispatch/history/transport evidence pending. A217 remains OPEN/UNVERIFIED; prior native obligations unchanged. No merge/release or independent review.
+
 ## C32 — Model-facing Capability Clarity & Knowledge Lifecycle (engineering verified; native open)
 
 - Branch `feature/capability-clarity`; implementation baseline `060fe8468b809bc4d460ac7ed21171c464e78c71` (C31 and ACP dependency refresh merged, [PR #15](https://github.com/apathoid/role-orchestrator/pull/15)). Baseline master verified; five push workflows SUCCESS: [static](https://github.com/apathoid/role-orchestrator/actions/runs/48125854888), [regression](https://github.com/apathoid/role-orchestrator/actions/runs/48125854766), [comparative](https://github.com/apathoid/role-orchestrator/actions/runs/48125854784), [resources](https://github.com/apathoid/role-orchestrator/actions/runs/48125854683), [distribution](https://github.com/apathoid/role-orchestrator/actions/runs/48125854552). No new test counts measured at planning.

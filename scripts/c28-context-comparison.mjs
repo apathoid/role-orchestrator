@@ -364,18 +364,31 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   assert.deepEqual(await readFile(join(c32dir,'package-lock.json')),await readFile(join(root,'package-lock.json')));
   await symlink(resolve(root,'node_modules'),join(c32dir,'node_modules'),'dir');
   const c32base=await load(c32dir);
+  const c32r1sha='934cb77ee8eedccfd019b7a82020cd3ce1fea391';
+  const c32r1dir=join(directory,'c32-r1-baseline');await mkdir(c32r1dir,{recursive:true});
+  execFileSync('tar',['-x','-C',c32r1dir],{input:execFileSync('git',['archive',c32r1sha],{cwd:root,maxBuffer:64*1024*1024})});
+  assert.deepEqual(await readFile(join(c32r1dir,'package-lock.json')),await readFile(join(root,'package-lock.json')));
+  await symlink(resolve(root,'node_modules'),join(c32r1dir,'node_modules'),'dir');
+  const c32candidate=await load(c32r1dir);
   for(const selected of [false,true]){
-    const b=await c32WorkerFixture(c32base,selected),c=await c32WorkerFixture(after,selected);
+    const b=await c32WorkerFixture(c32base,selected),c=await c32WorkerFixture(c32candidate,selected),r=await c32WorkerFixture(after,selected);
     for(const field of ['kind','operationId','attemptId','actionId','profile','objective','expectedResult',
       'userConstraints','skillInstructions','context','authorityRef','workspaceContext','requiredCapabilities']){
       assert.deepEqual(c.invocation[field],b.invocation[field],field);
     }
     assert.deepEqual(c.action,b.action);
     assert.deepEqual(c.catalog,b.catalog);
-    assert.deepEqual(c.invocation.instructions,selected?[...b.invocation.instructions,after.findingUseGuidance]:b.invocation.instructions);
-    const before=c32WorkerMeasure(c32base,b),current=c32WorkerMeasure(after,c);
+    assert.deepEqual(c.invocation.instructions,selected?[...b.invocation.instructions,c32candidate.findingUseGuidance]:b.invocation.instructions);
+    const before=c32WorkerMeasure(c32base,b),current=c32WorkerMeasure(c32candidate,c);
     if(!selected)assert.equal(current.bytes,before.bytes);
     console.log('C32_WORKER '+JSON.stringify({selected,baseline:c32sha,before,after:current}));
+    for(const field of ['kind','operationId','attemptId','actionId','profile','objective','expectedResult',
+      'userConstraints','skillInstructions','context','authorityRef','workspaceContext','requiredCapabilities']){
+      assert.deepEqual(r.invocation[field],b.invocation[field],field);
+    }
+    assert.deepEqual(r.invocation.instructions,[...b.invocation.instructions,after.findingUseGuidance]);
+    assert.deepEqual(r.action,b.action);assert.deepEqual(r.catalog,b.catalog);
+    console.log('C32R1_WORKER '+JSON.stringify({selected,B:before,C:current,R:c32WorkerMeasure(after,r)}));
   }
   assert.equal(after.defaultContextBudgets.controllerMaxBytes,262144);
   const c31versions=[['before',c31base],['remediation',c31remediation],['after',after]];
@@ -396,9 +409,9 @@ await withOwnedRun('c28-context-comparison',async directory=>{
     }
     console.log('C31_OPERATION '+JSON.stringify({settings,budget,invocations:matchedInvocations.length,totals,scope:'same synthetic accepted invocation snapshots; RO renderer bytes only'}));
     for(const mode of [undefined,'intent_text','intent_mcp']){
-      const totals={before:0,after:0},samples={before:[],after:[]};
+      const totals={before:0,candidate:0,after:0},samples={before:[],candidate:[],after:[]};
       for(const row of matchedInvocations){
-        for(const [key,version] of [['before',c32base],['after',after]]){
+        for(const [key,version] of [['before',c32base],['candidate',c32candidate],['after',after]]){
           const context=version.controllerContext(row.snapshot,hostOf(row.invocation.context).catalog,undefined,undefined,budget);
           const input={...row.invocation,controllerDelivery:mode,controllerDecisionToolName:'role_orchestrator_submit_decision_1',context,instructions:version.controllerInstructions};
           const render=()=>version.renderInvocationPrompt(input,'synthetic transport');
