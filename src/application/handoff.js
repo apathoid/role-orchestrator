@@ -1,7 +1,8 @@
 import { userAttachments } from './user-content.js';
 import { workspaceContextFor } from '../core/operation.js';
 import { compactContext, unavailableContext } from './context-bundle.js';
-import { coordinationFacts, operationHistory, resultAttribution } from './controller-context.js';
+import { coordinationFacts, operationHistory, resultAttribution, findingUseGuidance } from './controller-context.js';
+import { eventFindings, findingRef } from '../core/finding.js';
 /** @import {LookupStatus} from './recovery.js' */
 /** @import {ContextItem} from '../core/observation.js' */
 /** @import {Action} from '../core/contracts.js' */
@@ -34,6 +35,13 @@ export function prepareHandoff(operation, action, catalog) {
     const role = catalog.find(item => item.kind === 'role' && item.value.id === action.roleId);
     if (role?.kind !== 'role') return missing(action.roleId, 'role');
     instructions.push(role.value.instructions);
+  }
+  // Explain selected knowledge without promising delivery, retrieval or a
+  // publication mechanism. Selection is the existing Action contract.
+  const selected = new Set(action.contextRefs);
+  if (selected.size && operation.events.some(event =>
+    eventFindings(event)?.some(finding => selected.has(findingRef(finding))))) {
+    instructions.push(findingUseGuidance);
   }
   /** @type {SkillInstructions[]} */
   const skillInstructions = [];

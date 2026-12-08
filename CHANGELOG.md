@@ -2,6 +2,10 @@
 
 Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
 
+## Unreleased — C32 — Model-facing capability clarity
+
+- Explain the purpose, limitations and optional lifecycle of Findings and Workers; selected Worker knowledge receives common read/use guidance. Keep arbitrary instructions literal across Controller delivery modes, with authorship in the existing wire reference. No new publication or coordination mechanism.
+
 ## Unreleased — ACP dependency refresh
 
 - Update the pinned ACP v1 SDK to 2.12.1 and remove bundled Codex ACP and its transitive Codex CLI. External executor selection remains user-owned; distribution checks cover installation without bundled Codex.

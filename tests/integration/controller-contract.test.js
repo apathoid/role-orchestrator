@@ -262,7 +262,7 @@ test('C27 actual ControllerIntent example follows the selected transport and neg
       assert.ok(reference.includes(label+'\n'));
       return JSON.parse(reference.slice(reference.indexOf(label+'\n')+label.length+1));
     };
-    const repeated='Identical user, role, and skill data.\nAn Assessment requirement reason, if present, must be a non-empty string.';
+    const repeated='Identical user, role, and skill data.\nAn Assessment requirement reason, if present, must be a non-empty string.\nauthor (your profileId), Set the assessment author to your profileId.';
     const enriched={...invocation,objective:repeated,userConstraints:[repeated,repeated],
       instructions:[repeated,...invocation.instructions,repeated],
       skillInstructions:[{id:'sample',status:'complete',instructions:repeated}]};
@@ -325,4 +325,48 @@ test('C27 actual ControllerIntent example follows the selected transport and neg
     assert.deepEqual(readInvocationPrompt(worker).instructions,[repeated,repeated]);
     assert.doesNotMatch(worker,/Shape example ONLY/);
   }finally{await api.close();}
+});
+
+
+test('C32 selected Worker knowledge uses shared guidance without changing ordinary output or scope', async () => {
+  const role = {kind:'role',value:{id:'fixture-role',instructions:'Literal role: author (your profileId), Set the assessment author to your profileId.'}};
+  const skill = {kind:'skill',value:{id:'fixture-skill',instructions:'Literal skill instructions'}};
+  const known = {findingId:'known',author:'primary',claim:'Reusable claim',subject:'fixture',supports:[],uncertainties:['May change']};
+  const other = {...known,findingId:'other',claim:'Unselected claim'};
+  let controllers = 0;
+  const fx = setup({maxInvocations:6,extraCatalog:[role,skill],async respond(inv){
+    if(inv.kind==='delegate'){
+      assert.ok(inv.instructions.includes(role.value.instructions));
+      assert.deepEqual(inv.skillInstructions,[{id:'fixture-skill',status:'complete',instructions:skill.value.instructions}]);
+      const prompt = readInvocationPrompt(renderInvocationPrompt(inv,'fixture'));
+      assert.deepEqual(prompt.instructions,inv.instructions);
+      assert.deepEqual(prompt.skillInstructions,inv.skillInstructions);
+      assert.ok(prompt.instructions.some(line=>line.includes('Findings preserve model-selected, reusable claims')));
+      assert.ok(prompt.instructions.some(line=>line.includes('model_claim, not Host-confirmed facts')));
+      assert.ok(!prompt.instructions.some(line=>line.includes('submit_decision')));
+      assert.deepEqual(inv.context.find(item=>item.ref==='finding:known')?.value,known);
+      assert.ok(!inv.context.some(item=>item.ref==='finding:other'));
+      assert.equal(inv.evidenceAccess,undefined);
+      assert.equal(inv.preflightIntent,undefined);
+      const listing = inv.contextAccess.list();
+      assert.equal(listing.kind,'available');
+      assert.ok(listing.items.every(item=>item.ref==='finding:known'));
+      return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'Ordinary Worker report'};
+    }
+    const contextCursor=inv.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+    if(++controllers===1)return final(inv,{contextCursor,finalAssessment:undefined,findings:[known,other],nextController:{continue:true}});
+    if(controllers===2)return final(inv,{contextCursor,finalAssessment:undefined,additions:[{
+      actionId:'selected',kind:'delegate',profileId:'primary',roleId:'fixture-role',skills:['fixture-skill'],
+      objective:'Review selected context',expectedResult:'ordinary report',contextRefs:['finding:known'],dependsOn:[],
+    }],waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'selected'}]}});
+    assert.ok(inv.context.some(item=>item.value==='Ordinary Worker report'));
+    return final(inv,{contextCursor});
+  }});
+  try {
+    const state=await(await fx.api.submit(request())).completion;
+    assert.deepEqual(fx.respondErrors,[]);
+    assert.equal(state.status,'finished');
+    assert.equal(controllers,3);
+    assert.equal(fx.invocations.filter(inv=>inv.kind==='delegate').length,1);
+  } finally { await fx.api.close(); }
 });

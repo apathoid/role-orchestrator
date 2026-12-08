@@ -1,10 +1,10 @@
 # Current engineering status
 
-## C32 — Model-facing Capability Clarity & Knowledge Lifecycle (planning)
+## C32 — Model-facing Capability Clarity & Knowledge Lifecycle (partial implementation checkpoint)
 
 - Branch `feature/capability-clarity`; implementation baseline `060fe8468b809bc4d460ac7ed21171c464e78c71` (C31 and ACP dependency refresh merged, [PR #15](https://github.com/apathoid/role-orchestrator/pull/15)). Baseline master verified; five push workflows SUCCESS: [static](https://github.com/apathoid/role-orchestrator/actions/runs/48125854888), [regression](https://github.com/apathoid/role-orchestrator/actions/runs/48125854766), [comparative](https://github.com/apathoid/role-orchestrator/actions/runs/48125854784), [resources](https://github.com/apathoid/role-orchestrator/actions/runs/48125854683), [distribution](https://github.com/apathoid/role-orchestrator/actions/runs/48125854552). No new test counts measured at planning.
 - [Approved C32 plan](C32_CAPABILITY_CLARITY.md), C32.0–C32.6, A206–A217, N32-01–N32-08. Primary work: model-facing practical capability and lifecycle clarity, mode-specific author contract integrity. Conditional shared knowledge research: distinguish read/publication/live evidence, admission vs data access, optional channel independence, existing transport reuse without Controller-specific lifecycle expansion. No new public contract or subsystem authorized; justified NO CHANGE accepted. No change to native authority or environment.
-- Planning only; production code unchanged. A206–A216 planned/UNVERIFIED as candidate criteria, A217 OPEN/native UNVERIFIED. Planning SHA CI and implementation evidence separate; actual native effect and feasible shared publication path not yet established. Prior native obligations (including A179/A194/A205) remain separate. No merge/release or independent implementation review authorization.
+- Initial candidate: common Finding read/use guidance, Controller lifecycle/delegation explanation and selected Worker guidance; remove prose-based authorship rewriting, retain existing Decision and ControllerIntent references. Add rendered arbitrary-instruction regression and selected Worker fixture. Candidate CI, matched comparison, complete audit and C32.4 research disposition remain UNVERIFIED; native N32-01–N32-08 and A217 remain OPEN/UNVERIFIED. A206–A216 are not closed by these edits. Prior native obligations (including A179/A194/A205) remain separate. No merge/release or independent review.
 
 ## ACP dependency refresh — CI correction
 
