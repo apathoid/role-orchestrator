@@ -4709,6 +4709,7 @@ for(const mode of ['finished','background','background-invoke','background-artif
       const slow=before.attempts.find(a=>a.actionId==='slow');
       assert.equal(slow?.status,mode==='background'?'reserved':'dispatched');
       assert.ok(slowSignal&&!slowSignal.aborted);
+      assert.equal(before.attempts.find(a=>a.actionId==='fast')?.outcome?.terminal,'completed');
       if(mode==='background')assert.ok(!slowInvocation,'slow provider must still be opening');
       else assert.equal(slowInvocation?.attemptId,slow.attemptId);
     }
@@ -4732,6 +4733,7 @@ for(const mode of ['finished','background','background-invoke','background-artif
       await workerDone.promise;
       const after=await store.load(op),worker=after.attempts.find(a=>a.actionId==='slow');
       assert.deepEqual(worker.outcome,slowOutcome.outcome);
+      assert.equal(after.attempts.find(a=>a.actionId==='fast')?.outcome?.terminal,'completed','fast Worker must also complete');
       assert.equal(worker.outcome?.terminal,'completed','stale Stop must not suppress authorized Worker: '+JSON.stringify({outcome:worker.outcome,dispatchCertainty:worker.dispatchCertainty,signalAborted:slowSignal.aborted,signalReason:slowSignal.reason,respondErrors:fx.respondErrors.map(e=>({name:e.name,message:e.message,stack:e.stack})),calls,errors,context:slowInvocation?.context,operationId:op,revision:after.revision,attemptId:worker.attemptId}));
       assert.equal(worker.dispatchCertainty,'sent');
       assert.equal(worker.outcome.effect,'none');
