@@ -636,6 +636,48 @@ Remediation baseline `934cb77ee8eedccfd019b7a82020cd3ce1fea391`; implementation 
 
 A206/A213 engineering delivery audit complete; A207–A212/A215/A216 engineering PASS at R; A214 research NO CHANGE; A217 OPEN/UNVERIFIED. No native PASS inferred, no earlier obligation superseded.
 
+### C32-R2 — Background Worker Cancellation Reliability & Native Acceptance
+
+B/C/R and exact evidence checkpoint `6528083394f7432a3a5a737589ccd35ef5a8e868`; see STATUS for job links, retained failures and limits. Engineering only; no runtime change. Supplemental criteria do not replace earlier A or R1 criteria.
+
+| ID | Evidence | Disposition |
+| --- | --- | --- |
+| C32R2-E01 | B/C/R unmodified and diagnostic series; both lockfiles identical. | PASS |
+| C32R2-E02 | Observed pre-C32 fixture TypeError, exact original CI failure untraceable retrospectively. | PASS (observed mechanism) |
+| C32R2-E03 | Trace confirms both Worker opening orders; exact slow profile/Attempt barrier. | PASS |
+| C32R2-E04 | Fixture corrected, no production correction required; assertions strengthened. | PASS |
+| C32R2-E05 | Slow-only RED (TypeError, unknown, no abort) and GREEN on each B/C/R. | PASS |
+| C32R2-E06 | Stale Stop rejected; open/invoke/artifact target unaffected; exact resource-queue combination not separately exercised. | PASS (targeted boundaries) |
+| C32R2-E07 | Existing actual cancellation, close, RPC abort and EOF/shutdown regressions retained. | PASS |
+| C32R2-E08 | Peer snapshot unchanged and writer idle, new prompt; existing independent runtimes suite. | PASS |
+| C32R2-E09 | Both Worker completions, ordinary result, exact committed outcome and artifact bytes; existing unknown/late outcome contracts retained. | PASS |
+| C32R2-E10 | Changed fixture holds slow by profile or exact invocation/capture barrier; no ordinal open selection. | PASS |
+| C32R2-E11 | Full regression and comparative jobs including C32-R1 at evidence checkpoint. | PASS |
+| C32R2-E12 | All five evidence checkpoint workflows successful; exact final cleanup/documentation HEAD separate. | PASS at evidence checkpoint; final CI separate |
+| C32R2-E13 | A217 native UNVERIFIED; reproducible user procedure and N32 scenario status recorded. | PASS (documentation only) |
+| C32R2-E14 | Original and diagnostic failures, evidence, uncertainty and native status retained. | PASS |
+
+| Lifecycle scenario | Existing or extended coverage (host-acp.test.js unless noted) |
+| --- | --- |
+| T-R2-01 | C30-R9.2 finished/background/redelivery |
+| T-R2-02 | UNVERIFIED exact stale Stop while queued for a slot; C32-R1 queued cancellation and reservation-wait tests retained (not equivalent). |
+| T-R2-03 | C30-R9.2 background: reserved exact slow profile held in provider.open |
+| T-R2-04 | C30-R9.2 background-invoke: actual durable dispatched Attempt held inside invoke |
+| T-R2-05 | C30-R9.2 background-invoke |
+| T-R2-06 | C30-R9.2 background-artifact, writeArtifact entry held, exact ref and bytes |
+| T-R2-07 | C30-R9.2 twice stale Stop, both requests correlated, unchanged snapshot |
+| T-R2-08 | C30-R9.2 held peer; C30 A180/A186/A189 separate runtimes |
+| T-R2-09 | C30-R9.2 next prompt; C30-R9.1 stale native wire cancellation |
+| T-R2-10 | C30-R9.1 S01-S06 ordinary Stop; C30-R9 T41-T45 native RPC abort |
+| T-R2-11 | C32-R1 actual queued Operation cancellation; C30-R9.2 failed-cancel path retains failure semantics |
+| T-R2-12 | C30-R9 T17-T19 background close, T16/T39-T40 multiple Workers; C30-R7 T06 background EOF |
+| T-R2-13 | retry.test.js unknown outcome changes delivered context; orchestrator.test.js timeout/unknown effects; controlled RED preserves unknown |
+| T-R2-14 | C30-R9 T22/T33 late provider reply; orchestrator.test.js correlated reply during cleanup |
+| T-R2-15 | C30-R9 T17-T19 and T22/T33 reloaded attachment; C30-R9.2 next prompt |
+
+A206–A213/A215/A216 remain engineering PASS subject to observed scope above; A214 NO CHANGE; A217 OPEN/UNVERIFIED. No claim that all possible scheduling orders or external provider behavior have been verified.
+
+
 
 C31 approved scope: [detailed plan](../docs/roadmap/C31_ORCHESTRATION_EFFICIENCY.md). A195–A205 map to existing R requirements above; planned criteria are not evidence of PASS. Prior criteria, results and native obligations retain their recorded scope. See STATUS for implementation and exact-SHA evidence.
 

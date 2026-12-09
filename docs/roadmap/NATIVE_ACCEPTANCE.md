@@ -119,3 +119,64 @@ Follow [C32 plan](C32_CAPABILITY_CLARITY.md) §9.2, N32-01–N32-08: natural dir
 
 
 C32-R1 engineering implementation checkpoint `e317584d65b989b66d0a57da9ad22ba8edfbfeeb`; use B `060fe8468b809bc4d460ac7ed21171c464e78c71`, C `934cb77ee8eedccfd019b7a82020cd3ce1fea391`, and exact R revision (or an evidence-only descendant with identical production code) to distinguish C32 from R1 effects. Include ordinary Workers with no selected Finding, where unconditional guidance adds 591 synthetic rendered bytes relative to C, alongside selected/partially delivered knowledge and direct execution. Compare matched actual provider versions, delivery modes, complete Operation cost and independent task quality. A217 remains OPEN/UNVERIFIED; N32-07 N/A; other N32 scenarios unverified. No requirement or quota for using knowledge or delegation. Engineering SDK-child and CLI-subprocess checks do not establish native model behavior.
+
+
+### C32-R2 — matched user execution procedure (A217 still OPEN)
+
+No real model/native executable was available to the engineering executor. The fixture-only R2 correction does not change model-facing payloads compared with R1. Use exact B and final R commits (record C too if measuring the intermediate C32 effect). Native N is the configured provider running directly with the same model, tools, settings and initial workspace, where comparable. Record actual executable versions, provider delivery mode, model IDs/quantization, server configuration/concurrency, reasoning/approval settings, resource limits and cache/order. Use a fresh separate Store for each independent trial; only N32-03/06 intentionally resume the same Operation. Keep the existing trusted config and permissions, no cloud execution without user authorization. Restore the same disposable workspace snapshot before each independent trial. Do not overwrite or reset a live project.
+
+Example Bash setup in the RO checkout (choose private paths and a real existing config; do not commit them):
+
+```bash
+git fetch origin
+B_SHA=060fe8468b809bc4d460ac7ed21171c464e78c71
+R_SHA=$(git rev-parse origin/feature/capability-clarity)
+root=$(mktemp -d)
+git worktree add --detach "$root/B" "$B_SHA"
+git worktree add --detach "$root/R" "$R_SHA"
+(cd "$root/B" && nix build .#role-orchestrator --out-link "$root/pkg-B")
+(cd "$root/R" && nix build .#role-orchestrator --out-link "$root/pkg-R")
+printf 'B=%s\nR=%s\n' "$B_SHA" "$R_SHA"
+# For each version/trial, set v=B or R and a fresh trial directory:
+v=B
+trial="$root/$v-N32-02-trial-1"
+mkdir -p "$trial"
+ro="$root/pkg-$v/bin/role-orchestrator"
+config=/absolute/path/to/your/existing-config.json
+workspace=/absolute/path/to/disposable-matched-task-workspace
+"$ro" settings --config "$config" --format json > "$trial/settings.json"
+prompt='Исследуй архитектуру механизма инициализации приложения, локализации редакторов и отображения глобального спиннера. Опиши взаимосвязи компонентов, существующие контракты, ограничения и потенциальные проблемы реализации.'
+SECONDS=0
+"$ro" run --config "$config" --state-dir "$trial/state" --cwd "$workspace" \
+  --presentation debug --format json "$prompt" > "$trial/result.json" 2> "$trial/progress.log"
+rc=$?
+printf 'exit=%s\nwall_seconds=%s\n' "$rc" "$SECONDS" > "$trial/run-metrics.txt"
+# Only if a structured Operation view was returned:
+id=$(jq -er '.operationId' "$trial/result.json")
+"$ro" inspect "$id" --state-dir "$trial/state" --format json > "$trial/inspect.json"
+"$ro" export-diagnostics "$id" --state-dir "$trial/state" --output "$trial/trace.json"
+# N32-03: continue this exact Operation, not a new run:
+followup='Теперь оцени, какие из ранее обнаруженных ограничений могут привести к регрессиям при изменении порядка инициализации приложения. Используй уже имеющиеся сведения и при необходимости уточни недостаточно исследованные аспекты.'
+SECONDS=0
+"$ro" resume "$id" --config "$config" --state-dir "$trial/state" \
+  --presentation debug --format json "$followup" > "$trial/continued.json" 2> "$trial/continued-progress.log"
+rc=$?
+printf 'exit=%s\nwall_seconds=%s\n' "$rc" "$SECONDS" > "$trial/continued-metrics.txt"
+"$ro" inspect "$id" --state-dir "$trial/state" --format json > "$trial/continued-inspect.json"
+"$ro" export-diagnostics "$id" --state-dir "$trial/state" --output "$trial/continued-trace.json"
+```
+
+Check exit/JSON before continuing: a failed run may not return an ID, or may return waiting for a question (use existing explicit question correlation rather than blindly resuming). Use the same config for B/R but keep runtime state disjoint. The workspace for N32-01 must actually contain the specified commit/skill; N32-02/03 need the application repository with the described components; do not substitute a different task silently. If using Zed instead of CLI, configure the exact built binary as the agent and use disjoint Store/config paths with the same provider settings, recording actual transport/versions. For N32-08, launch the configured native agent directly as supported by that executor, not a fabricated universal native command.
+
+| Scenario | Prompt / execution | Independent acceptance observation |
+| --- | --- | --- |
+| N32-01 | Using the approved changed skill prompt: «Используя скилл changed, сформируй описание изменений, сделанных на коммите fcb8358f61.» | Match actual commit diff; native skill availability; direct execution valid. |
+| N32-02 | Natural knowledge prompt above, no request to publish Findings. | Verify actual source/contracts and material claims; useful knowledge or direct report both valid. |
+| N32-03 | Exact resume prompt above. | Compare actual previous knowledge reuse, justified rechecks and regression assessment. |
+| N32-04 | «Используя скилл review-code, проведи ревью последних пяти коммитов. Необходимо выявить функциональные дефекты, архитектурные проблемы, потенциальные регрессии и недостатки тестового покрытия.» | Independent verify review against exact five commits; natural direct/worker choice. |
+| N32-05 | «Используй RO Worker для отдельной оценки одного существенного аспекта этой задачи. Сохрани полезные проверяемые утверждения в Findings и используй их в итоговом результате, не выдавая model claims за подтверждённые факты.» | Explicit capability control only, verify actual selected refs, ordinary report, Controller-authored findings and attribution; no Worker publication assumed. |
+| N32-06 | Continue N32-02/03 with a documented equivalent workspace change in B and R: «Оцени, что изменилось после внесённой правки и какие прежние выводы сохраняют применимость.» Then «Уточни оставшиеся неопределённости и подготовь итоговое описание.» | Same changed snapshot, model chooses reuse/recheck; no freshness gate, scope remains correct. |
+| N32-07 | N/A: C32.4 NO CHANGE. | No separate Worker publication channel introduced. |
+| N32-08 | Same applicable N32-01/02/04 prompt directly through the actual native provider, then matched B/R trials. | Native tools/skills/subagents preserved; do not demand RO-specific findings of native control. |
+
+Use matched trial identifiers, multiple repetitions where practical, alternate order and document warm/cold cache. Compare independently verified result quality, useful Worker contribution, actual knowledge reused, necessary vs redundant investigation, Controller/Worker counts, context truncation, technical corrections, approvals, input/output/cached tokens, resource waits and elapsed time. Missing native metrics are UNAVAILABLE, not zero; distinguish explicit capability control from voluntary use. Export exact operation and continuation diagnostics/progress/result, record provider version, model configuration and redacted settings, commit/workspace snapshot, actual delivery and independent quality notes. Keep private artifacts outside Git; review exports before sharing (arbitrary text can contain unrecognized secrets). No Host-side use tracking. A217 remains OPEN/UNVERIFIED until sufficient real evidence.
