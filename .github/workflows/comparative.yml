@@ -32,6 +32,8 @@ jobs:
         run: nix develop --no-update-lock-file --command node --version
       - name: Root locked npm installation
         run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: One-off C32-R2 cancellation investigation (remove after evidence)
+        run: nix develop --no-update-lock-file --command node scripts/c32-r2-investigation.mjs
       - name: C28 same-snapshot Controller context comparison (synthetic)
         run: nix develop --no-update-lock-file --command node --expose-gc scripts/c28-context-comparison.mjs
       - name: C17 deterministic baseline Controller payload and parser comparison

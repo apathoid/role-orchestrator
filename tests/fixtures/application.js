@@ -49,7 +49,7 @@ export function setup({ respond = invocation => final(invocation), open, cancel,
       lookupStatus, supportsIdempotency, supportsReasoningSelection: true,
       async describe() { return { providerId: profile.providerId, maxConcurrency: maxConcurrentInvocations, capabilities }; },
       async open(profile, signal) {
-        if (open) await open(signal);
+        if (open) await open(signal, profile);
         return { sessionId: 'session-' + ++sessionSequence };
       },
       async invoke(session, invocation, observe, activity) {
