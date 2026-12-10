@@ -211,3 +211,20 @@ Check exit/JSON before continuing: a failed run may not return an ID, or may ret
 | N32-08 | Same applicable N32-01/02/04 prompt directly through the actual native provider, then matched B/R trials. | Native tools/skills/subagents preserved; do not demand RO-specific findings of native control. |
 
 Use matched trial identifiers, multiple repetitions where practical, alternate order and document warm/cold cache. Compare independently verified result quality, useful Worker contribution, actual knowledge reused, necessary vs redundant investigation, Controller/Worker counts, context truncation, technical corrections, approvals, input/output/cached tokens, resource waits and elapsed time. Missing native metrics are UNAVAILABLE, not zero; distinguish explicit capability control from voluntary use. Export exact operation and continuation diagnostics/progress/result, record provider version, model configuration and redacted settings, commit/workspace snapshot, actual delivery and independent quality notes. Keep private artifacts outside Git; review exports before sharing (arbitrary text can contain unrecognized secrets). No Host-side use tracking. A217 remains PARTIAL / OPEN until sufficient comparative evidence (see observed results above).
+
+## C33 — Reliability & Contract Consistency (N33, PLANNED / UNVERIFIED)
+
+Use the [C33 plan](C33_CONTRACT_RELIABILITY.md) and A234. Baseline B 1772c804c4e8cfc8c2157054b2b9c7f194ef1141; record exact candidate SHA, actual provider implementation/version/model, client/version, relevant safe configuration, negotiated capabilities, task and observed result/technical boundaries. Prefer existing authorized real executors and ordinary tasks; no quota for Workers/Findings, no provider safety bypass, no fabricated native PASS. Prior C32 A217 remains PARTIAL / OPEN; do not close earlier gaps from this cluster.
+
+| ID | Procedure | Required observation | Status |
+| --- | --- | --- | --- |
+| N33-01 | Ordinary Controller task with native tools/skills when naturally useful; no required delegation | Direct path and ordinary output, native tools remain available | UNVERIFIED |
+| N33-02 | When the model chooses to finish with all remaining background work cancelled and no waitPolicy | Exact accepted answer, no extra inference solely for settlement, separately truthful uncertainty | UNVERIFIED |
+| N33-03 | Use ordinary addressed recovery of an interrupted valid Operation with accepted cancellation/final intent where safely reproducible | No unauthorized new invoke, no unknown-effect replay, exact applicable Assessment; ordinary run is not proof of fault-boundary coverage | UNVERIFIED |
+| N33-04 | Actual ACP executor negotiating HTTP MCP with applicable bridge/retrieval binding | Actual declared and delivered interfaces, native permissions and independent native tools | UNVERIFIED |
+| N33-05 | Actual ACP executor without optional HTTP MCP, prefer_mcp configured | Native text fallback and ordinary work; no false required capability | UNVERIFIED |
+| N33-06 | Safely observed technical Controller correction with ordered input / delivery metadata | Actual prompt contains active correction exactly once, correct origin, literal instructions preserved | UNVERIFIED |
+| N33-07 | Model selects legitimate technical context ref for Worker (e.g. accepted user skill metadata) | Controller fetch, advisory receipt, actual handoff and Worker fetch consistent; no widened scope | UNVERIFIED |
+| N33-08 | Ordinary task in directory without Git or Host Catalog skills | Natural environment/tool discovery; no artificial prerequisites | UNVERIFIED |
+
+If native environments or model-chosen combinations are unavailable, record actual gap and a reproducible procedure, not a synthetic PASS. C33.1/2 require deterministic engineering Store fault injection regardless of native result. Use safe SDK fixtures for technical malformed declarations/negotiation, not attempts to defeat approval or refusal. Keep private logs out of Git.
