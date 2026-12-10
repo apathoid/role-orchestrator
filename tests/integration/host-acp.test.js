@@ -4928,3 +4928,34 @@ test('C33-R1 stale foreground Stop preserves queued Worker on active continuatio
     }
   });
 });
+
+
+for(const [display,enabled] of [['inline',false],['notices',true],['notices',false]])test('C33-R1 actual ACP final preserves separate uncertainty '+display+'/'+enabled,{timeout:15000},()=>withOwnedRun('C33R1-effect-'+display+'-'+enabled,async cwd=>{
+  const config=await fixture(cwd,{resources:{maxInvocations:4,maxConcurrentInvocations:3}});
+  const host=launch(cwd,config,app=>app,['--presentation','compact','--progress-display',display]);
+  const reader=createOperationStateStore(join(cwd,'state'));
+  try{
+    await host.agent.request(a.initialize,{protocolVersion:PROTOCOL_VERSION,clientCapabilities:enabled?{session:{notices:{}}}:{}});
+    const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const meta={roleOrchestrator:{requestId:'final-effect'}};
+    assert.equal((await prompt(host.agent,sessionId,'c33r1-final-unknown',meta)).stopReason,'end_turn');
+    const exact='Exact final 🧪\nNo Host rewrite';
+    const updates=host.messages.map(m=>m.update);
+    assert.deepEqual(updates.filter(u=>u.sessionUpdate==='agent_message_chunk'&&!u._meta?.roleOrchestratorSource).map(u=>u.content.text),[exact]);
+    const technical=updates.filter(u=>u._meta?.roleOrchestratorSource?.actionId==='slow'&&u._meta.roleOrchestratorSource.eventName==='attempt.outcome');
+    assert.equal(technical.length,display==='notices'&&!enabled?0:1);
+    if(technical.length)assert.match(technical[0].title??technical[0].content.text,/effect=unknown/);
+    const journal=JSON.parse(await readFile(join(cwd,'state','sessions-v2',sessionId,'journal.json'),'utf8'));
+    await reader.open();
+    const before=await reader.load(journal.operations[0]);
+    assert.equal(before.status,'finished');assert.equal(before.assessment.answer,exact);
+    assert.equal(before.attempts.length,4);
+    assert.equal(before.attempts.find(a=>a.actionId==='slow').outcome.effect,'unknown');
+    const start=host.messages.length;
+    assert.equal((await prompt(host.agent,sessionId,'c33r1-final-unknown',meta)).stopReason,'end_turn');
+    assert.deepEqual(await reader.load(before.operationId),before);
+    const replay=host.messages.slice(start).map(m=>m.update);
+    assert.deepEqual(replay.filter(u=>u.sessionUpdate==='agent_message_chunk'&&!u._meta?.roleOrchestratorSource).map(u=>u.content.text),[exact]);
+    assert.ok(!replay.some(u=>u.sessionUpdate==='notice'&&u._meta?.roleOrchestratorSource?.actionId==='slow'));
+  }finally{await reader.close();await host.close();}
+}));

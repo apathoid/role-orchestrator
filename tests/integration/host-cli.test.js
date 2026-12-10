@@ -208,3 +208,24 @@ test('C24 CLI lists shared settings and skills without a Store, applies explicit
   assert.notEqual(changedSkill.status,0);
   assert.match(changedSkill.stderr,/IDENTITY_CONFLICT/);
 }));
+
+
+test('C33-R1 CLI final text and JSON preserve answer and separate unknown effect',()=>withOwnedRun('C33R1-cli-effect',async(cwd,spawn)=>{
+  const config=join(cwd,'config.json');
+  await writeFile(config,JSON.stringify({schemaVersion:1,controllerProfile:'primary',
+    profiles:{primary:{provider:'test',model:'fixture'}},providers:{test:{adapter:'host-fixture'}},
+    storage:{directory:'state'},resources:{maxInvocations:4,maxConcurrentInvocations:3},
+    plugins:[{id:'host-fixture',module:fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url))}]}));
+  const args=[entry,'run','c33r1-final-unknown','--config',config,'--presentation','compact'];
+  const exact='Exact final 🧪\nNo Host rewrite';
+  const text=spawn(process.execPath,args,{cwd});
+  assert.equal(text.status,0,text.stderr);
+  assert.equal(text.stdout,exact+'\n');
+  assert.match(text.stderr,/unknown/i);
+  const json=spawn(process.execPath,[...args,'--format','json'],{cwd});
+  assert.equal(json.status,0,json.stderr);
+  const state=JSON.parse(json.stdout);
+  assert.equal(state.status,'finished');assert.equal(state.assessment.answer,exact);
+  assert.equal(state.attempts.length,4);
+  assert.equal(state.attempts.find(a=>a.actionId==='slow').effect,'unknown');
+}));
