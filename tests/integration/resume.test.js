@@ -225,3 +225,74 @@ test('C12R.1 restart retains local Controller failure, resumes accepted unsent a
   assert.ok(restored.attempts.every(a=>a.status==='terminal'));
   await api.close();
 });
+
+
+// Valid Store prefixes end at an admitted Decision, before all of its
+// technical action.cancelled records have been durably written.
+for(const finish of [false,true])test('C33 durable withdrawal survives partial settlement '+(finish?'with final Assessment':'with independent peer'),async t=>{
+  const {directory,store}=await durableFixture(t);
+  await store.open();
+  const limits={maxInvocations:finish?5:10,maxConcurrentInvocations:4};
+  let state=createOperation('c33-prefix',request(),'fixture-authority',limits);
+  assert.deepEqual(await store.commit(state.operationId,null,state),{kind:'committed'});
+  let n=0;
+  const apply=async event=>{
+    const result=applyEvent(state,{eventId:'seed-'+(++n),operationId:state.operationId,receivedAt:n,...event});
+    assert.equal(result.kind,'applied',JSON.stringify(result.reason));
+    assert.deepEqual(await store.commit(state.operationId,state.revision,result.state),{kind:'committed'});
+    state=result.state;
+  };
+  const worker=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
+  const additions=['reserved','unknown','queued','quick',...(!finish?['peer']:[])].map(worker);
+  const wait=id=>({kind:'next_completion',targets:[{kind:'action',id}]});
+  const controller=async id=>{
+    await apply({kind:'attempt.reserved',attemptId:id,actionId:id});
+    await apply({kind:'attempt.dispatched',attemptId:id});
+    await apply({kind:'attempt.outcome',outcome:outcome(id),dispatchCertainty:'sent'});
+  };
+  await controller('controller-1');
+  await apply({kind:'controller.responded',attemptId:'controller-1',decision:decision({
+    operationId:state.operationId,finalAssessment:undefined,additions,waitPolicy:wait('quick')}),
+    admissions:additions.map(action=>({kind:'accepted',action}))});
+  await apply({kind:'attempt.reserved',attemptId:'reserved-id',actionId:'reserved'});
+  await apply({kind:'attempt.reserved',attemptId:'unknown-id',actionId:'unknown'});
+  await apply({kind:'attempt.dispatched',attemptId:'unknown-id'});
+  await apply({kind:'attempt.reserved',attemptId:'quick-id',actionId:'quick'});
+  await apply({kind:'attempt.dispatched',attemptId:'quick-id'});
+  await apply({kind:'attempt.outcome',outcome:outcome('quick-id'),dispatchCertainty:'sent'});
+  await controller('controller-2');
+  const exact=decision().finalAssessment;
+  exact.answer='Accepted before crash\n';
+  await apply({kind:'controller.responded',attemptId:'controller-2',decision:decision({
+    operationId:state.operationId,decisionId:'decision-2',contextCursor:state.revision,
+    cancellations:['unknown','reserved','queued'],
+    finalAssessment:finish?exact:undefined,...(!finish?{waitPolicy:wait('peer')}:{})}),admissions:[]});
+  await apply({kind:'action.cancelled',actionId:'unknown',source:'superseded'});
+  const prefix=state;
+  await store.close();
+  const reopened=createLocalStateStore(directory);
+  t.after(()=>reopened.close());
+  await reopened.open();
+  const {api,invocations}=setup({store:reopened,idPrefix:'recovered-',...limits,respond(i){
+    if(i.kind==='delegate')return {dispatchCertainty:'sent',outcome:outcome(i.attemptId),output:i.actionId};
+    return final(i);
+  }});
+  const restored=await(await api.resume(prefix.operationId)).completion;
+  assert.equal(restored.status,'finished');
+  assert.deepEqual(invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId),finish?[]:['peer']);
+  assert.ok(!restored.attempts.some(a=>a.actionId==='queued'));
+  const reserved=restored.attempts.find(a=>a.attemptId==='reserved-id');
+  assert.equal(reserved.cancellation,'superseded');
+  assert.equal(reserved.dispatchCertainty,'not_sent');
+  assert.equal(reserved.outcome.effect,'none');
+  const unknown=restored.attempts.find(a=>a.attemptId==='unknown-id');
+  assert.equal(unknown.outcome.effect,'unknown');
+  assert.equal(unknown.dispatchCertainty,'unknown');
+  assert.deepEqual(restored.events.filter(e=>e.kind==='action.cancelled').map(e=>e.actionId).sort(),['queued','reserved','unknown']);
+  if(finish){
+    assert.equal(invocations.length,0);
+    assert.deepEqual(restored.assessment,restored.events.find(e=>e.kind==='controller.responded'&&e.decision.decisionId==='decision-2').decision.finalAssessment);
+    assert.equal(restored.assessment.answer,exact.answer);
+  }
+  await api.close();
+});
