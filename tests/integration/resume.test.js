@@ -1255,7 +1255,7 @@ for(const boundary of ['reserved','unreserved'])test('C33-R2.2 '+(boundary==='re
   assert.equal(prefix.status,reserved?'active':'waiting');
   assert.equal(prefix.events.filter(e=>e.kind==='operation.finished').length,1);
   assert.equal(prefix.events.filter(e=>e.kind==='operation.continued').length,1);
-  assert.deepEqual(prefix.events.filter(e=>e.kind==='action.deferred').map(e=>e.actionId).sort(),['historical','untouched']);
+  assert.deepEqual(prefix.events.filter(e=>e.kind==='action.deferred').map(e=>e.actionId).sort(),reserved?['historical','untouched']:['gate','historical','untouched']);
   assert.ok(!prefix.attempts.some(a=>a.actionId==='untouched'));
   assert.ok(!prefix.events.some(e=>e.kind==='action.cancelled'||e.kind==='action.rejected'));
   const last=prefix.events.findLast(e=>e.kind==='controller.responded').decision;
@@ -1269,11 +1269,13 @@ for(const boundary of ['reserved','unreserved'])test('C33-R2.2 '+(boundary==='re
   }else{
     assert.equal(old,undefined);
     assert.equal(prefix.waiting.reason.code,'CAPABILITY_UNAVAILABLE');
-    assert.equal(resourceSnapshot(prefix).charged,8);
+    assert.equal(resourceSnapshot(prefix).charged,9);
+    const gate=prefix.attempts.find(a=>a.actionId==='gate');
+    assert.equal(gate.status,'dispatched');assert.equal(gate.dispatchCertainty,'unknown');
     assert.equal(resourceSnapshot(prefix).remaining,1);
   }
-  assert.equal(await fs.readFile(join(directory,'worker-invocations'),'utf8'),reserved?'first\n':'first\nquick\nother\n');
-  const current=setup({store,idPrefix:'r22-restart-',maxInvocations:reserved?6:9,maxConcurrentInvocations:3,
+  assert.equal(await fs.readFile(join(directory,'worker-invocations'),'utf8'),reserved?'first\n':'first\ngate\nquick\nother\n');
+  const current=setup({store,idPrefix:'r22-restart-',maxInvocations:reserved?6:10,maxConcurrentInvocations:3,
     async respond(i){
       if(i.kind==='delegate'){
         assert.equal(i.actionId,'historical');
@@ -1298,7 +1300,7 @@ for(const boundary of ['reserved','unreserved'])test('C33-R2.2 '+(boundary==='re
     assert.equal(result.events.filter(e=>e.kind==='attempt.dispatched'&&e.attemptId===actual.attemptId).length,1);
     assert.deepEqual(result.events.slice(0,prefix.events.length),prefix.events);
     assert.ok(!result.attempts.some(a=>a.actionId==='untouched'));
-    assert.equal(resourceSnapshot(result).charged,reserved?6:9);
+    assert.equal(resourceSnapshot(result).charged,reserved?6:10);
     assert.equal(resourceSnapshot(result).remaining,0);
     assert.equal(result.status,reserved?'finished':'waiting');
     if(reserved){
@@ -1307,8 +1309,13 @@ for(const boundary of ['reserved','unreserved'])test('C33-R2.2 '+(boundary==='re
     }else{
       assert.deepEqual(result.waiting,prefix.waiting);
       assert.equal(current.invocations.length,1);
+      const gate=result.attempts.find(a=>a.actionId==='gate');
+      assert.equal(gate.attemptId,prefix.attempts.find(a=>a.actionId==='gate').attemptId);
+      assert.equal(gate.outcome.terminal,'unknown');assert.equal(gate.outcome.effect,'unknown');
+      assert.equal(gate.dispatchCertainty,'unknown');
+      assert.equal(result.attempts.filter(a=>a.actionId==='gate').length,1);
     }
-    assert.equal(await fs.readFile(join(directory,'worker-invocations'),'utf8'),reserved?'first\nhistorical\n':'first\nquick\nother\nhistorical\n');
+    assert.equal(await fs.readFile(join(directory,'worker-invocations'),'utf8'),reserved?'first\nhistorical\n':'first\ngate\nquick\nother\nhistorical\n');
     await store.assertOperationIdle(operationId);
   }finally{await current.api.close();await store.close();}
 });

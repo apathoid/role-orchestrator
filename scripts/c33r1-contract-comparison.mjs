@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdir,symlink,readFile} from 'node:fs/promises';
+import {mkdir,symlink,readFile,copyFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {withOwnedRun,root} from './owned-run.mjs';
@@ -35,6 +35,25 @@ await withOwnedRun('C33R1-comparison',async directory=>{
     snapshot:await at(source,'src/core/snapshot.js'),handoff:await at(source,'src/application/handoff.js'),
     preflight:await at(source,'src/application/controller-preflight.js'),renderer:await at(source,'src/adapters/invocation-prompt.js')});
  }
+ // The exact R2.1 implementation is tested with the same current real
+ // restart fixtures, without rewriting the checkout or production history.
+ // Both baseline failures must be the actual invocation assertion, not a
+ // fixture error, crash-boundary mismatch, or timeout.
+ const restartBaseline=builds.find(build=>build.label==='R2.1').source;
+ for(const file of ['tests/integration/resume.test.js','tests/fixtures/historical-action-crash.js'])
+   await copyFile(join(root,file),join(restartBaseline,file));
+ let red;
+ try{execFileSync(process.execPath,['--test','--test-reporter=spec','--test-name-pattern=C33-R2.2','tests/integration/resume.test.js'],
+   {cwd:restartBaseline,encoding:'utf8',timeout:60000,stdio:['ignore','pipe','pipe']});}
+ catch(error){red=error;}
+ assert.equal(red?.status,1,'expected baseline test failures, not an infrastructure error');
+ const redLog=red.stdout+'\n'+red.stderr;
+ assert.match(redLog,/C33-R2.2 T01 reserved historical Action survives process restart/);
+ assert.match(redLog,/C33-R2.2 T02 earlier historical selection survives process restart/);
+ assert.match(redLog,/ℹ fail 2/);
+ assert.match(redLog,/ℹ pass 0/);
+ assert.equal((redLog.match(/AssertionError \[ERR_ASSERTION\]: only explicitly reselected historical work must reach ProviderPort\.invoke/g)??[]).length,2,redLog);
+ console.log('C33R22_RESTART_BASELINE_RED '+redLog);
  const baseline=builds[0],{request,decision,outcome}=baseline.core;
  function prefix(rounds,withdraw){
    let n=0,state=baseline.operation.createOperation('history',request(),'fixture-authority',
