@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C33-R2.1 — Targeted contract fixes verified (2026-12-10)
+
+- R2 remediation baseline `f48d79fd8320c87b669a6025b65cf6577c78be96`, all five workflows SUCCESS. Tests-only RED `c6ea5abeb294c192eccc649af43e4e1aaff30066` reproduced both residual review findings in four cases. Production GREEN `8b43864e58b13900c04759170755fa71906b4a67`: historical Action reselection preserves model-owned continuation; acknowledged withdrawal triggers runtime abort before subsequent technical record failure (P2-02 raised to P1). No new coordination layer or schema.
+- [R2.1 evidence and dispositions](C33_CONTRACT_RELIABILITY.md#c33-r21--final-targeted-contract-verification-2026-12-10), T01–T03; 1149/1149 root, 16/16 Linux PTY, zero failures/cancellations/skips. [Static](https://github.com/apathoid/role-orchestrator/actions/runs/48617684257), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/48617684281), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/48617684402), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/48617684419), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/48617684460) SUCCESS at production checkpoint. Comparative/documentation follow-up has separate exact-HEAD checks.
+- A218–A234 engineering evidence retained; N33-01–08 UNVERIFIED, C32 A217 PARTIAL / OPEN, C32.4 NO CHANGE. Ready for targeted independent verification; no PR, merge or release authorization. No C34 work.
+
 ## C33-R2 — Engineering remediation complete; independent review and native acceptance open (2026-12-10)
 
 - R1 remediation baseline `6b4fb884dc512b2abbba37abbf8cd21ce6b07e82` verified 5/5 workflows. R2 tests-only RED `66827f4372beb57b457e0e3aa3ebddf7dd23e83a` reproduced five failures; production GREEN `b5076e78ac96d8672c3645c35f47b10828a94064`. Existing management-authorized local settlement now works with retained same-runtime Workers/late writers and historically closed Actions. Acceptance precedes local settlement events; repeated lost-ACK confirmation, actual queued/opening withdrawal and independent peers covered. No new coordination layer or native restriction.

@@ -337,3 +337,41 @@ Active/large-set probes perform 6600 membership checks and 12800 cancellation-it
 ### Verified checkpoint and closure
 
 Implementation/test checkpoint `6728b8367cc3a7d50aa73fc3a7a48e3278135006`: [static](https://github.com/apathoid/role-orchestrator/actions/runs/48605409896), [regression](https://github.com/apathoid/role-orchestrator/actions/runs/48605409742), [comparative](https://github.com/apathoid/role-orchestrator/actions/runs/48605409697), [resources](https://github.com/apathoid/role-orchestrator/actions/runs/48605409745), [distribution](https://github.com/apathoid/role-orchestrator/actions/runs/48605409825), 5/5 SUCCESS. 1145/1145 root tests (14 foundation, 31 core, 141 provider contracts, 955 integration, 4 acceptance), 16/16 Linux PTY; no failures, cancellations or skips. Engineering closure recommended on observed contract evidence, not exhaustive enumeration of theoretical interleavings. Original cancelled standalone RED is not retroactively called a PASS. Exact Store publication boundaries are deterministic faults, not real provider process termination experiments. No native model/client/NixOS runtime trials authorized/available; follow existing N33 procedures. Local environment lacks usable Git checkout/Nix/Node 24; locked CI provides evidence instead. No C34 work or PR/merge/release.
+
+
+## C33-R2.1 — Final targeted contract verification (2026-12-10)
+
+Remediation baseline `f48d79fd8320c87b669a6025b65cf6577c78be96` (all five exact-SHA workflows SUCCESS, 1145 root and 16 Linux PTY). The independent R2 review identified two residual hypotheses. This is a targeted R2 follow-up, not a new cluster or expanded product scope.
+
+| Finding | Disposition |
+|---|---|
+| P2-01 | CONFIRMED / FIXED. A deferred historical Action can be explicitly reselected by an admitted waitPolicy after user continuation. Excluding its admission entirely from final applicability suppresses model-owned continuation, both uninterrupted and after lost ACK. Keep historical identities and technical closure facts in the existing local reconstruction; reset only the relevant work at finished boundaries and include explicit Action wait targets. No automatic reactivation of unrelated historical work, no new admission or generation registry. |
+| P2-02 | CONFIRMED / FIXED, raised to P1 on reproduction. Acknowledged first cancellation record or operation.recovered confirms the withdrawal prefix; failure of a subsequent technical record previously prevented abort of the named live Workers. Apply existing runtime stop immediately after sufficient acknowledgement, retaining technical record restoration and STORE_UNAVAILABLE. Visibility alone is insufficient; exact-revision confirmation remains necessary if no acknowledged successor exists and a live stop remains. Provider.cancel is not proof of external termination. |
+
+### RED/GREEN and boundaries
+
+Tests-only RED `c6ea5abeb294c192eccc649af43e4e1aaff30066`, [integration job](https://github.com/apathoid/role-orchestrator/actions/runs/48617001948/job/149404560047): all four new cases failed at their intended assertions. Production GREEN `8b43864e58b13900c04759170755fa71906b4a67`, [regression](https://github.com/apathoid/role-orchestrator/actions/runs/48617684281/job/149407017136): unchanged reproducers PASS; 959/959 integration.
+
+| Scenario | Verified assertions in tests/integration/resume.test.js |
+|---|---|
+| R33R21-T01 (two variants) | Actual scoped Store and public submit/continuation/resume, prior model-acceptance dependency defers two historical Actions without Attempts or withdrawal; explicit wait reselects only one. Existing Catalog port holds it before reservation. All Attempts are terminal at preliminary final admission. Both uninterrupted and Decision lost-ACK recovery preserve the subsequent Controller turn after the historical result; exact preliminary Assessment is not incorrectly finalized, no replay of terminal work or automatic dispatch of untouched historical Action. |
+| R33R21-T02 | Two live Workers, Decision publication loses ACK, no initial abort. Explicit same-runtime resume confirms first cancellation record, second record fails. Both live signals are aborted, actual provider cancellation occurs once per Attempt, partial technical record and STORE_UNAVAILABLE remain truthful. Subsequent resume completes exact accepted final without lookup or new inference; unknown effects and independent peer preserved. |
+| R33R21-T03 | Nonfinal lost-ACK Decision, acknowledged operation.recovered, first cancellation record fails. Named Worker is stopped despite failure; next ordinary resume restores records and retains negotiated lookup and model-owned continuation. Independent peer unchanged. |
+
+All existing R2 controls remain in the full regression: unpublished Decision, failed exact-revision confirmation, repeated lost ACK, denied/revoked authority, cancelled/rejected historical Actions, live wait and last allowance, correlated Stop, late writer and queue/opening boundaries. No new persisted fields, dependencies, public interfaces or provider/Host policies. Only production file: src/application/orchestrator.js (+48/-21 vs R2). Scope C33.3–C33.6 unchanged.
+
+### Comparative and CI evidence
+
+At production checkpoint `8b43864e58b13900c04759170755fa71906b4a67`, [controller-context job](https://github.com/apathoid/role-orchestrator/actions/runs/48617684402/job/149407018730) (Node 24.21.0) preserves the R2 matched measures. Compare the exact R2 [baseline job](https://github.com/apathoid/role-orchestrator/actions/runs/48606700498/job/149367517606).
+
+| Metric | R2 | R2.1 |
+|---|---:|---:|
+| Direct loads / commits / Invocations | 4 / 6 / 1 | 4 / 6 / 1 |
+| Direct prompt bytes | 15380 | 15380 |
+| Historical recovery loads / commits / Invocations / lookup | 2 / 3 / 0 / 0 | 2 / 3 / 0 / 0 |
+| Final+wait closed history (64 rounds) loads / commits / Invocations / lookup | 2 / 1 / 0 / 0 | 2 / 1 / 0 / 0 |
+| Final+wait closed loaded event accesses / additional prompt bytes | 2617 / 0 | 2617 / 0 |
+
+The reconstruction uses one existing event traversal and transient sets of historical Action identities, relevant work and closure facts. Processing explicit wait targets adds local membership operations, not a second event pass or persistent index. The comparator retains all existing probes and additionally pins R2 and checks equal deterministic direct/historical/closed-wait counts against R2.1. No universal wall-time, allocation, token or model-quality guarantee. Allocation and wait-target-specific CPU costs are not separately profiled.
+
+Production checkpoint CI: [Static](https://github.com/apathoid/role-orchestrator/actions/runs/48617684257), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/48617684281), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/48617684402), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/48617684419), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/48617684460) all SUCCESS. 1149/1149 root (14 foundation, 31 core, 141 provider contracts, 959 integration, 4 acceptance), 16/16 Linux PTY, zero failed/cancelled/skipped. Comparative and documentation follow-up require their own exact-HEAD CI. A218–A234 engineering disposition retained with targeted evidence, N33-01–08 UNVERIFIED, C32 A217 PARTIAL / OPEN, C32.4 NO CHANGE. No actual native model/client observations, no PR, merge or release authorization.

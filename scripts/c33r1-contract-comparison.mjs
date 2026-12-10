@@ -10,7 +10,8 @@ import {withOwnedRun,root} from './owned-run.mjs';
 const versions=[['B','1772c804c4e8cfc8c2157054b2b9c7f194ef1141'],
  ['C','6ba737338cb01ee99c98942684850e0fbcea3c28'],
  ['R1','6b4fb884dc512b2abbba37abbf8cd21ce6b07e82'],
- ['R2',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
+ ['R2','f48d79fd8320c87b669a6025b65cf6577c78be96'],
+ ['R2.1',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const profile={profileId:'primary',providerId:'fixture',model:'fake'};
 const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,expectedResult:'Result',contextRefs:['request-1'],dependsOn:[]});
@@ -20,8 +21,8 @@ const elapsed=start=>Math.round((performance.now()-start)*1000)/1000;
 await withOwnedRun('C33R1-comparison',async directory=>{
  const builds=[];
  for(const [label,sha] of versions){
-   const source=label==='R2'?root:join(directory,label);
-   if(label!=='R2'){
+   const source=label==='R2.1'?root:join(directory,label);
+   if(label!=='R2.1'){
      await mkdir(source);
      execFileSync('tar',['-xf','-','-C',source],{input:execFileSync('git',['archive',sha],{maxBuffer:32*1024*1024})});
      await symlink(resolve(root,'node_modules'),join(source,'node_modules'),'dir');
@@ -156,9 +157,9 @@ await withOwnedRun('C33R1-comparison',async directory=>{
          assert.equal(state.attempts.find(a=>a.attemptId==='withdrawn-attempt').outcome.effect,'unknown');
          assert.ok(!fx.invocations.some(i=>i.actionId==='withdrawn'));
          if(label!=='B'){assert.equal(state.assessment.answer,'Accepted before crash');assert.equal(counts.invoke,0);}
-         if(label==='R1'||label==='R2')assert.equal(counts.lookup,0);
+         if(['R1','R2','R2.1'].includes(label))assert.equal(counts.lookup,0);
        }else if(mode==='final-wait-closed'){
-         if(label==='R2'){assert.equal(state.assessment.answer,'Final after closed Action');assert.equal(counts.invoke,0);assert.equal(counts.lookup,0);}
+         if(['R2','R2.1'].includes(label)){assert.equal(state.assessment.answer,'Final after closed Action');assert.equal(counts.invoke,0);assert.equal(counts.lookup,0);}
          else assert.equal(counts.invoke,1);
        }else assert.equal(counts.invoke,1);
        results.push({label,sha,mode,rounds,...measured,ms:elapsed(start)});
@@ -227,5 +228,12 @@ await withOwnedRun('C33R1-comparison',async directory=>{
  const direct=results.filter(row=>row.mode==='direct');
  assert.equal(new Set(direct.map(row=>row.commits)).size,1);
  assert.equal(new Set(direct.map(row=>row.invoke)).size,1);
- console.log('C33R2_COMPARISON '+JSON.stringify({node:process.version,scope:'matched reducer prefixes, actual resume and provider port, admitted withdrawal and actual reducer boundary probes; event reads include reducer copy, not full runtime scans',results}));
+ // Compare deterministic work counts, not noisy wall-clock timing.
+ for(const current of results.filter(row=>row.label==='R2.1'&&['direct','historical-recovery','final-wait-closed'].includes(row.mode))){
+   const prior=results.find(row=>row.label==='R2'&&row.mode===current.mode&&row.rounds===current.rounds);
+   assert.ok(prior);
+   for(const metric of ['loads','commits','open','invoke','cancel','close','lookup','promptBytes','loadedEventReads'])
+     assert.equal(current[metric],prior[metric],current.mode+' '+metric);
+ }
+ console.log('C33R21_COMPARISON '+JSON.stringify({node:process.version,scope:'matched reducer prefixes, actual resume and provider port, admitted withdrawal and actual reducer boundary probes; event reads include reducer copy, not full runtime scans',results}));
 });
