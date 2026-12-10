@@ -410,8 +410,15 @@ export function createOrchestrator(deps) {
       }
       const lookups = recover ? await recoverAttempts(state.operationId, signal.signal, execution) : undefined;
       if (recover && !signal.signal.aborted) {
-        const restored = await inspect(state.operationId);
+        const restored = await serialize(async()=>{
+          const current=await inspect(state.operationId);
+          return signal.signal.aborted ? current : finishAcceptedAssessment(current);
+        });
+        if (restored.status === 'finished') return restored;
         await runRecoveredWorkers(restored, pending, execution, lookups);
+        // If a historical prefix still has admitted work to settle, wait for
+        // that existing work rather than spending another Controller call.
+        if (acceptedFinalAssessment(restored)) await Promise.all([...pending.values()].map(task=>task.completion));
       }
       return drive(state.operationId, signal.signal, pending, execution, lookups);
     })().finally(async () => {
@@ -658,9 +665,35 @@ export function createOrchestrator(deps) {
     }
   }
 
+  /** @param {Operation} state @returns {import('../core/contracts.js').Assessment | undefined} */
+  function acceptedFinalAssessment(state) {
+    if (state.status !== 'active') return;
+    const last = state.events.findLast(event => event.kind === 'controller.responded' ||
+      event.kind === 'controller.invalid_proposal' || event.kind === 'operation.continued' || event.kind === 'operation.finished');
+    if (last?.kind === 'controller.responded' && !last.decision.waitPolicy) return last.decision.finalAssessment;
+  }
+
+  /** @param {Operation} state */
+  async function finishAcceptedAssessment(state) {
+    const assessment = acceptedFinalAssessment(state);
+    if (!assessment || state.attempts.some(attempt=>attempt.status!=='terminal') || workers.get(state.operationId)?.size) return state;
+    return transition(state,{kind:'operation.finished',assessment});
+  }
+
   /** @param {Operation} state @param {boolean} [recoverWorkers] */
   async function settleOrphans(state, recoverWorkers = false) {
     let current = state;
+    // The durable Decision is the withdrawal authority. Materialize only
+    // missing technical cancellation records; never replay an external call.
+    const recorded = new Set(state.events.flatMap(event=>event.kind==='action.cancelled'?[event.actionId]:[]));
+    const withdrawn = new Set(state.events.flatMap(event=>event.kind==='controller.responded'?event.decision.cancellations:[]));
+    for (const actionId of withdrawn) {
+      if (!recorded.has(actionId)) {
+        current = await transition(current,{kind:'action.cancelled',actionId,source:'superseded'});
+      }
+      if(recoverWorkers) workers.get(state.operationId)?.get(actionId)?.stop.abort('superseded');
+    }
+    if(recoverWorkers && withdrawn.size) releaseSlot();
     for (const attempt of state.attempts) {
       if (attempt.status === 'terminal' || liveAttempts.has(attempt.attemptId)) continue;
       const dispatched = attempt.status === 'dispatched';
@@ -1524,7 +1557,7 @@ export function createOrchestrator(deps) {
       }
     } catch (error) {
       if (error instanceof OrchestrationError && ['STORE_CONFLICT', 'STORE_UNAVAILABLE'].includes(error.code)) throw error;
-      const code = denied ?? (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : (signal.aborted||dispatchAdmission?.()) ? 'CANCELLED'
+      const code = denied ?? (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : (signal.aborted||dispatchAdmission?.()||(error instanceof OrchestrationError && error.code==='CANCELLED')) ? 'CANCELLED'
         : mayHaveSent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED');
       certainty = mayHaveSent ? 'unknown' : 'not_sent';
       outcome = failedOutcome(attemptId, code, mayHaveSent);
@@ -1631,6 +1664,8 @@ export function createOrchestrator(deps) {
           // Crash-gap guard: a durable threshold rejection may precede its
           // technical wait commit. Never reserve another Controller in that gap.
           if (!actionId && state.status === 'active') {
+            const finished = await finishAcceptedAssessment(state);
+            if (finished.status === 'finished') return {state:finished};
             const threshold = decisionRecovery(state).thresholdRejection;
             if (threshold) return {state: await technicalWait(state, decisionRecoveryReason(state, threshold))};
           }
@@ -1892,7 +1927,7 @@ export function createOrchestrator(deps) {
           const assessment = value.finalAssessment;
           const evidenceError = admitFindings(refs, value.findings ?? [], '$.findings', profile.profileId)
             ?? (assessment && checkAssessment(refs, assessment, profile.profileId));
-          const live = new Set(pending.keys());
+          const live = new Set([...pending.keys(), ...state.attempts.filter(attempt=>attempt.status!=='terminal').map(attempt=>attempt.actionId)]);
           if (value.operationId !== operationId) {
             correction = { code: 'INVALID_PROPOSAL', path: '$.operationId', expected: 'the current operation id' };
           } else if (value.contextCursor > response.contextCursor) {
@@ -1930,11 +1965,14 @@ export function createOrchestrator(deps) {
               const admissions=round.admissions.map(item=>item.kind==='accepted'&&execution.workerApproval
                 ? {...item,approval:{choice:execution.settings?.approvalMode,setting:execution.workerApproval(item.action.profileId,execution.settings?.approvalMode)}}:item);
               state = await transition(state, { kind: 'controller.responded', decision: value, attemptId, admissions });
-              for (const actionId of new Set(value.cancellations)) {
+              // Once the Decision is acknowledged, all named actions lose
+              // dispatch authority even if a subsequent technical write fails.
+              const withdrawn = new Set(value.cancellations);
+              for (const actionId of withdrawn) pending.get(actionId)?.stop.abort('superseded');
+              if (withdrawn.size) releaseSlot();
+              for (const actionId of withdrawn) {
                 state = await transition(state, { kind: 'action.cancelled', actionId, source: 'superseded' });
-                pending.get(actionId)?.stop.abort('superseded');
               }
-              if (value.cancellations.length) releaseSlot();
               if (assessment && !live.size) return transition(state, { kind: 'operation.finished', assessment });
               if (assessment) {
                 settleCancellation = [...pending.entries()].flatMap(([id, task]) =>
