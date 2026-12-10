@@ -1319,3 +1319,86 @@ for(const boundary of ['reserved','unreserved'])test('C33-R2.2 '+(boundary==='re
     await store.assertOperationIdle(operationId);
   }finally{await current.api.close();await store.close();}
 });
+
+
+// A reservation acquired through an explicit model dependency is already
+// accepted execution work, even without a direct Action wait target.
+for(const shifted of [false,true])test('C33-R2.3 '+(shifted?'T02 reserved predecessor after wait target change':'T01 reserved historical predecessor')+' survives process restart',{timeout:15000},async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'ro-r23-restart-'));
+  const child=fork(new URL('../fixtures/historical-action-crash.js',import.meta.url),[directory,shifted?'predecessor-shifted':'predecessor-reserved'],{silent:true});
+  const exit=once(child,'exit');let stderr='';
+  child.stderr.on('data',data=>{stderr+=data;});
+  t.after(async()=>{child.kill('SIGKILL');await exit;await fs.rm(directory,{recursive:true,force:true});});
+  const {operationId}=await Promise.race([
+    once(child,'message').then(([message])=>message),
+    exit.then(()=>assert.fail('Child did not reach predecessor reservation boundary: '+stderr))
+  ]);
+  child.kill('SIGKILL');assert.deepEqual(await exit,[null,'SIGKILL']);
+  const store=createOperationStateStore(directory);await store.open();
+  const prefix=await store.load(operationId);
+  assert.equal(prefix.status,shifted?'waiting':'active');
+  assert.equal(prefix.events.filter(e=>e.kind==='operation.finished').length,1);
+  assert.equal(prefix.events.filter(e=>e.kind==='operation.continued').length,1);
+  assert.deepEqual(prefix.events.filter(e=>e.kind==='action.deferred').map(e=>e.actionId).sort(),['gate','historical','untouched']);
+  const admitted=prefix.events.flatMap(e=>e.kind==='controller.responded'?(e.admissions??[]).filter(a=>a.kind==='accepted').map(a=>a.action):[]);
+  const gate=admitted.filter(a=>a.actionId==='gate');
+  assert.equal(gate.length,1);
+  assert.deepEqual(admitted.find(a=>a.actionId==='historical').dependsOn,[{actionId:'first',kind:'after_model_acceptance'},{actionId:'gate',kind:'after_terminal'}]);
+  const selected=prefix.events.filter(e=>e.kind==='controller.responded'&&e.decision.waitPolicy);
+  assert.ok(selected.some(e=>e.decision.waitPolicy.targets.some(target=>target.id==='historical')));
+  assert.ok(!selected.some(e=>e.decision.waitPolicy.targets.some(target=>target.id==='gate')));
+  assert.deepEqual(selected.at(-1).decision.waitPolicy.targets,[{kind:'action',id:shifted?'other':'historical'}]);
+  assert.ok(!prefix.events.some(e=>e.kind==='action.cancelled'||e.kind==='action.rejected'));
+  const old=prefix.attempts.find(a=>a.actionId==='gate');
+  assert.equal(old.status,'reserved');assert.equal(old.dispatchCertainty,'not_sent');
+  assert.equal(old.cancellation,undefined);
+  assert.ok(!prefix.events.some(e=>e.kind==='attempt.dispatched'&&e.attemptId===old.attemptId));
+  assert.ok(!prefix.attempts.some(a=>['historical','untouched'].includes(a.actionId)));
+  assert.equal(resourceSnapshot(prefix).charged,shifted?9:5);
+  assert.equal(resourceSnapshot(prefix).remaining,shifted?1:2);
+  assert.equal(await fs.readFile(join(directory,'worker-invocations'),'utf8'),shifted?'first\nquick\nother\n':'first\n');
+  const current=setup({store,idPrefix:'r23-restart-',maxInvocations:shifted?10:7,maxConcurrentInvocations:3,
+    ...(shifted&&{extraCatalog:[{kind:'profile',value:{profileId:'gate-profile',providerId:'fixture',model:'fake'}}],
+      authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary','gate-profile']})}),
+    async respond(i){
+      if(i.kind==='delegate'){
+        assert.ok(['gate','historical'].includes(i.actionId));
+        if(i.actionId==='gate')assert.equal(i.attemptId,old.attemptId);
+        if(i.actionId==='historical'){
+          const state=await store.load(operationId);
+          assert.equal(state.attempts.find(a=>a.attemptId===old.attemptId).outcome.terminal,'completed');
+        }
+        await fs.appendFile(join(directory,'worker-invocations'),i.actionId+'\n',{flush:true});
+        return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};
+      }
+      assert.equal(shifted,false,'local Controller failure must not be automatically retried');
+      const state=await store.load(operationId);
+      assert.equal(state.attempts.find(a=>a.actionId==='historical').outcome.terminal,'completed');
+      return final(i,{finalAssessment:{...decision().finalAssessment,answer:'After recovered dependency'}});
+    }});
+  try{
+    const result=await(await current.api.resume(operationId)).completion;
+    assert.deepEqual(current.invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId),['gate','historical'],
+      'authorized reserved predecessor and dependent must reach ProviderPort.invoke in order');
+    assert.equal(current.respondErrors.length,0);
+    for(const id of ['gate','historical']){
+      const attempts=result.attempts.filter(a=>a.actionId===id);assert.equal(attempts.length,1);
+      const a=attempts[0];assert.equal(a.outcome.terminal,'completed');assert.equal(a.dispatchCertainty,'sent');assert.equal(a.outcome.effect,'none');
+      assert.equal(result.events.filter(e=>e.kind==='attempt.reserved'&&e.actionId===id).length,1);
+      assert.equal(result.events.filter(e=>e.kind==='attempt.dispatched'&&e.attemptId===a.attemptId).length,1);
+      if(id==='gate')assert.equal(a.attemptId,old.attemptId);
+    }
+    const gateReceipt=result.events.findIndex(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===old.attemptId);
+    assert.ok(gateReceipt>=prefix.events.length);
+    assert.ok(result.events.findIndex(e=>e.kind==='attempt.reserved'&&e.actionId==='historical')>gateReceipt);
+    assert.deepEqual(result.events.slice(0,prefix.events.length),prefix.events);
+    assert.ok(!result.attempts.some(a=>a.actionId==='untouched'));
+    assert.equal(resourceSnapshot(result).charged,shifted?10:7);
+    assert.equal(resourceSnapshot(result).remaining,0);
+    assert.equal(result.status,shifted?'waiting':'finished');
+    if(shifted){assert.deepEqual(result.waiting,prefix.waiting);assert.equal(current.invocations.length,2);}
+    else{assert.equal(result.assessment.answer,'After recovered dependency');assert.deepEqual(current.invocations.map(i=>i.kind),['delegate','delegate','controller']);}
+    assert.equal(await fs.readFile(join(directory,'worker-invocations'),'utf8'),shifted?'first\nquick\nother\ngate\nhistorical\n':'first\ngate\nhistorical\n');
+    await store.assertOperationIdle(operationId);
+  }finally{await current.api.close();await store.close();}
+});
