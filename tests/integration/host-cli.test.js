@@ -274,7 +274,7 @@ test('C33-R2 actual CLI local resume publishes correlated settlement and exact f
     const assessment={...decision().finalAssessment,author:'retired',answer:exact};
     await apply({kind:'controller.responded',attemptId:'controller-2',decision:decision({operationId:id,decisionId:'d2',contextCursor:state.revision,
       cancellations:additions.map(a=>a.actionId),finalAssessment:assessment}),admissions:[]});
-    const prefix=state;
+    const prefix=await store.load(id);
     await store.releaseOperation(id);
     const args=[entry,'resume',id,'--config',config,'--presentation','detailed'];
     const json=spawn(process.execPath,[...args,'--format','json'],{cwd});

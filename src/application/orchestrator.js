@@ -762,11 +762,16 @@ export function createOrchestrator(deps) {
     for (const actionId of withdrawn) {
       if (!recorded.has(actionId)) current = await transition(current,{kind:'action.cancelled',actionId,source:'superseded'});
     }
-    // An explicit recovery may follow an unacknowledged Decision. Restore
-    // missing records under the writer before stopping its existing work;
-    // a failed acknowledgement itself is not a new successful commit.
+    // An explicit recovery may follow an unacknowledged Decision or
+    // cancellation record. A new successful record confirms its prefix;
+    // otherwise confirm the exact revision before stopping live work.
     if (recoverWorkers && withdrawn.size) {
-      for(const actionId of withdrawn) workers.get(state.operationId)?.get(actionId)?.stop.abort('superseded');
+      const pending=workers.get(state.operationId);
+      if(current.revision===state.revision&&[...withdrawn].some(id=>pending?.get(id)?.stop.signal.aborted===false)){
+        const failure=await commit(current,current.revision);
+        if(failure)throw failure.error;
+      }
+      for(const actionId of withdrawn) pending?.get(actionId)?.stop.abort('superseded');
       releaseSlot();
     }
     for (const attempt of current.attempts) {

@@ -605,9 +605,9 @@ for(const publish of [false,true])test('C33-R1 controller Decision '+(publish?'l
 // Exercise the real scoped Store, actual Decision admission and the same
 // runtime's Worker cleanup. resolveExecution is an existing Application port,
 // not a claim that the CLI hot-reloads its configuration.
-for(const fault of ['record-before','decision-after','decision-before','record-before-detached','record-before-stop','decision-after-retry','decision-after-denied'])for(const retired of [false,true]){
+for(const fault of ['record-before','decision-after','decision-before','record-before-detached','record-before-stop','decision-after-retry','decision-after-retry-after','decision-after-denied'])for(const retired of [false,true]){
   if(fault==='decision-before'&&retired)continue;
-  if(['record-before-detached','record-before-stop','decision-after-retry','decision-after-denied'].includes(fault)&&!retired)continue;
+  if(['record-before-detached','record-before-stop','decision-after-retry','decision-after-retry-after','decision-after-denied'].includes(fault)&&!retired)continue;
   test('C33-R2 retained Worker recovery '+fault+' '+(retired?'retired':'lookup'),{timeout:12000},async t=>{
     const dir=await fs.mkdtemp(join(tmpdir(),'ro-r2-retained-'));
     const durable=createOperationStateStore(dir);await durable.open();
@@ -620,7 +620,7 @@ for(const fault of ['record-before','decision-after','decision-before','record-b
     const catalog={async list(){return [{kind:'profile',value:profile}];},async resolve(){}};
     let injected=false,controllers=0,resolutions=0,n=0,opens=0,closes=0,lookups=0,slowSignal;
     const calls=[],cancels=[];
-    let cleanupTimer,operationId,retryFault=fault==='decision-after-retry';
+    let cleanupTimer,operationId,retryFault=fault.startsWith('decision-after-retry'),confirmationFault=fault==='decision-after-retry-after';
     const grant=createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary']});
     const provider={
       async describe(){return {providerId:'fixture',maxConcurrency:3,capabilities:{'attempt.status':{support:'supported',source:'negotiated'}}};},
@@ -652,7 +652,14 @@ for(const fault of ['record-before','decision-after','decision-before','record-b
         if(fault.startsWith('decision-after'))assert.equal((await durable.commit(id,revision,next,...rest)).kind,'committed');
         return {kind:'unavailable'};
       }
-      if(retryFault&&e?.kind==='action.cancelled'){retryFault=false;return {kind:'unavailable'};}
+      if(retryFault&&e?.kind==='action.cancelled'){
+        retryFault=false;
+        if(fault==='decision-after-retry-after')assert.equal((await durable.commit(id,revision,next,...rest)).kind,'committed');
+        return {kind:'unavailable'};
+      }
+      if(confirmationFault&&next.revision===revision&&e?.kind==='action.cancelled'){
+        confirmationFault=false;return {kind:'unavailable'};
+      }
       const result=await durable.commit(id,revision,next,...rest);
       if(result.kind==='committed'&&e?.kind==='attempt.outcome'&&next.attempts.some(a=>a.actionId==='slow'&&a.attemptId===e.outcome.attemptId))slowTerminal.resolve();
       return result;
@@ -691,11 +698,21 @@ for(const fault of ['record-before','decision-after','decision-before','record-b
         assert.equal(slowSignal.aborted,false);assert.equal(cancels.length,0);assert.equal(resolutions,1);
         assert.deepEqual(await durable.load(id),prefix);return;
       }
-      if(fault==='decision-after-retry'){
+      if(fault.startsWith('decision-after-retry')){
         const failed=await api.resume(id);
         await assert.rejects(failed.completion,{code:'STORE_UNAVAILABLE'});
         assert.equal(retryFault,false);assert.equal(slowSignal.aborted,false);
-        assert.deepEqual(await durable.load(id),prefix);
+        if(fault==='decision-after-retry-after'){
+          const visible=await durable.load(id);
+          assert.deepEqual(visible.events.slice(0,prefix.events.length),prefix.events);
+          assert.equal(visible.events.at(-1).kind,'action.cancelled');
+          const retry=await api.resume(id);
+          const failure=await Promise.race([retry.completion.then(()=>({completed:true}),error=>({error})),cancelled.promise.then(()=>({aborted:true}))]);
+          assert.equal(failure.error?.code,'STORE_UNAVAILABLE','unconfirmed technical record must not stop live work');
+          assert.equal(confirmationFault,false);assert.equal(slowSignal.aborted,false);
+          assert.deepEqual(await durable.load(id),visible);
+          prefix=visible;
+        }else assert.deepEqual(await durable.load(id),prefix);
       }
       if(fault==='record-before-detached'){
         await cleanup.promise;cleanupTimer();await slowTerminal.promise;
@@ -746,10 +763,11 @@ for(const fault of ['record-before','decision-after','decision-before','record-b
           await assert.rejects(peer.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
           const independent=await(await other.api.submit(request({requestId:'independent'}))).completion;
           assert.equal(independent.status,'finished');
+          const peerBefore=await peer.load(independent.operationId);
           release.resolve();await released.promise;
           assert.deepEqual((await durable.load(id)).assessment,accepted);
           assert.ok((await durable.load(id)).events.flatMap(e=>e.observations??[]).some(o=>o.value?.status==='detached'));
-          assert.deepEqual(await peer.load(independent.operationId),independent);
+          assert.deepEqual(await peer.load(independent.operationId),peerBefore);
         }finally{await other.api.close();await peer.close();}
       }
       await durable.assertOperationIdle(id);
@@ -919,4 +937,59 @@ test('C33-R2 lost cancellation ACK fences an opening Worker and its dependent wi
     assert.equal(fx.invocations.find(i=>i.operationId===peer.operation.operationId).signal.aborted,false);
     peerRelease.resolve();assert.equal((await peer.completion).status,'finished');
   }finally{opening.resolve();openRelease.resolve();peerEntered.resolve();peerRelease.resolve();await fx.api.close();}
+});
+
+
+test('C33-R2 local atomic final acceptance precedes publication; cancellation remains correlated',{timeout:10000},async t=>{
+  const dir=await fs.mkdtemp(join(tmpdir(),'ro-r2-local-boundary-'));
+  const durable=createOperationStateStore(dir);await durable.open();
+  t.after(async()=>{await durable.close();await fs.rm(dir,{recursive:true,force:true});});
+  const first=setup({store:{...durable,async commit(id,revision,next,...rest){
+    if(next.events.at(-1)?.kind==='operation.finished')return {kind:'unavailable'};
+    return durable.commit(id,revision,next,...rest);
+  }}});
+  const submitted=await first.api.submit(request());
+  await assert.rejects(submitted.completion,{code:'STORE_UNAVAILABLE'});
+  await first.api.close();
+  const id=submitted.operation.operationId,prefix=await durable.load(id);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  let mode='fail',notifications=0,acquisitions=0,n=0,resolutions=0;
+  const store={...durable,
+    async acquireOperation(...args){acquisitions++;return durable.acquireOperation(...args);},
+    async commit(op,revision,next,...rest){
+      if(next.events.at(-1)?.kind==='operation.finished'){
+        if(mode==='fail')return {kind:'unavailable'};
+        assert.equal(notifications,2,'acceptance must precede actual settlement publication');
+        entered.resolve();await release.promise;
+      }
+      return durable.commit(op,revision,next,...rest);
+    }};
+  const api=createOrchestrator({store,authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:[]}),
+    configurationRef:'changed',limits:{maxInvocations:1,maxConcurrentInvocations:1},ids:{newId:()=> 'r2-atomic-'+ ++n},
+    clock:{now:()=>101,monotonicNow:()=>101},
+    async resolveExecution(){resolutions++;throw new OrchestrationError('CAPABILITY_UNAVAILABLE','Retired Controller');}});
+  const accept=accepted=>{assert.equal(accepted,id);notifications++;};
+  try{
+    await assert.rejects(api.resume(id,undefined,accept,false,'pre-abort',AbortSignal.abort()),{code:'CANCELLED'});
+    assert.equal(notifications,0);assert.deepEqual(await durable.load(id),prefix);
+    await assert.rejects(api.resume(id,undefined,accept,false,'failed'),{code:'STORE_UNAVAILABLE'});
+    assert.equal(notifications,1);assert.deepEqual(await durable.load(id),prefix);
+    mode='hold';
+    const pending=api.resume(id,undefined,accept,false,'atomic');
+    await entered.promise;
+    assert.equal(notifications,2);
+    const stop=api.cancel(id,'client',true,'atomic');stop.catch(()=>{});
+    const oldStop=api.cancel(id,'client',true,prefix.request.requestId);oldStop.catch(()=>{});
+    release.resolve();
+    const result=await(await pending).completion;
+    await assert.rejects(stop,{code:'STALE_CANCELLATION'});
+    await assert.rejects(oldStop,{code:'STALE_CANCELLATION'});
+    assert.equal(result.status,'finished');
+    assert.deepEqual(result.assessment,prefix.events.findLast(e=>e.kind==='controller.responded').decision.finalAssessment);
+    assert.equal(result.generation,prefix.generation);
+    const count=acquisitions;
+    assert.deepEqual(await(await api.resume(id)).completion,await durable.load(id));
+    assert.equal(acquisitions,count);assert.equal(resolutions,0);
+    assert.equal(durable.ownsOperation(id),false);
+  }finally{release.resolve();await api.close();}
 });

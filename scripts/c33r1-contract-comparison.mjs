@@ -215,10 +215,11 @@ await withOwnedRun('C33R1-comparison',async directory=>{
        ['dispatch-withdrawn-gap',gap,{kind:'attempt.dispatched',attemptId:'late-attempt',route}]
      ]){
        let accesses=0;
-       const events=new Proxy(state.events,{get(target,key,receiver){if(typeof key==='string'&&/^\\d+$/.test(key))accesses++;return Reflect.get(target,key,receiver);}});
+       const events=new Proxy(state.events,{get(target,key,receiver){if(typeof key==='string'&&/^\d+$/.test(key))accesses++;return Reflect.get(target,key,receiver);}});
        const expected=name.endsWith('withdrawn-gap')&&label!=='B'?'rejected':'applied';
        const result=operation.applyEvent({...state,events},{...event,eventId:'probe-event',operationId:state.operationId,receivedAt:20000});
        assert.equal(result.kind,expected,JSON.stringify(result.reason));
+       if(expected==='applied'||label!=='B')assert.ok(accesses>0,name+' did not measure event reads');
        results.push({label,sha,mode:'execution-boundary',rounds:row.rounds,probe:name,expected,events:state.events.length,accesses});
      }
    }
