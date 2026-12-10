@@ -212,7 +212,9 @@ Check exit/JSON before continuing: a failed run may not return an ID, or may ret
 
 Use matched trial identifiers, multiple repetitions where practical, alternate order and document warm/cold cache. Compare independently verified result quality, useful Worker contribution, actual knowledge reused, necessary vs redundant investigation, Controller/Worker counts, context truncation, technical corrections, approvals, input/output/cached tokens, resource waits and elapsed time. Missing native metrics are UNAVAILABLE, not zero; distinguish explicit capability control from voluntary use. Export exact operation and continuation diagnostics/progress/result, record provider version, model configuration and redacted settings, commit/workspace snapshot, actual delivery and independent quality notes. Keep private artifacts outside Git; review exports before sharing (arbitrary text can contain unrecognized secrets). No Host-side use tracking. A217 remains PARTIAL / OPEN until sufficient comparative evidence (see observed results above).
 
-## C33 — Reliability & Contract Consistency (N33, PLANNED / UNVERIFIED)
+## C33 / C33-R1 — Reliability & Contract Consistency (N33, UNVERIFIED)
+
+Actual native model/executor/client runs were unavailable during engineering remediation; all eight scenarios below remain UNVERIFIED. Actual SDK/CLI fixtures, scoped Store faults and matched synthetic comparison are engineering evidence only. Use these procedures on the exact authorized candidate, without a forced delegation or tool-use quota. C32 A217 remains PARTIAL / OPEN; C32.4 NO CHANGE.
 
 Use the [C33 plan](C33_CONTRACT_RELIABILITY.md) and A234. Baseline B 1772c804c4e8cfc8c2157054b2b9c7f194ef1141; record exact candidate SHA, actual provider implementation/version/model, client/version, relevant safe configuration, negotiated capabilities, task and observed result/technical boundaries. Prefer existing authorized real executors and ordinary tasks; no quota for Workers/Findings, no provider safety bypass, no fabricated native PASS. Prior C32 A217 remains PARTIAL / OPEN; do not close earlier gaps from this cluster.
 

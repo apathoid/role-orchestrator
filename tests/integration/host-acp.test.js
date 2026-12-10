@@ -4931,7 +4931,7 @@ test('C33-R1 stale foreground Stop preserves queued Worker on active continuatio
 
 
 for(const [display,enabled] of [['inline',false],['notices',true],['notices',false]])test('C33-R1 actual ACP final preserves separate uncertainty '+display+'/'+enabled,{timeout:15000},()=>withOwnedRun('C33R1-effect-'+display+'-'+enabled,async cwd=>{
-  const config=await fixture(cwd,{resources:{maxInvocations:4,maxConcurrentInvocations:3}});
+  const config=await fixture(cwd);
   const host=launch(cwd,config,app=>app,['--presentation','compact','--progress-display',display]);
   const reader=createOperationStateStore(join(cwd,'state'));
   try{

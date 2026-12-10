@@ -565,3 +565,38 @@ for(const fault of [false,true])test('C33-R1 final with wait and live Worker ret
     }
   }finally{workerEntered.resolve();releaseWorker.resolve();await fx.api.close();}
 });
+
+
+for(const publish of [false,true])test('C33-R1 controller Decision '+(publish?'lost acknowledgement':'unpublished failure')+' preserves admission authority',{timeout:10000},async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'role-orchestrator-r1-decision-'));
+  const durable=createOperationStateStore(directory);await durable.open();
+  t.after(async()=>{await durable.close();await fs.rm(directory,{recursive:true,force:true});});
+  let injected=false;
+  const action={kind:'delegate',actionId:'worker',profileId:'primary',objective:'Worker',contextRefs:[],dependsOn:[],expectedResult:'Result'};
+  const before=setup({store:{...durable,async commit(id,revision,next,...rest){
+    if(!injected&&next.events.at(-1)?.kind==='controller.responded'){
+      injected=true;
+      if(publish)assert.equal((await durable.commit(id,revision,next,...rest)).kind,'committed');
+      return {kind:'unavailable'};
+    }
+    return durable.commit(id,revision,next,...rest);
+  }},maxInvocations:4,respond:i=>final(i,{finalAssessment:undefined,additions:[action],
+    waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'worker'}]}})});
+  const task=await before.api.submit(request());
+  await assert.rejects(task.completion,{code:'STORE_UNAVAILABLE'});
+  assert.equal(injected,true);assert.equal(before.invocations.length,1);
+  const id=task.operation.operationId,prefix=await durable.load(id);
+  assert.equal(prefix.events.filter(e=>e.kind==='controller.responded').length,publish?1:0);
+  assert.equal(prefix.attempts.length,1);
+  await durable.assertOperationIdle(id);await before.api.close();
+  const after=setup({store:durable,idPrefix:'r1-decision-',maxInvocations:4,respond:i=>i.kind==='delegate'?
+    {dispatchCertainty:'sent',outcome:outcome(i.attemptId),output:'Authorized result'}:final(i)});
+  try{
+    const result=await(await after.api.resume(id)).completion;
+    assert.equal(result.status,'finished');
+    assert.deepEqual(result.events.slice(0,prefix.events.length),prefix.events);
+    assert.deepEqual(after.invocations.map(i=>i.kind),publish?['delegate','controller']:['controller']);
+    assert.equal(result.attempts.filter(a=>a.actionId==='worker').length,publish?1:0);
+    await durable.assertOperationIdle(id);
+  }finally{await after.api.close();}
+});

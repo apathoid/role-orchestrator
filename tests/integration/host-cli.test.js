@@ -214,7 +214,7 @@ test('C33-R1 CLI final text and JSON preserve answer and separate unknown effect
   const config=join(cwd,'config.json');
   await writeFile(config,JSON.stringify({schemaVersion:1,controllerProfile:'primary',
     profiles:{primary:{provider:'test',model:'fixture'}},providers:{test:{adapter:'host-fixture'}},
-    storage:{directory:'state'},resources:{maxInvocations:4,maxConcurrentInvocations:3},
+    storage:{directory:'state'},
     plugins:[{id:'host-fixture',module:fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url))}]}));
   const args=[entry,'run','c33r1-final-unknown','--config',config,'--presentation','compact'];
   const exact='Exact final 🧪\nNo Host rewrite';

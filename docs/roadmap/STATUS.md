@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C33-R1 — Review remediation, engineering verification in progress (2026-12-10)
+
+- Reviewed baseline `6ba737338cb01ee99c98942684850e0fbcea3c28`; P1 checkpoint `13f2cb40d063261bf3dc343e023bbf87691289ca` all five exact-SHA workflows SUCCESS. RED tests-only `9f1efecc99902ae2a7249d1270cd758b8cbd3668` demonstrated provider resolution/held lookup gaps. Corrected local accepted-final settlement under existing writer and management authority, no new inference, registry or recovery subsystem.
+- C33 original implementation and remediation evidence: [detailed verification and traceability](C33_CONTRACT_RELIABILITY.md#c33-r1--review-remediation-and-engineering-evidence-2026-12-10). Actual fault, SDK/CLI receiving, historical and matched comparative tests; exact final SHA, coverage gaps and native results must be reported independently.
+- C33 remains OPEN for any unverified necessary scenarios. N33-01–08 UNVERIFIED; C32 A217 PARTIAL / OPEN and C32.4 NO CHANGE. No PR, merge or release.
+
 ## C33 — Reliability & Contract Consistency (planning, 2026-12-10)
 
 - User authorizes preparation of C33 and its implementation scope; branch `feature/contract-reliability` based on actual merged C32 master `1772c804c4e8cfc8c2157054b2b9c7f194ef1141` (PR #16). [Detailed plan](C33_CONTRACT_RELIABILITY.md), C33.0–C33.8, A218–A234, T33-01–77 and R33-T01–09. Planning HEAD is the last planning commit before implementation; record exact SHA at first implementation checkpoint.

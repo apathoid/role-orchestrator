@@ -217,3 +217,65 @@ Report baseline/planning/implementation/final HEADs, dispositions and evidence, 
 ## 12. Executor handoff
 
 Implement C33.0–C33.8 on feature/contract-reliability from the planning commit, B as above. Independently validate the hypotheses and baseline; use the smallest coherent existing-contract corrections. Preserve all prior invariants. Complete applicable A218–A234; retain native gaps truthfully. Scope is correction of existing behavior, not a new coordination layer. The executor chooses order and delegation. Deliver a reviewable implementation and evidence; do not merge/open PR/release.
+
+
+## C33-R1 — Review remediation and engineering evidence (2026-12-10)
+
+B: `1772c804c4e8cfc8c2157054b2b9c7f194ef1141`; planning: `ee7a5ea731fda236a4fe40b41d9d7361595b36dc`; reviewed C: `6ba737338cb01ee99c98942684850e0fbcea3c28`. P1 correction checkpoint: `13f2cb40d063261bf3dc343e023bbf87691289ca`. No new runtime or product acceptance IDs.
+
+| Review | Disposition and contract |
+|---|---|
+| P1-01 | CONFIRMED / corrected. Under the existing writer, an authorized, already accepted final can settle and finish without resolving the Controller/profile/settings. Existing operation management authorization is required; denied/revoked/foreign authority is not converted into execution permission. |
+| P1-02 | CONFIRMED / corrected. Local terminal settlement and applicable finalization precede optional provider status lookup. Ordinary nonfinal recovery still negotiates and performs lookup. Unknown effect remains unknown. |
+| P2-01 | CONFIRMED / corrected for proven immediate-final semantics. With waitPolicy, recover only if every admitted Action already had a terminal Attempt and every reservation was terminal at Decision admission. Later receipts do not justify skipping a model-owned continuation. New Controller reservation or user input fences old final. Ambiguous cases retain ordinary flow; no Host wait policy invention. |
+| P2-02 | NO CHANGE to attribution. Durable Decision is withdrawal authority; cancellation journal record reports action cancellation, terminal Attempt retains original receipt/certainty. A later technical record must not rewrite a terminal Attempt. Three actual scoped Store failure tests cover first/middle cancellation and lost acknowledgement, terminal receipt before recovered record and another failed recovery. |
+| P2-03 | Existing presentation contract retained. Exact Assessment independent of scoped technical notices; notices mode without negotiated support intentionally emits no notices, historical redelivery does not replay native activity. Actual host CLI/ACP fixture checks added; native visibility separate. |
+| P2-04 | NO CHANGE production; actual ACP SDK four delivery modes and CLI stdin ordered-input receiving tests added. |
+| P2-05 | NO CHANGE production; actual ACP negotiated external/client/retrieval/control bridge matrix, workload refusal and owned MCP endpoint close. |
+| P2-06 | Matched B/C/R comparison added, see results below. No new global index or scheduler. |
+| P2-07 | Expanded deterministic faults, historical snapshots and stale-work queue tests. Question waiting cannot authorize a new reservation; stale correlation is exercised during an active continuation, rather than changing the waiting contract. |
+| P2-08 | Evidence and applicable subject documentation recorded; no claim that unexecuted scenarios pass. |
+
+RED: tests-only `9f1efecc99902ae2a7249d1270cd758b8cbd3668`, [integration job](https://github.com/apathoid/role-orchestrator/actions/runs/48589733737/job/149305983531), 918/920: held lookup entered despite final; retired Controller resolution reached instead of management authorization. GREEN: P1 checkpoint [regression](https://github.com/apathoid/role-orchestrator/actions/runs/48590439897), 920 integration and 136 Provider contracts passed, [static](https://github.com/apathoid/role-orchestrator/actions/runs/48590440148), [comparative](https://github.com/apathoid/role-orchestrator/actions/runs/48590439849), [resource](https://github.com/apathoid/role-orchestrator/actions/runs/48590440302), [distribution](https://github.com/apathoid/role-orchestrator/actions/runs/48590440083) all SUCCESS. B/C/R historical comparison independently proves recovery from a B-generated previously permitted dispatch after durable withdrawal. C33 initial RED `c8d937b9f9b04ee24e45f2e664f8493f64185288` was tests-only; C33 review C had all five workflows green (1104 root, 15 PTY). The original C33 cancellation/final standalone RED run was cancelled, not a PASS.
+
+### Traceability and boundaries
+
+The following groups link the existing T33/R33-T requirements and supplemental C33R1-E01–E30 to executable tests. A group is evidence of the listed cases, not a blanket PASS for every subcombination.
+
+| Requirements | Tests and observed boundary |
+|---|---|
+| A219–A221; T33-01–08,12,14; R33-T01/02; E15–19 | `tests/integration/resume.test.js`: C33 durable withdrawal with/without final, C33-R1 cancellation publication first-before/second-before/first-after (PASS at 2d9befa7a08e), retained action attribution, exact terminal receipts, repeated failure/recovery. New scoped Decision before-publication/lost-ACK tests; C18R.4 lost ACK and admitted Worker recovery remain. Comparative historical prefix generated by B reducer and decoded by C/R, no extra Worker call, historical event prefix unchanged. |
+| A220–A221/A230–A231; T33-09–11,13–14; E05–06,20,28 | Existing `delegation.test.js` independent/shared slot/dependency/replanning; `host-acp.test.js` C30-R9/R9.1 close/open/invoke/capture and stale correlation; new active-continuation queued Worker test with independent peer and original stale request ID. Exact withdrawal-at-open/queue fault combinations not all independently reproduced. |
+| A222–A223; T33-15–28; R33-T03–05; E01–14,21 | `resume.test.js` retired Controller, management denial, held status lookup, actual operation.finished write failure, exact final; immediate final with already-terminal unseen result (normal/recovery PASS at 2d9befa7a08e); live wait continuation (new); `delegation.test.js` C33 last allowance; `host-cli.test.js` and `host-acp.test.js` final/unknown-effect receiving tests. Ordinary historical read and explicit user continuation preserved. All waitPolicy combinations and every whole-Operation cancel/finalization ordering not independently exhausted. |
+| A224; T33-29–38 | Existing C33 `handoff.test.js` mandatory effect facts and dedup, existing exact Worker hash/dispatch-boundary regressions; same-prefix comparative Worker context bytes. No new guidance, disclosure or optional-budget dependence. |
+| A225; T33-39–48; R33-T06; E22–23 | `tests/contracts/acp-provider.test.js` C33-R1 ordered input legacy/intent_text/intent_mcp/fallback actual session.prompt PASS 4/4 at 2d9befa7a08e; exact active record, delivered prompt and reporter bytes. `codex-provider.test.js` CLI stdin receiving; existing C33 provenance/lookalike and literal instructions renderer checks. |
+| A226–A227; T33-49–63; R33-T07; E24–25 | `acp-provider.test.js` actual C33 required bridge HTTP refusal and C33-R1 nine-row external bridge matrix PASS at 2d9befa7a08e, including refusal before session.new and close of owned HTTP server; prior actual FS/terminal/native permission tests retained. No native tool inventory gate. |
+| A228–A229; T33-64–77 | Existing C33 `c18-controller-proposals.test.js`, `controller-contract.test.js`, `handoff.test.js`, `mcp-context.test.js` and context tests; advisory identity subset vs unchecked missing determination, no change to admission. Not every proposed context-ref category independently reproduced end-to-end. |
+| A232; R33-T08; E26–27 | `scripts/c33r1-contract-comparison.mjs`, actual B/C/R reducer/ProviderPort/renderer/Store fixture, identical npm lock. See measured results. Full-runtime traversal, allocation and real-model cost not inferred. |
+| A227/A231; R33-T09 | Existing non-Git CLI/ACP integration and independent runtimes; native natural tool discovery separately UNVERIFIED. |
+| A233–A234; E29–30 | Exact-SHA workflow evidence and recorded gaps. Engineering, native, and model-quality evidence remain separate. |
+
+### Matched comparative evidence
+
+[controller-context job](https://github.com/apathoid/role-orchestrator/actions/runs/48592911110/job/149317620247) at `2d9befa7a08eff6b9206a98bbe9e14c699a8ed9f`, Node v24.21.0, single deterministic synthetic execution per case. Same B-generated snapshot, same lockfile, provider fixture and limits.
+
+| Metric | B | C | R |
+|---|---:|---:|---:|
+| Direct commits / provider invocations | 6 / 1 | 6 / 1 | 6 / 1 |
+| Direct rendered prompt bytes | 15380 | 15380 | 15380 |
+| Historical recovery loads / commits | 9 / 7 | 5 / 4 | 2 / 3 |
+| Historical recovery open / invoke / close | 1 / 1 / 1 | 0 / 0 / 0 | 0 / 0 / 0 |
+| Historical recovery lookup | 1 | 1 | 0 |
+| Historical recovery rendered bytes | 17603 | 0 | 0 |
+| Historical recovery ms (one sample) | 7.288 | 2.646 | 2.202 |
+| Isolated withdrawal numeric event accesses, 100 probes, 511 events | 51100 | 51100 | 51100 |
+| Preflight initial / repeat event accesses, 511 events / 500 probes | 511 / 0 | 511 / 0 | 511 / 0 |
+| Isolated effect-uncertainty Worker context bytes | 199 | 465 | 465 |
+
+C and R retain additional mandatory effect facts; at 127/511 events all versions serialize 2701/9949 bytes for this selected history. No wall-time threshold, token savings, model-quality claim or full-runtime scan claim. Dedicated measurements of every requested long-history final+wait/live observation/cleanup permutation remain incomplete.
+
+### Fault and acceptance disposition
+
+F03–F07/F10: observed scoped Store cancellation publication tests at 2d9befa7a08e; F11: existing partial recovery with independent peer; F12: matched historical reducer prefix and recovery above; F01/F02: new scoped Store tests plus prior C18 lost-ACK tests; F14: active continuation queue test (exact stale request correlation). F08/F09/F13 adjacent existing resource/open/close/finalization tests are retained, but exact combined fault interleavings not all independently verified. E01–10: P1 GREEN and cancellation tests; E11–12: immediate unseen-result tests PASS; E13: live-wait continuation tests added; E14: conservative no new wait semantics; E15–20: fault/historical/queue evidence above; E21–25: receiving tests and negotiation matrix; E26–27: measured subset only; E28–30: final regression, exact final SHA and recorded gaps. Native N33-01–08 all UNVERIFIED (no authorized actual model/client environment here). C32 A217 PARTIAL / OPEN, C32.4 NO CHANGE. No PR, merge or release authorization.
+
+The earlier extended integration run at 2d9befa7a08e passed 926 of 927 (one timed-out fixture attempting reservation in question waiting). That invalid fixture was replaced, not counted as coverage. Provider contracts 141/141 passed. Final CI must be observed on the exact final commit; do not inherit an earlier green SHA.
