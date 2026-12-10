@@ -20,7 +20,7 @@ Required shipped adapters: generic ACP and CLI/headless. Claiming provider-agnos
 
 ### Capability negotiation
 
-`tools.bridge` describes bridging through this integration (including configured ACP client FS/terminal or MCP as applicable), not an inventory of the executor's native tools. `supported`, `unsupported` and `unknown` retain their configured/negotiated scope; native availability and permissions are determined by the provider/environment. Native subagents do not become Host Actions/Attempts merely by returning results.
+`tools.bridge` describes bridging through this integration (including effective invocation-specific ACP client FS/terminal or negotiated external-tool MCP as applicable), not an inventory of the executor's native tools. A required ACP bridge must be checked against effective client capabilities and the actual negotiated external-tool binding; RO ControllerIntent/retrieval MCP alone is not an external-tool bridge. Known absence refuses the workload before prompt dispatch and closes any locally created endpoint. Optional MCP transport fallback and independent native tools/permissions remain available. `supported`, `unsupported` and `unknown` retain their configured/negotiated scope; native availability and permissions are determined by the provider/environment. Native subagents do not become Host Actions/Attempts merely by returning results.
 
 Capabilities use explicit `supported | unsupported | unknown`, source `configured | negotiated` and scope. Minimum: input modalities, structured Controller output, tool visibility, permission mediation, cancellation, usage reporting, session continuation, status lookup and allowed concurrency. Do not declare an arbitrary provider read-only merely because its role is Reviewer.
 

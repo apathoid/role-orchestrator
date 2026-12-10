@@ -5,7 +5,7 @@ Current operational status: [roadmap STATUS](https://github.com/apathoid/role-or
 ## Unreleased — C33 / C33-R1 — Reliability and contract consistency
 
 - Preserve accepted cancellation intent and exact final Assessment across interrupted settlement. Local authorized finalization no longer depends on a retired Controller or an optional provider lookup; retain actual unknown effects and model-owned continuation semantics.
-- Include isolated effect uncertainty in Worker technical facts; preserve active correction across delivery enrichment; check effective ACP integration bridge and avoid false advisory missing-context claims. No new mandatory workflow or native capability restriction. Verification and limitations: [C33 evidence](docs/roadmap/C33_CONTRACT_RELIABILITY.md#c33-r1--review-remediation-and-engineering-evidence-2026-12-10).
+- Include isolated effect uncertainty in Worker technical facts; preserve active correction across delivery enrichment; check effective ACP integration bridge and avoid false advisory missing-context claims. No new mandatory workflow or native capability restriction. Verification and limitations: [C33 evidence](https://github.com/apathoid/role-orchestrator/blob/b37c35a4c58ac4593f5bd6ad4fa3b555682bbef7/docs/roadmap/C33_CONTRACT_RELIABILITY.md#c33-r1--review-remediation-and-engineering-evidence-2026-12-10).
 
 ## Unreleased — C32-R1 — Knowledge guidance consistency
 

@@ -102,9 +102,9 @@ A failure of a specific Controller invocation stops further Controller calls unt
 ### Interruption and resume
 
 1. Preserve known results and uncertain attempts; do not infer anything from the absence of a diff.
-2. On resume, load state, current permissions/configuration and context; do not perform a VCS freshness check.
-3. If the adapter actually supports status lookup by attempt ID, a fact may be obtained without repeating the operation.
-4. The Controller receives explicit unknown status and chooses an authorized continuation. Automatic replay of an unknown effectful invocation is prohibited.
+2. On addressed resume, load authoritative state under the existing scoped writer. If an applicable accepted final Assessment needs only local technical settlement, existing operation management authority suffices; do not resolve a new Controller configuration or obtain execution authority solely for settlement. Do not perform a VCS freshness check.
+3. Restore missing technical cancellation records from the durable accepted Decision and settle orphan attempts without replaying external effects. Complete a proven local final before optional provider status lookup. For ordinary execution recovery, resolve current authorized configuration/context and retain actual negotiated lookup by attempt ID.
+4. Unknown status remains explicit; the Controller chooses any necessary authorized continuation. Automatic replay of an unknown effectful invocation is prohibited. Do not finalize a newer accepted user input or a later Controller reservation with an older Assessment. A final plus wait policy is recovered as immediate completion only when the durable admission boundary establishes that all admitted work was already terminal; otherwise retain model-owned continuation.
 
 ## Native user controls and acceptance
 
