@@ -203,6 +203,8 @@ await withOwnedRun('C33R1-comparison',async directory=>{
          assert.deepEqual(workers.map(i=>i.attemptId),label==='R2.2'?['historical-attempt']:[]);
          assert.equal(attempts[0].outcome.terminal,label==='R2.2'?'completed':'failed');
          assert.equal(attempts[0].dispatchCertainty,label==='R2.2'?'sent':'not_sent');
+         assert.equal(attempts[0].outcome.effect,'none');
+         if(label==='R2.1')assert.equal(attempts[0].outcome.diagnostics[0].code,'PROVIDER_DISCONNECTED');
          assert.equal(counts.invoke,label==='R2.2'?2:1);
          assert.equal(counts.lookup,0);
        }else assert.equal(counts.invoke,1);

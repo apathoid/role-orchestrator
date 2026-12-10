@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C33-R2.2 — Historical Action restart recovery verified (2026-12-10)
+
+- R2.1 baseline `36f19ff938bb5d41af7fd916f22079f3ff2a7b3a` independently accepted, exact-HEAD 5/5 SUCCESS. Tests-only RED `af1397904ec86ca3c4283a9477d58b743bd6b21e` reproduced remaining P2-01 in two actual child-process restart cases. GREEN `37339806c87c06e1275057d48e5ddb5af798215e`: recoverableWorkers includes explicitly reselected historical Actions after finished boundaries, retaining original unsent Attempt identity and charge without reactivating unselected work. Existing authority, dependency, wait, lookup and withdrawal contracts retained.
+- [R2.2 verification and dispositions](C33_CONTRACT_RELIABILITY.md#c33-r22--historical-action-recovery-consistency-2026-12-10), R33R22-T01–T02; 1151/1151 root, 16/16 Linux PTY. [Static](https://github.com/apathoid/role-orchestrator/actions/runs/48624736837), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/48624737066), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/48624736975), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/48624736971), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/48624737038) all SUCCESS at implementation checkpoint. Documentation follow-up has separate exact-HEAD checks. Matched direct and accepted-final paths unchanged; reselection restores one previously lost authorized Worker.
+- Engineering closure recommended after targeted independent confirmation. A218–A234 engineering PASS; N33-01–08 UNVERIFIED, C32 A217 PARTIAL / OPEN, C32.4 NO CHANGE. No C34 work or PR/merge/release authorization.
+
 ## C33-R2.1 — Targeted contract fixes verified (2026-12-10)
 
 - R2 remediation baseline `f48d79fd8320c87b669a6025b65cf6577c78be96`, all five workflows SUCCESS. Tests-only RED `c6ea5abeb294c192eccc649af43e4e1aaff30066` reproduced both residual review findings in four cases. Production GREEN `8b43864e58b13900c04759170755fa71906b4a67`: historical Action reselection preserves model-owned continuation; acknowledged withdrawal triggers runtime abort before subsequent technical record failure (P2-02 raised to P1). No new coordination layer or schema.
