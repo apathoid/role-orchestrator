@@ -685,16 +685,22 @@ export function createOrchestrator(deps) {
     let current = state;
     // The durable Decision is the withdrawal authority. Materialize only
     // missing technical cancellation records; never replay an external call.
-    const recorded = new Set(state.events.flatMap(event=>event.kind==='action.cancelled'?[event.actionId]:[]));
-    const withdrawn = new Set(state.events.flatMap(event=>event.kind==='controller.responded'?event.decision.cancellations:[]));
-    for (const actionId of withdrawn) {
-      if (!recorded.has(actionId)) {
-        current = await transition(current,{kind:'action.cancelled',actionId,source:'superseded'});
-      }
-      if(recoverWorkers) workers.get(state.operationId)?.get(actionId)?.stop.abort('superseded');
+    /** @type {Set<string>} */
+    const recorded = new Set();
+    /** @type {Set<string>} */
+    const withdrawn = new Set();
+    for (const event of state.events) {
+      if(event.kind==='action.cancelled') recorded.add(event.actionId);
+      else if(event.kind==='controller.responded') for(const id of event.decision.cancellations) withdrawn.add(id);
     }
-    if(recoverWorkers && withdrawn.size) releaseSlot();
-    for (const attempt of state.attempts) {
+    if (recoverWorkers && withdrawn.size) {
+      for(const actionId of withdrawn) workers.get(state.operationId)?.get(actionId)?.stop.abort('superseded');
+      releaseSlot();
+    }
+    for (const actionId of withdrawn) {
+      if (!recorded.has(actionId)) current = await transition(current,{kind:'action.cancelled',actionId,source:'superseded'});
+    }
+    for (const attempt of current.attempts) {
       if (attempt.status === 'terminal' || liveAttempts.has(attempt.attemptId)) continue;
       const dispatched = attempt.status === 'dispatched';
       if (recoverWorkers && !dispatched && !attempt.cancellation &&
@@ -1972,6 +1978,9 @@ export function createOrchestrator(deps) {
               if (withdrawn.size) releaseSlot();
               for (const actionId of withdrawn) {
                 state = await transition(state, { kind: 'action.cancelled', actionId, source: 'superseded' });
+              }
+              if (assessment && !value.waitPolicy && state.attempts.some(attempt=>attempt.status!=='terminal'&&!liveAttempts.has(attempt.attemptId))) {
+                state=await settleOrphans(state);
               }
               if (assessment && !live.size) return transition(state, { kind: 'operation.finished', assessment });
               if (assessment) {

@@ -194,11 +194,13 @@ test('C18R.4 lost ACK after durable controller.responded preserves one acceptanc
  try{
    const state=await (await after.api.resume(operationId)).completion;
    assert.equal(state.status,'finished');
-   assert.equal(after.invocations.length,1,'only a fresh Controller invocation is permitted');
-   assert.equal(state.events.filter(e=>e.kind==='controller.responded').length,2);
+   assert.equal(after.invocations.length,0,'an admitted final Assessment requires only local settlement');
+   assert.equal(state.events.filter(e=>e.kind==='controller.responded').length,1);
+   assert.equal(state.assessment.answer,'Original completed intent');
    assert.equal(state.events.filter(e=>e.kind==='controller.responded'
      && e.decision.finalAssessment?.answer==='Original completed intent').length,1);
-   assert.equal(state.attempts.length,2);
+   assert.equal(state.attempts.length,1);
+   assert.deepEqual(state.assessment,state.events.find(e=>e.kind==='controller.responded').decision.finalAssessment);
  }finally{await after.api.close();}
 });
 

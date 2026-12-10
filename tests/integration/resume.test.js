@@ -285,6 +285,8 @@ for(const finish of [false,true])test('C33 durable withdrawal survives partial s
   assert.equal(reserved.cancellation,'superseded');
   assert.equal(reserved.dispatchCertainty,'not_sent');
   assert.equal(reserved.outcome.effect,'none');
+  assert.equal(reserved.outcome.terminal,'cancelled');
+  assert.equal(reserved.outcome.diagnostics[0].code,'CANCELLED');
   const unknown=restored.attempts.find(a=>a.attemptId==='unknown-id');
   assert.equal(unknown.outcome.effect,'unknown');
   assert.equal(unknown.dispatchCertainty,'unknown');

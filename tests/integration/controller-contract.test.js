@@ -216,7 +216,7 @@ test('C17.1 Controller sections preserve every delivered field and literal delim
       const records=[...invocation.context,historical,providerLookalike,escaped,correction,...metadata];
       const actual=renderInvocationPrompt({...enriched,context:records,controllerDelivery},'fixture',value=>{sizes=value;});
       assert.equal(actual.split('\n\n## Active technical correction\n').length,2);
-      assert.deepEqual(readInvocationPrompt(actual).context,[...invocation.context,historical,providerLookalike,escaped,...metadata,correction]);
+      assert.deepEqual(readInvocationPrompt(actual).context,JSON.parse(JSON.stringify([...invocation.context,historical,providerLookalike,escaped,...metadata,correction])));
       assert.equal(Object.values(sizes).reduce((sum,size)=>sum+size,0),Buffer.byteLength(actual));
       assert.ok(!renderInvocationPrompt({...enriched,context:records.filter(item=>item!==correction),controllerDelivery},'fixture')
         .includes('\n\n## Active technical correction\n'));
