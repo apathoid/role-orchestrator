@@ -536,6 +536,23 @@ export function createOrchestrator(deps) {
         return withOperation(operationId,async()=>{
           const state=await inspect(operationId);
           if(readOnly(state))return activeSubmission(state);
+          // An already accepted final needs local settlement, not a fresh
+          // execution grant or a provider configuration. Use the same scoped
+          // management boundary as addressed orphan settlement.
+          if (!hasLocalExecutionObligations(operationId) && acceptedFinalAssessment(state) &&
+              state.attempts.every(attempt=>attempt.status==='terminal' ||
+                (attempt.actionId!==attempt.attemptId && !acceptedWorkerAllowed(state,attempt.actionId)))) {
+            authorizeOperationManagement(state);
+            requireAdmission(admission);
+            requireAdmission(attachmentAdmission);
+            const settled=await settleOrphans(state);
+            authorizeOperationManagement(settled);
+            requireAdmission(admission);
+            requireAdmission(attachmentAdmission);
+            const finished=await finishAcceptedAssessment(settled);
+            notifyAccepted(accepted,operationId);
+            return {operation:finished,completion:Promise.resolve(finished)};
+          }
           const execution = await resolveExecution(workspaceContextFor(state), controllerProfileFor(state), {recovery:acceptedSettingsFor(state)});
           requireRunning();
           const next = await transition(state, { kind: 'operation.recovered', trusted: trusted(execution, state) });
@@ -668,9 +685,29 @@ export function createOrchestrator(deps) {
   /** @param {Operation} state @returns {import('../core/contracts.js').Assessment | undefined} */
   function acceptedFinalAssessment(state) {
     if (state.status !== 'active') return;
-    const last = state.events.findLast(event => event.kind === 'controller.responded' ||
-      event.kind === 'controller.invalid_proposal' || event.kind === 'operation.continued' || event.kind === 'operation.finished');
-    if (last?.kind === 'controller.responded' && !last.decision.waitPolicy) return last.decision.finalAssessment;
+    const index = state.events.findLastIndex(event => event.kind === 'controller.responded' ||
+      event.kind === 'controller.invalid_proposal' || event.kind === 'operation.continued' || event.kind === 'operation.finished' ||
+      (event.kind === 'attempt.reserved' && event.actionId === event.attemptId));
+    const last=state.events[index];
+    if (last?.kind !== 'controller.responded' || !last.decision.finalAssessment) return;
+    if (!last.decision.waitPolicy) return last.decision.finalAssessment;
+    // The existing immediate-final branch admits a wait policy when no work
+    // remains live (e.g. an unseen Worker result arrived during the turn).
+    // Only recover this branch when all admitted work was already terminal
+    // at admission; a later terminal outcome is not evidence of that branch.
+    const terminal=new Set();
+    const admitted=new Set();
+    const reserved=new Map();
+    for(let i=0;i<index;i++){
+      const event=state.events[i];
+      if(event.kind==='controller.responded'){
+        for(const entry of event.admissions??[])if(entry.kind==='accepted')admitted.add(entry.action.actionId);
+      }else if(event.kind==='attempt.reserved')reserved.set(event.attemptId,event.actionId);
+      else if(event.kind==='attempt.outcome')terminal.add(event.outcome.attemptId);
+    }
+    const completed=new Set([...reserved].filter(([id])=>terminal.has(id)).map(([,id])=>id));
+    if([...reserved.keys()].every(id=>terminal.has(id))&&[...admitted].every(id=>completed.has(id)))
+      return last.decision.finalAssessment;
   }
 
   /** @param {Operation} state */
@@ -719,12 +756,16 @@ export function createOrchestrator(deps) {
   async function recoverAttempts(operationId, stop, { catalog }) {
     const state = await serialize(async () => {
       const current = await inspect(operationId);
-      return stop.aborted ? current : settleOrphans(current, true);
+      if(stop.aborted)return current;
+      const settled=await settleOrphans(current,true);
+      // Unknown effects may remain in an accepted final result. Enrichment
+      // is for continuing work, not a prerequisite for this local transition.
+      return stop.aborted ? settled : finishAcceptedAssessment(settled);
     });
     /** @type {Map<string, LookupStatus>} */
     const lookups = new Map();
     const unknown = state.attempts.filter(attempt => attempt.outcome?.terminal === 'unknown');
-    if (!unknown.length || stop.aborted) return lookups;
+    if (state.status==='finished' || !unknown.length || stop.aborted) return lookups;
     const signal = AbortSignal.any([stop, shuttingDown.signal]);
     /** @type {PromiseWithResolvers<Lookup>} */
     const interrupted = Promise.withResolvers();
@@ -765,7 +806,7 @@ export function createOrchestrator(deps) {
   }
 
   /** @param {Operation} state */
-  function authorizeOrphanManagement(state){
+  function authorizeOperationManagement(state){
     if(state.authorityRef!==authority.reference)throw new OrchestrationError('PERMISSION_DENIED','Operation belongs to another authority');
     // Existing custom ports without an explicit management contract keep
     // the original authorization, including their profile restrictions.
@@ -790,14 +831,14 @@ export function createOrchestrator(deps) {
       requireRunning();
       if(!store.acquireOperation||!store.releaseOperation||hasLocalExecutionObligations(operationId)){
         const state=await inspect(operationId);
-        authorizeOrphanManagement(state);
+        authorizeOperationManagement(state);
         if(state.status==='cancelled'&&state.cancellation==='orphaned')
           throw new OrchestrationError('STORE_UNAVAILABLE','Orphan acknowledgement requires an idle scoped writer');
         return state;
       }
       return withOperation(operationId,async()=>{
         const state=await inspect(operationId);
-        authorizeOrphanManagement(state);
+        authorizeOperationManagement(state);
         if(state.status==='cancelled'&&state.cancellation==='orphaned'){
           // Visible rename is not a durable acknowledgement. Confirm the
           // exact current revision under the writer without preparation,
@@ -1983,6 +2024,13 @@ export function createOrchestrator(deps) {
                 state=await settleOrphans(state);
               }
               if (assessment && !live.size) return transition(state, { kind: 'operation.finished', assessment });
+              if (assessment && value.waitPolicy && acceptedFinalAssessment(state)) {
+                // All admitted attempts were terminal before the Decision.
+                // Any remaining task here is technical cleanup, not work the
+                // model requested to await and assess on a new turn.
+                settleCancellation=[...pending.values()].map(task=>task.completion);
+                return state;
+              }
               if (assessment) {
                 settleCancellation = [...pending.entries()].flatMap(([id, task]) =>
                   value.cancellations.includes(id) ? [task.completion] : []);
