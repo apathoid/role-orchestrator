@@ -4858,35 +4858,36 @@ for(const mode of ['finished','background','background-invoke','background-artif
 });
 
 
-// Actual ACP stale foreground Stop while the old Turn's Worker is waiting
-// for a resource slot. Three dependent blockers deterministically consume
-// the slots released by the source Worker and the clarifying Controller.
-test('C33-R1 stale ACP Stop preserves queued background Worker after foreground clarification',{timeout:20000},async()=>{
-  const peerHeld=Promise.withResolvers(),peerRelease=Promise.withResolvers(),sourceHeld=Promise.withResolvers(),sourceRelease=Promise.withResolvers(),
-    queued=Promise.withResolvers(),thirdHeld=Promise.withResolvers(),blockersRelease=Promise.withResolvers(),boundary=Promise.withResolvers(),deliveryRelease=Promise.withResolvers(),
-    stale=Promise.withResolvers(),workerDone=Promise.withResolvers(),idle=Promise.withResolvers();
+
+// The question boundary intentionally prohibits new Worker reservations.
+// Exercise a delayed Stop from the completed foreground on the next active
+// continuation, when an authorized Worker genuinely waits for a slot.
+test('C33-R1 stale foreground Stop preserves queued Worker on active continuation',{timeout:15000},async()=>{
+  const peerHeld=Promise.withResolvers(),peerRelease=Promise.withResolvers(),firstHeld=Promise.withResolvers(),firstRelease=Promise.withResolvers(),queued=Promise.withResolvers();
   let op,controllers=0,slowSignal,artifactRef;
-  await sessionCloseCase('C33R1-stale-queue',async({store,fx,send,create,journal,remote,messages})=>{
+  await sessionCloseCase('C33R1-stale-queue',async({store,fx,send,create,journal,messages})=>{
     const id=await create(),peer=await create();
     const independent=send(peer,'peer','peer');independent.catch(()=>{});
     const peerId=await peerHeld.promise,peerBefore=await store.load(peerId);
-    const pending=send(id,'work','old');pending.catch(()=>{});
-    await Promise.all([boundary.promise,queued.promise,thirdHeld.promise]);
+    assert.equal((await send(id,'work','old')).stopReason,'end_turn');
+    const old=(await journal(id)).operations[0],waiting=await store.load(old);
+    assert.equal(waiting.status,'waiting');op=old;
+    const pending=send(id,'answer','next');pending.catch(()=>{});
+    await Promise.race([Promise.all([firstHeld.promise,queued.promise]),delay(4000).then(()=>assert.fail('queue barrier: '+JSON.stringify({controllers,invocations:fx.invocations.map(i=>[i.kind,i.actionId]),errors:fx.respondErrors.map(String)})))]);
     const before=await store.load(op);
-    assert.equal(before.status,'waiting');
+    assert.equal(before.status,'active');
     assert.ok(!before.attempts.some(a=>a.actionId==='slow'));
     assert.ok(before.events.some(e=>e.kind==='action.deferred'&&e.actionId==='slow'&&e.resource==='concurrency'));
-    await remote.agent.notify(a.session.cancel,{sessionId:id});
-    assert.equal(await stale.promise,'STALE_CANCELLATION');
+    await assert.rejects(fx.api.cancel(op,'client',true,waiting.request.requestId),{code:'STALE_CANCELLATION'});
     assert.deepEqual(await store.load(op),before);
     assert.deepEqual(await store.load(peerId),peerBefore);
     assert.deepEqual(fx.cancellations,[]);
-    blockersRelease.resolve();
-    await workerDone.promise;await idle.promise;
+    firstRelease.resolve();
+    assert.equal((await pending).stopReason,'end_turn');
     const after=await store.load(op),worker=after.attempts.find(a=>a.actionId==='slow');
+    assert.equal(after.status,'finished');
     assert.equal(worker.outcome.terminal,'completed');assert.equal(worker.outcome.effect,'none');
-    assert.equal(worker.dispatchCertainty,'sent');
-    assert.ok(slowSignal&&!slowSignal.aborted);
+    assert.equal(worker.dispatchCertainty,'sent');assert.ok(slowSignal&&!slowSignal.aborted);
     assert.equal(fx.invocations.filter(i=>i.actionId==='slow').length,1);
     assert.deepEqual(fx.cancellations,[]);assert.deepEqual(fx.respondErrors,[]);
     const observation=after.events.find(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===worker.attemptId).observations.find(o=>o.ref===artifactRef);
@@ -4894,49 +4895,30 @@ test('C33-R1 stale ACP Stop preserves queued background Worker after foreground 
     const artifact=await store.readArtifact(observation.artifact,observation.artifact.size,op);
     assert.equal(artifact.kind,'available');assert.deepEqual(Buffer.from(artifact.bytes),Buffer.from('queued Worker artifact'));
     assert.deepEqual(await store.load(peerId),peerBefore);
-    deliveryRelease.resolve();
-    assert.equal((await pending).stopReason,'end_turn');
-    assert.ok(messages.some(m=>m.sessionId===id&&m.update.content?.text==='Scope?'));
+    assert.ok(messages.some(m=>m.sessionId===id&&m.update.content?.text==='Direct answer'));
     await store.assertOperationIdle(op);
     peerRelease.resolve();assert.equal((await independent).stopReason,'end_turn');
-    assert.equal((await send(id,'next','next')).stopReason,'end_turn');
   },{
-    maxInvocations:12,maxConcurrentInvocations:4,
-    cleanup:()=>{peerRelease.resolve();sourceRelease.resolve();blockersRelease.resolve();deliveryRelease.resolve();},
-    wrapApi:api=>({
-      async submit(...args){
-        const result=await api.submit(...args);
-        if(args[0].text!=='work')return result;
-        op=result.operation.operationId;
-        return {...result,completion:result.completion.then(async state=>{boundary.resolve();await deliveryRelease.promise;return state;})};
-      },
-      async cancel(...args){try{return await api.cancel(...args);}catch(error){stale.resolve(error.code);throw error;}}
-    }),
-    wrapStore:store=>({...store,
-      async releaseOperation(id){await store.releaseOperation(id);if(id===op&&slowSignal)idle.resolve();},
-      async commit(id,revision,next,...rest){
-        const result=await store.commit(id,revision,next,...rest),e=next.events.at(-1);
-        if(result.kind==='committed'&&id===op){
-          if(e.kind==='action.deferred'&&e.actionId==='slow'&&e.resource==='concurrency')queued.resolve();
-          if(e.kind==='attempt.outcome'&&next.attempts.some(a=>a.actionId==='slow'&&a.attemptId===e.outcome.attemptId))workerDone.resolve();
-        }
-        return result;
-      }}),
+    maxInvocations:8,maxConcurrentInvocations:2,
+    cleanup:()=>{peerRelease.resolve();firstRelease.resolve();},
+    wrapStore:store=>({...store,async commit(id,revision,next,...rest){
+      const result=await store.commit(id,revision,next,...rest),e=next.events.at(-1);
+      if(result.kind==='committed'&&id===op&&e?.kind==='action.deferred'&&e.actionId==='slow'&&e.resource==='concurrency')queued.resolve();
+      return result;
+    }}),
     async respond(inv){
       const {final}=await import('../fixtures/application.js');
       if(inv.kind==='controller'){
         if(inv.context[0].value==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
-        if(++controllers===1){
-          const additions=['fast','source','block1','block2','block3','slow'].map((actionId,index)=>({kind:'delegate',actionId,profileId:'primary',
-            objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:index<2?[]:[{actionId:'source',kind:'after_terminal'}]}));
-          return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:[{kind:'action',id:'fast'}]}});
+        if(++controllers===1)return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
+        if(controllers===2){
+          const additions=['first','slow'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',
+            objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
+          return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'all_requested',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
         }
-        if(controllers===2){sourceRelease.resolve();await queued.promise;return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});}
         return final(inv);
       }
-      if(inv.actionId==='fast')await sourceHeld.promise;
-      if(inv.actionId==='source'){sourceHeld.resolve();await sourceRelease.promise;}
-      if(inv.actionId.startsWith('block')){if(inv.actionId==='block3')thirdHeld.resolve();await blockersRelease.promise;}
+      if(inv.actionId==='first'){firstHeld.resolve();await firstRelease.promise;}
       if(inv.actionId==='slow'){
         slowSignal=inv.signal;inv.signal.throwIfAborted();
         artifactRef=await inv.contextAccess.captureArtifact(Buffer.from('queued Worker artifact'));

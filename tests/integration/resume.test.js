@@ -509,3 +509,59 @@ for(const fault of [false,true])test('C33-R1 final with wait and already termina
     }else assert.deepEqual(prefix.assessment,accepted.decision.finalAssessment);
   }finally{controllerEntered.resolve();await fx.api.close();}
 });
+
+// A terminal receipt AFTER acceptance does not prove that the model's
+// wait-for-result decision was an immediate final. Interruption before the
+// next Controller reservation must not turn it into one.
+for(const fault of [false,true])test('C33-R1 final with wait and live Worker retains continuation '+(fault?'on recovery':'without interruption'),{timeout:10000},async t=>{
+  const {store}=await durableFixture(t);await store.open();
+  const workerEntered=Promise.withResolvers(),releaseWorker=Promise.withResolvers();
+  let controllers=0,workerId,interrupted=false;
+  const action={kind:'delegate',actionId:'worker',profileId:'primary',objective:'Worker',contextRefs:[],dependsOn:[],expectedResult:'Result'};
+  const waitPolicy={kind:'next_completion',targets:[{kind:'action',id:'worker'}]};
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    const event=next.events.at(-1);
+    if(fault&&event?.kind==='attempt.reserved'&&event.actionId===event.attemptId&&controllers===2){
+      interrupted=true;return {kind:'unavailable'};
+    }
+    const result=await store.commit(id,revision,next,...rest);
+    if(result.kind==='committed'&&event?.kind==='controller.responded'&&event.decision.finalAssessment?.answer==='Provisional assessment')releaseWorker.resolve();
+    return result;
+  }},maxInvocations:4,maxConcurrentInvocations:2,async respond(i){
+    if(i.kind==='delegate'){workerId=i.attemptId;workerEntered.resolve();await releaseWorker.promise;return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};}
+    const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+    if(++controllers===1)return final(i,{contextCursor,finalAssessment:undefined,additions:[action],nextController:{continue:true}});
+    if(controllers===2){await workerEntered.promise;return final(i,{contextCursor,waitPolicy,finalAssessment:{...decision().finalAssessment,answer:'Provisional assessment'}});}
+    return final(i,{finalAssessment:{...decision().finalAssessment,answer:'Assessment after result'}});
+  }});
+  try{
+    const task=await fx.api.submit(request());
+    let prefix;
+    if(fault){
+      await assert.rejects(task.completion,{code:'STORE_UNAVAILABLE'});
+      assert.equal(interrupted,true);
+      prefix=await store.load(task.operation.operationId);
+    }else prefix=await task.completion;
+    const accepted=prefix.events.find(e=>e.kind==='controller.responded'&&e.decision.finalAssessment?.answer==='Provisional assessment');
+    assert.ok(accepted);
+    const receipt=prefix.events.findIndex(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===workerId);
+    assert.ok(receipt>prefix.events.indexOf(accepted));
+    if(fault){
+      assert.equal(controllers,2);
+      await fx.api.close();
+      const after=setup({store,idPrefix:'r1-live-wait-',maxInvocations:4,maxConcurrentInvocations:2,
+        respond:i=>final(i,{finalAssessment:{...decision().finalAssessment,answer:'Assessment after result'}})});
+      try{
+        const result=await(await after.api.resume(prefix.operationId)).completion;
+        assert.equal(result.status,'finished');
+        assert.equal(result.assessment.answer,'Assessment after result');
+        assert.equal(after.invocations.length,1);
+        assert.equal(after.invocations[0].kind,'controller');
+      }finally{await after.api.close();}
+    }else{
+      assert.equal(controllers,3);
+      assert.equal(prefix.status,'finished');
+      assert.equal(prefix.assessment.answer,'Assessment after result');
+    }
+  }finally{workerEntered.resolve();releaseWorker.resolve();await fx.api.close();}
+});
