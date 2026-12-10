@@ -11,7 +11,8 @@ const versions=[['B','1772c804c4e8cfc8c2157054b2b9c7f194ef1141'],
  ['C','6ba737338cb01ee99c98942684850e0fbcea3c28'],
  ['R1','6b4fb884dc512b2abbba37abbf8cd21ce6b07e82'],
  ['R2','f48d79fd8320c87b669a6025b65cf6577c78be96'],
- ['R2.1',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
+ ['R2.1','36f19ff938bb5d41af7fd916f22079f3ff2a7b3a'],
+ ['R2.2',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const profile={profileId:'primary',providerId:'fixture',model:'fake'};
 const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,expectedResult:'Result',contextRefs:['request-1'],dependsOn:[]});
@@ -21,8 +22,8 @@ const elapsed=start=>Math.round((performance.now()-start)*1000)/1000;
 await withOwnedRun('C33R1-comparison',async directory=>{
  const builds=[];
  for(const [label,sha] of versions){
-   const source=label==='R2.1'?root:join(directory,label);
-   if(label!=='R2.1'){
+   const source=label==='R2.2'?root:join(directory,label);
+   if(label!=='R2.2'){
      await mkdir(source);
      execFileSync('tar',['-xf','-','-C',source],{input:execFileSync('git',['archive',sha],{maxBuffer:32*1024*1024})});
      await symlink(resolve(root,'node_modules'),join(source,'node_modules'),'dir');
@@ -119,13 +120,46 @@ await withOwnedRun('C33R1-comparison',async directory=>{
  }
  const boundaries=history.map(({rounds,serialized})=>({rounds,...extended(serialized,'boundary')}));
  const waitHistory=history.map(({rounds,serialized})=>({rounds,serialized:extended(serialized,'wait')}));
+ // Match the restart boundary proven by the real child-process integration
+ // fixture, at two history lengths. This reducer fixture is only a counter
+ // probe; it does not replace the real restart proof.
+ function reselected(serialized,rounds){
+   const {value}=baseline.snapshot.decodeSnapshot(serialized);
+   let state=value,n=0;
+   const apply=event=>{const r=baseline.operation.applyEvent(state,{eventId:'reselect-'+ ++n,operationId:state.operationId,receivedAt:20000+n,...event});
+     assert.equal(r.kind,'applied',JSON.stringify(r.reason));state=r.state;};
+   const controller=id=>{
+     apply({kind:'attempt.reserved',attemptId:id,actionId:id,reasoningDecisionId:baseline.operation.pendingControllerReasoning(state)?.decisionId});
+     apply({kind:'attempt.dispatched',attemptId:id,route});
+     apply({kind:'attempt.outcome',dispatchCertainty:'sent',outcome:outcome(id)});
+   };
+   const admitted=['historical','untouched'].map(id=>({...action(id),dependsOn:[{actionId:'w-'+(rounds-1),kind:'after_model_acceptance'}]}));
+   controller('historical-admit');
+   apply({kind:'controller.responded',attemptId:'historical-admit',decision:decision({decisionId:'historical-admission',operationId:state.operationId,
+     contextCursor:state.revision,finalAssessment:undefined,additions:admitted,nextController:{continue:true}}),
+     admissions:admitted.map(action=>({kind:'accepted',action}))});
+   for(const a of admitted)apply({kind:'action.deferred',actionId:a.actionId,code:'INVALID_PROPOSAL',resource:'w-'+(rounds-1)});
+   controller('historical-finish');
+   const final=decision({decisionId:'historical-final',operationId:state.operationId,contextCursor:state.revision});
+   apply({kind:'controller.responded',attemptId:'historical-finish',decision:final,admissions:[]});
+   apply({kind:'operation.finished',assessment:final.finalAssessment});
+   apply({kind:'operation.continued',input:{requestId:'historical-follow',text:'Continue'}});
+   controller('historical-select');
+   apply({kind:'controller.responded',attemptId:'historical-select',decision:decision({decisionId:'historical-reselect',operationId:state.operationId,
+     contextCursor:state.revision,finalAssessment:undefined,acceptedActionIds:['w-'+(rounds-1)],
+     waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'historical'}]}}),admissions:[]});
+   apply({kind:'attempt.reserved',attemptId:'historical-attempt',actionId:'historical'});
+   return baseline.snapshot.encodeSnapshot(state);
+ }
+ const reselectedHistory=history.filter(row=>row.rounds!==16).map(row=>({rounds:row.rounds,serialized:reselected(row.serialized,row.rounds)}));
  const results=[];
  for(const build of builds){
    const {label,sha,fixture,core,operation,snapshot,handoff,preflight,renderer}=build;
    const decode=serialized=>{const decoded=snapshot.decodeSnapshot(serialized);assert.equal(decoded.kind,'accepted',JSON.stringify(decoded));return decoded.value??decoded.state??decoded.snapshot;};
    const historicalState=decode(historical);
    for(const scenario of [{mode:'direct'},{mode:'historical-recovery',initial:historicalState},
-     ...waitHistory.map(row=>({mode:'final-wait-closed',rounds:row.rounds,initial:decode(row.serialized)}))]){
+     ...waitHistory.map(row=>({mode:'final-wait-closed',rounds:row.rounds,initial:decode(row.serialized)})),
+     ...(['R2.1','R2.2'].includes(label)?reselectedHistory.map(row=>({mode:'historical-reselection',rounds:row.rounds,initial:decode(row.serialized)})):[])]){
      const {mode,initial,rounds}=scenario;
      const memory=new Map(initial?[[initial.operationId,initial]]:[]);
      const counts={loads:0,commits:0,open:0,invoke:0,cancel:0,close:0,lookup:0,promptBytes:0,loadedEventReads:0};
@@ -133,7 +167,7 @@ await withOwnedRun('C33R1-comparison',async directory=>{
        async load(id){
          counts.loads++;
          const value=structuredClone(memory.get(id));
-         if(value&&mode==='final-wait-closed')for(let i=0;i<value.events.length;i++){
+         if(value&&['final-wait-closed','historical-reselection'].includes(mode))for(let i=0;i<value.events.length;i++){
            const event=value.events[i];
            Object.defineProperty(value.events,i,{enumerable:true,configurable:true,get(){counts.loadedEventReads++;return event;}});
          }
@@ -157,10 +191,20 @@ await withOwnedRun('C33R1-comparison',async directory=>{
          assert.equal(state.attempts.find(a=>a.attemptId==='withdrawn-attempt').outcome.effect,'unknown');
          assert.ok(!fx.invocations.some(i=>i.actionId==='withdrawn'));
          if(label!=='B'){assert.equal(state.assessment.answer,'Accepted before crash');assert.equal(counts.invoke,0);}
-         if(['R1','R2','R2.1'].includes(label))assert.equal(counts.lookup,0);
+         if(['R1','R2','R2.1','R2.2'].includes(label))assert.equal(counts.lookup,0);
        }else if(mode==='final-wait-closed'){
-         if(['R2','R2.1'].includes(label)){assert.equal(state.assessment.answer,'Final after closed Action');assert.equal(counts.invoke,0);assert.equal(counts.lookup,0);}
+         if(['R2','R2.1','R2.2'].includes(label)){assert.equal(state.assessment.answer,'Final after closed Action');assert.equal(counts.invoke,0);assert.equal(counts.lookup,0);}
          else assert.equal(counts.invoke,1);
+       }else if(mode==='historical-reselection'){
+         const attempts=state.attempts.filter(a=>a.actionId==='historical');
+         assert.equal(attempts.length,1);assert.equal(attempts[0].attemptId,'historical-attempt');
+         assert.ok(!state.attempts.some(a=>a.actionId==='untouched'));
+         const workers=fx.invocations.filter(i=>i.kind==='delegate');
+         assert.deepEqual(workers.map(i=>i.attemptId),label==='R2.2'?['historical-attempt']:[]);
+         assert.equal(attempts[0].outcome.terminal,label==='R2.2'?'completed':'failed');
+         assert.equal(attempts[0].dispatchCertainty,label==='R2.2'?'sent':'not_sent');
+         assert.equal(counts.invoke,label==='R2.2'?2:1);
+         assert.equal(counts.lookup,0);
        }else assert.equal(counts.invoke,1);
        results.push({label,sha,mode,rounds,...measured,ms:elapsed(start)});
      }finally{await fx.api.close();}
@@ -235,5 +279,11 @@ await withOwnedRun('C33R1-comparison',async directory=>{
    for(const metric of ['loads','commits','open','invoke','cancel','close','lookup','promptBytes','loadedEventReads'])
      assert.equal(current[metric],prior[metric],current.mode+' '+metric);
  }
- console.log('C33R21_COMPARISON '+JSON.stringify({node:process.version,scope:'matched reducer prefixes, actual resume and provider port, admitted withdrawal and actual reducer boundary probes; event reads include reducer copy, not full runtime scans',results}));
+ for(const current of results.filter(row=>row.label==='R2.2'&&['direct','historical-recovery','final-wait-closed'].includes(row.mode))){
+   const prior=results.find(row=>row.label==='R2.1'&&row.mode===current.mode&&row.rounds===current.rounds);
+   assert.ok(prior);
+   for(const metric of ['loads','commits','open','invoke','cancel','close','lookup','promptBytes','loadedEventReads'])
+     assert.equal(current[metric],prior[metric],current.mode+' '+metric);
+ }
+ console.log('C33R22_COMPARISON '+JSON.stringify({node:process.version,scope:'matched reducer prefixes, actual resume and provider port, admitted withdrawal and actual reducer boundary probes; event reads include reducer copy, not full runtime scans',results}));
 });

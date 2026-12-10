@@ -648,12 +648,33 @@ export function createOrchestrator(deps) {
 
   /** @param {Operation} state */
   function recoverableWorkers(state) {
-    const boundary = state.events.findLastIndex(event => event.kind === 'operation.finished');
-    const candidates = state.events.slice(boundary + 1).flatMap(event => event.kind === 'controller.responded'
-      ? (event.admissions ?? []).flatMap(item => item.kind === 'accepted' ? [item.action] : []) : []);
-    const accepted = new Set(state.events.flatMap(event => event.kind === 'controller.responded'
-      ? event.decision.acceptedActionIds ?? [] : []));
-    return candidates.filter(action => acceptedWorkerAllowed(state, action.actionId) &&
+    /** @type {Map<string, Action>} */
+    const known = new Map();
+    /** @type {Map<string, Action>} */
+    const candidates = new Map();
+    /** @type {Set<string>} */
+    const accepted = new Set();
+    for (const event of state.events) {
+      if (event.kind === 'operation.finished') candidates.clear();
+      if (event.kind !== 'controller.responded') continue;
+      for (const item of event.admissions ?? []) {
+        if (item.kind === 'accepted') {
+          known.set(item.action.actionId, item.action);
+          candidates.set(item.action.actionId, item.action);
+        }
+      }
+      for (const id of event.decision.acceptedActionIds ?? []) accepted.add(id);
+      // A wait target can reselect an admitted Action from a finished
+      // generation. Keep that accepted work until the next finished boundary,
+      // not merely while it is a target of the latest Decision.
+      for (const target of event.decision.waitPolicy?.targets ?? []) {
+        if (target.kind !== 'action') continue;
+        const action = known.get(target.id);
+        if (action && !event.admissions?.some(item => item.kind === 'rejected' && item.actionId === target.id))
+          candidates.set(target.id, action);
+      }
+    }
+    return [...candidates.values()].filter(action => acceptedWorkerAllowed(state, action.actionId) &&
       !state.attempts.some(attempt => attempt.actionId === action.actionId && attempt.status === 'terminal') &&
       !action.dependsOn.some(edge => edge.kind === 'after_model_acceptance' && !accepted.has(edge.actionId)));
   }
