@@ -390,12 +390,12 @@ export function createOrchestrator(deps) {
     try{return await task();}finally{await releaseIfIdle(operationId);}
   }
 
-  /** @param {Operation} state @param {Execution} execution @param {boolean} [recover] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @returns {Submission} */
+  /** @param {Operation} state @param {Execution | undefined} execution @param {boolean} [recover] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @returns {Submission} */
   function launch(state, execution, recover = false,workRequestId=state.request.requestId,admission,attachmentAdmission) {
     const signal = new AbortController();
     // The attachment fence survives foreground completion; the exact Turn
     // fence does not. Background Workers may still be authorized after it.
-    if(admission||attachmentAdmission)execution={...execution,dispatchAdmission:()=>Boolean(
+    if(execution&&(admission||attachmentAdmission))execution={...execution,dispatchAdmission:()=>Boolean(
       attachmentAdmission?.aborted||(admission?.aborted&&running.get(state.operationId)?.signal===signal))};
     const pending = workers.get(state.operationId) ?? new Map();
     workers.set(state.operationId, pending);
@@ -407,6 +407,25 @@ export function createOrchestrator(deps) {
       if(admission?.aborted||attachmentAdmission?.aborted){
         await new Promise(resolve=>signal.signal.aborted?resolve(undefined):signal.signal.addEventListener('abort',()=>resolve(undefined),{once:true}));
         return inspect(state.operationId);
+      }
+      if (!execution) {
+        // This foreground owns only the existing technical settlement.
+        // Never hold the mutation queue while the Workers publish outcomes.
+        await serialize(async()=>{
+          const current=await inspect(state.operationId);
+          if(signal.signal.aborted)return;
+          authorizeOperationManagement(current);
+          await settleOrphans(current,true);
+        });
+        await Promise.all([...pending.values()].map(task=>task.completion));
+        return serialize(async()=>{
+          const current=await inspect(state.operationId);
+          if(signal.signal.aborted||current.status!=='active')return current;
+          authorizeOperationManagement(current);
+          requireAdmission(admission);
+          requireAdmission(attachmentAdmission);
+          return finishAcceptedAssessment(await settleOrphans(current));
+        });
       }
       const lookups = recover ? await recoverAttempts(state.operationId, signal.signal, execution) : undefined;
       if (recover && !signal.signal.aborted) {
@@ -539,18 +558,20 @@ export function createOrchestrator(deps) {
           // An already accepted final needs local settlement, not a fresh
           // execution grant or a provider configuration. Use the same scoped
           // management boundary as addressed orphan settlement.
-          if (!hasLocalExecutionObligations(operationId) && acceptedFinalAssessment(state) &&
+          if (acceptedFinalAssessment(state) &&
               state.attempts.every(attempt=>attempt.status==='terminal' ||
                 (attempt.actionId!==attempt.attemptId && !acceptedWorkerAllowed(state,attempt.actionId)))) {
             authorizeOperationManagement(state);
             requireAdmission(admission);
             requireAdmission(attachmentAdmission);
+            notifyAccepted(accepted,operationId);
+            if(workers.get(operationId)?.size)
+              return launch(state,undefined,true,workRequestId,admission,attachmentAdmission);
             const settled=await settleOrphans(state);
             authorizeOperationManagement(settled);
             requireAdmission(admission);
             requireAdmission(attachmentAdmission);
             const finished=await finishAcceptedAssessment(settled);
-            notifyAccepted(accepted,operationId);
             return {operation:finished,completion:Promise.resolve(finished)};
           }
           const execution = await resolveExecution(workspaceContextFor(state), controllerProfileFor(state), {recovery:acceptedSettingsFor(state)});
@@ -697,16 +718,24 @@ export function createOrchestrator(deps) {
     // at admission; a later terminal outcome is not evidence of that branch.
     const terminal=new Set();
     const admitted=new Set();
+    const closed=new Set();
     const reserved=new Map();
     for(let i=0;i<index;i++){
       const event=state.events[i];
       if(event.kind==='controller.responded'){
         for(const entry of event.admissions??[])if(entry.kind==='accepted')admitted.add(entry.action.actionId);
-      }else if(event.kind==='attempt.reserved')reserved.set(event.attemptId,event.actionId);
+        for(const id of event.decision.cancellations)closed.add(id);
+      }else if(event.kind==='action.cancelled'||event.kind==='action.rejected')closed.add(event.actionId);
+      else if(event.kind==='attempt.reserved')reserved.set(event.attemptId,event.actionId);
       else if(event.kind==='attempt.outcome')terminal.add(event.outcome.attemptId);
+      else if(event.kind==='operation.finished'){
+        // A finished boundary has no live Attempts. Old unreserved work
+        // is not part of the next generation's recovery candidates.
+        admitted.clear();closed.clear();reserved.clear();terminal.clear();
+      }
     }
-    const completed=new Set([...reserved].filter(([id])=>terminal.has(id)).map(([,id])=>id));
-    if([...reserved.keys()].every(id=>terminal.has(id))&&[...admitted].every(id=>completed.has(id)))
+    for(const [id,actionId] of reserved)if(terminal.has(id))closed.add(actionId);
+    if([...reserved.keys()].every(id=>terminal.has(id))&&[...admitted].every(id=>closed.has(id)))
       return last.decision.finalAssessment;
   }
 
@@ -730,12 +759,15 @@ export function createOrchestrator(deps) {
       if(event.kind==='action.cancelled') recorded.add(event.actionId);
       else if(event.kind==='controller.responded') for(const id of event.decision.cancellations) withdrawn.add(id);
     }
+    for (const actionId of withdrawn) {
+      if (!recorded.has(actionId)) current = await transition(current,{kind:'action.cancelled',actionId,source:'superseded'});
+    }
+    // An explicit recovery may follow an unacknowledged Decision. Restore
+    // missing records under the writer before stopping its existing work;
+    // a failed acknowledgement itself is not a new successful commit.
     if (recoverWorkers && withdrawn.size) {
       for(const actionId of withdrawn) workers.get(state.operationId)?.get(actionId)?.stop.abort('superseded');
       releaseSlot();
-    }
-    for (const actionId of withdrawn) {
-      if (!recorded.has(actionId)) current = await transition(current,{kind:'action.cancelled',actionId,source:'superseded'});
     }
     for (const attempt of current.attempts) {
       if (attempt.status === 'terminal' || liveAttempts.has(attempt.attemptId)) continue;
