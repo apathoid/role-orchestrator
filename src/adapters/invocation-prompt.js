@@ -27,11 +27,9 @@ export function renderInvocationPrompt(request, transportDetail, measure) {
   const intentMode = request.controllerDelivery === 'intent_text' || request.controllerDelivery === 'intent_mcp';
   const referenceAt = instructions.indexOf(decisionContract);
   const before = referenceAt < 0 ? [] : instructions.slice(0, referenceAt);
-  const after = (referenceAt < 0 ? instructions : instructions.slice(referenceAt + 1))
-    .filter(instruction => instruction !== decisionContract)
-    .map(instruction => intentMode ? instruction
-      .replace('author (your profileId),', '(Host binds author),')
-      .replace('Set the assessment author to your profileId.', 'Host binds assessment author from your profileId.') : instruction);
+  // Authorship belongs to the selected wire reference; arbitrary instructions
+  // are literal records, not input to a natural-language rewrite.
+  const after = referenceAt < 0 ? instructions : instructions.slice(referenceAt + 1);
   const last = context.at(-1);
   const correction = last?.ref === 'host:decision-error' && last.source === 'host_observed' ? last : undefined;
   const history = correction ? context.slice(0, -1) : context;

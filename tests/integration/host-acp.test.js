@@ -3523,7 +3523,7 @@ async function sessionCloseCase(name,run,options={}){
     await store.open();
     const gates=[],gate=()=>{const value={entered:Promise.withResolvers(),release:Promise.withResolvers()};gates.push(value);return value;};
     const enteredClose=Promise.withResolvers(),logs=[],messages=[];
-    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open,close:options.providerClose,lookupStatus:options.lookupStatus,capabilities:options.capabilities,maxInvocations:options.maxInvocations??3,maxConcurrentInvocations:options.maxConcurrentInvocations??3,invocationTimeoutMs:null});
+    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open,close:options.providerClose,lookupStatus:options.lookupStatus,capabilities:options.capabilities,maxInvocations:options.maxInvocations??3,maxConcurrentInvocations:options.maxConcurrentInvocations??3,invocationTimeoutMs:null,extraCatalog:options.extraCatalog,authority:options.authority});
     const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
     const api={...fx.api,configurationRef:'test-config',settings,ownsOperation:store.ownsOperation,
       lifecycle(event,reason,level,details){logs.push({event,reason,level,details});if(event==='acp.session_close_received')enteredClose.resolve(details.sessionId);},
@@ -4678,9 +4678,12 @@ test('C30-R9.1 C05 close during recovered reserved Worker dispatch fences provid
 });
 
 
-for(const mode of ['finished','background','redelivery','failed-cancel'])test('C30-R9.2 R01-R09 final response and exact cancellation authority: '+mode,{timeout:15000},async()=>{
+for(const mode of ['finished','background','background-invoke','background-artifact','redelivery','failed-cancel'])test('C30-R9.2 R01-R09 final response and exact cancellation authority: '+mode,{timeout:15000},async()=>{
   const boundary=Promise.withResolvers(),release=Promise.withResolvers(),cancelled=Promise.withResolvers(),workerOpen=Promise.withResolvers(),workerRelease=Promise.withResolvers(),workerDone=Promise.withResolvers(),peerHeld=Promise.withResolvers(),peerRelease=Promise.withResolvers(),providerHeld=Promise.withResolvers(),providerRelease=Promise.withResolvers();
-  let armed=false,op,opens=0,fail=false,controllerCount=0;
+  const background=mode.startsWith('background');
+  const {createAuthorityGrant}=await import('../../src/main/index.js');
+  const slowProfile={profileId:'slow-profile',providerId:'fixture',model:'fake'};
+  let armed=false,op,fail=false,controllerCount=0,slowSignal,slowInvocation,slowOutcome,artifactRef;
   const errors=[],calls=[],acquisitions=[];
   await sessionCloseCase('C30R92',async({store,fx,send,create,journal,remote,messages})=>{
     const id=await create(),peer=await create();
@@ -4699,10 +4702,18 @@ for(const mode of ['finished','background','redelivery','failed-cancel'])test('C
       fail=true;
     }else{
       await boundary.promise;
-      if(mode==='background')await workerOpen.promise;
+      if(background)await workerOpen.promise;
     }
     const before=await store.load(op),identity=await journal(id),count=fx.invocations.length,acquired=acquisitions.length;
-    assert.equal(before.status,mode==='background'?'waiting':mode==='failed-cancel'?'active':'finished');
+    if(background){
+      const slow=before.attempts.find(a=>a.actionId==='slow');
+      assert.equal(slow?.status,mode==='background'?'reserved':'dispatched');
+      assert.ok(slowSignal&&!slowSignal.aborted);
+      assert.equal(before.attempts.find(a=>a.actionId==='fast')?.outcome?.terminal,'completed');
+      if(mode==='background')assert.ok(!slowInvocation,'slow provider must still be opening');
+      else assert.equal(slowInvocation?.attemptId,slow.attemptId);
+    }
+    assert.equal(before.status,background?'waiting':mode==='failed-cancel'?'active':'finished');
     if(mode==='finished'||mode==='redelivery')assert.equal(store.ownsOperation(op),false);
     await remote.agent.notify(a.session.cancel,{sessionId:id});
     if(mode==='redelivery')await remote.agent.request(a.session.close,{sessionId:'unknown-session'});
@@ -4714,19 +4725,32 @@ for(const mode of ['finished','background','redelivery','failed-cancel'])test('C
     assert.equal(fx.invocations.length,count);
     if(mode==='redelivery')assert.equal(calls.length,0);
     else assert.ok(errors.includes(mode==='failed-cancel'?'STORE_UNAVAILABLE':'STALE_CANCELLATION'));
-    if(mode==='background'){
+    if(background){
+      assert.equal(slowSignal.aborted,false,'stale Stop must not abort the slow provider');
+      assert.deepEqual(fx.cancellations,[]);
       workerRelease.resolve();
-      // Observe the actual durable outcome, even if the provider was fenced.
+      // Observe the authoritative committed outcome, not a late report.
       await workerDone.promise;
       const after=await store.load(op),worker=after.attempts.find(a=>a.actionId==='slow');
-      assert.equal(worker.outcome?.terminal,'completed','stale Stop must not suppress authorized Worker');
-      const artifact=after.events.flatMap(e=>e.observations??[]).find(o=>o.artifact)?.artifact;
+      assert.deepEqual(worker.outcome,slowOutcome.outcome);
+      assert.equal(after.attempts.find(a=>a.actionId==='fast')?.outcome?.terminal,'completed','fast Worker must also complete');
+      assert.equal(worker.outcome?.terminal,'completed','stale Stop must not suppress authorized Worker: '+JSON.stringify({outcome:worker.outcome,dispatchCertainty:worker.dispatchCertainty,signalAborted:slowSignal.aborted,signalReason:slowSignal.reason,respondErrors:fx.respondErrors.map(e=>({name:e.name,message:e.message,stack:e.stack})),calls,errors,context:slowInvocation?.context,operationId:op,revision:after.revision,attemptId:worker.attemptId}));
+      assert.equal(worker.dispatchCertainty,'sent');
+      assert.equal(worker.outcome.effect,'none');
+      assert.equal(slowInvocation.attemptId,worker.attemptId);
+      assert.deepEqual(fx.respondErrors,[]);
+      assert.deepEqual(fx.cancellations,[]);
+      assert.ok(slowOutcome.observations.some(o=>o.value==='slow done'));
+      const captured=slowOutcome.observations.find(o=>o.ref===artifactRef);
+      assert.equal(captured?.provenance?.sourceId,worker.attemptId);
+      const artifact=captured?.artifact;
       assert.ok(artifact);
       const retained=await store.readArtifact(artifact,artifact.size,op);
       assert.equal(retained.kind,'available');
       assert.deepEqual(Buffer.from(retained.bytes),Buffer.from('stale stop retained artifact'));
       assert.equal(fx.invocations.filter(inv=>inv.kind==='delegate'&&inv.objective==='slow').length,1);
       assert.equal(after.events.filter(e=>e.kind==='operation.cancelled').length,0);
+      assert.deepEqual(await store.load(peerId),peerBefore);
     }
     fail=false;providerRelease.resolve();release.resolve();
     const reply=await pending;
@@ -4737,10 +4761,10 @@ for(const mode of ['finished','background','redelivery','failed-cancel'])test('C
       assert.equal(acquisitions.length,acquired);
     }else{
       assert.equal(reply.stopReason,'end_turn');
-      assert.ok(chunks.includes(mode==='background'?'Scope?':'Direct answer'),'final response text was lost');
+      assert.ok(chunks.includes(background?'Scope?':'Direct answer'),'final response text was lost');
     }
     const saved=await store.load(op);
-    assert.equal(saved.status,mode==='background'?'waiting':'finished');
+    assert.equal(saved.status,background?'waiting':'finished');
     assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,0);
     if(mode==='finished'||mode==='redelivery')assert.deepEqual(saved,before);
     const current=await journal(id);
@@ -4753,6 +4777,8 @@ for(const mode of ['finished','background','redelivery','failed-cancel'])test('C
     assert.equal((await send(id,'next','next')).stopReason,'end_turn');
   },{
     maxInvocations:8,maxConcurrentInvocations:4,
+    extraCatalog:background?[{kind:'profile',value:slowProfile}]:undefined,
+    authority:background?createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary',slowProfile.profileId]}):undefined,
     cleanup:()=>{fail=false;release.resolve();workerRelease.resolve();peerRelease.resolve();providerRelease.resolve();},
     wrapApi:api=>({
       async submit(...args){
@@ -4777,30 +4803,53 @@ for(const mode of ['finished','background','redelivery','failed-cancel'])test('C
         catch(error){errors.push(error.code);cancelled.resolve();throw error;}
       }
     }),
-    open:async()=>{if(mode==='background'&&++opens===4){workerOpen.resolve();await workerRelease.promise;}},
-    wrapStore:store=>({...store,async acquireOperation(id,...args){
+    open:async(signal,profile)=>{
+      if(background&&profile.profileId===slowProfile.profileId){
+        slowSignal=signal;
+        if(mode==='background'){workerOpen.resolve();await workerRelease.promise;}
+      }
+    },
+    wrapStore:store=>({...store,async writeArtifact(bytes,maxBytes,id){
+      if(mode==='background-artifact'&&id===op){workerOpen.resolve();await workerRelease.promise;}
+      return store.writeArtifact(bytes,maxBytes,id);
+    },async acquireOperation(id,...args){
       if(id===op)acquisitions.push(id);
       return store.acquireOperation(id,...args);
     },async commit(id,revision,next,payloads){
       if(fail&&id===op&&next.events.at(-1)?.kind==='operation.cancelled')return {kind:'unavailable'};
       const result=await store.commit(id,revision,next,payloads);
       const event=next.events.at(-1);
-      if(mode==='background'&&event?.kind==='attempt.outcome'&&next.attempts.some(a=>a.actionId==='slow'&&a.attemptId===event.outcome.attemptId))workerDone.resolve();
+      if(background&&result.kind==='committed'&&id===op&&event?.kind==='attempt.outcome'&&next.attempts.some(a=>a.actionId==='slow'&&a.attemptId===event.outcome.attemptId)){
+        slowOutcome=event;workerDone.resolve();
+      }
       return result;
     }}),
     respond:async inv=>{
       const {final}=await import('../fixtures/application.js');
-      if(inv.context[0].value==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
-      if(mode==='failed-cancel'&&inv.context[0].value==='work'){providerHeld.resolve();await providerRelease.promise;return final(inv);}
-      if(mode==='background'&&inv.kind==='controller'&&inv.context[0].value==='work'){
+      if(inv.kind==='controller'&&inv.context[0].value==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
+      if(inv.kind==='controller'&&mode==='failed-cancel'&&inv.context[0].value==='work'){providerHeld.resolve();await providerRelease.promise;return final(inv);}
+      if(background&&inv.kind==='controller'&&inv.context[0].value==='work'){
         if(++controllerCount===1){
-          const additions=['fast','slow'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
+          const additions=['fast','slow'].map(actionId=>({kind:'delegate',actionId,profileId:actionId==='slow'?slowProfile.profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
           return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
         }
         return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
       }
       if(inv.kind==='delegate'){
-        if(inv.objective==='slow')await inv.contextAccess.captureArtifact(Buffer.from('stale stop retained artifact'));
+        if(background&&inv.actionId==='fast'&&mode!=='background')await workerOpen.promise;
+        if(inv.actionId==='slow'){
+          slowInvocation=inv;
+          assert.equal(inv.profile.profileId,slowProfile.profileId);
+          assert.equal(inv.signal,slowSignal);
+          // In the open-boundary case all other Attempts in this Operation
+          // have completed. An empty selected context is entirely legitimate.
+          if(mode==='background')assert.deepEqual(inv.context,[]);
+          if(mode==='background-invoke'){workerOpen.resolve();await workerRelease.promise;}
+          inv.signal.throwIfAborted();
+          artifactRef=await inv.contextAccess.captureArtifact(Buffer.from('stale stop retained artifact'));
+          assert.ok(artifactRef,'authorized capture must return a ref');
+          inv.signal.throwIfAborted();
+        }
         return {dispatchCertainty:'sent',outcome:coreOutcome(inv.attemptId),output:inv.objective+' done'};
       }
       return final(inv);

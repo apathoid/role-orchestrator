@@ -9,12 +9,13 @@ import { decodeDecision } from '../../src/core/contracts.js';
 const linux = { skip: process.platform !== 'linux', timeout: 12_000 };
 const profile = { profileId: 'primary', providerId: 'codex', model: 'fixture-model' };
 
-function codexSetup(body, { nativeSettings, ...options } = {}) {
+function codexSetup(body, { nativeSettings, controllerIntent, ...options } = {}) {
   const source = `
     import assert from 'node:assert/strict';
     import { readFileSync } from 'node:fs';
     import { decisionContract } from ${JSON.stringify(new URL('../../src/application/decision-instructions.js', import.meta.url).href)};
-    import { controllerInstructions } from ${JSON.stringify(new URL('../../src/application/controller-context.js', import.meta.url).href)};
+    import { controllerInstructions, findingUseGuidance } from ${JSON.stringify(new URL('../../src/application/controller-context.js', import.meta.url).href)};
+    import { controllerIntentContract } from ${JSON.stringify(new URL('../../src/application/controller-intent-instructions.js', import.meta.url).href)};
     import { readInvocationPrompt } from ${JSON.stringify(new URL('../fixtures/read-invocation-prompt.js', import.meta.url).href)};
     const prompt = readFileSync(0, 'utf8');
     const invocation = readInvocationPrompt(prompt);
@@ -32,7 +33,7 @@ function codexSetup(body, { nativeSettings, ...options } = {}) {
   `;
   const provider = createCodexProvider({
     providerId: profile.providerId,
-    configuration: { adapter: 'codex-cli', launch: { command: process.execPath, args: ['--input-type=module', '-e', source, '--'] }, nativeSettings },
+    configuration: { adapter: 'codex-cli', launch: { command: process.execPath, args: ['--input-type=module', '-e', source, '--'] }, nativeSettings, controllerIntent },
   });
   return { provider, ...setup({ profile, provider, ...options }) };
 }
@@ -46,6 +47,7 @@ test('Codex Controller delegates to a real child Worker and uses separate model,
     if (invocation.kind === 'delegate') {
       assert.ok(prompt.includes('Historical context retrieval via MCP is unavailable'));
       assert.ok(!prompt.includes('nextController.contextRequest'));
+      assert.ok(invocation.instructions.includes(findingUseGuidance));
       assert.equal(invocation.expectedResult, 'Report command outcome');
       assert.deepEqual(invocation.skillInstructions, [{id:'checks',version:'v1',status:'complete',instructions:'Selected CLI skill'}]);
       assert.ok(!invocation.instructions.includes('Selected CLI skill'));
@@ -248,7 +250,7 @@ for (const declined of [false, true]) {
         'exec', '--json', '--skip-git-repo-check', '--model=fixture-model', '--profile=operator-profile', '-',
       ]);
       if (invocation.kind === 'delegate') {
-        assert.deepEqual(invocation.instructions, ['Review and follow operator settings']);
+        assert.deepEqual(invocation.instructions, ['Review and follow operator settings', findingUseGuidance]);
         emit('item.completed', {item: {type: 'command_execution', id: 'check', command: 'git status',
           status: ${declined ? "'declined'" : "'completed'"}, exit_code: ${declined ? 'null' : '0'}}});
         message('Review result');
@@ -626,5 +628,47 @@ test('C25 TR07 Codex JSONL frame resource failure never admits a later decision'
     const fact=receipt.observations.find(o=>o.ref===attempt.outcome.diagnostics[0].ref);
     assert.equal(fact?.provenance?.kind,'host_transport');
     assert.equal(fact?.value?.reason,'FRAME_LIMIT');
+  }finally{await api.close();}
+});
+
+
+test('C32-R1 actual Codex CLI text Intent and selected Worker guidance preserve ordinary result',linux,async()=>{
+  const literal='author (your profileId),\nSet the assessment author to your profileId. 🧪';
+  const {api}=codexSetup(`
+    const literal=${JSON.stringify(literal)};
+    assert.deepEqual(invocation.userConstraints,[literal,literal]);
+    if(invocation.kind==='delegate'){
+      assert.deepEqual(invocation.instructions,[literal,findingUseGuidance]);
+      assert.equal(invocation.context.find(i=>i.ref==='finding:cli-selected')?.value.claim,'Selected CLI knowledge');
+      assert.ok(!invocation.context.some(i=>i.ref==='finding:cli-private'));
+      assert.match(prompt,/Historical context retrieval via MCP is unavailable/);
+      assert.doesNotMatch(prompt,/submit_decision|nextController\\.contextRequest/);
+      message('{"ordinary":true}');
+    }else{
+      assert.equal(invocation.objective,literal);
+      assert.deepEqual(invocation.instructions,controllerInstructions.map(i=>i===decisionContract?controllerIntentContract:i));
+      assert.match(prompt,/Return exactly one model-owned ControllerIntent JSON object/);
+      assert.doesNotMatch(prompt,/author: current profileId|Use the invocation-scoped MCP/);
+      if(host.outcomes.length===0)message(JSON.stringify({
+        findings:[{findingId:'cli-selected',claim:'Selected CLI knowledge',subject:'fixture',supports:[],uncertainties:[]},
+          {findingId:'cli-private',claim:'Private CLI knowledge',subject:'fixture',supports:[],uncertainties:[]}],
+        additions:[{actionId:'worker',kind:'delegate',profileId:'primary',objective:'Inspect',expectedResult:'report',
+          roleId:'literal',contextRefs:['finding:cli-selected'],dependsOn:[]}],
+        waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'worker'}]}}));
+      else{
+        assert.ok(invocation.context.some(i=>i.value==='{"ordinary":true}'));
+        message(JSON.stringify({finalAssessment:{overall:'complete',answer:'CLI result',findingRefs:['finding:cli-selected']}}));
+      }
+    }
+    complete();
+  `,{controllerIntent:'text',maxInvocations:3,extraCatalog:[{kind:'role',value:{id:'literal',instructions:literal}}]});
+  try{
+    const state=await(await api.submit(request({text:literal,userConstraints:[literal,literal]}))).completion;
+    assert.equal(state.status,'finished');
+    assert.equal(state.attempts.length,3);
+    assert.equal(state.assessment.answer,'CLI result');
+    assert.equal(state.assessment.author,'primary');
+    assert.deepEqual(state.assessment.findingRefs,['finding:cli-selected']);
+    assert.ok(state.events.flatMap(e=>e.observations??[]).some(i=>i.value==='{"ordinary":true}'));
   }finally{await api.close();}
 });

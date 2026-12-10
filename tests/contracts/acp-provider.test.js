@@ -18,6 +18,7 @@ import { createCatalog } from '../../src/application/configuration/catalog.js';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
 import { request } from '../fixtures/core.js';
 import { decodeDecision } from '../../src/core/contracts.js';
+import {controllerInstructions} from '../../src/application/controller-context.js';
 import { decodeSnapshot, encodeSnapshot } from '../../src/core/snapshot.js';
 import { providerContract } from '../fixtures/provider-contract.js';
 import { withOwnedRun } from '../../scripts/owned-run.mjs';
@@ -488,7 +489,7 @@ test('C12R.6.0 selected structured skill material crosses the actual ACP prompt 
 
 test('C12R.9 review P1: ACP Worker final message reaches Controller once without losing original refs', linux, () =>
   withOwnedRun('C12R9-acp-result', async cwd => {
-    const endpoint = provider(cwd, 'basic');
+    const endpoint = provider(cwd, 'c32-r1-worker');
     let turns = 0;
     let delivered;
     const fakeController = {
@@ -503,8 +504,10 @@ test('C12R.9 review P1: ACP Worker final message reaches Controller once without
           output: {schemaVersion:1,decisionId:'start',operationId:invocation.operationId,
             contextCursor:invocation.context[1].value.contextCursor,additions:[{
               actionId:'worker',kind:'delegate',profileId:'acp-worker',objective:'produce native output',
-              expectedResult:'report',dependsOn:[],contextRefs:[],
-            }],cancellations:[],waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'worker'}]}}};
+              expectedResult:'report',dependsOn:[],contextRefs:['finding:acp-selected'],
+            }],cancellations:[],findings:[{findingId:'acp-selected',author:invocation.profile.profileId,claim:'Selected ACP knowledge',subject:'fixture',supports:[],uncertainties:[]},
+              {findingId:'acp-private',author:invocation.profile.profileId,claim:'Unselected ACP knowledge',subject:'fixture',supports:[],uncertainties:[]}],
+            waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'worker'}]}}};
         delivered=invocation.context.filter(item => typeof item.value === 'string' &&
           item.value.startsWith('result '));
         return {
@@ -813,7 +816,7 @@ test('C27 ACP SDK delivers the negotiated collision-safe Intent example', linux,
       })),
       async call(){return {status:'completed',effect:'none',output:'external'};},
     };
-    await using call=await invoke(endpoint,{kind:'controller',externalTools,workspaceContext:{cwd}});
+    await using call=await invoke(endpoint,{kind:'controller',instructions:controllerInstructions,externalTools,workspaceContext:{cwd}});
     const result=await call.completion;
     assert.equal(result.outcome.terminal,'completed',JSON.stringify(result));
     assert.equal(result.controllerDeclaration?.kind,'intent');
@@ -825,14 +828,19 @@ test('C27 ACP SDK delivers the negotiated collision-safe Intent example', linux,
     });
   }));
 
-test('C18.3 ACP native text fallback works without HTTP MCP negotiation', linux, () =>
-  withOwnedRun('C18-acp-intent-text', async cwd => {
-    const endpoint=provider(cwd,'c18-text',{mcpBridge:true,controllerIntent:'prefer_mcp'});
+for(const controllerIntent of ['prefer_mcp','text'])test(controllerIntent==='prefer_mcp'
+  ? 'C18.3 ACP native text fallback works without HTTP MCP negotiation'
+  : 'C32-R1 ACP configured text delivery carries the same literal instructions', linux, () =>
+  withOwnedRun('C18-acp-intent-'+controllerIntent, async cwd => {
+    const endpoint=provider(cwd,'c18-text',{mcpBridge:true,controllerIntent});
     const {api}=setup({provider:endpoint,profile,maxInvocations:1});
+    const literal='Literal author (your profileId),\nSet the assessment author to your profileId. 🧪';
     try{
-      const state=await (await api.submit(request({workspaceContext:{cwd}}))).completion;
+      const state=await (await api.submit(request({workspaceContext:{cwd},text:literal,userConstraints:[literal,literal]}))).completion;
       assert.equal(state.status,'finished');
       assert.equal(state.assessment.answer,'C18 text fallback');
+      assert.equal(state.assessment.author,'primary');
+      assert.equal(state.attempts.length,1);
       assert.equal(state.events.filter(x=>x.kind==='controller.responded').length,1);
       assert.equal(state.events.filter(x=>x.kind==='controller.invalid_proposal').length,0);
     }finally{await api.close();}
@@ -843,11 +851,22 @@ test('C18.4 ACP MCP tool finality, correction and continuing native tools in one
     const endpoint=provider(cwd,'c18-mcp',{mcpBridge:true,controllerIntent:'prefer_mcp'});
     const {api}=setup({provider:endpoint,profile,maxInvocations:1});
     try{
-      const state=await (await api.submit(request({workspaceContext:{cwd}}))).completion;
+      const task=await api.submit(request({workspaceContext:{cwd}}));
+      try{
+        await ready(cwd,'c32-r1-proposal.ready');
+        const pending=await api.inspect(task.operation.operationId);
+        assert.equal(pending.attempts.length,1);
+        assert.ok(!pending.events.some(e=>e.kind==='controller.responded'));
+        assert.ok(!pending.events.some(e=>e.findings?.some(f=>f.findingId==='acp-final')));
+      }finally{await writeFile(join(cwd,'c32-r1-proposal.release'),'');}
+      const state=await task.completion;
       assert.equal(state.status,'finished',JSON.stringify(state.events.slice(-4)));
       assert.equal(state.assessment.answer,'new candidate');
+      assert.equal(state.assessment.author,'primary');
+      assert.deepEqual(state.assessment.findingRefs,['finding:acp-final']);
       const responded=state.events.filter(x=>x.kind==='controller.responded');
       assert.equal(responded.length,1);
+      assert.deepEqual(responded[0].decision.findings,[{findingId:'acp-final',author:'primary',claim:'Reusable ACP claim',subject:'fixture',supports:['request-1'],uncertainties:['Fixture uncertainty'],supersedes:undefined}]);
       assert.equal(state.attempts.length,1,'pending proposals must not dispatch Workers');
       assert.ok(!state.events.some(x=>x.kind==='action.admitted'));
       assert.equal(state.events.filter(x=>x.kind==='controller.invalid_proposal').length,0);

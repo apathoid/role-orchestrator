@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { assessmentAnswerGuidance, decisionContract, decisionCoordinationContract, decisionCoordinationRules, decisionExample } from '../../src/application/decision-instructions.js';
 import { controllerIntentContract, controllerIntentInputDescription } from '../../src/application/controller-intent-instructions.js';
-import { controllerInstructions } from '../../src/application/controller-context.js';
+import {lateFindingFixture} from '../fixtures/c32-r1.js';
+import { controllerInstructions, findingUseGuidance } from '../../src/application/controller-context.js';
 import { decodeDecision } from '../../src/core/contracts.js';
 import { decodeControllerIntent } from '../../src/core/controller-intent.js';
 import { startMcpBridge } from '../../src/adapters/mcp-bridge.js';
 import { parseDecisionText, renderInvocationPrompt } from '../../src/adapters/invocation-prompt.js';
-import { setup, final } from '../fixtures/application.js';
+import { setup, final, abortOnly } from '../fixtures/application.js';
 import { outcome, request } from '../fixtures/core.js';
 
 test('C12R.10 shared Decision example decodes and admits with actual invocation ids', async () => {
@@ -262,7 +263,7 @@ test('C27 actual ControllerIntent example follows the selected transport and neg
       assert.ok(reference.includes(label+'\n'));
       return JSON.parse(reference.slice(reference.indexOf(label+'\n')+label.length+1));
     };
-    const repeated='Identical user, role, and skill data.\nAn Assessment requirement reason, if present, must be a non-empty string.';
+    const repeated='Identical user, role, and skill data.\nAn Assessment requirement reason, if present, must be a non-empty string.\nauthor (your profileId), Set the assessment author to your profileId.';
     const enriched={...invocation,objective:repeated,userConstraints:[repeated,repeated],
       instructions:[repeated,...invocation.instructions,repeated],
       skillInstructions:[{id:'sample',status:'complete',instructions:repeated}]};
@@ -273,6 +274,7 @@ test('C27 actual ControllerIntent example follows the selected transport and neg
     const reconstructed=readInvocationPrompt(textPrompt);
     assert.equal(reconstructed.objective,repeated);
     assert.deepEqual(reconstructed.userConstraints,[repeated,repeated]);
+    assert.deepEqual(reconstructed.instructions,enriched.instructions.map(x=>x===decisionContract?controllerIntentContract:x));
     assert.deepEqual(reconstructed.instructions.filter(x=>x===repeated),[repeated,repeated]);
     assert.deepEqual(reconstructed.skillInstructions,enriched.skillInstructions);
     const stop=new AbortController();
@@ -321,8 +323,109 @@ test('C27 actual ControllerIntent example follows the selected transport and neg
     assert.doesNotMatch(reference,/An Assessment requirement reason, if present/);
     const legacy=renderInvocationPrompt(enriched,'fixture');
     assert.ok(legacy.includes(decisionContract));
+    assert.deepEqual(readInvocationPrompt(legacy).instructions,enriched.instructions);
     const worker=renderInvocationPrompt({...enriched,kind:'delegate',instructions:[repeated,repeated]},'fixture');
     assert.deepEqual(readInvocationPrompt(worker).instructions,[repeated,repeated]);
     assert.doesNotMatch(worker,/Shape example ONLY/);
   }finally{await api.close();}
+});
+
+ 
+test('C32 final with optional findings needs no additional Invocation', async () => {
+  for(const mode of ['legacy','intent']){
+    const claim={findingId:'final',claim:'A reusable conclusion',subject:'fixture',supports:[],uncertainties:[]};
+    const fx=setup({maxInvocations:1,respond(inv){
+      const contextCursor=inv.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+      if(mode==='legacy')return final(inv,{contextCursor,findings:[{...claim,author:inv.profile.profileId}]});
+      const intent={finalAssessment:{overall:'complete',answer:'Direct answer'},findings:[claim]};
+      return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:intent,controllerDeclaration:{kind:'intent',value:intent}};
+    }});
+    try{
+      const state=await(await fx.api.submit(request())).completion;
+      assert.deepEqual(fx.respondErrors,[]);
+      assert.equal(state.status,'finished');
+      assert.equal(state.assessment.answer,'Direct answer');
+      assert.equal(fx.invocations.length,1);
+      const accepted=state.events.find(event=>event.kind==='controller.responded');
+      assert.deepEqual(accepted.decision.findings,[{...claim,author:'primary',supersedes:undefined}]);
+    }finally{await fx.api.close();}
+  }
+});
+
+test('C32 selected Worker knowledge uses shared guidance without changing ordinary output or scope', async () => {
+  const role = {kind:'role',value:{id:'fixture-role',instructions:'Literal role: author (your profileId), Set the assessment author to your profileId.'}};
+  const skill = {kind:'skill',value:{id:'fixture-skill',instructions:'Literal skill instructions'}};
+  const known = {findingId:'known',author:'primary',claim:'Reusable claim',subject:'fixture',supports:[],uncertainties:['May change'],supersedes:undefined};
+  const other = {...known,findingId:'other',claim:'Unselected claim'};
+  let controllers = 0;
+  const fx = setup({maxInvocations:6,extraCatalog:[role,skill],async respond(inv){
+    if(inv.kind==='delegate'){
+      assert.ok(inv.instructions.includes(role.value.instructions));
+      assert.deepEqual(inv.skillInstructions,[{id:'fixture-skill',status:'complete',instructions:skill.value.instructions}]);
+      const prompt = readInvocationPrompt(renderInvocationPrompt(inv,'fixture'));
+      assert.deepEqual(prompt.instructions,inv.instructions);
+      assert.deepEqual(prompt.skillInstructions,inv.skillInstructions);
+      assert.ok(prompt.instructions.some(line=>line.includes('Findings preserve model-selected, reusable claims')));
+      assert.ok(prompt.instructions.includes(findingUseGuidance));
+      assert.match(findingUseGuidance,/model_claim, not Host-confirmed facts/);
+      assert.ok(!prompt.instructions.some(line=>line.includes('submit_decision')));
+      assert.deepEqual(inv.context.find(item=>item.ref==='finding:known')?.value,known);
+      assert.ok(!inv.context.some(item=>item.ref==='finding:other'));
+      assert.equal(inv.evidenceAccess,undefined);
+      assert.equal(inv.preflightIntent,undefined);
+      const listing = inv.contextAccess.list();
+      assert.equal(listing.kind,'available');
+      assert.deepEqual(listing.items.map(item=>item.ref),['finding:known']);
+      return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'Ordinary Worker report'};
+    }
+    const contextCursor=inv.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+    if(++controllers===1)return final(inv,{contextCursor,finalAssessment:undefined,findings:[known,other],nextController:{continue:true}});
+    if(controllers===2)return final(inv,{contextCursor,finalAssessment:undefined,additions:[{
+      actionId:'selected',kind:'delegate',profileId:'primary',roleId:'fixture-role',skills:['fixture-skill'],
+      objective:'Review selected context',expectedResult:'ordinary report',contextRefs:['finding:known'],dependsOn:[],
+    }],waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'selected'}]}});
+    assert.ok(inv.context.some(item=>item.value==='Ordinary Worker report'));
+    return final(inv,{contextCursor});
+  }});
+  try {
+    const state=await(await fx.api.submit(request())).completion;
+    assert.deepEqual(fx.respondErrors,[]);
+    assert.equal(state.status,'finished');
+    assert.equal(controllers,3);
+    assert.equal(fx.invocations.filter(inv=>inv.kind==='delegate').length,1);
+  } finally { await fx.api.close(); }
+});
+
+for(const [boundary,budget] of [['reserve',65536],['open',65536],['open',1024],['open',1]]){
+  test('C32-R1 actual late Finding at '+boundary+' budget '+budget,{timeout:15000},async()=>{
+    const result=await lateFindingFixture(undefined,boundary,budget);
+    assert.ok(result.instructions.includes(findingUseGuidance));
+    assert.equal(result.instructions.filter(i=>i===findingUseGuidance).length,1);
+    assert.equal(result.invocations,4);
+  });
+}
+
+
+test('C32-R1 cancelling an Operation while a Worker waits for a slot never dispatches that Worker',{timeout:15000},async()=>{
+  const waiting=Promise.withResolvers();
+  const actions=['source','queued'].map(actionId=>({actionId,kind:'delegate',profileId:'primary',
+    objective:actionId,expectedResult:'ordinary report',contextRefs:['finding:future'],dependsOn:[]}));
+  const fx=setup({maxConcurrentInvocations:1,maxInvocations:4,
+    emit(event){if(event.eventName==='action.deferred'&&event.actionId==='queued')waiting.resolve();},
+    async respond(inv){
+      if(inv.kind==='controller')return final(inv,{contextCursor:inv.context.find(i=>i.ref==='host:invocation-context').value.contextCursor,
+        finalAssessment:undefined,additions:actions,waitPolicy:{kind:'all_requested',targets:actions.map(a=>({kind:'action',id:a.actionId}))}});
+      assert.equal(inv.actionId,'source');
+      assert.ok(inv.instructions.includes(findingUseGuidance));
+      await abortOnly(inv.signal);
+    }});
+  try{
+    const task=await fx.api.submit(request());
+    await waiting.promise;
+    await fx.api.cancel(task.operation.operationId);
+    const state=await task.completion;
+    assert.equal(state.status,'cancelled');
+    assert.deepEqual(fx.invocations.filter(inv=>inv.kind==='delegate').map(inv=>inv.actionId),['source']);
+    assert.ok(!state.attempts.some(a=>a.actionId==='queued'&&a.dispatchCertainty!=='not_sent'));
+  }finally{waiting.resolve();await fx.api.close();}
 });

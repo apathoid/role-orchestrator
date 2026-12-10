@@ -1,7 +1,7 @@
 import { userAttachments } from './user-content.js';
 import { workspaceContextFor } from '../core/operation.js';
 import { compactContext, unavailableContext } from './context-bundle.js';
-import { coordinationFacts, operationHistory, resultAttribution } from './controller-context.js';
+import { coordinationFacts, operationHistory, resultAttribution, findingUseGuidance } from './controller-context.js';
 /** @import {LookupStatus} from './recovery.js' */
 /** @import {ContextItem} from '../core/observation.js' */
 /** @import {Action} from '../core/contracts.js' */
@@ -35,6 +35,9 @@ export function prepareHandoff(operation, action, catalog) {
     if (role?.kind !== 'role') return missing(action.roleId, 'role');
     instructions.push(role.value.instructions);
   }
+  // Describe knowledge independently of history, packing and transport.
+  // This same literal instruction participates in the existing request hash.
+  instructions.push(findingUseGuidance);
   /** @type {SkillInstructions[]} */
   const skillInstructions = [];
   // Explicit Action.skills are Host Catalog references only. An absent

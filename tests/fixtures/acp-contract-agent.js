@@ -3,7 +3,8 @@ import { readInvocationPrompt } from './read-invocation-prompt.js';
 import assert from 'node:assert/strict';
 import { retrieveContext } from './mcp-client.js';
 import { decisionContract } from '../../src/application/decision-instructions.js';
-import { controllerInstructions } from '../../src/application/controller-context.js';
+import { controllerInstructions, findingUseGuidance } from '../../src/application/controller-context.js';
+import {controllerIntentContract,controllerIntentMcpContract} from '../../src/application/controller-intent-instructions.js';
 import { agent, RequestError, methods, ndJsonStream, DEFAULT_MAX_MESSAGE_BYTES } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
 import { access, writeFile, appendFile, rename } from 'node:fs/promises';
@@ -84,6 +85,7 @@ agent()
       return new Promise(()=>{});
     }
     if (params.cwd !== process.cwd()) throw Error('cwd mismatch');
+    if (scenario==='c18-text'||scenario==='c32-r1-worker') assert.deepEqual(params.mcpServers,[]);
     if (scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
       assert.equal(params.mcpServers[0]?.type, 'http');
       mcpUrl = params.mcpServers[0].url;
@@ -135,6 +137,14 @@ agent()
     if (scenario === 'controller-contract' && kind === 'controller') {
       assert.deepEqual(instructions, controllerInstructions);
       assert.equal(instructions.filter(x => x === decisionContract).length, 1);
+    }
+    if(scenario==='c32-r1-worker'){
+      assert.equal(kind,'delegate');
+      assert.ok(instructions.includes(findingUseGuidance));
+      assert.ok(context.some(item=>item.ref==='finding:acp-selected'&&item.value?.claim==='Selected ACP knowledge'));
+      assert.ok(!context.some(item=>item.ref==='finding:acp-private'));
+      assert.match(prompt,/Historical context retrieval via MCP is unavailable/);
+      assert.doesNotMatch(prompt,/submit_decision|nextController\.contextRequest/);
     }
     const message = (messageId, text) => client.notify(c.session.update, { sessionId, update: {
       sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text },
@@ -871,6 +881,7 @@ agent()
       const args=JSON.parse(reference.slice(reference.indexOf(label)+label.length));
       assert.deepEqual(args,{intent:{finalAssessment:{overall:'complete',answer:'Example answer'}}});
       assert.ok(prompt.includes('MCP '+alias+'({intent,replaces?})'));
+      assert.deepEqual(instructions,controllerInstructions.map(i=>i===decisionContract?controllerIntentMcpContract(alias):i));
       const receipt=JSON.parse((await rpc('tools/call',{name:alias,arguments:args},2)).content[0].text);
       assert.equal(receipt.kind,'proposal_pending');
       assert.equal(receipt.registered,true);
@@ -879,7 +890,15 @@ agent()
     }
     if (scenario === 'c18-text' || scenario === 'c18-mcp') {
       assert.match(prompt, /ControllerIntent reference/);
+      assert.deepEqual(instructions,controllerInstructions.map(i=>i===decisionContract?
+        (scenario==='c18-text'?controllerIntentContract:controllerIntentMcpContract('submit_decision')):i));
       if (scenario === 'c18-text') {
+        const literal='Literal author (your profileId),\nSet the assessment author to your profileId. 🧪';
+        assert.equal(objective,literal);
+        assert.deepEqual(readInvocationPrompt(prompt).userConstraints,[literal,literal]);
+        assert.match(prompt,/Return exactly one model-owned ControllerIntent JSON object/);
+        assert.doesNotMatch(prompt,/Use the invocation-scoped MCP|submit_decision\(\{intent|author: current profileId/);
+        assert.match(prompt,/including nested author/);
         await message('intent-final',JSON.stringify({finalAssessment:{overall:'complete',
           answer:'C18 text fallback'}}));
         return {stopReason:'end_turn'};
@@ -918,9 +937,20 @@ agent()
       assert.equal(conflicting.value.kind,'rejected');
       assert.equal((await call(6,'context_list',{})).value.kind,'available');
       const replacement=await call(7,'submit_decision',{intent:{finalAssessment:{
-        overall:'complete',answer:'new candidate'}},replaces:initial.value.proposalRef});
+        overall:'complete',answer:'new candidate',findingRefs:['finding:acp-final']},
+        findings:[{findingId:'acp-final',claim:'Reusable ACP claim',subject:'fixture',
+          supports:['request-1'],uncertainties:['Fixture uncertainty']}]},replaces:initial.value.proposalRef});
       assert.equal(replacement.value.kind,'proposal_pending');
-      assert.equal((await call(8,'context_list',{})).value.kind,'available');
+      const pendingHistory=(await call(8,'context_list',{})).value;
+      assert.equal(pendingHistory.kind,'available');
+      assert.ok(!pendingHistory.items.some(item=>item.ref==='finding:acp-final'));
+      await writeFile('c32-r1-proposal.ready','');
+      await Promise.race([(async()=>{
+        for(;;){
+          try{await access('c32-r1-proposal.release');return;}
+          catch(error){if(error.code!=='ENOENT')throw error;await sleep(10);}
+        }
+      })(),stop.promise]);
       await message('not-decision','Ordinary native final text is not a JSON Decision');
       return {stopReason:'end_turn'};
     }
