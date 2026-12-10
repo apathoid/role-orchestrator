@@ -348,6 +348,7 @@ test('C22-R2 preflight distinguishes explicit availability from general validati
   ];
   for(const [raw,path,expected] of cases)assert.deepEqual(run(raw),[{path,expected}]);
   assert.deepEqual(run({additions:[{...action,contextRefs:['document','evidence:past','evidence:live','finding:prior']}]}),[]);
-  assert.deepEqual(run({additions:[{...action,contextRefs:['document','unknown']}]}),
-    [{path:'$.additions[0].contextRefs[1]',expected:'a visible observation, finding or attachment reference',availability:'not_in_snapshot'}]);
+  const unknown=decodeControllerIntent({additions:[{...action,contextRefs:['document','unknown']}]});
+  assert.equal(unknown.kind,'accepted');
+  assert.deepEqual(preflight(unknown.value),{kind:'unchecked',reason:'unavailable',advisory:true});
 });

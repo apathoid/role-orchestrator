@@ -1725,3 +1725,23 @@ test('C28-R3 ACP synthetic correction survives failed reservation and actual Sto
     const f=await fragmentedCorrection({createAcpProvider,createLocalStateStore,setup},cwd,{mode:'schema',reopen:true});
     assertCorrectionIdentity(f,'schema');
   }));
+
+test('C33 ACP required bridge uses effective client capabilities after HTTP MCP refusal',linux,()=>withOwnedRun('C33-effective-bridge',async cwd=>{
+  const externalTools={list:()=>[{id:'external',description:'External read',effect:'read',inputSchema:{type:'object'}}],
+    async call(){return {status:'completed',effect:'none',output:'not called'};}};
+  for(const effective of [false,true]){
+    let sent=0;
+    const endpoint=provider(cwd,'basic',{mcpBridge:true,bridge:{'fs/read_text_file':async()=>({content:'fixture'})},
+      bridgeCapabilities:()=>({fs:{readTextFile:effective}}),
+      promptReporter:event=>{if(event.event==='send_attempted')sent++;}});
+    await using call=await invoke(endpoint,{requiredCapabilities:['tools.bridge'],externalTools});
+    const result=await call.completion;
+    if(effective)assert.equal(result.outcome.terminal,'completed',JSON.stringify(result));
+    else{
+      assert.equal(result.outcome.diagnostics[0]?.code,'CAPABILITY_UNAVAILABLE');
+      assert.equal(result.dispatchCertainty,'not_sent');
+      assert.equal(result.outcome.effect,'none');
+      assert.equal(sent,0);
+    }
+  }
+}));
