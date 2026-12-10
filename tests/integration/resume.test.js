@@ -993,3 +993,74 @@ test('C33-R2 local atomic final acceptance precedes publication; cancellation re
     assert.equal(durable.ownsOperation(id),false);
   }finally{release.resolve();await api.close();}
 });
+
+
+// Two equivalent dependents contend for one actual shared resource slot.
+// Whichever reserves first is held; the other is observed in the real queue.
+// The Controller's cancellation Decision is then durably published without ACK.
+test('C33-R2 lost cancellation ACK fences actual resource queue and opening Worker',{timeout:15000},async t=>{
+  const {store}=await durableFixture(t);await store.open();
+  const opening=Promise.withResolvers(),openRelease=Promise.withResolvers(),peerEntered=Promise.withResolvers(),
+    peerRelease=Promise.withResolvers(),controllerEntered=Promise.withResolvers(),activeDependent=Promise.withResolvers(),
+    queuedDependent=Promise.withResolvers(),openingSettled=Promise.withResolvers();
+  const profile={profileId:'primary',providerId:'fixture',model:'fake'},openProfile={...profile,profileId:'opening'};
+  let controllers=0,injected=false,mainId;
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    const e=next.events.at(-1),result=await store.commit(id,revision,next,...rest);
+    if(result.kind==='committed'&&id===mainId){
+      if(e?.kind==='action.deferred'&&e.resource==='concurrency'&&e.actionId.startsWith('dependent-'))queuedDependent.resolve(e.actionId);
+      if(e?.kind==='controller.responded'&&e.decision.cancellations.includes('opening')&&!injected){
+        injected=true;return {kind:'unavailable'};
+      }
+      if(e?.kind==='attempt.outcome'&&next.attempts.some(a=>a.actionId==='opening'&&a.attemptId===e.outcome.attemptId))openingSettled.resolve();
+    }
+    return result;
+  }},maxInvocations:6,maxConcurrentInvocations:4,profile,
+    extraCatalog:[{kind:'profile',value:openProfile}],
+    authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary','opening']}),
+    async open(_signal,p){if(p.profileId==='opening'){opening.resolve();await openRelease.promise;}},
+    async respond(i){
+      if(i.kind==='delegate'){
+        if(i.actionId==='quick'){await Promise.all([opening.promise,controllerEntered.promise]);return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};}
+        assert.ok(i.actionId.startsWith('dependent-'));
+        activeDependent.resolve(i.actionId);return abortOnly(i.signal);
+      }
+      if(i.context[0].value==='peer'){peerEntered.resolve();await peerRelease.promise;return final(i);}
+      const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+      if(++controllers===1){
+        const additions=['opening','quick','dependent-a','dependent-b'].map(actionId=>({kind:'delegate',actionId,
+          profileId:actionId==='opening'?'opening':'primary',objective:actionId,contextRefs:[],expectedResult:'Result',
+          dependsOn:actionId.startsWith('dependent-')?[{actionId:'quick',kind:'after_terminal'}]:[]}));
+        return final(i,{contextCursor,finalAssessment:undefined,additions,nextController:{continue:true}});
+      }
+      controllerEntered.resolve();
+      const [active,queued]=await Promise.all([activeDependent.promise,queuedDependent.promise]);
+      assert.notEqual(active,queued);
+      return final(i,{contextCursor,cancellations:['opening',active,queued],finalAssessment:{...decision().finalAssessment,answer:'Final after queued withdrawal'}});
+    }});
+  try{
+    const peer=await fx.api.submit(request({requestId:'peer',text:'peer'}));await peerEntered.promise;
+    const peerBefore=await store.load(peer.operation.operationId);
+    const main=await fx.api.submit(request());mainId=main.operation.operationId;
+    await assert.rejects(main.completion,{code:'STORE_UNAVAILABLE'});
+    const active=await activeDependent.promise,queued=await queuedDependent.promise;
+    const prefix=await store.load(mainId);assert.equal(injected,true);
+    assert.ok(prefix.events.some(e=>e.kind==='action.deferred'&&e.resource==='concurrency'&&e.actionId===queued));
+    assert.equal(prefix.attempts.find(a=>a.actionId==='opening').status,'reserved');
+    assert.equal(prefix.attempts.find(a=>a.actionId===active).status,'dispatched');
+    assert.ok(!prefix.attempts.some(a=>a.actionId===queued));
+    assert.equal(fx.invocations.find(i=>i.actionId===active).signal.aborted,false);
+    openRelease.resolve();await openingSettled.promise;
+    const result=await(await fx.api.resume(mainId)).completion;
+    assert.equal(result.status,'finished');assert.equal(result.assessment.answer,'Final after queued withdrawal');
+    assert.ok(!result.attempts.some(a=>a.actionId===queued));
+    assert.ok(!fx.invocations.some(i=>i.actionId===queued||i.actionId==='opening'));
+    assert.equal(result.attempts.find(a=>a.actionId===active).outcome.effect,'unknown');
+    assert.equal(result.attempts.find(a=>a.actionId==='opening').dispatchCertainty,'not_sent');
+    assert.deepEqual(result.events.filter(e=>e.kind==='action.cancelled').map(e=>e.actionId).sort(),['opening',active,queued].sort());
+    assert.equal(controllers,2);assert.equal(result.generation,prefix.generation);
+    assert.deepEqual(await store.load(peer.operation.operationId),peerBefore);
+    assert.equal(fx.invocations.find(i=>i.operationId===peer.operation.operationId).signal.aborted,false);
+    peerRelease.resolve();assert.equal((await peer.completion).status,'finished');
+  }finally{opening.resolve();openRelease.resolve();peerEntered.resolve();peerRelease.resolve();controllerEntered.resolve();activeDependent.resolve('cleanup');queuedDependent.resolve('cleanup');await fx.api.close();}
+});

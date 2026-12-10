@@ -235,47 +235,16 @@ test('C33-R1 CLI final text and JSON preserve answer and separate unknown effect
 // not a mocked CLI response. The historical profile no longer exists.
 test('C33-R2 actual CLI local resume publishes correlated settlement and exact final',()=>withOwnedRun('C33R2-cli-local',async(cwd,spawn)=>{
   const {createOperationStateStore}=await import('../../src/adapters/state/operation-store.js');
-  const {createOperation,applyEvent}=await import('../../src/core/operation.js');
-  const {request,decision,outcome}=await import('../fixtures/core.js');
   const config=join(cwd,'config.json'),directory=join(cwd,'state');
   // If the executor is invoked, the launch cannot succeed.
   await writeFile(config,JSON.stringify({schemaVersion:1,controllerProfile:'primary',
     profiles:{primary:{provider:'test',model:'fixture'}},
     providers:{test:{adapter:'acp',launch:{command:'/definitely/missing/role-orchestrator-fixture'}}},
     storage:{directory:'state'}}));
-  const store=createOperationStateStore(directory);
-  await store.open();
-  const id='r2-local-final',exact='Exact local answer 🧪\nNo Host rewrite';
-  let state=createOperation(id,request({controllerProfile:'retired',workspaceContext:{cwd}}),'local-user',{maxInvocations:4,maxConcurrentInvocations:3},0);
-  let n=0;
-  const route={configurationRef:'retired-config',profileId:'retired',providerId:'retired',model:'fixture'};
-  await store.acquireOperation(id,true,false);
-  assert.equal((await store.commit(id,null,state)).kind,'committed');
-  const apply=async event=>{
-    const r=applyEvent(state,{...event,operationId:id,eventId:'r2-seed-'+ ++n,receivedAt:n});
-    assert.equal(r.kind,'applied',JSON.stringify(r.reason));
-    assert.equal((await store.commit(id,state.revision,r.state)).kind,'committed');state=r.state;
-  };
-  const controller=async attemptId=>{
-    await apply({kind:'attempt.reserved',attemptId,actionId:attemptId});
-    await apply({kind:'attempt.dispatched',attemptId,route});
-    await apply({kind:'attempt.outcome',dispatchCertainty:'sent',outcome:outcome(attemptId)});
-  };
+  const {seedAcceptedFinal}=await import('../fixtures/c33-local-prefix.js');
+  const {id,exact,assessment,prefix}=await seedAcceptedFinal(directory,cwd);
+  const store=createOperationStateStore(directory);await store.open();
   try{
-    await controller('controller-1');
-    const additions=['queued','reserved','dispatched'].map(actionId=>({kind:'delegate',actionId,profileId:'retired',objective:actionId,contextRefs:[],dependsOn:[],expectedResult:'Result'}));
-    await apply({kind:'controller.responded',attemptId:'controller-1',decision:decision({operationId:id,decisionId:'d1',
-      contextCursor:state.revision,finalAssessment:undefined,additions,waitPolicy:{kind:'all_requested',targets:additions.map(a=>({kind:'action',id:a.actionId}))}}),
-      admissions:additions.map(action=>({kind:'accepted',action}))});
-    await apply({kind:'attempt.reserved',attemptId:'reserved-id',actionId:'reserved'});
-    await apply({kind:'attempt.reserved',attemptId:'dispatched-id',actionId:'dispatched'});
-    await apply({kind:'attempt.dispatched',attemptId:'dispatched-id',route});
-    await controller('controller-2');
-    const assessment={...decision().finalAssessment,author:'retired',answer:exact};
-    await apply({kind:'controller.responded',attemptId:'controller-2',decision:decision({operationId:id,decisionId:'d2',contextCursor:state.revision,
-      cancellations:additions.map(a=>a.actionId),finalAssessment:assessment}),admissions:[]});
-    const prefix=await store.load(id);
-    await store.releaseOperation(id);
     const args=[entry,'resume',id,'--config',config,'--presentation','detailed'];
     const json=spawn(process.execPath,[...args,'--format','json'],{cwd});
     assert.equal(json.status,0,json.stderr);
