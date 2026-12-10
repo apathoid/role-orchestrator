@@ -1,0 +1,219 @@
+# C33 — Reliability & Contract Consistency
+
+## 1. Assignment and baseline
+
+Implement only independently established violations of existing Role Orchestrator contracts. Preserve the model's natural autonomy and native provider capabilities. Prefer fewer mechanisms and one authoritative interpretation of existing state, not a universal reliability layer.
+
+- Repository: apathoid/role-orchestrator.
+- Branch: `feature/contract-reliability`.
+- Implementation baseline B: `1772c804c4e8cfc8c2157054b2b9c7f194ef1141` (actual post-C32 merge master, PR #16).
+- Planning HEAD: the final planning commit on this branch before implementation; record its exact SHA at the first implementation checkpoint. Do not confuse it with B.
+- Scope C33.0–C33.8; acceptance A218–A234 in the [sole matrix](../../tests/ACCEPTANCE_MATRIX.md).
+- Baseline exact-SHA CI: [static](https://github.com/apathoid/role-orchestrator/actions/runs/48571488886), [regression](https://github.com/apathoid/role-orchestrator/actions/runs/48571489162), [comparative](https://github.com/apathoid/role-orchestrator/actions/runs/48571488890), [resources](https://github.com/apathoid/role-orchestrator/actions/runs/48571489001), [distribution](https://github.com/apathoid/role-orchestrator/actions/runs/48571488986), all SUCCESS at planning audit. Historical C32 reference: 1098 root tests, 15 Linux PTY at de5fdc733ca5f21000549cc715e1bf068e3bd9be. Retrieve actual B job counts and exits rather than inheriting those counts.
+- Prior C32 A217 remains PARTIAL / OPEN; C32.4 NO CHANGE. See [STATUS](STATUS.md).
+
+### Scope and priorities
+
+| Scope | Objective | Preliminary priority |
+| --- | --- | --- |
+| C33.0 | Independent contract and defect audit | Required |
+| C33.1 | Durable cancellation recovery | P1 |
+| C33.2 | Final Assessment preservation | P1/P2 |
+| C33.3 | Worker technical context integrity | P2, P1 if demonstrated impact |
+| C33.4 | Active correction presentation | P2 |
+| C33.5 | ACP capability negotiation consistency | P2 |
+| C33.6 | Context reference preflight accuracy | P2 |
+| C33.7 | Regression and comparative verification | Required |
+| C33.8 | Documentation and closure | Required |
+
+Priorities are provisional, not verified production severity. Investigate C33.1 and C33.2 together; retain distinct responsibilities. Other corrections can be local. The executor owns order, strategy and delegation. No prescribed runtime workflow or extra agent roles.
+
+## 2. Immutable boundaries and ownership
+
+Read [AGENTS](../../AGENTS.md), [.agents/REASONING](../../.agents/REASONING.md), applicable [engineering guidance](../../.agents/engineering/README.md), [architecture](../ARCHITECTURE.md), [contracts](../CONTRACTS.md), [execution](../EXECUTION.md), [context and recovery](../CONTEXT_AND_RECOVERY.md), [providers](../PROVIDERS_AND_CONFIGURATION.md), [ACP](../ACP.md), [decisions](../DECISIONS.md), [STATUS](STATUS.md) and acceptance matrix. Historical C16/C18/C22/C24/C28/C30/C31/C32 plans are evidence, not alternative normative specifications.
+
+| Owner | Responsibility |
+| --- | --- |
+| Core | Portable RO state, authority, resource and transition invariants; no SDK/process/OS knowledge |
+| Application | Coordinate accepted Decisions, reservation/dispatch/recovery/finalization, projections and port binding |
+| Provider adapters | Native negotiation, session/process ownership, transport, permission relay, actual cancellation/cleanup |
+| Store adapter | Durable publication/CAS of RO-owned state; no interpretation of model strategy |
+| Hosts | CLI/ACP client-facing transport, result and technical-fact presentation, request correlation |
+| Composition | Runtime creation and shutdown; no second scheduler |
+| Model | Task interpretation, tool/skill choice, strategy, relevance, Findings, delegation, wait, sufficiency and Assessment |
+
+Model-first: Host cannot determine task relevance, significance of results, workflow or semantic completion. Provider-first (D27): expose native capabilities through the minimum bridge; do not inventory native tools, classify commands, emulate permissions, create native session replacements or guarantee external effects. Native tools, skills, scripts, project instructions, files, VCS and subagents remain independent of RO Catalog. No workspace discovery gate, read-only simulation, sandbox, Git dependency, source fingerprint or environment/OS classification. Use existing platform-neutral ports and lifecycle primitives; no new OS assumptions. Existing platform-specific integration tests do not establish universal OS support.
+
+No extra cancellation registry, pending Assessment journal, global recovery lock, second scheduler, generic reliability layer, cross-Operation scan, automatic replay of unknown effects, mandatory retry/Controller turn, semantic Host summary, generic capability registry, second ContextPort or admission gate. Do not change arbitrary role/skill instructions or C32 guidance to increase usage. No new required capabilities inferred from user text/role/provider name. Do not change normative combinations of Decision fields implicitly. No mandatory Store migration or event rewrite. Do not rewrite model Assessment fields. No provider safety bypass.
+
+Out of scope: intermediate Findings publication, new Worker publication interfaces, supports guidance/usage optimization, retrieval accessibility/efficiency and semantic deduplication, snapshot-write optimization, persistent native sessions, Worker lifecycle redesign within active Controller, universal provider repair or broad scheduler/Store refactor. Investigate separately (proposed C34) if evidence warrants. If a substantial public contract change is unavoidable, document the ambiguity and propose it separately; continue independent in-scope work.
+
+## 3. C33.0 — Independent contract and defect audit
+
+Inspect actual B and applicable contracts, code and tests. The native C32 reviews and planning static inspection provide hypotheses, not reproduced defects. For each C33.1–C33.6 record contract and owner, trigger/reachability, expected versus actual, root cause, impact, reproducer, minimal correction and regression risk. Use CONFIRMED (reproduced), NOT A DEFECT (contract satisfied), UNVERIFIED (insufficient evidence), OUT OF SCOPE (new contract needed). Separate production, fixture and documentation problems; prove valid runtime path or valid durable historical prefix, not invented invalid state. Compact evidence suffices for trivial cases; do not create an obligatory reporting workflow or inject engineering instructions into runtime. Reuse existing tests if adequate; a justified NO CHANGE is valid. For every confirmed defect establish RED on B, GREEN with equivalent assertions on candidate; retain failed evidence.
+
+## 4. C33.1 — Durable cancellation recovery
+
+### Evidence and contract
+
+At B, [orchestrator.js:1932–1937](https://github.com/apathoid/role-orchestrator/blob/1772c804c4e8cfc8c2157054b2b9c7f194ef1141/src/application/orchestrator.js#L1932-L1937) commits controller.responded before individual action.cancelled events and runtime aborts. [acceptedWorkerAllowed](https://github.com/apathoid/role-orchestrator/blob/1772c804c4e8cfc8c2157054b2b9c7f194ef1141/src/core/operation.js#L143-L150) consults admissions and action.cancelled/rejected, not Decision.cancellations. Core attempt.reserved (active case) and attempt.dispatched also need examination. A valid crash gap can potentially allow recovered work whose authority was already withdrawn; reproduce before classifying.
+
+An admitted cancellation intent withdraws authority for new dispatch of that Action, even when technical settlement is incomplete. Distinguish model cancellation accepted, no new dispatch, provider cancel requested/acknowledged where supported, terminal outcome, known/unknown effects and actual resource detach. These are meanings of existing facts, not six mandatory states or a new protocol. A request to cancel is not proof of physical termination. An unacknowledged Store write is not proof of absence or presence of a durable Decision.
+
+### Implementation
+
+Audit core operation.js (acceptedWorkerAllowed, applyEvent, reservation/dispatch, cancellation); application orchestrator.js (planRound, admitted/recoverableWorkers, runRecoveredWorkers, settleOrphans, recoverAttempts, reservationAvailability/reserve, dispatchWorker, invoke/open/actual ProviderPort.invoke, serialization); action-round.js and dependency graph; Store validation/replay/CAS; late outcome attribution and resource ownership. Consider C30 foreground vs attachment fences, shutdown, explicit management authority and independent runtimes. Map the real last RO-controlled handoff; ensure no new unauthorized invoke after accepted cancellation at that boundary, including awaits and actual dispatch call. Do not promise atomicity with provider external work. Already transferred work follows actual native contract.
+
+Prefer A: interpret existing controller.responded Decision.cancellations as authoritative withdrawal along with existing technical cancellation records. Centralize the technical invariant only where justified; avoid duplicate scans per Action/Attempt. Option C: complete missing local action.cancelled transitions during ordinary addressed recovery if required for attribution, orphan settlement or diagnostics. Idempotent, no extra external call solely to reconstruct a fact. Option B: use existing atomic Store/reducer mechanism if simpler, only if compatible with old partial prefixes; atomic new writes alone do not repair old data. No registry. Do not invent provider acknowledgement or set effect none without evidence. Distinguish not_sent reserved Attempts from uncertain dispatched Attempts. Preserve authorized unrelated Actions, after_terminal vs after_model_acceptance, retry with fresh Action ID, and original provenance. Do not globally cancel or reauthorize work.
+
+Before changing reducer validation, inspect historical snapshot validation/replay. New admission/dispatch enforcement must not retroactively reject historical events that were valid under previous behavior or erase historical unauthorized dispatch facts. Test old completed histories and old partial prefixes, including a dispatch previously allowed after cancellation intent. Preserve read compatibility without rewriting journals; separate replay/observation from permission for a new effect using existing mechanisms where feasible. Handle known failed commit vs lost acknowledgement using existing scoped confirmation semantics, never blind retry. Preserve resource ownership through actual detach and pending writes.
+
+### Verification (T33-01–14, R33-T01/02/08)
+
+| ID | Boundary and expected observation |
+| --- | --- |
+| T33-01 | Store failure after controller.responded before first cancellation; accepted withdrawal retained |
+| T33-02 | Failure between several action.cancelled commits; all withdrawn Actions fenced |
+| T33-03 | No reserved Attempt; no new reservation |
+| T33-04 | Reserved Attempt; no invoke, correct dispatch certainty |
+| T33-05 | Dispatched Attempt; no replay, retain uncertainty |
+| T33-06 | Independent authorized peer continues |
+| T33-07 | Late provider report preserves attribution/outcome contract |
+| T33-08 | Repeated recovery after partial settlement is idempotent |
+| T33-09 | Worker waiting for resource slot; no unauthorized dispatch |
+| T33-10 | Cancellation during provider.open; fence actual invoke |
+| T33-11 | Both dependency types preserve their distinct semantics |
+| T33-12 | Repeated cancellation, no duplicate effects |
+| T33-13 | Explicit retry using fresh Action ID retains contract |
+| T33-14 | Concurrent independent Operation unaffected |
+| R33-T01 | Real before-publication vs after-publication/lost-ACK failure; no guessed durable fact |
+| R33-T02 | Historical replay (including old partial and fully recorded previously permitted histories), no migration or new unauthorized effects |
+| R33-T08 | Long history/many Decisions and Actions, count scans and compare cost |
+
+Use real Store/valid prefix, deterministic barriers, public resume path. Inspect actual ProviderPort open/invoke/cancel/close counts, events, reason/attribution, effects, resources and independent progress. Test the final controllable dispatch boundary rather than only recovery candidate filtering. Close only owned resources.
+
+## 5. C33.2 — Final Assessment preservation
+
+### Evidence and contract
+
+At B, [orchestrator.js:1938–1975](https://github.com/apathoid/role-orchestrator/blob/1772c804c4e8cfc8c2157054b2b9c7f194ef1141/src/application/orchestrator.js#L1938-L1975) finishes immediately when assessment and no live pending work; otherwise waits for cancelled task completions and can loop to another Controller reserve. [Core operation.finished](https://github.com/apathoid/role-orchestrator/blob/1772c804c4e8cfc8c2157054b2b9c7f194ef1141/src/core/operation.js#L510-L513) requires all Attempts terminal. The model owns assessment; Host owns technical settlement. Reproduce loss of accepted result and unnecessary inference in the unequivocal cancellation-only completion case.
+
+| Decision combination | Scope |
+| --- | --- |
+| finalAssessment without live work | Preserve existing direct completion |
+| finalAssessment + cancellation of all remaining work, no waitPolicy | Preserve exact accepted Assessment after required settlement |
+| finalAssessment + all_requested / next_completion | Audit current wait and handback semantics; no new interpretation if ambiguous |
+| finalAssessment + cancellations + waitPolicy | No Host-defined precedence; preserve proven current behavior |
+| finalAssessment + pending work without applicable wait/cancel | Preserve current admission rejection |
+| explicit nextController without Assessment | Preserve model-owned continuation |
+| finalAssessment + nextController; finalAssessment + additions/clarification | Preserve existing incompatible fields |
+
+Do not impose a new restriction on finalAssessment + waitPolicy. The normative contract allows wait or cancellation, and waitPolicy selects delivery to the Controller. Decoder acceptance alone does not establish finalization precedence. Record ambiguity and limit mandatory production correction to unequivocal cases; separate proposal if change is needed.
+
+### Implementation
+
+Use the accepted controller.responded as source of exact canonical Assessment after normal evidence binding. At technical settlement boundary, re-read authoritative state and determine eligibility for existing operation.finished under current contract, before reserving another Controller. Reuse same interpretation during ordinary explicit recovery, not a new lifecycle manager, second pending Assessment journal or scheduler. Core governs technical transition; Application coordinates. Do not use empty runtime pending or pending.size as sole truth: durable admissions, reserved/dispatched Attempts, terminal outcomes, current authority and existing resource obligations matter. Do not re-launch withdrawn work. Existing resource budgets govern provider calls; purely local finalization cannot require extra inference allowance. Retain ownership until existing cleanup/detach obligations end; terminal receipt is not a guarantee of detach.
+
+Distinguish five gaps: provider receipt but no admitted Decision; admitted Decision before cancellation; partial settlement; all terminal before operation.finished; durable finished before client response. Do not turn unadmitted provider text/outcome into Assessment. Preserve full accepted value and author, overall, requirements, evidence/finding refs, unresolved questions and exact answer. Scope recovery to the still-applicable accepted Decision; respect operation.continued/new accepted user input, subsequent authoritative model Decisions, operation.finished and whole-Operation cancellation; do not finalize new work from old response or change already recorded terminal outcomes. Preserve C16/C18 recovery, explicit continuation, C30 exact request redelivery and no implicit work on history load. Do not make read-only redelivery acquire writer/start provider. No new automatic recovery mode.
+
+Do not classify outcomes as semantically material or use unknown effect as automatic reason for inference. Additional Controller calls only when already model-selected or required by a demonstrated existing contract. Keep technical facts separate from model assessment, including user-visible unknown effects via existing CLI/ACP result/diagnostic/notice mechanisms as applicable. Audit actual receiving path, not just Store. Preserve exact answer and stop reason. If current presentation cannot expose a required fact without a new public contract, document and propose a narrow change separately rather than hiding it, altering the answer or inventing a new UI. Do not claim universal physical stop or semantic success from terminal outcome.
+
+### Verification
+
+| ID | Scenario and invariant |
+| --- | --- |
+| T33-15 | Direct assessment, one Controller invocation |
+| T33-16 | Final + cancellation of one active Worker, same accepted value |
+| T33-17 | All remaining Workers cancelled, no additional inference |
+| T33-18 | Concurrent Worker completion, no lost outcome/Assessment |
+| T33-19 | Cancellation unknown outcome, no hidden uncertainty |
+| T33-20 | Unconfirmed cleanup, ownership and diagnostics retained |
+| T33-21 | Crash after accepted assessment before settlement, normal resume |
+| T33-22 | Crash after terminal receipts before finished, exact result |
+| T33-23 | Repeated recovery, no repeated finalization/inference |
+| T33-24 | New accepted user continuation, old Assessment cannot finish new work |
+| T33-25 | All allowed waitPolicy combinations, document proven behavior/ambiguity |
+| T33-26 | Explicit nextController remains model-owned |
+| T33-27 | Final with live uncancelled work and no wait remains invalid |
+| T33-28 | Lost final response and exact request redelivery, no work replay |
+| R33-T03 | Empty local pending with durable nonterminal Attempt; no premature finish |
+| R33-T04 | Final accepted at last permitted invocation; no inference/extra quota required |
+| R33-T05 | Unknown effect arrives after acceptance; visible technical fact, exact model answer |
+
+Check concurrent actual Stop/shutdown/close, stale Stop, late reports, resource retention and existing request identity. Do not change cancellation source or classify unknown as completed merely to finalize.
+
+## 6. C33.3 — Worker technical context integrity
+
+At B, [coordinationFacts](https://github.com/apathoid/role-orchestrator/blob/1772c804c4e8cfc8c2157054b2b9c7f194ef1141/src/application/controller-context.js#L41-L68) returns unresolvedAttempts, effectUncertainties and cancellations; [handoffContext](https://github.com/apathoid/role-orchestrator/blob/1772c804c4e8cfc8c2157054b2b9c7f194ef1141/src/application/handoff.js#L137-L171) includes host:operation-state automatically only for first/third. Terminal failed + possible effect can be omitted. Verify normative mandatory handoff minimum and actual receiving Invocation.
+
+Prefer adding the missing condition for effectUncertainties. Do not expand facts, add semantic filtering, guidance or mandatory investigation/revalidation/approval. Use existing priority over optional budgets and dedup for explicitly selected host:operation-state. Keep facts as host_observed, not model evidence. Do not expand scoped history access. Reuse existing dispatch-boundary context recomputation after provider.open; exact workerRequestHash must describe the same materialized context sent, not a stale copy. Confirm C33.1 withdrawal/provenance interpretation is consistent with technical facts. Measure added bytes for long histories; no separate optimization project.
+
+T33-29 unresolved-only; 30 terminal unknown effect; 31 terminal possible effect; 32 cancellation-only; 33 all nonempty combinations; 34 all empty (no new automatic record); 35 explicit selection (one record); 36 tight optional budget (mandatory facts retained); 37 state changes during open (same hash/delivery); 38 unselected history remains inaccessible. Check actual Invocation and rendered Worker prompt; retain C32 guidance and request-hash regressions.
+
+## 7. C33.4 — Active correction presentation
+
+At B, [renderInvocationPrompt](https://github.com/apathoid/role-orchestrator/blob/1772c804c4e8cfc8c2157054b2b9c7f194ef1141/src/adapters/invocation-prompt.js#L34-L36) recognizes host:decision-error only as final context record with host_observed source. ACP [provider.js:697–701](https://github.com/apathoid/role-orchestrator/blob/1772c804c4e8cfc8c2157054b2b9c7f194ef1141/src/adapters/acp/provider.js#L697-L701) appends host:ordered-input and host:user-content-delivery. Application [orchestrator.js:1397–1406](https://github.com/apathoid/role-orchestrator/blob/1772c804c4e8cfc8c2157054b2b9c7f194ef1141/src/application/orchestrator.js#L1397-L1406) can also append host:user-content-projection. Correction information may remain present but lose intended section. Fix shared positional fragility rather than only ACP ordering.
+
+Establish origin, active Invocation identity, historical/duplicate possibilities, reserved-ref handling and trusted source provenance. Prefer extraction by existing guaranteed unique active identity, not arbitrary matching ref/text/source; if guarantee absent, pass explicit correction within existing internal delivery functions or preserve a documented boundary order if genuinely simpler across all producers. No public ProviderPort expansion solely for renderer. Preserve exact content and provenance, exactly once in dedicated section, history order and byte accounting; no historical/provider-authored imitation becomes active. Do not change correction counters/retry policy, arbitrary instructions or literal input, C32 author wire contracts.
+
+T33-39 legacy; 40 ACP intent_text ordered input; 41 ACP intent_mcp attachments; 42 optional fallback delivery metadata; 43 CLI legacy/text; 44 no active correction; 45 historical/resolved correction; 46 provider lookalike; 47 literal role/skill instructions; 48 exact prompt component bytes. R33-T06 Application host:user-content-projection alone and with ACP metadata. Assert actual receiving SDK prompt/CLI stdin, preserve C32 V01–V10 and exact source attribution; structured ProviderPort path unaffected.
+
+## 8. C33.5 — ACP capability negotiation consistency
+
+B [provider.js:133–150](https://github.com/apathoid/role-orchestrator/blob/1772c804c4e8cfc8c2157054b2b9c7f194ef1141/src/adapters/acp/provider.js#L133-L150) checks effective client FS/terminal and potential externalTools MCP; [581–588](https://github.com/apathoid/role-orchestrator/blob/1772c804c4e8cfc8c2157054b2b9c7f194ef1141/src/adapters/acp/provider.js#L581-L588) uses configured toolBridge when HTTP MCP unavailable. Reproduce configured terminal handler + client no terminal/no FS + externalTools binding + MCP enabled + agent no HTTP MCP + explicitly required tools.bridge. Check whether workload prompt is sent despite unavailable bridge.
+
+Respect normative tools.bridge scope (integration bridge, not provider-native tools). Distinguish configured prerequisites, invocation-specific availability, negotiated support and actual delivery; unknown before negotiation is not unsupported. Use existing per-invocation terminal/fs values and actual negotiated external-tools bridge; verify binding semantics (including empty or unavailable tools), and separately context.retrieval. Do not count ControllerIntent submit_decision or retrieval itself as external tools automatically. No universal registry or Core ACP branching. Do not add required capabilities or assume task semantics, permissions or successful future calls. Absent optional MCP must preserve prefer_mcp -> intent_text fallback, no refusal of ordinary native work. Explicit missing required capability gets existing specific reason before workload prompt when known. Preserve native permissions, resource cleanup, session configuration, actual negotiated scope.
+
+| Effective client FS/terminal | External-tools binding | HTTP MCP | Required bridge | Expected (verify existing contract) |
+| --- | --- | --- | --- | --- |
+| Yes | No | No | Yes | Allowed through client |
+| Yes | Yes | No | Yes | Allowed through client |
+| No | Yes | Yes | Yes | Allowed through actual bridge |
+| No | Yes | No | Yes | CAPABILITY_UNAVAILABLE |
+| No | No | Yes | Yes | Unavailable absent other bridge |
+| No | No | No | No | Ordinary invocation allowed |
+| Configured only | No | No | Yes | Unavailable |
+| Configured only | Yes | Yes | Yes | Allowed through actual bridge |
+
+T33-49 terminal; 50 read FS only; 51 write FS only; 52 configured but client unavailable; 53 external MCP negotiated; 54 external MCP not negotiated; 55 effective client plus unavailable MCP; 56 original reproducer; 57 only RO ControllerIntent MCP; 58 only retrieval; 59 required retrieval no HTTP MCP; 60 optional fallback; 61 no MCP or requirement; 62 native permission semantics; 63 cleanup on refusal. R33-T07 ordinary provider-native tools work without RO bridge; no Catalog gate. Use real ACP SDK initialize/session.new/session.prompt fixture exchange, inspect advertised client capabilities, actual MCP servers/tools and calls, not just ReasonCode. Do not provoke safety bypass.
+
+## 9. C33.6 — Context reference preflight accuracy
+
+Native C32 scenario: host:user-skill:request-1 available by Controller fetch, preflight not_in_snapshot, Worker handoff complete, Worker fetch available. Static evidence: [controller-preflight.js](https://github.com/apathoid/role-orchestrator/blob/1772c804c4e8cfc8c2157054b2b9c7f194ef1141/src/application/controller-preflight.js) checks evidenceRefs + attachments/live observations; [operationHistory](https://github.com/apathoid/role-orchestrator/blob/1772c804c4e8cfc8c2157054b2b9c7f194ef1141/src/application/controller-context.js#L70-L157) includes broader user skill metadata, Decisions and other records. Reproduce end-to-end before correcting.
+
+Identity, evidence eligibility, context selection, read authority, payload availability and delivery/completeness are distinct properties, not six new subsystems. Inspect operationHistory, evidenceRefs, scopedEvidenceAliases, bindControllerPreflight, handoffContext, ContextPort.list/fetch, user skill metadata, attachments, generated records and current-scope disclosure. Do not make evidence-valid everything addressable or claim readable payload from an identity. A record may be readable by Controller yet not eligible as Finding support; Worker only receives model-selected records and mandatory technical facts per existing scope. Never grant or disclose cross-Operation authority. Native user skill metadata is a RO input record; do not read/validate installed skills or inventory environment.
+
+Preferred solution order:
+1. Reuse an existing cheap authoritative source of selectable identities if available, independently of evidence admission.
+2. If snapshot knowledge is incomplete, refrain from false not_in_snapshot; use existing unchecked/unavailable advisory representation or omit unsupported availability claim within current schema. Retain useful verified evidence feedback; no false positive availability.
+3. Only if demonstrated necessary, small invocation-local projection of identities from existing source, no payload copies; no brittle string-prefix exception list, global index, second ContextPort or full history materialization per proposal/ref.
+
+Preserve registration -> replacement -> native completion -> final admission; preflight remains bounded, read-only, advisory, invocation-local and non-authoritative. Existing 512 reference/128 item checks yield unchecked, not execution quota. Preserve once-built historical index and monotonic live suffix processing, exact aliases/ambiguity, same-Decision Findings support and existing evidence validators. Do not add automatic retrieval, waits, freshness gates, admission veto or permissions. Distinguish snapshot fact from current availability after a new observation. Compare short/long history, one/many refs, repeated replacement, live growth; avoid repeated full passes, serialized bodies or fetch inside preflight.
+
+T33-64 ordinary observation; 65 Finding; 66 same-Decision Finding; 67 user skill metadata; 68 attachment; 69 generated technical record under actual contract; 70 truly absent or honestly unchecked; 71 known ref unavailable payload; 72 unauthorized cross-Operation ref; 73 ambiguous native alias; 74 repeated replacements; 75 record becomes available after preflight; 76 context-only ref not eligible as Finding support; 77 long history and many refs. Reproduce Controller fetch -> advisory receipt -> actual Worker handoff -> Worker fetch. Include same-scope Decisions/Assessments/questions where currently selectable, explicit missing/ambiguous cases, and no new reference-existence disclosure. No extra inference to satisfy preflight.
+
+## 10. C33.7 — Regression, fault injection and comparative verification
+
+T33 and R33-T identifiers above describe coverage, not required separate test count. Reuse existing fixture families; link exact test paths/cases for retained coverage. Prefer tests/integration/orchestrator.test.js, operation-store.test.js, c16-controller-reliability.test.js, c17-decision-recovery.test.js, controller-contract.test.js, c18-controller-proposals.test.js, handoff.test.js, context.test.js, mcp-context.test.js, host-acp.test.js and tests/contracts/acp-provider.test.js where applicable. Audit existing tests rather than assuming paths or adding redundant suites.
+
+For confirmed bugs: RED on B and GREEN on same valid reproducer; no weakened assertions. Use existing injected Store failures (before publication, after publication/lost acknowledgement), Promise barriers, real durable prefix/reopen and public recovery path. No timing sleeps, production test hooks, guessed failures or testing-only public API. Preserve all prior tests. Verify adjacent lifecycle contracts: dependencies, reservation, last controllable dispatch boundary, late outcomes, ownership and cleanup, request replay and continuation, ordinary final/clarification/independent background work, C30-R9.2 stale Stop (open/invoke/artifact capture), both Worker completions with exact artifact bytes and attribution, independent peer. Close the C32-R2 stale Stop while waiting for resource slot gap without scheduler redesign.
+
+Retain C28/C30/C31/C32: original history, literal role/skill instructions, C32-R1 guidance, C32.4 NO CHANGE, provider-native tools/permission semantics, optional retrieval/findings/delegation, evidence aliases, exact handoff budgets/hash, native proposal lifecycle, independent runtimes, no source/VCS/environment checks. R33-T09 direct execution without Git or Catalog skills, including native skills discovered naturally when present; no assumption that any particular system tool is available.
+
+Compare B/candidate with matched fixtures/config/initial snapshot/dependency lock, record commands/versions/exit and exact SHA. Measure Controller/Worker Invocations, provider open/invoke/cancel/close, Store commits, recovery duration, history traversals (including long cancellation-heavy history), preflight cost (short/long, one/many refs, replacements, live suffix), actual prompt bytes, unique facts/coverage, retained slots and cleanup. Count technical operations; justify added durable commits or bytes by necessary facts. Do not prescribe numerical improvement thresholds or infer real-model efficiency from fixture timings. No new cache/index without measured need. A small coherent extraction may be better than additional branches in orchestrator.js; no general refactor.
+
+Use Node.js 24 and existing locked toolchain. Run npm run check, npm test and existing relevant targeted/comparative/resource/package checks via established scripts/CI. All five workflows (Static checks, Regression, Comparative checks, Resource checks, Distribution) must succeed at exact final SHA including documentation follow-up; retain Nix, NixOS evaluation, Linux PTY, strict checkJs/import boundaries and packaging. Baseline historical PASS not final PASS. If environment unavailable, record UNVERIFIED rather than invent results.
+
+### Native acceptance
+
+Use [native acceptance](NATIVE_ACCEPTANCE.md) C33 N33-01–08. Run actual compatible executors where authorized and feasible; no forced usage quota or costly model trial merely to satisfy count. Keep C32 A217 distinct. Real ordinary runs cannot prove Store fault-boundary recovery; use deterministic engineering tests for that. Native evidence must record exact SHA, provider/model/client/version/config as safely shareable, actual negotiated capabilities, task and observations; no credentials/private logs in Git. Mark unexecuted native scenarios UNVERIFIED; give reproducible user procedure. No safety refusal/approval bypass.
+
+## 11. C33.8 — Documentation and closure
+
+Update only applicable normative subject docs for confirmed contract clarifications (EXECUTION, CONTRACTS, CONTEXT_AND_RECOVERY, PROVIDERS_AND_CONFIGURATION, ACP), DECISIONS for material architecture choices, CHANGELOG for user-visible changes, STATUS, active plan, acceptance evidence and native results. Keep English for new records; preserve historical material. No AGENTS.md changes or new normative obligations just to report work. Do not duplicate specifications; no new production interface merely to fit plan. Acceptance A218–A234 is planned, not PASS; a disproved hypothesis can close its applicable criterion with evidence, but an unverified necessary check cannot. Do not mark A217 closed.
+
+Report baseline/planning/implementation/final HEADs, dispositions and evidence, root causes, selected and rejected alternatives with owner/state/lifetime, files changed, old-history compatibility, RED/GREEN and fault-injection boundaries, all regression/comparative commands/counts/exits, exact SHA CI, native evidence/gaps, acceptance mapping and remaining risks. Explicitly identify production NO CHANGE, unresolved contract ambiguity, new fields/interfaces if any and out-of-scope candidates. No PR, merge or release without separate authorization.
+
+## 12. Executor handoff
+
+Implement C33.0–C33.8 on feature/contract-reliability from the planning commit, B as above. Independently validate the hypotheses and baseline; use the smallest coherent existing-contract corrections. Preserve all prior invariants. Complete applicable A218–A234; retain native gaps truthfully. Scope is correction of existing behavior, not a new coordination layer. The executor chooses order and delegation. Deliver a reviewable implementation and evidence; do not merge/open PR/release.
