@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C33-R2.3 — Accepted execution obligations recovery verified (2026-12-10)
+
+- R2.2 baseline `7e208a1b29e3ec1178e2c51c3eb2363a85db9090` independently accepted, exact-HEAD 5/5 SUCCESS. Tests-only RED `ad414944c7da8981f6ae0a2135537b0077fdd911` reproduced remaining P2-01 in two actual restart cases. GREEN `f5411c8b929b101f441f8812125a1f15878f2da0`: recoverableWorkers retains applicable authorized reserved/not_sent Workers independently of how selection occurred; original identity/charge, dependency ordering, technical wait and unselected historical isolation preserved. No new state or coordination layer.
+- [R2.3 evidence and adjacent audit](C33_CONTRACT_RELIABILITY.md#c33-r23--accepted-execution-obligations-recovery-2026-12-10), R33R23-T01–T02; 1153/1153 root, 16/16 Linux PTY. [Static](https://github.com/apathoid/role-orchestrator/actions/runs/48634464955), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/48634464812), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/48634464868), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/48634464802), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/48634464892) SUCCESS at implementation checkpoint. Documentation follow-up has separate exact-HEAD checks. Matched prior paths unchanged; reserved predecessor restored once without new reservation or Controller retry.
+- Recommend engineering closure after targeted independent confirmation, then native acceptance. A218–A234 engineering PASS; N33-01–08 UNVERIFIED, C32 A217 PARTIAL / OPEN, C32.4 NO CHANGE. No C34 or PR/merge/release authorization.
+
 ## C33-R2.2 — Historical Action restart recovery verified (2026-12-10)
 
 - R2.1 baseline `36f19ff938bb5d41af7fd916f22079f3ff2a7b3a` independently accepted, exact-HEAD 5/5 SUCCESS. Tests-only RED `af1397904ec86ca3c4283a9477d58b743bd6b21e` reproduced remaining P2-01 in two actual child-process restart cases. GREEN `37339806c87c06e1275057d48e5ddb5af798215e`: recoverableWorkers includes explicitly reselected historical Actions after finished boundaries, retaining original unsent Attempt identity and charge without reactivating unselected work. Existing authority, dependency, wait, lookup and withdrawal contracts retained.
