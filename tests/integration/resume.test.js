@@ -605,19 +605,23 @@ for(const publish of [false,true])test('C33-R1 controller Decision '+(publish?'l
 // Exercise the real scoped Store, actual Decision admission and the same
 // runtime's Worker cleanup. resolveExecution is an existing Application port,
 // not a claim that the CLI hot-reloads its configuration.
-for(const fault of ['record-before','decision-after','decision-before'])for(const retired of [false,true]){
+for(const fault of ['record-before','decision-after','decision-before','record-before-detached','record-before-stop','decision-after-retry','decision-after-denied'])for(const retired of [false,true]){
   if(fault==='decision-before'&&retired)continue;
+  if(['record-before-detached','record-before-stop','decision-after-retry','decision-after-denied'].includes(fault)&&!retired)continue;
   test('C33-R2 retained Worker recovery '+fault+' '+(retired?'retired':'lookup'),{timeout:12000},async t=>{
     const dir=await fs.mkdtemp(join(tmpdir(),'ro-r2-retained-'));
     const durable=createOperationStateStore(dir);await durable.open();
     t.after(async()=>{await durable.close();await fs.rm(dir,{recursive:true,force:true});});
     const started=Promise.withResolvers(),cleanup=Promise.withResolvers(),release=Promise.withResolvers(),
-      looked=Promise.withResolvers(),lookupRelease=Promise.withResolvers(),cancelled=Promise.withResolvers();
+      looked=Promise.withResolvers(),lookupRelease=Promise.withResolvers(),cancelled=Promise.withResolvers(),
+      slowTerminal=Promise.withResolvers(),released=Promise.withResolvers();
     const profile={profileId:'primary',providerId:'fixture',model:'fake'};
     const limits={maxInvocations:6,maxConcurrentInvocations:3};
     const catalog={async list(){return [{kind:'profile',value:profile}];},async resolve(){}};
     let injected=false,controllers=0,resolutions=0,n=0,opens=0,closes=0,lookups=0,slowSignal;
     const calls=[],cancels=[];
+    let cleanupTimer,operationId,retryFault=fault==='decision-after-retry';
+    const grant=createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary']});
     const provider={
       async describe(){return {providerId:'fixture',maxConcurrency:3,capabilities:{'attempt.status':{support:'supported',source:'negotiated'}}};},
       async open(){opens++;return {sessionId:'session-'+opens};},
@@ -639,32 +643,36 @@ for(const fault of ['record-before','decision-after','decision-before'])for(cons
       async close(session){closes++;if(session.action==='slow'){cleanup.resolve();await release.promise;}},
       async lookupStatus(){lookups++;looked.resolve();await lookupRelease.promise;return {status:'unavailable'};}
     };
-    const store={...durable,async commit(id,revision,next,...rest){
+    const store={...durable,async releaseOperation(id){await durable.releaseOperation(id);if(id===operationId)released.resolve();},async commit(id,revision,next,...rest){
       const e=next.events.at(-1);
-      const target=fault==='record-before'?e?.kind==='action.cancelled':
+      const target=fault.startsWith('record-before')?e?.kind==='action.cancelled':
         e?.kind==='controller.responded'&&e.decision.cancellations.includes('slow');
       if(!injected&&target){
         injected=true;
-        if(fault==='decision-after')assert.equal((await durable.commit(id,revision,next,...rest)).kind,'committed');
+        if(fault.startsWith('decision-after'))assert.equal((await durable.commit(id,revision,next,...rest)).kind,'committed');
         return {kind:'unavailable'};
       }
-      return durable.commit(id,revision,next,...rest);
+      if(retryFault&&e?.kind==='action.cancelled'){retryFault=false;return {kind:'unavailable'};}
+      const result=await durable.commit(id,revision,next,...rest);
+      if(result.kind==='committed'&&e?.kind==='attempt.outcome'&&next.attempts.some(a=>a.actionId==='slow'&&a.attemptId===e.outcome.attemptId))slowTerminal.resolve();
+      return result;
     }};
-    const api=createOrchestrator({store,authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary']}),
+    const api=createOrchestrator({store,authority:grant,
+      ...(fault==='record-before-detached'&&{schedule(ms,callback){assert.equal(ms,2000);cleanupTimer=callback;return()=>{};}}),
       configurationRef:'test-config',limits,clock:{now:()=>100,monotonicNow:()=>100},ids:{newId:()=> 'r2-'+ ++n},
       providerFor:()=>provider,async resolveExecution(){
         if(++resolutions>1&&retired)throw new OrchestrationError('CAPABILITY_UNAVAILABLE','Retired Controller');
         return {provider,catalog,profile,limits,invocationTimeoutMs:null};
       }});
     try{
-      const first=await api.submit(request());
+      const first=await api.submit(request());operationId=first.operation.operationId;
       await assert.rejects(first.completion,{code:'STORE_UNAVAILABLE'});
-      const id=first.operation.operationId,prefix=await durable.load(id);
+      const id=operationId;let prefix=await durable.load(id);
       assert.equal(injected,true);assert.equal(prefix.status,'active');
       assert.equal(durable.ownsOperation(id),true);
       assert.equal(prefix.attempts.find(a=>a.actionId==='slow').status,'dispatched');
       assert.equal(prefix.events.filter(e=>e.kind==='controller.responded'&&e.decision.cancellations.includes('slow')).length,fault==='decision-before'?0:1);
-      assert.equal(slowSignal.aborted,fault==='record-before');
+      assert.equal(slowSignal.aborted,fault.startsWith('record-before'));
       const accepted=prefix.events.findLast(e=>e.kind==='controller.responded').decision.finalAssessment;
       if(fault==='decision-before'){
         assert.equal(cancels.length,0);
@@ -677,15 +685,46 @@ for(const fault of ['record-before','decision-after','decision-before'])for(cons
         assert.equal(lookups,1);assert.equal(controllers,3);
         return;
       }
+      if(fault==='decision-after-denied'){
+        grant.revoke();
+        await assert.rejects(api.resume(id),{code:'REVOKED'});
+        assert.equal(slowSignal.aborted,false);assert.equal(cancels.length,0);assert.equal(resolutions,1);
+        assert.deepEqual(await durable.load(id),prefix);return;
+      }
+      if(fault==='decision-after-retry'){
+        const failed=await api.resume(id);
+        await assert.rejects(failed.completion,{code:'STORE_UNAVAILABLE'});
+        assert.equal(retryFault,false);assert.equal(slowSignal.aborted,false);
+        assert.deepEqual(await durable.load(id),prefix);
+      }
+      if(fault==='record-before-detached'){
+        await cleanup.promise;cleanupTimer();await slowTerminal.promise;
+        await new Promise(resolve=>setImmediate(resolve));
+        prefix=await durable.load(id);
+        assert.ok(prefix.attempts.every(a=>a.status==='terminal'));
+        assert.ok(prefix.events.flatMap(e=>e.observations??[]).some(o=>o.value?.slotRetained===true));
+        assert.equal(durable.ownsOperation(id),true);
+      }
       let notifications=0;
       const resumed=await api.resume(id,undefined,acceptedId=>{assert.equal(acceptedId,id);notifications++;},false,'r2-resume');
       await cancelled.promise;
       await cleanup.promise;
       const duplicate=await api.resume(id);
-      assert.equal(duplicate.completion,resumed.completion);
+      if(fault!=='record-before-detached')assert.equal(duplicate.completion,resumed.completion);
+      else assert.equal((await duplicate.completion).status,'finished');
       assert.equal(durable.ownsOperation(id),true);
       assert.equal(notifications,1);
-      release.resolve();
+      if(fault==='record-before-stop'){
+        await assert.rejects(api.cancel(id,'client',true,prefix.request.requestId),{code:'STALE_CANCELLATION'});
+        await api.cancel(id,'client',true,'r2-resume');
+        release.resolve();
+        const result=await resumed.completion;
+        assert.equal(result.status,'cancelled');assert.equal(result.cancellation,'client');
+        assert.equal(result.assessment,undefined);
+        assert.equal(controllers,2);assert.equal(resolutions,1);assert.equal(lookups,0);
+        await durable.assertOperationIdle(id);return;
+      }
+      if(fault!=='record-before-detached')release.resolve();
       const raced=await Promise.race([resumed.completion.then(state=>({state})),looked.promise.then(()=>({blocked:true}))]);
       assert.ok(!raced.blocked,'applicable final must not enter optional lookup');
       const result=raced.state;
@@ -699,6 +738,20 @@ for(const fault of ['record-before','decision-after','decision-before'])for(cons
       assert.equal(opens,4);assert.equal(closes,4);assert.equal(cancels.length,1);assert.equal(lookups,0);
       assert.equal(result.events.filter(e=>e.kind==='operation.finished').length,1);
       await assert.rejects(api.cancel(id,'client',true,'r2-resume'),{code:'STALE_CANCELLATION'});
+      if(fault==='record-before-detached'){
+        assert.equal(durable.ownsOperation(id),true,'terminal final does not release a retained late writer');
+        const peer=createOperationStateStore(dir);await peer.open();
+        const other=setup({store:peer,idPrefix:'r2-peer-'});
+        try{
+          await assert.rejects(peer.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
+          const independent=await(await other.api.submit(request({requestId:'independent'}))).completion;
+          assert.equal(independent.status,'finished');
+          release.resolve();await released.promise;
+          assert.deepEqual((await durable.load(id)).assessment,accepted);
+          assert.ok((await durable.load(id)).events.flatMap(e=>e.observations??[]).some(o=>o.value?.status==='detached'));
+          assert.deepEqual(await peer.load(independent.operationId),independent);
+        }finally{await other.api.close();await peer.close();}
+      }
       await durable.assertOperationIdle(id);
     }finally{release.resolve();lookupRelease.resolve();started.resolve();await api.close();}
   });
@@ -750,4 +803,120 @@ for(const fault of [false,true])test('C33-R2 final with wait after rejected Acti
       }finally{await restarted.api.close();}
     }else{assert.equal(prefix.status,'finished');assert.deepEqual(prefix.assessment,accepted.finalAssessment);}
   }finally{controllerEntered.resolve();await fx.api.close();}
+});
+
+
+// A cancellation closes an admitted Action even if no reservation ever
+// existed. Deferred alone is not closure. Exercise both one generation and
+// an ordinary user continuation from a completed Operation.
+for(const previousGeneration of [false,true])for(const fault of [false,true])test('C33-R2 cancelled unreserved Action '+(previousGeneration?'previous generation':'same generation')+' '+(fault?'recovers':'finishes'),{timeout:10000},async t=>{
+  const {store}=await durableFixture(t);await store.open();
+  const deferred=Promise.withResolvers(),controllerEntered=Promise.withResolvers(),workerCommitted=Promise.withResolvers();
+  let controllers=0,workerId;
+  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
+  const wait=id=>({kind:'next_completion',targets:[{kind:'action',id}]});
+  const maxInvocations=previousGeneration?6:5;
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    const e=next.events.at(-1);
+    if(fault&&e?.kind==='operation.finished'&&e.assessment.answer==='Exact after cancellation')return {kind:'unavailable'};
+    const result=await store.commit(id,revision,next,...rest);
+    if(result.kind==='committed'&&e?.kind==='action.deferred'&&e.actionId==='withdrawn')deferred.resolve();
+    if(result.kind==='committed'&&e?.kind==='attempt.outcome'&&e.outcome.attemptId===workerId)workerCommitted.resolve();
+    return result;
+  }},maxInvocations,maxConcurrentInvocations:2,async respond(i){
+    if(i.kind==='delegate'){
+      assert.notEqual(i.actionId,'withdrawn');
+      if(i.actionId==='first')await deferred.promise;
+      else{workerId=i.attemptId;await controllerEntered.promise;}
+      return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};
+    }
+    const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+    if(++controllers===1)return final(i,{contextCursor,finalAssessment:undefined,
+      additions:[action('first'),{...action('withdrawn'),dependsOn:[{actionId:'first',kind:'after_model_acceptance'}]}],waitPolicy:wait('first')});
+    if(controllers===2){
+      if(previousGeneration)return final(i,{contextCursor,cancellations:['withdrawn']});
+      return final(i,{contextCursor,finalAssessment:undefined,cancellations:['withdrawn'],additions:[action('unseen')],nextController:{continue:true}});
+    }
+    if(previousGeneration&&controllers===3)return final(i,{contextCursor,finalAssessment:undefined,additions:[action('unseen')],nextController:{continue:true}});
+    assert.equal(controllers,previousGeneration?4:3);
+    controllerEntered.resolve();await workerCommitted.promise;
+    return final(i,{contextCursor,waitPolicy:wait('unseen'),finalAssessment:{...decision().finalAssessment,answer:'Exact after cancellation'}});
+  }});
+  try{
+    let task=await fx.api.submit(request());
+    if(previousGeneration){
+      const first=await task.completion;assert.equal(first.status,'finished');
+      task=await fx.api.resume(first.operationId,{requestId:'r2-follow',text:'Continue'});
+    }
+    let prefix;
+    if(fault){await assert.rejects(task.completion,{code:'STORE_UNAVAILABLE'});prefix=await store.load(task.operation.operationId);}
+    else prefix=await task.completion;
+    const finalDecision=prefix.events.findLast(e=>e.kind==='controller.responded').decision;
+    assert.ok(prefix.events.some(e=>e.kind==='action.cancelled'&&e.actionId==='withdrawn'));
+    assert.ok(!prefix.attempts.some(a=>a.actionId==='withdrawn'));
+    assert.equal(prefix.attempts.length,maxInvocations);
+    if(fault){
+      await fx.api.close();
+      const restarted=setup({store,idPrefix:'r2-cancelled-',maxInvocations,maxConcurrentInvocations:2});
+      try{
+        const result=await(await restarted.api.resume(prefix.operationId)).completion;
+        assert.equal(result.status,'finished');assert.deepEqual(result.assessment,finalDecision.finalAssessment);
+        assert.equal(restarted.invocations.length,0);
+        assert.equal(result.generation,prefix.generation);
+      }finally{await restarted.api.close();}
+    }else{assert.equal(prefix.status,'finished');assert.deepEqual(prefix.assessment,finalDecision.finalAssessment);}
+  }finally{deferred.resolve();controllerEntered.resolve();await fx.api.close();}
+});
+
+test('C33-R2 lost cancellation ACK fences an opening Worker and its dependent without stopping independent peer',{timeout:12000},async t=>{
+  const {store}=await durableFixture(t);await store.open();
+  const opening=Promise.withResolvers(),openRelease=Promise.withResolvers(),peerEntered=Promise.withResolvers(),peerRelease=Promise.withResolvers(),
+    settled=Promise.withResolvers();
+  const primary={profileId:'primary',providerId:'fixture',model:'fake'},second={...primary,profileId:'opening'};
+  let controllers=0,injected=false,mainId;
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    const e=next.events.at(-1);
+    const result=await store.commit(id,revision,next,...rest);
+    if(result.kind==='committed'&&id===mainId&&e?.kind==='controller.responded'&&e.decision.cancellations.includes('opening')&&!injected){
+      injected=true;return {kind:'unavailable'};
+    }
+    if(result.kind==='committed'&&id===mainId&&e?.kind==='attempt.outcome'&&next.attempts.some(a=>a.actionId==='opening'&&a.attemptId===e.outcome.attemptId))settled.resolve();
+    return result;
+  }},maxInvocations:6,maxConcurrentInvocations:4,profile:primary,
+    extraCatalog:[{kind:'profile',value:second}],
+    authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary','opening']}),
+    async open(_signal,profile){if(profile.profileId==='opening'){opening.resolve();await openRelease.promise;}},
+    async respond(i){
+      if(i.kind==='delegate'){
+        assert.equal(i.actionId,'quick');await opening.promise;return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};
+      }
+      if(i.context[0].value==='peer'){peerEntered.resolve();await peerRelease.promise;return final(i);}
+      const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+      if(++controllers===1){
+        const additions=['opening','quick','dependent'].map(actionId=>({kind:'delegate',actionId,profileId:actionId==='opening'?'opening':'primary',
+          objective:actionId,contextRefs:[],expectedResult:'Result',dependsOn:actionId==='dependent'?[{actionId:'opening',kind:'after_terminal'}]:[]}));
+        return final(i,{contextCursor,finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:[{kind:'action',id:'quick'}]}});
+      }
+      return final(i,{contextCursor,cancellations:['opening','dependent'],finalAssessment:{...decision().finalAssessment,answer:'Final after opening withdrawal'}});
+    }});
+  try{
+    const peer=await fx.api.submit(request({requestId:'peer',text:'peer'}));await peerEntered.promise;
+    const peerBefore=await store.load(peer.operation.operationId);
+    const main=await fx.api.submit(request());mainId=main.operation.operationId;
+    await assert.rejects(main.completion,{code:'STORE_UNAVAILABLE'});
+    const prefix=await store.load(mainId);assert.equal(injected,true);
+    assert.equal(prefix.attempts.find(a=>a.actionId==='opening').status,'reserved');
+    assert.ok(!prefix.events.some(e=>e.kind==='action.cancelled'));
+    openRelease.resolve();await settled.promise;
+    const result=await(await fx.api.resume(mainId)).completion;
+    assert.equal(result.status,'finished');assert.equal(result.assessment.answer,'Final after opening withdrawal');
+    assert.ok(!result.attempts.some(a=>a.actionId==='dependent'));
+    const a=result.attempts.find(a=>a.actionId==='opening');
+    assert.equal(a.dispatchCertainty,'not_sent');assert.equal(a.outcome.effect,'none');
+    assert.ok(!result.events.some(e=>e.kind==='attempt.dispatched'&&e.attemptId===a.attemptId));
+    assert.deepEqual(fx.invocations.filter(i=>i.operationId===mainId).map(i=>i.kind==='delegate'?i.actionId:i.kind).sort(),['controller','controller','quick']);
+    assert.deepEqual(await store.load(peer.operation.operationId),peerBefore);
+    assert.equal(fx.invocations.find(i=>i.operationId===peer.operation.operationId).signal.aborted,false);
+    peerRelease.resolve();assert.equal((await peer.completion).status,'finished');
+  }finally{opening.resolve();openRelease.resolve();peerEntered.resolve();peerRelease.resolve();await fx.api.close();}
 });

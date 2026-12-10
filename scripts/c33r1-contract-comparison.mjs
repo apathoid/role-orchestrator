@@ -81,7 +81,7 @@ await withOwnedRun('C33R1-comparison',async directory=>{
    let state=decoded.value,n=0;
    const apply=event=>{const r=baseline.operation.applyEvent(state,{eventId:'extra-'+ ++n,operationId:state.operationId,receivedAt:10000+n,...event});
      assert.equal(r.kind,'applied',JSON.stringify(r.reason));state=r.state;};
-   const controller=id=>{apply({kind:'attempt.reserved',attemptId:id,actionId:id});
+   const controller=id=>{apply({kind:'attempt.reserved',attemptId:id,actionId:id,reasoningDecisionId:baseline.operation.pendingControllerReasoning(state)?.decisionId});
      apply({kind:'attempt.dispatched',attemptId:id,route});};
    const complete=id=>apply({kind:'attempt.outcome',outcome:outcome(id),dispatchCertainty:'sent'});
    controller('extra-controller');complete('extra-controller');
@@ -91,6 +91,7 @@ await withOwnedRun('C33R1-comparison',async directory=>{
      contextCursor:state.revision,finalAssessment:undefined,additions,nextController:{continue:true}}),
      admissions:additions.map(action=>({kind:'accepted',action}))});
    if(mode==='boundary'){
+     apply({kind:'attempt.reserved',attemptId:'late-attempt',actionId:'late'});
      controller('extra-withdraw');complete('extra-withdraw');
      const cancellations=additions.slice(1).map(a=>a.actionId);
      apply({kind:'controller.responded',attemptId:'extra-withdraw',decision:decision({decisionId:'extra-cancel',operationId:state.operationId,
@@ -126,9 +127,17 @@ await withOwnedRun('C33R1-comparison',async directory=>{
      ...waitHistory.map(row=>({mode:'final-wait-closed',rounds:row.rounds,initial:decode(row.serialized)}))]){
      const {mode,initial,rounds}=scenario;
      const memory=new Map(initial?[[initial.operationId,initial]]:[]);
-     const counts={loads:0,commits:0,open:0,invoke:0,cancel:0,close:0,lookup:0,promptBytes:0};
+     const counts={loads:0,commits:0,open:0,invoke:0,cancel:0,close:0,lookup:0,promptBytes:0,loadedEventReads:0};
      const store={async open(){},async close(){},async list(){return structuredClone([...memory.values()]);},
-       async load(id){counts.loads++;return structuredClone(memory.get(id));},
+       async load(id){
+         counts.loads++;
+         const value=structuredClone(memory.get(id));
+         if(value&&mode==='final-wait-closed')for(let i=0;i<value.events.length;i++){
+           const event=value.events[i];
+           Object.defineProperty(value.events,i,{enumerable:true,configurable:true,get(){counts.loadedEventReads++;return event;}});
+         }
+         return value;
+       },
        async commit(id,revision,state){if((memory.get(id)?.revision??null)!==revision)return {kind:'conflict'};
          counts.commits++;memory.set(id,structuredClone(state));return {kind:'committed'};}};
      const fx=fixture.setup({store,maxInvocations:initial?.limits.maxInvocations??20,maxConcurrentInvocations:4,idPrefix:'comparison-',
@@ -140,6 +149,7 @@ await withOwnedRun('C33R1-comparison',async directory=>{
        const start=performance.now();
        const task=initial?await fx.api.resume(initial.operationId):await fx.api.submit(core.request());
        const state=await task.completion;
+       const measured={...counts};
        assert.equal(state.status,'finished');
        if(initial)assert.deepEqual(state.events.slice(0,initial.events.length),initial.events);
        if(mode==='historical-recovery'){
@@ -151,7 +161,7 @@ await withOwnedRun('C33R1-comparison',async directory=>{
          if(label==='R2'){assert.equal(state.assessment.answer,'Final after closed Action');assert.equal(counts.invoke,0);assert.equal(counts.lookup,0);}
          else assert.equal(counts.invoke,1);
        }else assert.equal(counts.invoke,1);
-       results.push({label,sha,mode,rounds,...counts,ms:elapsed(start)});
+       results.push({label,sha,mode,rounds,...measured,ms:elapsed(start)});
      }finally{await fx.api.close();}
    }
    for(const {rounds,serialized} of history){
@@ -178,19 +188,35 @@ await withOwnedRun('C33R1-comparison',async directory=>{
        ['late-cancelled',settled,'late',false],
        ['large-set-gap',gap,'large-63',label==='B']
      ]){
-       let accesses=0;
-       const events=new Proxy(state.events,{get(target,key,receiver){if(typeof key==='string'&&/^\\d+$/.test(key))accesses++;return Reflect.get(target,key,receiver);}});
+       let accesses=0,membershipChecks=0,membershipReads=0;
+       const events=new Proxy(state.events,{get(target,key,receiver){
+         if(typeof key==='string'&&/^\d+$/.test(key)){
+           accesses++;
+           const event=target[key];
+           if(event.kind==='controller.responded'){
+             const cancellations=new Proxy(event.decision.cancellations,{get(ids,prop,recv){
+               if(prop==='includes')membershipChecks++;
+               if(typeof prop==='string'&&/^\d+$/.test(prop))membershipReads++;
+               return Reflect.get(ids,prop,recv);
+             }});
+             return {...event,decision:{...event.decision,cancellations}};
+           }
+           return event;
+         }
+         return Reflect.get(target,key,receiver);
+       }});
        for(let i=0;i<100;i++)assert.equal(operation.acceptedWorkerAllowed({...state,events},id),expected);
-       results.push({label,sha,mode:'withdrawal',rounds:row.rounds,probe:name,expected,events:state.events.length,accesses});
+       results.push({label,sha,mode:'withdrawal',rounds:row.rounds,probe:name,expected,events:state.events.length,accesses,membershipChecks,membershipReads});
      }
      for(const [name,state,event] of [
        ['reserve-active',settled,{kind:'attempt.reserved',attemptId:'probe-attempt',actionId:'active'}],
        ['dispatch-active',reserved,{kind:'attempt.dispatched',attemptId:'active-attempt',route}],
-       ['reserve-withdrawn-gap',gap,{kind:'attempt.reserved',attemptId:'probe-attempt',actionId:'large-63'}]
+       ['reserve-withdrawn-gap',gap,{kind:'attempt.reserved',attemptId:'probe-attempt',actionId:'large-63'}],
+       ['dispatch-withdrawn-gap',gap,{kind:'attempt.dispatched',attemptId:'late-attempt',route}]
      ]){
        let accesses=0;
        const events=new Proxy(state.events,{get(target,key,receiver){if(typeof key==='string'&&/^\\d+$/.test(key))accesses++;return Reflect.get(target,key,receiver);}});
-       const expected=name==='reserve-withdrawn-gap'&&label!=='B'?'rejected':'applied';
+       const expected=name.endsWith('withdrawn-gap')&&label!=='B'?'rejected':'applied';
        const result=operation.applyEvent({...state,events},{...event,eventId:'probe-event',operationId:state.operationId,receivedAt:20000});
        assert.equal(result.kind,expected,JSON.stringify(result.reason));
        results.push({label,sha,mode:'execution-boundary',rounds:row.rounds,probe:name,expected,events:state.events.length,accesses});
