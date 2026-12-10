@@ -654,8 +654,18 @@ export function createOrchestrator(deps) {
     const candidates = new Map();
     /** @type {Set<string>} */
     const accepted = new Set();
+    const unsent = new Set(state.attempts.filter(attempt =>
+      attempt.actionId !== attempt.attemptId && attempt.status === 'reserved' &&
+      attempt.dispatchCertainty === 'not_sent' && !attempt.cancellation).map(attempt => attempt.attemptId));
     for (const event of state.events) {
       if (event.kind === 'operation.finished') candidates.clear();
+      // A current, unsent Worker reservation is already accepted execution
+      // work, regardless of how the model selected it (including a dependency).
+      // Its journal position must still belong to this execution lifecycle.
+      if (event.kind === 'attempt.reserved' && unsent.has(event.attemptId)) {
+        const action = known.get(event.actionId);
+        if (action) candidates.set(event.actionId, action);
+      }
       if (event.kind !== 'controller.responded') continue;
       for (const item of event.admissions ?? []) {
         if (item.kind === 'accepted') {
