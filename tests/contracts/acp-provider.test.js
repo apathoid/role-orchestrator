@@ -1733,10 +1733,13 @@ test('C33 ACP required bridge uses effective client capabilities after HTTP MCP 
     let sent=0;
     const endpoint=provider(cwd,'basic',{mcpBridge:true,bridge:{'fs/read_text_file':async()=>({content:'fixture'})},
       bridgeCapabilities:()=>({fs:{readTextFile:effective}}),
-      promptReporter:event=>{if(event.event==='send_attempted')sent++;}});
+      promptReporter:(_invocation,phase)=>{if(phase==='send_attempted')sent++;}});
     await using call=await invoke(endpoint,{requiredCapabilities:['tools.bridge'],externalTools});
     const result=await call.completion;
-    if(effective)assert.equal(result.outcome.terminal,'completed',JSON.stringify(result));
+    if(effective){
+      assert.equal(result.outcome.terminal,'completed',JSON.stringify(result));
+      assert.equal(sent,1);
+    }
     else{
       assert.equal(result.outcome.diagnostics[0]?.code,'CAPABILITY_UNAVAILABLE');
       assert.equal(result.dispatchCertainty,'not_sent');

@@ -30,9 +30,14 @@ export function renderInvocationPrompt(request, transportDetail, measure) {
   // Authorship belongs to the selected wire reference; arbitrary instructions
   // are literal records, not input to a natural-language rewrite.
   const after = referenceAt < 0 ? instructions : instructions.slice(referenceAt + 1);
-  const last = context.at(-1);
-  const correction = last?.ref === 'host:decision-error' && last.source === 'host_observed' ? last : undefined;
-  const history = correction ? context.slice(0, -1) : context;
+  // Active correction is an invocation-local Host projection, not a
+  // positioned historical record or a provider report. Delivery metadata
+  // may follow it without changing its identity or provenance.
+  const correctionIndex = context.findLastIndex(item => item.ref === 'host:decision-error' &&
+    item.source === 'host_observed' && item.completeness === 'complete' &&
+    item.receivedSequence === undefined && item.provenance === undefined);
+  const correction = correctionIndex < 0 ? undefined : context[correctionIndex];
+  const history = correction ? context.filter((_,index)=>index!==correctionIndex) : context;
   const sections = [
     prefix,
     'Controller Invocation (sectioned JSON):',

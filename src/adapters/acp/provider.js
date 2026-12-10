@@ -143,8 +143,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       readTextFile: configuredFs.readTextFile && (!bridgeCapabilities || clientCapabilities?.fs?.readTextFile === true),
       writeTextFile: configuredFs.writeTextFile && (!bridgeCapabilities || clientCapabilities?.fs?.writeTextFile === true),
     };
-    if (terminal || fsCapabilities.readTextFile || fsCapabilities.writeTextFile ||
-      (mcpEnabled && invocation.externalTools)) supported.add('tools.bridge');
+    const clientToolBridge = terminal || fsCapabilities.readTextFile || fsCapabilities.writeTextFile;
+    if (clientToolBridge || (mcpEnabled && invocation.externalTools)) supported.add('tools.bridge');
     if (mcpEnabled && invocation.contextAccess) supported.add('context.retrieval');
     if (invocation.permissions) supported.add('permissions.interactive');
     if (required.some(key => !supported.has(key))) return resultFor(invocation, 'CAPABILITY_UNAVAILABLE');
@@ -579,7 +579,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       }
       signal.throwIfAborted();
       const httpMcp = mcpEnabled && initialized.agentCapabilities?.mcpCapabilities?.http === true;
-      if (!httpMcp && (required.includes('context.retrieval') || (!toolBridge && required.includes('tools.bridge')))) {
+      if (!httpMcp && (required.includes('context.retrieval') || (!clientToolBridge && required.includes('tools.bridge')))) {
         const ref = publish({ ref: 'acp-mcp-unavailable', sourceId: invocation.attemptId, kind: 'host_transport',
           completeness: 'complete', value: { reason: 'Agent did not negotiate HTTP MCP.' } });
         const refused = resultFor(invocation, 'CAPABILITY_UNAVAILABLE');
@@ -597,6 +597,13 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         mcp = await startMcpBridge({ ...invocation, controllerDelivery, signal, nativeToolCallIdsScoped:true });
       }
       signal.throwIfAborted();
+      if (required.includes('tools.bridge') && !clientToolBridge && !mcp?.hasExternalTools) {
+        const ref = publish({ ref: 'acp-mcp-tools-unavailable', sourceId: invocation.attemptId, kind: 'host_transport',
+          completeness: 'complete', value: { reason: 'No external tools are available through the negotiated bridge.' } });
+        const refused = resultFor(invocation, 'CAPABILITY_UNAVAILABLE');
+        refused.outcome.diagnostics[0].ref = ref;
+        return refused;
+      }
       session = await agent.request(a.session.new, {
         cwd, mcpServers: mcp ? [{ type: 'http', name: bridgeName, url: mcp.url, headers: [] }] : [],
       }, { cancellationSignal: signal, stopWaitingOnCancel: true });

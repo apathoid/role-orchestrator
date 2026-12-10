@@ -104,16 +104,13 @@ export function bindControllerPreflight({requestId, attachments = [], events, ob
           path:assessmentError.path,expected:assessmentError.expected,
         });
       }
-      // Shared admission validators report addressable errors (including
-      // identity/uniqueness), not an availability classification. Only the
-      // explicit reference check here can supply that additional fact.
-      if (!issues.length) for (const [i,action] of actions.entries()) {
-        const j = action.contextRefs.findIndex(ref=>!refs.observations.has(ref) && !refs.findings.has(ref) && !attachmentRefs.has(ref));
-        if (j >= 0) {
-          issues.push({path:'$.additions['+i+'].contextRefs['+j+']',
-            expected:'a visible observation, finding or attachment reference',availability:'not_in_snapshot'});
-          break;
-        }
+      // Evidence identity is not the complete selectable context inventory.
+      // An unknown reference here may be a valid user skill or another
+      // context projection. Preserve evidence feedback, but do not claim
+      // absence without a complete invocation-scoped identity source.
+      if (!issues.length && !ambiguous && actions.some(action=>action.contextRefs.some(ref=>
+        !refs.observations.has(ref) && !refs.findings.has(ref) && !attachmentRefs.has(ref)))) {
+        return {kind:'unchecked',reason:'unavailable',advisory:true};
       }
       if (ambiguous) issues.push({
         path:'$',expected:'explicit internal references for ambiguous evidence names',availability:'ambiguous',
