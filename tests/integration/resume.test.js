@@ -1230,3 +1230,85 @@ for(const nonfinal of [false,true])test('C33-R2.1 '+(nonfinal?'T03 recovered pre
     peerRelease.resolve();assert.equal((await peer.completion).status,'finished');
   }finally{started.resolve();peerEntered.resolve();peerRelease.resolve();await fx.api.close();}
 });
+
+
+// Exercise a real child-process interruption and a fresh scoped Store/runtime.
+// T02 uses a local Controller technical wait after another valid wait target:
+// recovery must drain existing authorized Workers without retrying Controller.
+for(const boundary of ['reserved','unreserved'])test('C33-R2.2 '+(boundary==='reserved'?'T01 reserved historical Action':'T02 earlier historical selection')+' survives process restart',{timeout:15000},async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'ro-r22-restart-'));
+  const child=fork(new URL('../fixtures/historical-action-crash.js',import.meta.url),[directory,boundary],{silent:true});
+  const exit=once(child,'exit');
+  let stderr='';
+  child.stderr.on('data',data=>{stderr+=data;});
+  t.after(async()=>{child.kill('SIGKILL');await exit;await fs.rm(directory,{recursive:true,force:true});});
+  const {operationId}=await Promise.race([
+    once(child,'message').then(([message])=>message),
+    exit.then(()=>assert.fail('Child did not reach historical crash boundary: '+stderr))
+  ]);
+  child.kill('SIGKILL');
+  assert.deepEqual(await exit,[null,'SIGKILL']);
+  const store=createOperationStateStore(directory);await store.open();
+  const reserved=boundary==='reserved';
+  const prefix=await store.load(operationId);
+  const old=prefix.attempts.find(a=>a.actionId==='historical');
+  assert.equal(prefix.status,reserved?'active':'waiting');
+  assert.equal(prefix.events.filter(e=>e.kind==='operation.finished').length,1);
+  assert.equal(prefix.events.filter(e=>e.kind==='operation.continued').length,1);
+  assert.deepEqual(prefix.events.filter(e=>e.kind==='action.deferred').map(e=>e.actionId).sort(),['historical','untouched']);
+  assert.ok(!prefix.attempts.some(a=>a.actionId==='untouched'));
+  assert.ok(!prefix.events.some(e=>e.kind==='action.cancelled'||e.kind==='action.rejected'));
+  const last=prefix.events.findLast(e=>e.kind==='controller.responded').decision;
+  assert.deepEqual(last.waitPolicy.targets,[{kind:'action',id:reserved?'historical':'other'}]);
+  assert.ok(prefix.events.some(e=>e.kind==='controller.responded'&&e.decision.acceptedActionIds?.includes('first')&&e.decision.waitPolicy.targets.some(target=>target.id==='historical')));
+  if(reserved){
+    assert.equal(old.status,'reserved');assert.equal(old.dispatchCertainty,'not_sent');
+    assert.ok(!prefix.events.some(e=>e.kind==='attempt.dispatched'&&e.attemptId===old.attemptId));
+    assert.equal(resourceSnapshot(prefix).charged,5);
+    assert.equal(resourceSnapshot(prefix).remaining,1);
+  }else{
+    assert.equal(old,undefined);
+    assert.equal(prefix.waiting.reason.code,'CAPABILITY_UNAVAILABLE');
+    assert.equal(resourceSnapshot(prefix).charged,8);
+    assert.equal(resourceSnapshot(prefix).remaining,1);
+  }
+  assert.equal(await fs.readFile(join(directory,'worker-invocations'),'utf8'),reserved?'first\n':'first\nquick\nother\n');
+  const current=setup({store,idPrefix:'r22-restart-',maxInvocations:reserved?6:9,maxConcurrentInvocations:3,
+    async respond(i){
+      if(i.kind==='delegate'){
+        assert.equal(i.actionId,'historical');
+        await fs.appendFile(join(directory,'worker-invocations'),'historical\n',{flush:true});
+        return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};
+      }
+      assert.equal(reserved,true,'local Controller failure must not be automatically retried');
+      return final(i,{finalAssessment:{...decision().finalAssessment,answer:'After recovered historical Worker'}});
+    }});
+  try{
+    const result=await(await current.api.resume(operationId)).completion;
+    assert.deepEqual(current.invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId),['historical'],
+      'only explicitly reselected historical work must reach ProviderPort.invoke');
+    const actual=current.invocations.find(i=>i.kind==='delegate');
+    const recovered=result.attempts.find(a=>a.actionId==='historical');
+    if(reserved)assert.equal(actual.attemptId,old.attemptId);
+    assert.equal(recovered.attemptId,actual.attemptId);
+    assert.equal(recovered.dispatchCertainty,'sent');assert.equal(recovered.outcome.terminal,'completed');
+    assert.equal(recovered.outcome.effect,'none');
+    assert.equal(result.attempts.filter(a=>a.actionId==='historical').length,1);
+    assert.equal(result.events.filter(e=>e.kind==='attempt.reserved'&&e.actionId==='historical').length,1);
+    assert.equal(result.events.filter(e=>e.kind==='attempt.dispatched'&&e.attemptId===actual.attemptId).length,1);
+    assert.deepEqual(result.events.slice(0,prefix.events.length),prefix.events);
+    assert.ok(!result.attempts.some(a=>a.actionId==='untouched'));
+    assert.equal(resourceSnapshot(result).charged,reserved?6:9);
+    assert.equal(resourceSnapshot(result).remaining,0);
+    assert.equal(result.status,reserved?'finished':'waiting');
+    if(reserved){
+      assert.equal(result.assessment.answer,'After recovered historical Worker');
+      assert.deepEqual(current.invocations.map(i=>i.kind),['delegate','controller']);
+    }else{
+      assert.deepEqual(result.waiting,prefix.waiting);
+      assert.equal(current.invocations.length,1);
+    }
+    assert.equal(await fs.readFile(join(directory,'worker-invocations'),'utf8'),reserved?'first\nhistorical\n':'first\nquick\nother\nhistorical\n');
+    await store.assertOperationIdle(operationId);
+  }finally{await current.api.close();await store.close();}
+});
