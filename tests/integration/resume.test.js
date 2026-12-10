@@ -1064,3 +1064,169 @@ test('C33-R2 lost cancellation ACK fences actual resource queue and opening Work
     peerRelease.resolve();assert.equal((await peer.completion).status,'finished');
   }finally{opening.resolve();openRelease.resolve();peerEntered.resolve();peerRelease.resolve();controllerEntered.resolve();activeDependent.resolve('cleanup');queuedDependent.resolve('cleanup');await fx.api.close();}
 });
+
+
+// A prior generation leaves two admitted Actions deferred on an explicit
+// model-acceptance dependency. Only one is selected again by the Controller.
+// The existing Catalog port holds it before reservation, not in a fake state.
+for(const interrupted of [false,true])test('C33-R2.1 T01 historical Action reselected before reservation '+(interrupted?'lost ACK recovery':'uninterrupted'),{timeout:15000},async t=>{
+  const {store}=await durableFixture(t);await store.open();
+  const deferred=new Set(),bothDeferred=Promise.withResolvers(),entered=Promise.withResolvers(),release=Promise.withResolvers();
+  let holdNext=false,controllers=0,decisionPrefix,failed=false,quickId;
+  const profile={profileId:'primary',providerId:'fixture',model:'fake'};
+  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
+  const wait=(...ids)=>({kind:'next_completion',targets:ids.map(id=>({kind:'action',id}))});
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    const e=next.events.at(-1),result=await store.commit(id,revision,next,...rest);
+    if(result.kind==='committed'){
+      if(e?.kind==='action.deferred'&&['historical','untouched'].includes(e.actionId)){
+        deferred.add(e.actionId);if(deferred.size===2)bothDeferred.resolve();
+      }
+      if(e?.kind==='controller.responded'){
+        if(e.decision.acceptedActionIds?.includes('first'))holdNext=true;
+        if(e.decision.finalAssessment?.answer==='Preliminary'){
+          decisionPrefix=await store.load(id);
+          if(interrupted&&!failed){failed=true;return {kind:'unavailable'};}
+          release.resolve();
+        }
+      }
+    }
+    return result;
+  }},profile,maxInvocations:12,maxConcurrentInvocations:3,
+    catalog:{async list(){if(holdNext){holdNext=false;entered.resolve();await release.promise;}return [{kind:'profile',value:profile}];},async resolve(){}},
+    async respond(i){
+      if(i.kind==='delegate'){
+        if(i.actionId==='first')await bothDeferred.promise;
+        else if(i.actionId==='quick'){quickId=i.attemptId;await entered.promise;}
+        else assert.equal(i.actionId,'historical');
+        return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};
+      }
+      const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+      switch(++controllers){
+        case 1:return final(i,{contextCursor,finalAssessment:undefined,additions:[action('first'),...['historical','untouched'].map(id=>({...action(id),dependsOn:[{actionId:'first',kind:'after_model_acceptance'}]}))],waitPolicy:wait('first')});
+        case 2:return final(i,{contextCursor});
+        case 3:return final(i,{contextCursor,finalAssessment:undefined,acceptedActionIds:['first'],additions:[action('quick')],waitPolicy:wait('historical','quick')});
+        case 4:return final(i,{contextCursor,waitPolicy:wait('historical'),finalAssessment:{...decision().finalAssessment,answer:'Preliminary'}});
+        case 5:return final(i,{contextCursor,finalAssessment:{...decision().finalAssessment,answer:'After historical result'}});
+        default:assert.fail('unexpected Controller');
+      }
+    }});
+  try{
+    const first=await(await fx.api.submit(request())).completion;
+    assert.equal(first.status,'finished');
+    assert.deepEqual([...deferred].sort(),['historical','untouched']);
+    assert.ok(!first.attempts.some(a=>['historical','untouched'].includes(a.actionId)));
+    assert.ok(!first.events.some(e=>e.kind==='action.cancelled'||e.kind==='action.rejected'));
+    const task=await fx.api.resume(first.operationId,{requestId:'r21-follow',text:'Continue'});
+    let result;
+    if(interrupted){
+      await assert.rejects(task.completion,{code:'STORE_UNAVAILABLE'});
+      assert.equal(failed,true);
+      const resumed=await fx.api.resume(first.operationId);
+      release.resolve();
+      result=await resumed.completion;
+    }else result=await task.completion;
+    assert.ok(decisionPrefix,'final plus wait was durably admitted');
+    assert.ok(decisionPrefix.attempts.every(a=>a.status==='terminal'));
+    assert.ok(!decisionPrefix.attempts.some(a=>a.actionId==='historical'));
+    assert.equal(decisionPrefix.attempts.find(a=>a.attemptId===quickId).outcome.terminal,'completed');
+    assert.equal(result.status,'finished');
+    assert.equal(result.assessment.answer,'After historical result');
+    assert.equal(controllers,5);
+    assert.deepEqual(fx.invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId),['first','quick','historical']);
+    const historical=result.attempts.find(a=>a.actionId==='historical');
+    assert.equal(historical.outcome.terminal,'completed');
+    const receipt=result.events.findIndex(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===historical.attemptId);
+    const continued=result.events.findIndex(e=>e.kind==='controller.responded'&&e.decision.finalAssessment?.answer==='After historical result');
+    assert.ok(receipt>=decisionPrefix.events.length&&continued>receipt);
+    assert.equal(result.events.filter(e=>e.kind==='operation.finished').length,2);
+    assert.ok(!result.attempts.some(a=>a.actionId==='untouched'));
+  }finally{bothDeferred.resolve();entered.resolve();release.resolve();await fx.api.close();}
+});
+
+// T02: an acknowledged first cancellation record confirms the whole
+// Decision, even though the next record fails. T03: operation.recovered
+// confirms the same prefix before the first technical cancellation fails.
+for(const nonfinal of [false,true])test('C33-R2.1 '+(nonfinal?'T03 recovered prefix':'T02 partial cancellation prefix')+' confirms withdrawal before subsequent Store failure',{timeout:15000},async t=>{
+  const {store}=await durableFixture(t);await store.open();
+  const started=Promise.withResolvers(),terminal=Promise.withResolvers(),peerEntered=Promise.withResolvers(),peerRelease=Promise.withResolvers();
+  const active=new Map(),settled=new Set();
+  let controllers=0,decisionLost=false,recordFailed=false,confirmed=false,lookups=0,mainId;
+  const names=nonfinal?['slow-a']:['slow-a','slow-b'];
+  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    const e=next.events.at(-1);
+    if(id===mainId&&decisionLost&&!recordFailed&&e?.kind==='action.cancelled'&&e.actionId===(nonfinal?'slow-a':'slow-b')){
+      recordFailed=true;
+      assert.equal(confirmed,true,'a preceding successful transition confirms the withdrawal prefix');
+      return {kind:'unavailable'};
+    }
+    const result=await store.commit(id,revision,next,...rest);
+    if(result.kind==='committed'&&id===mainId){
+      if(e?.kind==='controller.responded'&&e.decision.cancellations.includes('slow-a')&&!decisionLost){
+        decisionLost=true;return {kind:'unavailable'};
+      }
+      if(decisionLost&&(nonfinal?e?.kind==='operation.recovered':e?.kind==='action.cancelled'&&e.actionId==='slow-a'))confirmed=true;
+      if(e?.kind==='attempt.outcome'&&names.some(name=>active.get(name)?.attemptId===e.outcome.attemptId)){
+        settled.add(e.outcome.attemptId);if(settled.size===names.length)terminal.resolve();
+      }
+    }
+    return result;
+  }},maxInvocations:10,maxConcurrentInvocations:5,
+    capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
+    async lookupStatus(){lookups++;return {status:'unavailable'};},
+    async respond(i){
+      if(i.kind==='delegate'){
+        if(names.includes(i.actionId)){
+          active.set(i.actionId,i);if(active.size===names.length)started.resolve();return abortOnly(i.signal);
+        }
+        assert.equal(i.actionId,'quick');await started.promise;
+        return {dispatchCertainty:'unknown',outcome:outcome(i.attemptId,{terminal:'unknown',effect:'unknown'})};
+      }
+      if(i.context[0].value==='peer'){peerEntered.resolve();await peerRelease.promise;return final(i);}
+      const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+      if(++controllers===1)return final(i,{contextCursor,finalAssessment:undefined,additions:[...names,'quick'].map(action),waitPolicy:{kind:'next_completion',targets:[{kind:'action',id:'quick'}]}});
+      if(controllers===2)return final(i,{contextCursor,cancellations:names,...(nonfinal?
+        {finalAssessment:undefined,nextController:{continue:true}}:{finalAssessment:{...decision().finalAssessment,answer:'Exact accepted final'}})});
+      assert.equal(nonfinal,true);assert.equal(controllers,3);
+      return final(i,{contextCursor,cancellations:names,finalAssessment:{...decision().finalAssessment,answer:'After ordinary recovery'}});
+    }});
+  try{
+    const peer=await fx.api.submit(request({requestId:'peer',text:'peer'}));await peerEntered.promise;
+    const peerBefore=await store.load(peer.operation.operationId);
+    const task=await fx.api.submit(request());mainId=task.operation.operationId;
+    await assert.rejects(task.completion,{code:'STORE_UNAVAILABLE'});
+    const prefix=await store.load(mainId);
+    assert.equal(decisionLost,true);assert.equal(confirmed,false);
+    assert.ok(names.every(id=>!active.get(id).signal.aborted));
+    assert.equal(fx.cancellations.length,0);
+    assert.deepEqual(prefix.events.findLast(e=>e.kind==='controller.responded').decision.cancellations,names);
+    assert.ok(!prefix.events.some(e=>e.kind==='action.cancelled'));
+    const resumed=await fx.api.resume(mainId);
+    await assert.rejects(resumed.completion,{code:'STORE_UNAVAILABLE'});
+    assert.equal(recordFailed,true);assert.equal(confirmed,true);
+    assert.ok(names.every(id=>active.get(id).signal.aborted),'confirmed withdrawal must stop all named live Workers even if a later record fails');
+    await terminal.promise;
+    const partial=await store.load(mainId);
+    assert.deepEqual(partial.events.filter(e=>e.kind==='action.cancelled').map(e=>e.actionId),nonfinal?[]:['slow-a']);
+    assert.deepEqual(partial.events.slice(0,prefix.events.length),prefix.events);
+    assert.equal(lookups,0);
+    assert.equal(controllers,2);
+    assert.deepEqual([...fx.cancellations].sort(),names.map(id=>active.get(id).attemptId).sort());
+    assert.deepEqual(await store.load(peer.operation.operationId),peerBefore);
+    assert.equal(fx.invocations.find(i=>i.operationId===peer.operation.operationId).signal.aborted,false);
+    const result=await(await fx.api.resume(mainId)).completion;
+    assert.equal(result.status,'finished');
+    assert.equal(result.assessment.answer,nonfinal?'After ordinary recovery':'Exact accepted final');
+    assert.equal(controllers,nonfinal?3:2);
+    assert.deepEqual(fx.invocations.filter(i=>i.operationId===mainId&&i.kind==='delegate').map(i=>i.actionId).sort(),[...names,'quick'].sort());
+    for(const id of names){
+      const a=result.attempts.find(a=>a.actionId===id);
+      assert.equal(a.outcome.effect,'unknown');assert.equal(a.dispatchCertainty,'unknown');
+    }
+    assert.deepEqual([...fx.cancellations].sort(),names.map(id=>active.get(id).attemptId).sort());
+    assert.equal(lookups,nonfinal?names.length+1:0);
+    assert.deepEqual(await store.load(peer.operation.operationId),peerBefore);
+    peerRelease.resolve();assert.equal((await peer.completion).status,'finished');
+  }finally{started.resolve();peerEntered.resolve();peerRelease.resolve();await fx.api.close();}
+});
