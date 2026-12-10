@@ -4856,3 +4856,93 @@ for(const mode of ['finished','background','background-invoke','background-artif
     },
   });
 });
+
+
+// Actual ACP stale foreground Stop while the old Turn's Worker is waiting
+// for a resource slot. Three dependent blockers deterministically consume
+// the slots released by the source Worker and the clarifying Controller.
+test('C33-R1 stale ACP Stop preserves queued background Worker after foreground clarification',{timeout:20000},async()=>{
+  const peerHeld=Promise.withResolvers(),peerRelease=Promise.withResolvers(),sourceHeld=Promise.withResolvers(),sourceRelease=Promise.withResolvers(),
+    queued=Promise.withResolvers(),thirdHeld=Promise.withResolvers(),blockersRelease=Promise.withResolvers(),boundary=Promise.withResolvers(),deliveryRelease=Promise.withResolvers(),
+    stale=Promise.withResolvers(),workerDone=Promise.withResolvers(),idle=Promise.withResolvers();
+  let op,controllers=0,slowSignal,artifactRef;
+  await sessionCloseCase('C33R1-stale-queue',async({store,fx,send,create,journal,remote,messages})=>{
+    const id=await create(),peer=await create();
+    const independent=send(peer,'peer','peer');independent.catch(()=>{});
+    const peerId=await peerHeld.promise,peerBefore=await store.load(peerId);
+    const pending=send(id,'work','old');pending.catch(()=>{});
+    await Promise.all([boundary.promise,queued.promise,thirdHeld.promise]);
+    const before=await store.load(op);
+    assert.equal(before.status,'waiting');
+    assert.ok(!before.attempts.some(a=>a.actionId==='slow'));
+    assert.ok(before.events.some(e=>e.kind==='action.deferred'&&e.actionId==='slow'&&e.resource==='concurrency'));
+    await remote.agent.notify(a.session.cancel,{sessionId:id});
+    assert.equal(await stale.promise,'STALE_CANCELLATION');
+    assert.deepEqual(await store.load(op),before);
+    assert.deepEqual(await store.load(peerId),peerBefore);
+    assert.deepEqual(fx.cancellations,[]);
+    blockersRelease.resolve();
+    await workerDone.promise;await idle.promise;
+    const after=await store.load(op),worker=after.attempts.find(a=>a.actionId==='slow');
+    assert.equal(worker.outcome.terminal,'completed');assert.equal(worker.outcome.effect,'none');
+    assert.equal(worker.dispatchCertainty,'sent');
+    assert.ok(slowSignal&&!slowSignal.aborted);
+    assert.equal(fx.invocations.filter(i=>i.actionId==='slow').length,1);
+    assert.deepEqual(fx.cancellations,[]);assert.deepEqual(fx.respondErrors,[]);
+    const observation=after.events.find(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===worker.attemptId).observations.find(o=>o.ref===artifactRef);
+    assert.equal(observation.provenance.sourceId,worker.attemptId);
+    const artifact=await store.readArtifact(observation.artifact,observation.artifact.size,op);
+    assert.equal(artifact.kind,'available');assert.deepEqual(Buffer.from(artifact.bytes),Buffer.from('queued Worker artifact'));
+    assert.deepEqual(await store.load(peerId),peerBefore);
+    deliveryRelease.resolve();
+    assert.equal((await pending).stopReason,'end_turn');
+    assert.ok(messages.some(m=>m.sessionId===id&&m.update.content?.text==='Scope?'));
+    await store.assertOperationIdle(op);
+    peerRelease.resolve();assert.equal((await independent).stopReason,'end_turn');
+    assert.equal((await send(id,'next','next')).stopReason,'end_turn');
+  },{
+    maxInvocations:12,maxConcurrentInvocations:4,
+    cleanup:()=>{peerRelease.resolve();sourceRelease.resolve();blockersRelease.resolve();deliveryRelease.resolve();},
+    wrapApi:api=>({
+      async submit(...args){
+        const result=await api.submit(...args);
+        if(args[0].text!=='work')return result;
+        op=result.operation.operationId;
+        return {...result,completion:result.completion.then(async state=>{boundary.resolve();await deliveryRelease.promise;return state;})};
+      },
+      async cancel(...args){try{return await api.cancel(...args);}catch(error){stale.resolve(error.code);throw error;}}
+    }),
+    wrapStore:store=>({...store,
+      async releaseOperation(id){await store.releaseOperation(id);if(id===op&&slowSignal)idle.resolve();},
+      async commit(id,revision,next,...rest){
+        const result=await store.commit(id,revision,next,...rest),e=next.events.at(-1);
+        if(result.kind==='committed'&&id===op){
+          if(e.kind==='action.deferred'&&e.actionId==='slow'&&e.resource==='concurrency')queued.resolve();
+          if(e.kind==='attempt.outcome'&&next.attempts.some(a=>a.actionId==='slow'&&a.attemptId===e.outcome.attemptId))workerDone.resolve();
+        }
+        return result;
+      }}),
+    async respond(inv){
+      const {final}=await import('../fixtures/application.js');
+      if(inv.kind==='controller'){
+        if(inv.objective==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
+        if(++controllers===1){
+          const additions=['fast','source','block1','block2','block3','slow'].map((actionId,index)=>({kind:'delegate',actionId,profileId:'primary',
+            objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:index<2?[]:[{actionId:'source',kind:'after_terminal'}]}));
+          return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:[{kind:'action',id:'fast'}]}});
+        }
+        if(controllers===2){sourceRelease.resolve();await queued.promise;return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});}
+        return final(inv);
+      }
+      if(inv.actionId==='fast')await sourceHeld.promise;
+      if(inv.actionId==='source'){sourceHeld.resolve();await sourceRelease.promise;}
+      if(inv.actionId.startsWith('block')){if(inv.actionId==='block3')thirdHeld.resolve();await blockersRelease.promise;}
+      if(inv.actionId==='slow'){
+        slowSignal=inv.signal;inv.signal.throwIfAborted();
+        artifactRef=await inv.contextAccess.captureArtifact(Buffer.from('queued Worker artifact'));
+        assert.ok(artifactRef);inv.signal.throwIfAborted();
+      }
+      return {dispatchCertainty:'sent',outcome:coreOutcome(inv.attemptId),output:inv.objective+' done'};
+    }
+  });
+});

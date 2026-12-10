@@ -672,3 +672,30 @@ test('C32-R1 actual Codex CLI text Intent and selected Worker guidance preserve 
     assert.ok(state.events.flatMap(e=>e.observations??[]).some(i=>i.value==='{"ordinary":true}'));
   }finally{await api.close();}
 });
+
+
+test('C33-R1 actual CLI stdin correction survives Application ordered content projection',linux,async()=>{
+  const {api}=codexSetup(`
+    const correction=invocation.context.filter(i=>i.ref==='host:decision-error');
+    assert.equal(prompt.split('\\n\\n## Active technical correction\\n').length,correction.length?2:1);
+    assert.ok(invocation.context.some(i=>i.ref==='host:user-content-projection'));
+    assert.equal(invocation.objective,'Ordered literal\\nSecond literal');
+    if(!correction.length)message('not JSON');
+    else{
+      assert.equal(correction.length,1);
+      assert.equal(correction[0].value.expected,'valid JSON');
+      assert.equal(correction[0].source,'host_observed');
+      assert.equal(correction[0].receivedSequence,undefined);
+      message(JSON.stringify(decision({finalAssessment:assessment({answer:'Exact CLI answer'})})));
+    }
+    complete();
+  `,{maxInvocations:3});
+  try{
+    const {text:_text,...input}=request();
+    const state=await(await api.submit({...input,content:[{kind:'text',text:'Ordered literal'},{kind:'text',text:'Second literal'}]})).completion;
+    assert.equal(state.status,'finished',JSON.stringify(state.waiting));
+    assert.equal(state.assessment.answer,'Exact CLI answer');
+    assert.equal(state.attempts.length,2);
+    assert.equal(state.events.filter(e=>e.kind==='controller.invalid_proposal').length,1);
+  }finally{await api.close();}
+});

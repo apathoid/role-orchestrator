@@ -9,7 +9,8 @@ import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
 import { applyEvent, createOperation, resourceSnapshot } from '../../src/core/operation.js';
 import { createAuthorityGrant, createOrchestrator, OrchestrationError } from '../../src/main/index.js';
 import { createOperationStateStore } from '../../src/adapters/state/operation-store.js';
-import { final, setup } from '../fixtures/application.js';
+import { abortOnly, final, setup } from '../fixtures/application.js';
+import { coordinationFacts } from '../../src/application/controller-context.js';
 import { decision, outcome, request } from '../fixtures/core.js';
 
 async function durableFixture(t) {
@@ -371,4 +372,140 @@ test('C33-R1 accepted Assessment recovery needs management, not the retired Cont
     await assert.rejects(current.api.resume(id,{requestId:'new-input',text:'New task'}),{code:'CAPABILITY_UNAVAILABLE'});
     assert.deepEqual(await durable.load(id),result);
   }finally{await current.api.close();}
+});
+
+
+// Real production Decision admission + runtime abort + failed Store write.
+// Scoped writer release is the barrier: do not close a runtime while it
+// still has Worker obligations (which would add a shutdown cancellation).
+for(const fault of ['first-before','second-before','first-after'])test('C33-R1 cancellation publication '+fault+' retains exact final and action attribution',{timeout:15000},async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'role-orchestrator-r1-cancel-'));
+  const durable=createOperationStateStore(directory);
+  await durable.open();
+  t.after(async()=>{await durable.close();await fs.rm(directory,{recursive:true,force:true});});
+  const started=Promise.withResolvers(),released=Promise.withResolvers();
+  let active=0,controllers=0,cancels=0,injected=false,operationId;
+  const actions=['a','b','quick'].map(actionId=>({actionId,kind:'delegate',profileId:'primary',objective:actionId,contextRefs:[],dependsOn:[],expectedResult:'Result'}));
+  const before=setup({maxInvocations:5,maxConcurrentInvocations:4,store:{
+    ...durable,
+    async releaseOperation(id){
+      await durable.releaseOperation(id);
+      if(injected&&id===operationId)released.resolve();
+    },
+    async commit(id,revision,next,...rest){
+      const event=next.events.at(-1);
+      if(event.kind==='action.cancelled'&&++cancels===(fault==='second-before'?2:1)){
+        injected=true;
+        if(fault==='first-after')assert.equal((await durable.commit(id,revision,next,...rest)).kind,'committed');
+        return {kind:'unavailable'};
+      }
+      return durable.commit(id,revision,next,...rest);
+    }
+  },async respond(i){
+    if(i.kind==='delegate'){
+      if(i.actionId==='quick'){await started.promise;return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};}
+      if(++active===2)started.resolve();
+      return abortOnly(i.signal);
+    }
+    const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+    if(++controllers===1)return final(i,{contextCursor,finalAssessment:undefined,additions:actions,
+      waitPolicy:{kind:'next_completion',targets:actions.map(a=>({kind:'action',id:a.actionId}))}});
+    return final(i,{contextCursor,cancellations:['a','b'],finalAssessment:{...decision().finalAssessment,answer:'Final before fault 🧪\n'}});
+  }});
+  try{
+    const task=await before.api.submit(request());operationId=task.operation.operationId;
+    await assert.rejects(task.completion,{code:'STORE_UNAVAILABLE'});
+    await released.promise;
+    await durable.assertOperationIdle(operationId);
+    const prefix=await durable.load(operationId);
+    const accepted=prefix.events.findLast(e=>e.kind==='controller.responded').decision;
+    assert.deepEqual(accepted.cancellations,['a','b']);
+    assert.equal(prefix.status,'active');
+    assert.ok(prefix.attempts.every(a=>a.status==='terminal'));
+    assert.equal(prefix.events.filter(e=>e.kind==='action.cancelled').length,fault==='first-before'?0:1);
+    assert.deepEqual(before.cancellations.sort(),prefix.attempts.filter(a=>['a','b'].includes(a.actionId)).map(a=>a.attemptId).sort());
+    for(const a of prefix.attempts.filter(a=>['a','b'].includes(a.actionId))){
+      assert.equal(a.outcome.effect,'unknown');
+      assert.equal(a.outcome.terminal,'unknown');
+      assert.equal(a.outcome.diagnostics[0].code,'CANCELLED');
+    }
+    await before.api.close();
+    // Interrupt the first recovery at the first missing cancellation record.
+    let retryFault=true;
+    const restarted=setup({store:{...durable,async commit(id,revision,next,...rest){
+      if(retryFault&&next.events.at(-1).kind==='action.cancelled'){retryFault=false;return {kind:'unavailable'};}
+      return durable.commit(id,revision,next,...rest);
+    }},idPrefix:'r1-recovered-',maxInvocations:5,maxConcurrentInvocations:4,
+      async respond(){assert.fail('accepted final must not invoke a provider');}});
+    try{
+      await assert.rejects(async()=>await(await restarted.api.resume(operationId)).completion,{code:'STORE_UNAVAILABLE'});
+      assert.equal(retryFault,false);
+      assert.deepEqual(await durable.load(operationId),prefix);
+      await durable.assertOperationIdle(operationId);
+      const result=await(await restarted.api.resume(operationId)).completion;
+      assert.equal(result.status,'finished');
+      assert.deepEqual(result.assessment,accepted.finalAssessment);
+      assert.deepEqual(result.attempts,prefix.attempts,'terminal Attempt attribution is not retroactively rewritten');
+      assert.deepEqual(result.events.slice(0,prefix.events.length),prefix.events);
+      assert.deepEqual(result.events.filter(e=>e.kind==='action.cancelled').map(e=>e.actionId).sort(),['a','b']);
+      const facts=coordinationFacts(result);
+      assert.deepEqual(facts.cancellations.filter(c=>!c.attemptId).map(c=>[c.actionId,c.source]).sort(),[['a','superseded'],['b','superseded']]);
+      assert.equal(facts.unresolvedAttempts.length,2);
+      assert.equal(restarted.invocations.length,0);
+      assert.deepEqual(await(await restarted.api.resume(operationId)).completion,result);
+      await durable.assertOperationIdle(operationId);
+    }finally{await restarted.api.close();}
+  }finally{started.resolve();await before.api.close();}
+});
+
+// A Worker result is committed while the Controller is running. Its
+// contextCursor predates that receipt, so the final+wait is admissible.
+// Compare uninterrupted completion and the same accepted Decision with
+// operation.finished publication failing twice (transition retry).
+for(const fault of [false,true])test('C33-R1 final with wait and already terminal unseen result '+(fault?'recovers':'finishes'),{timeout:10000},async t=>{
+  const {store}=await durableFixture(t);await store.open();
+  const controllerEntered=Promise.withResolvers(),workerCommitted=Promise.withResolvers();
+  let controllers=0,workerId,finalFailures=0;
+  const action={kind:'delegate',actionId:'worker',profileId:'primary',objective:'Worker',contextRefs:[],dependsOn:[],expectedResult:'Result'};
+  const waitPolicy={kind:'next_completion',targets:[{kind:'action',id:'worker'}]};
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    const event=next.events.at(-1);
+    if(fault&&event.kind==='operation.finished'){finalFailures++;return {kind:'unavailable'};}
+    const result=await store.commit(id,revision,next,...rest);
+    if(result.kind==='committed'&&event.kind==='attempt.outcome'&&event.outcome.attemptId===workerId)workerCommitted.resolve();
+    return result;
+  }},maxInvocations:4,maxConcurrentInvocations:2,async respond(i){
+    if(i.kind==='delegate'){workerId=i.attemptId;await controllerEntered.promise;return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};}
+    const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+    if(++controllers===1)return final(i,{contextCursor,finalAssessment:undefined,additions:[action],nextController:{continue:true}});
+    if(controllers===2){
+      controllerEntered.resolve();await workerCommitted.promise;
+      return final(i,{contextCursor,waitPolicy,finalAssessment:{...decision().finalAssessment,answer:'Unseen result final'}});
+    }
+    return final(i,{finalAssessment:{...decision().finalAssessment,answer:'Unexpected extra inference'}});
+  }});
+  try{
+    const task=await fx.api.submit(request());
+    let prefix;
+    if(fault){
+      await assert.rejects(task.completion,{code:'STORE_UNAVAILABLE'});
+      prefix=await store.load(task.operation.operationId);assert.equal(finalFailures,2);
+    }else prefix=await task.completion;
+    assert.equal(controllers,2);
+    const accepted=prefix.events.findLast(e=>e.kind==='controller.responded');
+    const receipt=prefix.events.findIndex(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===workerId);
+    assert.ok(receipt+1>accepted.decision.contextCursor);
+    assert.ok(receipt<prefix.events.indexOf(accepted));
+    assert.deepEqual(accepted.decision.waitPolicy,waitPolicy);
+    if(fault){
+      await fx.api.close();
+      const after=setup({store,idPrefix:'r1-wait-recovered-',maxInvocations:4,maxConcurrentInvocations:2});
+      try{
+        const result=await(await after.api.resume(prefix.operationId)).completion;
+        assert.equal(result.status,'finished');
+        assert.equal(after.invocations.length,0);
+        assert.deepEqual(result.assessment,accepted.decision.finalAssessment);
+      }finally{await after.api.close();}
+    }else assert.deepEqual(prefix.assessment,accepted.decision.finalAssessment);
+  }finally{controllerEntered.resolve();await fx.api.close();}
 });

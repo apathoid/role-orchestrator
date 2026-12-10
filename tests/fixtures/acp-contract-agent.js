@@ -65,6 +65,7 @@ const modeScenario = ['mode', 'mode-reroutes', 'mode-model-unavailable'].include
 agent()
   .onRequest(a.initialize, async ({ params }) => {
     clientCapabilities = params.clientCapabilities;
+    if(scenario.startsWith('c33r1-'))await writeFile('c33r1-initialize.json',JSON.stringify(clientCapabilities));
     if (scenario === 'c20-silent-initialize') {
       await writeFile('c20-setup.ready','');
       return new Promise(()=>{});
@@ -77,7 +78,7 @@ agent()
     if (scenario === 'init-exit') process.exit(1);
     if (scenario === 'c25-limit-before') return { protocolVersion: 1, _meta: { payload: c25OverLimit() } };
     return { protocolVersion: scenario === 'bad-version' ? 2 : 1,
-      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
+      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: ['c33r1-bridge-http','c33r1-correction-mcp'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
   })
   .onRequest(a.session.new, async ({ params }) => {
     if (scenario === 'c20-silent-session-new') {
@@ -85,6 +86,10 @@ agent()
       return new Promise(()=>{});
     }
     if (params.cwd !== process.cwd()) throw Error('cwd mismatch');
+    if(scenario.startsWith('c33r1-')){
+      await writeFile('c33r1-session.json',JSON.stringify(params.mcpServers));
+      mcpUrl=params.mcpServers[0]?.url;
+    }
     if (scenario==='c18-text'||scenario==='c32-r1-worker') assert.deepEqual(params.mcpServers,[]);
     if (scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
       assert.equal(params.mcpServers[0]?.type, 'http');
@@ -149,6 +154,47 @@ agent()
     const message = (messageId, text) => client.notify(c.session.update, { sessionId, update: {
       sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text },
     } });
+    if(scenario.startsWith('c33r1-bridge-')){
+      let names=[];
+      if(mcpUrl){
+        const response=await fetch(mcpUrl,{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}})});
+        assert.equal(response.status,200);
+        names=(await response.json()).result.tools.map(tool=>tool.name);
+      }
+      await message('bridge-result',JSON.stringify(names));
+      return {stopReason:'end_turn'};
+    }
+    if(scenario.startsWith('c33r1-correction-')){
+      assert.equal(kind,'controller');
+      const corrections=context.filter(item=>item.ref==='host:decision-error');
+      const active=corrections.find(item=>item.source==='host_observed'&&item.receivedSequence===undefined&&item.provenance===undefined);
+      assert.equal(prompt.split('\n\n## Active technical correction\n').length,active?2:1);
+      assert.equal(corrections.length,active?1:0);
+      assert.ok(context.some(item=>item.ref==='host:ordered-input'));
+      const literal=params.prompt.slice(1).filter(block=>block.type==='text').map(block=>block.text);
+      assert.ok(literal.includes('Ordered task 🧪'));
+      assert.ok(params.prompt.some(block=>block.type==='resource_link'&&block.uri==='file:///fixture-link'));
+      await appendFile('c33r1-wire.jsonl',JSON.stringify({prompt,context,blocks:params.prompt.slice(1)})+'\n');
+      const mode=scenario.slice('c33r1-correction-'.length);
+      const assessment={overall:'complete',answer:'Exact corrected answer 🧪\n'};
+      if(mode==='mcp'){
+        assert.ok(mcpUrl);
+        if(active){
+          const response=await fetch(mcpUrl,{method:'POST',headers:{'content-type':'application/json'},
+            body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'submit_decision',arguments:{intent:{finalAssessment:assessment}}}})});
+          const reply=JSON.parse((await response.json()).result.content[0].text);
+          assert.equal(reply.kind,'proposal_pending');
+        }
+        // No accepted MCP proposal on the first native end_turn.
+        await message('native-final','ordinary native text');
+      }else if(!active)await message('invalid','not JSON');
+      else if(mode==='legacy')await message('final',JSON.stringify({schemaVersion:1,operationId,decisionId:attemptId+'-decision',
+        contextCursor:context.find(item=>item.ref==='host:invocation-context').value.contextCursor,
+        additions:[],cancellations:[],finalAssessment:{...assessment,author:profileId,requirements:[],observationRefs:[],findingRefs:[],unresolvedQuestions:[]}}));
+      else await message('final',JSON.stringify({finalAssessment:assessment}));
+      return {stopReason:'end_turn'};
+    }
     if (scenario === 'c31-reopen') {
       assert.equal(kind,'controller');
       // Capture the actual session/prompt text on the receiving SDK side,
