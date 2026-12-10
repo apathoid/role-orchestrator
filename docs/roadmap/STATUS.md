@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C33-R2 — Engineering remediation complete; independent review and native acceptance open (2026-12-10)
+
+- R1 remediation baseline `6b4fb884dc512b2abbba37abbf8cd21ce6b07e82` verified 5/5 workflows. R2 tests-only RED `66827f4372beb57b457e0e3aa3ebddf7dd23e83a` reproduced five failures; production GREEN `b5076e78ac96d8672c3645c35f47b10828a94064`. Existing management-authorized local settlement now works with retained same-runtime Workers/late writers and historically closed Actions. Acceptance precedes local settlement events; repeated lost-ACK confirmation, actual queued/opening withdrawal and independent peers covered. No new coordination layer or native restriction.
+- Verified implementation/test checkpoint `6728b8367cc3a7d50aa73fc3a7a48e3278135006`: [static](https://github.com/apathoid/role-orchestrator/actions/runs/48605409896), [regression](https://github.com/apathoid/role-orchestrator/actions/runs/48605409742), [comparative](https://github.com/apathoid/role-orchestrator/actions/runs/48605409697), [resources](https://github.com/apathoid/role-orchestrator/actions/runs/48605409745), [distribution](https://github.com/apathoid/role-orchestrator/actions/runs/48605409825), 5/5 SUCCESS, 1145/1145 root and 16/16 Linux PTY; no failed/skipped/cancelled tests. Evidence for this SHA only; documentation follow-up has its own exact-HEAD checks.
+- [R2 dispositions, scenario traceability and corrected comparator](C33_CONTRACT_RELIABILITY.md#c33-r2--residual-finalization-and-recovery-boundaries-2026-12-10). Direct path unchanged; final+wait closed history no longer invokes a Controller. A218–A234 engineering disposition in sole matrix; N33-01–08 UNVERIFIED, C32 A217 PARTIAL / OPEN, C32.4 NO CHANGE. Await independent review; no PR, merge or release authorization. Future C34 remains separate.
+
 ## C33-R1 — Review remediation, engineering evidence and open coverage (2026-12-10)
 
 - Reviewed baseline `6ba737338cb01ee99c98942684850e0fbcea3c28`; P1 checkpoint `13f2cb40d063261bf3dc343e023bbf87691289ca` all five exact-SHA workflows SUCCESS. RED tests-only `9f1efecc99902ae2a7249d1270cd758b8cbd3668` demonstrated provider resolution/held lookup gaps. Corrected local accepted-final settlement under existing writer and management authority, no new inference, registry or recovery subsystem.

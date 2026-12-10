@@ -212,7 +212,7 @@ Check exit/JSON before continuing: a failed run may not return an ID, or may ret
 
 Use matched trial identifiers, multiple repetitions where practical, alternate order and document warm/cold cache. Compare independently verified result quality, useful Worker contribution, actual knowledge reused, necessary vs redundant investigation, Controller/Worker counts, context truncation, technical corrections, approvals, input/output/cached tokens, resource waits and elapsed time. Missing native metrics are UNAVAILABLE, not zero; distinguish explicit capability control from voluntary use. Export exact operation and continuation diagnostics/progress/result, record provider version, model configuration and redacted settings, commit/workspace snapshot, actual delivery and independent quality notes. Keep private artifacts outside Git; review exports before sharing (arbitrary text can contain unrecognized secrets). No Host-side use tracking. A217 remains PARTIAL / OPEN until sufficient comparative evidence (see observed results above).
 
-## C33 / C33-R1 — Reliability & Contract Consistency (N33, UNVERIFIED)
+## C33 / C33-R1 / C33-R2 — Reliability & Contract Consistency (N33, UNVERIFIED)
 
 Actual native model/executor/client runs were unavailable during engineering remediation; all eight scenarios below remain UNVERIFIED. Actual SDK/CLI fixtures, scoped Store faults and matched synthetic comparison are engineering evidence only. Use these procedures on the exact authorized candidate, without a forced delegation or tool-use quota. C32 A217 remains PARTIAL / OPEN; C32.4 NO CHANGE.
 
@@ -230,3 +230,5 @@ Use the [C33 plan](C33_CONTRACT_RELIABILITY.md) and A234. Baseline B 1772c804c4e
 | N33-08 | Ordinary task in directory without Git or Host Catalog skills | Natural environment/tool discovery; no artificial prerequisites | UNVERIFIED |
 
 If native environments or model-chosen combinations are unavailable, record actual gap and a reproducible procedure, not a synthetic PASS. C33.1/2 require deterministic engineering Store fault injection regardless of native result. Use safe SDK fixtures for technical malformed declarations/negotiation, not attempts to defeat approval or refusal. Keep private logs out of Git.
+
+C33-R2: no actual native model/client trial was run. Actual CLI/PTY and SDK fixtures and deterministic Store faults remain engineering evidence only; N33-01–08 retain their UNVERIFIED disposition and existing user procedures.
