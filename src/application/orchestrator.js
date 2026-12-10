@@ -717,25 +717,39 @@ export function createOrchestrator(deps) {
     // Only recover this branch when all admitted work was already terminal
     // at admission; a later terminal outcome is not evidence of that branch.
     const terminal=new Set();
-    const admitted=new Set();
+    const known=new Set();
+    const relevant=new Set();
     const closed=new Set();
     const reserved=new Map();
+    /** @param {Decision} decision */
+    const selectHistorical=decision=>{
+      // Attempt targets already have a reservation; only Action targets
+      // can explicitly reselect older unreserved work.
+      for(const target of decision.waitPolicy?.targets??[])
+        if(target.kind==='action'&&known.has(target.id))relevant.add(target.id);
+    };
     for(let i=0;i<index;i++){
       const event=state.events[i];
       if(event.kind==='controller.responded'){
-        for(const entry of event.admissions??[])if(entry.kind==='accepted')admitted.add(entry.action.actionId);
+        for(const entry of event.admissions??[])if(entry.kind==='accepted'){
+          known.add(entry.action.actionId);relevant.add(entry.action.actionId);
+        }
+        selectHistorical(event.decision);
         for(const id of event.decision.cancellations)closed.add(id);
       }else if(event.kind==='action.cancelled'||event.kind==='action.rejected')closed.add(event.actionId);
       else if(event.kind==='attempt.reserved')reserved.set(event.attemptId,event.actionId);
-      else if(event.kind==='attempt.outcome')terminal.add(event.outcome.attemptId);
-      else if(event.kind==='operation.finished'){
-        // A finished boundary has no live Attempts. Old unreserved work
-        // is not part of the next generation's recovery candidates.
-        admitted.clear();closed.clear();reserved.clear();terminal.clear();
+      else if(event.kind==='attempt.outcome'){
+        terminal.add(event.outcome.attemptId);
+        const actionId=reserved.get(event.outcome.attemptId);
+        if(actionId!==undefined)closed.add(actionId);
+      }else if(event.kind==='operation.finished'){
+        // Finished work is not automatically restored. Keep historical
+        // identity and closure facts for an explicit later selection.
+        relevant.clear();reserved.clear();terminal.clear();
       }
     }
-    for(const [id,actionId] of reserved)if(terminal.has(id))closed.add(actionId);
-    if([...reserved.keys()].every(id=>terminal.has(id))&&[...admitted].every(id=>closed.has(id)))
+    selectHistorical(last.decision);
+    if([...reserved.keys()].every(id=>terminal.has(id))&&[...relevant].every(id=>closed.has(id)))
       return last.decision.finalAssessment;
   }
 
@@ -746,8 +760,8 @@ export function createOrchestrator(deps) {
     return transition(state,{kind:'operation.finished',assessment});
   }
 
-  /** @param {Operation} state @param {boolean} [recoverWorkers] */
-  async function settleOrphans(state, recoverWorkers = false) {
+  /** @param {Operation} state @param {boolean} [recoverWorkers] @param {boolean} [prefixConfirmed] */
+  async function settleOrphans(state, recoverWorkers = false, prefixConfirmed = false) {
     let current = state;
     // The durable Decision is the withdrawal authority. Materialize only
     // missing technical cancellation records; never replay an external call.
@@ -759,20 +773,30 @@ export function createOrchestrator(deps) {
       if(event.kind==='action.cancelled') recorded.add(event.actionId);
       else if(event.kind==='controller.responded') for(const id of event.decision.cancellations) withdrawn.add(id);
     }
+    const pending=recoverWorkers?workers.get(state.operationId):undefined;
+    const stopWithdrawn=()=>{
+      if(!recoverWorkers||!withdrawn.size)return;
+      for(const actionId of withdrawn)pending?.get(actionId)?.stop.abort('superseded');
+      releaseSlot();
+    };
+    // Acknowledgement of any successor confirms the entire withdrawal
+    // prefix. Apply its existing runtime authority without making stop
+    // depend on every remaining technical record being writable.
+    if(prefixConfirmed)stopWithdrawn();
     for (const actionId of withdrawn) {
-      if (!recorded.has(actionId)) current = await transition(current,{kind:'action.cancelled',actionId,source:'superseded'});
+      if (!recorded.has(actionId)){
+        current = await transition(current,{kind:'action.cancelled',actionId,source:'superseded'});
+        if(!prefixConfirmed){prefixConfirmed=true;stopWithdrawn();}
+      }
     }
-    // An explicit recovery may follow an unacknowledged Decision or
-    // cancellation record. A new successful record confirms its prefix;
-    // otherwise confirm the exact revision before stopping live work.
-    if (recoverWorkers && withdrawn.size) {
-      const pending=workers.get(state.operationId);
-      if(current.revision===state.revision&&[...withdrawn].some(id=>pending?.get(id)?.stop.signal.aborted===false)){
+    // Visibility alone is insufficient if there was no acknowledged
+    // successor. Confirm the exact revision only when a live stop remains.
+    if (recoverWorkers && withdrawn.size && !prefixConfirmed) {
+      if([...withdrawn].some(id=>pending?.get(id)?.stop.signal.aborted===false)){
         const failure=await commit(current,current.revision);
         if(failure)throw failure.error;
       }
-      for(const actionId of withdrawn) pending?.get(actionId)?.stop.abort('superseded');
-      releaseSlot();
+      stopWithdrawn();
     }
     for (const attempt of current.attempts) {
       if (attempt.status === 'terminal' || liveAttempts.has(attempt.attemptId)) continue;
@@ -794,7 +818,10 @@ export function createOrchestrator(deps) {
     const state = await serialize(async () => {
       const current = await inspect(operationId);
       if(stop.aborted)return current;
-      const settled=await settleOrphans(current,true);
+      // launch reaches execution recovery only after an acknowledged
+      // operation.recovered or operation.continued. No Controller has run
+      // since that transition, so the existing withdrawal prefix is confirmed.
+      const settled=await settleOrphans(current,true,true);
       // Unknown effects may remain in an accepted final result. Enrichment
       // is for continuing work, not a prerequisite for this local transition.
       return stop.aborted ? settled : finishAcceptedAssessment(settled);
