@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
 import { applyEvent, createOperation, resourceSnapshot } from '../../src/core/operation.js';
-import { createAuthorityGrant } from '../../src/main/index.js';
+import { createAuthorityGrant, createOrchestrator, OrchestrationError } from '../../src/main/index.js';
+import { createOperationStateStore } from '../../src/adapters/state/operation-store.js';
 import { final, setup } from '../fixtures/application.js';
 import { decision, outcome, request } from '../fixtures/core.js';
 
@@ -256,7 +257,7 @@ for(const finish of [false,true])test('C33 durable withdrawal survives partial s
     admissions:additions.map(action=>({kind:'accepted',action}))});
   await apply({kind:'attempt.reserved',attemptId:'reserved-id',actionId:'reserved'});
   await apply({kind:'attempt.reserved',attemptId:'unknown-id',actionId:'unknown'});
-  await apply({kind:'attempt.dispatched',attemptId:'unknown-id'});
+  await apply({kind:'attempt.dispatched',attemptId:'unknown-id',route:{configurationRef:'test-config',profileId:'primary',providerId:'fixture',model:'fake'}});
   await apply({kind:'attempt.reserved',attemptId:'quick-id',actionId:'quick'});
   await apply({kind:'attempt.dispatched',attemptId:'quick-id'});
   await apply({kind:'attempt.outcome',outcome:outcome('quick-id'),dispatchCertainty:'sent'});
@@ -273,11 +274,23 @@ for(const finish of [false,true])test('C33 durable withdrawal survives partial s
   const reopened=createLocalStateStore(directory);
   t.after(()=>reopened.close());
   await reopened.open();
-  const {api,invocations}=setup({store:reopened,idPrefix:'recovered-',...limits,respond(i){
+  const lookupEntered=Promise.withResolvers(),lookupRelease=Promise.withResolvers();
+  let lookups=0;
+  const {api,invocations}=setup({store:reopened,idPrefix:'recovered-',...limits,
+    capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
+    async lookupStatus(){lookups++;if(finish){lookupEntered.resolve();await lookupRelease.promise;}},
+    respond(i){
     if(i.kind==='delegate')return {dispatchCertainty:'sent',outcome:outcome(i.attemptId),output:i.actionId};
     return final(i);
   }});
-  const restored=await(await api.resume(prefix.operationId)).completion;
+  const resumed=await api.resume(prefix.operationId);
+  let restored;
+  try {
+    const result=await Promise.race([resumed.completion.then(state=>({state})),lookupEntered.promise.then(()=>({blocked:true}))]);
+    assert.ok(!result.blocked,'C33-R1: accepted final must not enter held provider lookup');
+    restored=result.state;
+    assert.equal(lookups,finish?0:1);
+  } finally {lookupRelease.resolve();if(!restored)await api.close();}
   assert.equal(restored.status,'finished');
   assert.deepEqual(invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId),finish?[]:['peer']);
   assert.ok(!restored.attempts.some(a=>a.actionId==='queued'));
@@ -297,4 +310,65 @@ for(const finish of [false,true])test('C33 durable withdrawal survives partial s
     assert.equal(restored.assessment.answer,exact.answer);
   }
   await api.close();
+});
+
+
+// R1.1 uses ordinary provider completion and an actual scoped Store. Only
+// operation.finished publication is refused; the accepted Decision survives.
+test('C33-R1 accepted Assessment recovery needs management, not the retired Controller', {timeout:10000}, async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'role-orchestrator-r1-final-'));
+  const durable=createOperationStateStore(directory);
+  await durable.open();
+  t.after(async()=>{await durable.close();await fs.rm(directory,{recursive:true,force:true});});
+  let failed=0;
+  const before=setup({store:{...durable,async commit(id,revision,next,payloads){
+    if(next.events.at(-1)?.kind==='operation.finished'){failed++;return {kind:'unavailable'};}
+    return durable.commit(id,revision,next,payloads);
+  }},respond:i=>final(i,{finalAssessment:{...decision().finalAssessment,answer:'Exact accepted answer 🧪\n'}})});
+  const first=await before.api.submit(request({controllerProfile:'primary'}));
+  await assert.rejects(first.completion,{code:'STORE_UNAVAILABLE'});
+  assert.equal(failed,2);
+  await before.api.close();
+  const id=first.operation.operationId,prefix=await durable.load(id);
+  const accepted=prefix.events.findLast(e=>e.kind==='controller.responded').decision.finalAssessment;
+  assert.equal(prefix.status,'active');
+  assert.ok(prefix.attempts.every(a=>a.status==='terminal'));
+  await durable.assertOperationIdle(id);
+  const make=authority=>{
+    let resolved=0,n=0;
+    const api=createOrchestrator({store:durable,authority,configurationRef:'changed-config',
+      limits:{maxInvocations:1,maxConcurrentInvocations:1},ids:{newId:()=> 'r1-local-'+(++n)},
+      clock:{now:()=>101,monotonicNow:()=>101},
+      async resolveExecution(){resolved++;throw new OrchestrationError('CAPABILITY_UNAVAILABLE','Retired Controller or incompatible settings');}
+    });
+    return {api,get resolved(){return resolved;}};
+  };
+  for(const kind of ['foreign','revoked','provider']){
+    const grant=createAuthorityGrant({reference:kind==='foreign'?'foreign':'fixture-authority',origin:kind==='provider'?'provider':'user',profileIds:[]});
+    if(kind==='revoked')grant.revoke();
+    const denied=make(grant);
+    try{
+      await assert.rejects(denied.api.resume(id),{code:kind==='revoked'?'REVOKED':'PERMISSION_DENIED'});
+      assert.equal(denied.resolved,0);
+      assert.deepEqual(await durable.load(id),prefix);
+      await durable.assertOperationIdle(id);
+    }finally{await denied.api.close();}
+  }
+  const current=make(createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:[]}));
+  try{
+    const result=await(await current.api.resume(id)).completion;
+    assert.equal(current.resolved,0);
+    assert.equal(result.status,'finished');
+    assert.deepEqual(result.assessment,accepted);
+    assert.deepEqual(result.attempts,prefix.attempts);
+    assert.deepEqual(result.events.slice(0,prefix.events.length),prefix.events);
+    assert.equal(result.events.length,prefix.events.length+1);
+    assert.equal(result.generation,prefix.generation);
+    assert.equal(result.authorityRef,prefix.authorityRef);
+    await durable.assertOperationIdle(id);
+    assert.deepEqual(await(await current.api.resume(id)).completion,result);
+    assert.equal(current.resolved,0);
+    await assert.rejects(current.api.resume(id,{requestId:'new-input',text:'New task'}),{code:'CAPABILITY_UNAVAILABLE'});
+    assert.deepEqual(await durable.load(id),result);
+  }finally{await current.api.close();}
 });
