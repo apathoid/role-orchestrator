@@ -394,7 +394,7 @@ for(const fault of ['first-before','second-before','first-after'])test('C33-R1 c
     },
     async commit(id,revision,next,...rest){
       const event=next.events.at(-1);
-      if(event.kind==='action.cancelled'&&++cancels===(fault==='second-before'?2:1)){
+      if(event?.kind==='action.cancelled'&&++cancels===(fault==='second-before'?2:1)){
         injected=true;
         if(fault==='first-after')assert.equal((await durable.commit(id,revision,next,...rest)).kind,'committed');
         return {kind:'unavailable'};
@@ -433,7 +433,7 @@ for(const fault of ['first-before','second-before','first-after'])test('C33-R1 c
     // Interrupt the first recovery at the first missing cancellation record.
     let retryFault=true;
     const restarted=setup({store:{...durable,async commit(id,revision,next,...rest){
-      if(retryFault&&next.events.at(-1).kind==='action.cancelled'){retryFault=false;return {kind:'unavailable'};}
+      if(retryFault&&next.events.at(-1)?.kind==='action.cancelled'){retryFault=false;return {kind:'unavailable'};}
       return durable.commit(id,revision,next,...rest);
     }},idPrefix:'r1-recovered-',maxInvocations:5,maxConcurrentInvocations:4,
       async respond(){assert.fail('accepted final must not invoke a provider');}});
@@ -470,9 +470,9 @@ for(const fault of [false,true])test('C33-R1 final with wait and already termina
   const waitPolicy={kind:'next_completion',targets:[{kind:'action',id:'worker'}]};
   const fx=setup({store:{...store,async commit(id,revision,next,...rest){
     const event=next.events.at(-1);
-    if(fault&&event.kind==='operation.finished'){finalFailures++;return {kind:'unavailable'};}
+    if(fault&&event?.kind==='operation.finished'){finalFailures++;return {kind:'unavailable'};}
     const result=await store.commit(id,revision,next,...rest);
-    if(result.kind==='committed'&&event.kind==='attempt.outcome'&&event.outcome.attemptId===workerId)workerCommitted.resolve();
+    if(result.kind==='committed'&&event?.kind==='attempt.outcome'&&event.outcome.attemptId===workerId)workerCommitted.resolve();
     return result;
   }},maxInvocations:4,maxConcurrentInvocations:2,async respond(i){
     if(i.kind==='delegate'){workerId=i.attemptId;await controllerEntered.promise;return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};}

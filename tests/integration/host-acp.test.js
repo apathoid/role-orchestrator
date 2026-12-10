@@ -4925,7 +4925,7 @@ test('C33-R1 stale ACP Stop preserves queued background Worker after foreground 
     async respond(inv){
       const {final}=await import('../fixtures/application.js');
       if(inv.kind==='controller'){
-        if(inv.objective==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
+        if(inv.context[0].value==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
         if(++controllers===1){
           const additions=['fast','source','block1','block2','block3','slow'].map((actionId,index)=>({kind:'delegate',actionId,profileId:'primary',
             objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:index<2?[]:[{actionId:'source',kind:'after_terminal'}]}));

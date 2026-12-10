@@ -1801,6 +1801,7 @@ test('C33-R1 ACP effective external bridge matrix and owned MCP cleanup', {...li
 }));
 
 for(const mode of ['legacy','text','mcp','fallback'])test('C33-R1 actual ACP correction with ordered input '+mode,{...linux,timeout:20000},()=>withOwnedRun('C33R1-wire-'+mode,async cwd=>{
+  await mkdir(join(cwd,'state'));
   const store=createLocalStateStore(join(cwd,'state'));await store.open();
   const measured=[];
   const endpoint=provider(cwd,'c33r1-correction-'+mode,{
