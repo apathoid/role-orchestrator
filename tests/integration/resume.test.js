@@ -1072,11 +1072,16 @@ test('C33-R2 lost cancellation ACK fences actual resource queue and opening Work
 for(const interrupted of [false,true])test('C33-R2.1 T01 historical Action reselected before reservation '+(interrupted?'lost ACK recovery':'uninterrupted'),{timeout:15000},async t=>{
   const {store}=await durableFixture(t);await store.open();
   const deferred=new Set(),bothDeferred=Promise.withResolvers(),entered=Promise.withResolvers(),release=Promise.withResolvers();
-  let holdNext=false,controllers=0,decisionPrefix,failed=false,quickId;
+  let holdNext=false,firstLookupLoad=false,controllers=0,decisionPrefix,failed=false,quickId;
   const profile={profileId:'primary',providerId:'fixture',model:'fake'};
   const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
   const wait=(...ids)=>({kind:'next_completion',targets:ids.map(id=>({kind:'action',id}))});
-  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+  const fx=setup({store:{...store,async load(id){
+    // Selected historical is scheduled first. Preserve its load order so
+    // the anonymous Catalog barrier cannot accidentally hold quick itself.
+    if(holdNext){if(firstLookupLoad)await entered.promise;else firstLookupLoad=true;}
+    return store.load(id);
+  },async commit(id,revision,next,...rest){
     const e=next.events.at(-1),result=await store.commit(id,revision,next,...rest);
     if(result.kind==='committed'){
       if(e?.kind==='action.deferred'&&['historical','untouched'].includes(e.actionId)){
@@ -1457,7 +1462,8 @@ test('C33-R3 '+scenario+' '+(interrupted?'lost ACK recovery':'ordinary execution
     assert.ok(prefix,'Decision must be durably admitted');
     assert.ok(prefix.attempts.every(a=>a.status==='terminal'));
     assert.ok(!prefix.attempts.some(a=>a.actionId==='historical'));
-    assert.deepEqual(result.events.slice(0,prefix.events.length),prefix.events);
+    const durableResult=await store.load(first.operationId);
+    assert.deepEqual(durableResult.events.slice(0,prefix.events.length),prefix.events);
     assert.deepEqual(fx.invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId),
       scenario==='selection'?['first','historical']:['first'],'only applicable selected work may invoke');
     assert.equal(result.status,'finished');
