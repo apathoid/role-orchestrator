@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C33-R3 — Execution & Recovery Semantic Parity (2026-12-11)
+
+- R2.3 baseline `685ec4e69dbeb16b0306513a639b851f9e2db8e3`, exact-HEAD five workflows SUCCESS. Corrected tests-only RED `3594d760a2e6ef4e969ee71153a2ffb946f229a1` reproduced all four R3 findings at their intended assertions. Production GREEN `dd70bf19e8d89f5775b43ea7c7b0383edad71266`: 1161/1161 root, 971/971 integration, 16/16 Linux PTY; all five workflows SUCCESS. [R3 evidence and comparative metrics](C33_CONTRACT_RELIABILITY.md#c33-r3--execution--recovery-semantic-parity-2026-12-11).
+- Ordinary final applicability includes selected authorized unreserved historical Actions, recovered closure includes same-Decision withdrawal, acknowledged technical terminal facts propagate to dependencies, and rejected selections are scoped to their Decision. No new coordination layer or persisted/model-facing change. Adjacent controls in the follow-up require their own exact-SHA CI. A218–A234 engineering disposition retained at production checkpoint; recommend engineering closure after verification and independent review.
+- Native functional/partial observations recorded separately, exact runtime SHA UNVERIFIED. C32 A217 PARTIAL / OPEN, C32.4 NO CHANGE. No C34, PR, merge or release authorization.
+
 ## C33-R2.3 — Accepted execution obligations recovery verified (2026-12-10)
 
 - R2.2 baseline `7e208a1b29e3ec1178e2c51c3eb2363a85db9090` independently accepted, exact-HEAD 5/5 SUCCESS. Tests-only RED `ad414944c7da8981f6ae0a2135537b0077fdd911` reproduced remaining P2-01 in two actual restart cases. GREEN `f5411c8b929b101f441f8812125a1f15878f2da0`: recoverableWorkers retains applicable authorized reserved/not_sent Workers independently of how selection occurred; original identity/charge, dependency ordering, technical wait and unselected historical isolation preserved. No new state or coordination layer.
