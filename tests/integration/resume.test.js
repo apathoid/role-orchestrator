@@ -1607,3 +1607,131 @@ for(const policy of ['all_requested','next_completion'])test('C33-R3 T05 rejecti
     assert.ok(!result.attempts.some(a=>['absent','dependent'].includes(a.actionId)));
   }finally{deferred.resolve();await fx.api.close();}
 });
+
+
+// A witness awaits the gate completion in the restored round. Its actual
+// invocation proves the gate task's finally (pending deletion) has run;
+// slow cannot complete before that observation. No timer establishes order.
+for(const order of ['gate-first','slow-first'])test('C33-R3.1 T01 restart '+order,{timeout:15000},async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'ro-r31-deps-'));
+  const child=fork(new URL('../fixtures/terminal-dependency-crash.js',import.meta.url),[directory,order],{silent:true});
+  const exit=once(child,'exit');let stderr='';
+  child.stderr.on('data',data=>{stderr+=data;});
+  t.after(async()=>{child.kill('SIGKILL');await exit;await fs.rm(directory,{recursive:true,force:true});});
+  const {operationId}=await Promise.race([once(child,'message').then(([message])=>message),
+    exit.then(()=>assert.fail('Child did not reach committed selection: '+stderr))]);
+  child.kill('SIGKILL');assert.deepEqual(await exit,[null,'SIGKILL']);
+  const store=createOperationStateStore(directory);await store.open();
+  const prefix=await store.load(operationId),old=prefix.attempts.find(a=>a.actionId==='gate');
+  assert.equal(prefix.status,'active');
+  assert.equal(old.status,'reserved');assert.equal(old.dispatchCertainty,'not_sent');
+  assert.ok(!prefix.attempts.some(a=>['slow','historical','witness','untouched'].includes(a.actionId)));
+  assert.equal(await fs.readFile(join(directory,'worker-invocations'),'utf8'),'first\nquick\n');
+  const witnessed=Promise.withResolvers();
+  let witnessSeen=false;
+  const current=setup({store,idPrefix:'r31-restart-',maxInvocations:12,maxConcurrentInvocations:4,
+    authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary','gate-profile']}),
+    async respond(i){
+      if(i.kind==='controller')return final(i);
+      if(i.actionId==='witness'){
+        const state=await store.load(operationId);
+        assert.equal(state.attempts.find(a=>a.attemptId===old.attemptId).outcome.terminal,'failed');
+        witnessSeen=true;witnessed.resolve();
+      }else if(i.actionId==='slow')await witnessed.promise;
+      else assert.equal(i.actionId,'historical');
+      return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};
+    }});
+  try{
+    const result=await(await current.api.resume(operationId)).completion;
+    assert.equal(witnessSeen,true);
+    assert.deepEqual(current.invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId).sort(),
+      ['historical','slow','witness'],'both terminal predecessors must release the dependent regardless of edge order');
+    assert.equal(current.respondErrors.length,0);
+    const durable=await store.load(operationId),gate=durable.attempts.find(a=>a.actionId==='gate');
+    assert.equal(durable.status,'finished');
+    assert.equal(gate.attemptId,old.attemptId);
+    assert.equal(gate.status,'terminal');assert.equal(gate.outcome.terminal,'failed');
+    assert.equal(gate.dispatchCertainty,'not_sent');assert.equal(gate.outcome.effect,'none');
+    assert.equal(gate.outcome.diagnostics[0].code,'CAPABILITY_UNAVAILABLE');
+    assert.equal(durable.events.filter(e=>e.kind==='action.rejected'&&e.actionId==='gate'&&e.code==='CAPABILITY_UNAVAILABLE').length,1);
+    assert.equal(durable.attempts.filter(a=>a.actionId==='gate').length,1);
+    assert.equal(durable.attempts.filter(a=>a.actionId==='historical').length,1);
+    assert.ok(!durable.attempts.some(a=>a.actionId==='untouched'));
+    const reserved=durable.events.findIndex(e=>e.kind==='attempt.reserved'&&e.actionId==='historical');
+    for(const id of ['gate','slow']){
+      const a=durable.attempts.find(a=>a.actionId===id);
+      assert.ok(a.status==='terminal');
+      assert.ok(durable.events.findIndex(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===a.attemptId)<reserved);
+    }
+    assert.ok(!durable.events.slice(prefix.events.length).some(e=>e.kind==='action.deferred'&&e.actionId==='historical'));
+    assert.equal(resourceSnapshot(durable).charged,resourceSnapshot(prefix).charged+4);
+    assert.deepEqual(durable.events.slice(0,prefix.events.length),prefix.events);
+    await store.assertOperationIdle(operationId);
+  }finally{witnessed.resolve();await current.api.close();await store.close();}
+});
+
+// Gate is a real dispatched Worker from round one. Round two waits for
+// slow and gate, but next_completion permits round three to withdraw gate.
+// The witness in round two observes the shared pending completion before
+// slow settles. The dependent must not re-enter execution of withdrawn gate.
+for(const order of ['gate-first','slow-first'])test('C33-R3.1 T02 shared round '+order,{timeout:15000},async t=>{
+  const {store}=await durableFixture(t);await store.open();
+  const gateEntered=Promise.withResolvers(),slowEntered=Promise.withResolvers(),witnessed=Promise.withResolvers();
+  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],expectedResult:'Result',dependsOn:[]});
+  const edge=id=>({actionId:id,kind:'after_terminal'});
+  const wait=(...ids)=>({kind:'all_requested',targets:ids.map(id=>({kind:'action',id}))});
+  let controllers=0,gateAttempt,witnessSeen=false;
+  const fx=setup({store,maxInvocations:12,maxConcurrentInvocations:5,async respond(i){
+    if(i.kind==='delegate'){
+      switch(i.actionId){
+        case 'gate':gateAttempt=i.attemptId;gateEntered.resolve();await new Promise(resolve=>{
+          if(i.signal.aborted)resolve();else i.signal.addEventListener('abort',resolve,{once:true});
+        });return {dispatchCertainty:'unknown',outcome:outcome(i.attemptId,{terminal:'unknown',effect:'unknown'})};
+        case 'quick':await gateEntered.promise;break;
+        case 'slow':slowEntered.resolve();await witnessed.promise;break;
+        case 'next':await slowEntered.promise;break;
+        case 'witness':{
+          const state=await store.load(i.operationId);
+          assert.equal(state.attempts.find(a=>a.attemptId===gateAttempt).status,'terminal');
+          witnessSeen=true;witnessed.resolve();break;
+        }
+        case 'dependent':break;
+        default:assert.fail('unexpected Worker '+i.actionId);
+      }
+      return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};
+    }
+    const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+    switch(++controllers){
+      case 1:return final(i,{contextCursor,finalAssessment:undefined,additions:[action('gate'),action('quick')],
+        waitPolicy:{...wait('quick'),kind:'next_completion'}});
+      case 2:return final(i,{contextCursor,finalAssessment:undefined,additions:[action('slow'),action('next'),
+        {...action('witness'),dependsOn:[edge('gate')]},
+        {...action('dependent'),dependsOn:(order==='gate-first'?['gate','slow']:['slow','gate']).map(edge)}],
+        waitPolicy:{...wait('next'),kind:'next_completion'}});
+      case 3:return final(i,{contextCursor,finalAssessment:undefined,cancellations:['gate'],waitPolicy:wait('dependent','slow','witness')});
+      case 4:return final(i,{contextCursor});
+      default:assert.fail('unexpected Controller');
+    }
+  }});
+  try{
+    const result=await(await fx.api.submit(request())).completion;
+    assert.equal(witnessSeen,true);
+    assert.deepEqual(fx.invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId).sort(),
+      ['dependent','gate','next','quick','slow','witness'],'shared terminal predecessor must release the dependent regardless of edge order');
+    assert.equal(result.status,'finished');
+    assert.equal(controllers,4);
+    assert.equal(fx.respondErrors.length,0);
+    const durable=await store.load(result.operationId),gate=durable.attempts.find(a=>a.actionId==='gate');
+    assert.equal(gate.attemptId,gateAttempt);assert.equal(gate.status,'terminal');
+    assert.equal(gate.outcome.effect,'unknown');
+    assert.equal(durable.attempts.filter(a=>a.actionId==='gate').length,1);
+    assert.equal(durable.attempts.filter(a=>a.actionId==='dependent').length,1);
+    assert.equal(durable.events.filter(e=>e.kind==='action.cancelled'&&e.actionId==='gate').length,1);
+    const reserved=durable.events.findIndex(e=>e.kind==='attempt.reserved'&&e.actionId==='dependent');
+    for(const id of ['gate','slow']){
+      const a=durable.attempts.find(a=>a.actionId===id);
+      assert.ok(durable.events.findIndex(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===a.attemptId)<reserved);
+    }
+    assert.ok(!durable.events.some(e=>e.kind==='action.deferred'&&e.actionId==='dependent'));
+  }finally{gateEntered.resolve();slowEntered.resolve();witnessed.resolve();await fx.api.close();}
+});
