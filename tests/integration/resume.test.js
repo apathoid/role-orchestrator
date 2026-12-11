@@ -1402,3 +1402,135 @@ for(const shifted of [false,true])test('C33-R2.3 '+(shifted?'T02 reserved predec
     await store.assertOperationIdle(operationId);
   }finally{await current.api.close();await store.close();}
 });
+
+
+// C33-R3: the same accepted Decision at the same durable boundary must
+// have the same meaning with and without a lost acknowledgement.
+for(const scenario of ['selection','withdrawal','conflict'])for(const interrupted of [false,true])
+test('C33-R3 '+scenario+' '+(interrupted?'lost ACK recovery':'ordinary execution'),{timeout:15000},async t=>{
+  const {store}=await durableFixture(t);await store.open();
+  const deferred=Promise.withResolvers();
+  let controllers=0,prefix,failed=false;
+  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
+  const historical={...action('historical'),dependsOn:[{actionId:'first',kind:'after_model_acceptance'}]};
+  const wait=id=>({kind:'all_requested',targets:[{kind:'action',id}]});
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    const e=next.events.at(-1),result=await store.commit(id,revision,next,...rest);
+    if(result.kind==='committed'){
+      if(e?.kind==='action.deferred'&&e.actionId==='historical')deferred.resolve();
+      if(e?.kind==='controller.responded'&&e.decision.acceptedActionIds?.includes('first')){
+        prefix=await store.load(id);
+        if(interrupted&&!failed){failed=true;return {kind:'unavailable'};}
+      }
+    }
+    return result;
+  }},maxInvocations:scenario==='withdrawal'?4:6,maxConcurrentInvocations:3,
+  async respond(i){
+    if(i.kind==='delegate'){
+      if(i.actionId==='first')await deferred.promise;
+      return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};
+    }
+    const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
+    switch(++controllers){
+      case 1:return final(i,{contextCursor,finalAssessment:undefined,additions:[action('first'),historical],waitPolicy:wait('first')});
+      case 2:return final(i,{contextCursor});
+      case 3:return final(i,{contextCursor,acceptedActionIds:['first'],waitPolicy:wait('historical'),
+        ...(scenario==='conflict'?{additions:[{...historical,objective:'Conflicting definition'}],finalAssessment:undefined}:
+          {finalAssessment:{...decision().finalAssessment,answer:scenario==='withdrawal'?'Exact accepted final':'Preliminary'},
+            ...(scenario==='withdrawal'?{cancellations:['historical']}: {})})});
+      case 4:return final(i,{contextCursor,finalAssessment:{...decision().finalAssessment,answer:'After continuation'}});
+      default:assert.fail('unexpected Controller');
+    }
+  }});
+  try{
+    const first=await(await fx.api.submit(request())).completion;
+    assert.equal(first.status,'finished');
+    assert.ok(first.events.some(e=>e.kind==='action.deferred'&&e.actionId==='historical'));
+    assert.ok(!first.attempts.some(a=>a.actionId==='historical'));
+    const task=await fx.api.resume(first.operationId,{requestId:'r3-follow',text:'Continue'});
+    let result;
+    if(interrupted){
+      await assert.rejects(task.completion,{code:'STORE_UNAVAILABLE'});
+      assert.equal(failed,true);
+      result=await(await fx.api.resume(first.operationId)).completion;
+    }else result=await task.completion;
+    assert.ok(prefix,'Decision must be durably admitted');
+    assert.ok(prefix.attempts.every(a=>a.status==='terminal'));
+    assert.ok(!prefix.attempts.some(a=>a.actionId==='historical'));
+    assert.deepEqual(result.events.slice(0,prefix.events.length),prefix.events);
+    assert.deepEqual(fx.invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId),
+      scenario==='selection'?['first','historical']:['first'],'only applicable selected work may invoke');
+    assert.equal(result.status,'finished');
+    assert.equal(result.assessment.answer,scenario==='withdrawal'?'Exact accepted final':'After continuation');
+    assert.equal(controllers,scenario==='withdrawal'?3:4);
+    assert.equal(result.events.filter(e=>e.kind==='attempt.reserved'&&e.actionId==='historical').length,scenario==='selection'?1:0);
+    if(scenario==='conflict'){
+      assert.ok(prefix.events.at(-1).admissions.some(a=>a.kind==='rejected'&&a.actionId==='historical'&&a.code==='IDENTITY_CONFLICT'));
+    }
+    if(scenario==='withdrawal'){
+      assert.equal(resourceSnapshot(result).remaining,0);
+      assert.equal(result.events.filter(e=>e.kind==='action.cancelled'&&e.actionId==='historical').length,1);
+    }
+    if(scenario==='selection'){
+      const a=result.attempts.find(a=>a.actionId==='historical');
+      assert.equal(a.outcome.terminal,'completed');
+      const receipt=result.events.findIndex(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===a.attemptId);
+      assert.ok(result.events.findIndex(e=>e.kind==='controller.responded'&&e.decision.finalAssessment?.answer==='After continuation')>receipt);
+    }
+    assert.equal(fx.respondErrors.length,0);
+  }finally{deferred.resolve();await fx.api.close();}
+});
+
+// Reuse the valid dependency-acquired reservation crash prefix. Both a
+// provider's failed/not_sent result and an unavailable catalog profile
+// must unblock after_terminal, without manufacturing an extra Attempt.
+for(const available of [true,false])test('C33-R3 terminal predecessor '+(available?'provider failure':'catalog rejection')+' after restart',{timeout:15000},async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'ro-r3-terminal-'));
+  const child=fork(new URL('../fixtures/historical-action-crash.js',import.meta.url),[directory,'predecessor-shifted'],{silent:true});
+  const exit=once(child,'exit');let stderr='';
+  child.stderr.on('data',data=>{stderr+=data;});
+  t.after(async()=>{child.kill('SIGKILL');await exit;await fs.rm(directory,{recursive:true,force:true});});
+  const {operationId}=await Promise.race([
+    once(child,'message').then(([message])=>message),
+    exit.then(()=>assert.fail('Child did not reach predecessor reservation boundary: '+stderr))
+  ]);
+  child.kill('SIGKILL');assert.deepEqual(await exit,[null,'SIGKILL']);
+  const store=createOperationStateStore(directory);await store.open();
+  const prefix=await store.load(operationId);
+  const old=prefix.attempts.find(a=>a.actionId==='gate');
+  assert.equal(prefix.status,'waiting');
+  assert.equal(old.status,'reserved');assert.equal(old.dispatchCertainty,'not_sent');
+  assert.equal(resourceSnapshot(prefix).remaining,1);
+  assert.ok(!prefix.attempts.some(a=>a.actionId==='historical'));
+  const current=setup({store,idPrefix:'r3-terminal-',maxInvocations:10,maxConcurrentInvocations:3,
+    authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary','gate-profile']}),
+    extraCatalog:available?[{kind:'profile',value:{profileId:'gate-profile',providerId:'fixture',model:'fake'}}]:[],
+    async respond(i){
+      assert.equal(i.kind,'delegate','local Controller failure must not be automatically retried');
+      if(i.actionId==='gate'){
+        assert.equal(i.attemptId,old.attemptId);
+        return {dispatchCertainty:'not_sent',outcome:outcome(i.attemptId,{terminal:'failed',diagnostics:[{code:'CAPABILITY_UNAVAILABLE'}]})};
+      }
+      assert.equal(i.actionId,'historical');
+      const state=await store.load(operationId);
+      assert.equal(state.attempts.find(a=>a.attemptId===old.attemptId).outcome.terminal,'failed');
+      return {dispatchCertainty:'sent',outcome:outcome(i.attemptId)};
+    }});
+  try{
+    const result=await(await current.api.resume(operationId)).completion;
+    assert.deepEqual(current.invocations.map(i=>i.actionId),available?['gate','historical']:['historical'],
+      'dependent must invoke after confirmed terminal predecessor failure');
+    assert.equal(current.respondErrors.length,0);
+    const gate=result.attempts.find(a=>a.attemptId===old.attemptId);
+    assert.equal(gate.outcome.terminal,'failed');assert.equal(gate.dispatchCertainty,'not_sent');
+    assert.equal(gate.outcome.diagnostics[0].code,'CAPABILITY_UNAVAILABLE');
+    assert.equal(result.attempts.filter(a=>a.actionId==='gate').length,1);
+    assert.equal(result.attempts.filter(a=>a.actionId==='historical').length,1);
+    const receipt=result.events.findIndex(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===old.attemptId);
+    assert.ok(result.events.findIndex(e=>e.kind==='attempt.reserved'&&e.actionId==='historical')>receipt);
+    assert.deepEqual(result.events.slice(0,prefix.events.length),prefix.events);
+    assert.deepEqual(result.waiting,prefix.waiting);
+    assert.equal(resourceSnapshot(result).remaining,0);
+    await store.assertOperationIdle(operationId);
+  }finally{await current.api.close();await store.close();}
+});
