@@ -194,11 +194,13 @@ test('C18R.4 lost ACK after durable controller.responded preserves one acceptanc
  try{
    const state=await (await after.api.resume(operationId)).completion;
    assert.equal(state.status,'finished');
-   assert.equal(after.invocations.length,1,'only a fresh Controller invocation is permitted');
-   assert.equal(state.events.filter(e=>e.kind==='controller.responded').length,2);
+   assert.equal(after.invocations.length,0,'an admitted final Assessment requires only local settlement');
+   assert.equal(state.events.filter(e=>e.kind==='controller.responded').length,1);
+   assert.equal(state.assessment.answer,'Original completed intent');
    assert.equal(state.events.filter(e=>e.kind==='controller.responded'
      && e.decision.finalAssessment?.answer==='Original completed intent').length,1);
-   assert.equal(state.attempts.length,2);
+   assert.equal(state.attempts.length,1);
+   assert.deepEqual(state.assessment,state.events.find(e=>e.kind==='controller.responded').decision.finalAssessment);
  }finally{await after.api.close();}
 });
 
@@ -375,6 +377,10 @@ test('C22-R2 actual MCP advisory attachment refs match resolved Worker handoff a
       assert.deepEqual(invocation.attachments,attachments.slice(0,2));
       assert.ok(invocation.context.some(item=>item.ref===canonical && item.value==='observed alias'));
       assert.ok(invocation.context.some(item=>item.ref==='finding:local'));
+      assert.ok(invocation.context.some(item=>item.ref==='host:user-skill:request-attachment'));
+      const skill=await invocation.contextAccess.fetch('host:user-skill:request-attachment');
+      assert.equal(skill.kind,'available');
+      assert.equal(skill.item.value.name,'review-skill');
       assert.ok(!invocation.attachments.some(item=>item.ref==='provider-alias'));
       return {dispatchCertainty:'sent',outcome:outcome(invocation.attemptId),output:'worker completed'};
     }
@@ -398,25 +404,30 @@ test('C22-R2 actual MCP advisory attachment refs match resolved Worker handoff a
     try{
       const first=await submit({...candidate,additions:[{...action,contextRefs:[...action.contextRefs,'missing']}]});
       assert.equal(first.kind,'proposal_pending');assert.equal(first.registered,true);
-      assert.deepEqual(first.preflight.issues,[{path:'$.additions[0].contextRefs[4]',
-        expected:'a visible observation, finding or attachment reference',availability:'not_in_snapshot'}]);
+      assert.deepEqual(first.preflight,{kind:'unchecked',reason:'unavailable',advisory:true});
       const corrected=await submit(candidate,first.proposalRef);
       assert.equal(corrected.kind,'proposal_pending');
       assert.deepEqual(corrected.preflight.issues,[]);
+      const skill=await invocation.contextAccess.fetch('host:user-skill:request-attachment');
+      assert.equal(skill.kind,'available');
+      assert.equal(skill.item.value.name,'review-skill');
+      const withSkill=await submit({...candidate,additions:[{...action,contextRefs:[...action.contextRefs,'host:user-skill:request-attachment']}]},corrected.proposalRef);
+      assert.equal(withSkill.kind,'proposal_pending');
+      assert.deepEqual(withSkill.preflight,{kind:'unchecked',reason:'unavailable',advisory:true});
       const selected=await bridge.finalizeDecision();
       assert.equal(selected.kind,'intent');
       return {...final(invocation),controllerDeclaration:{kind:'intent',value:selected.value}};
     }finally{bridge.close();}
   }});
   try{
-    const state=await(await api.submit(request({requestId:'request-attachment',attachments}))).completion;
+    const state=await(await api.submit(request({requestId:'request-attachment',attachments,agentSkill:{name:'review-skill',path:'skills/review/SKILL.md',source:'project'}}))).completion;
     assert.deepEqual(respondErrors,[]);
     assert.equal(state.status,'finished');
     assert.equal(state.events.filter(e=>e.kind==='controller.invalid_proposal').length,0);
     const worker=invocations.find(item=>item.kind==='delegate');
     assert.ok(worker);
     const responded=state.events.find(e=>e.kind==='controller.responded');
-    assert.deepEqual(responded.decision.additions[0].contextRefs,['document','request-attachment',canonical,'finding:local']);
+    assert.deepEqual(responded.decision.additions[0].contextRefs,['document','request-attachment',canonical,'finding:local','host:user-skill:request-attachment']);
   }finally{await api.close();}
 });
 

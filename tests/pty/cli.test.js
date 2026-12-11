@@ -330,3 +330,26 @@ test('C17 actual Linux PTY compact cancellation progress and one summary, direct
     assert.equal(owner.exitCode,null);
   }finally{owner.kill('SIGINT');await closed;}
 }));
+
+
+test('C33-R2 actual PTY local resume shows settlement without new invocation',{timeout:15000},()=>withOwnedRun('C33R2-pty-local',async cwd=>{
+  const {seedAcceptedFinal}=await import('../fixtures/c33-local-prefix.js');
+  const {createOperationStateStore}=await import('../../src/adapters/state/operation-store.js');
+  const path=await config(cwd),directory=join(cwd,'state');
+  const {id,assessment,prefix}=await seedAcceptedFinal(directory,cwd);
+  const output=await tty(cwd,['resume',id,'--config',path,'--presentation','detailed'],undefined,/Exact local answer 🧪/,
+    {...process.env,NO_COLOR:'1',TERM:'xterm-256color'},100);
+  assert.equal((output.match(/Exact local answer 🧪/g)??[]).length,1);
+  assert.equal((output.match(/No Host rewrite/g)??[]).length,1);
+  assert.match(output,/Action cancelled/);assert.match(output,/reported effect=unknown/);
+  assert.match(output,/Unknown effects\/outcomes remain/);
+  assert.doesNotMatch(output,/Invocation dispatched/);
+  assert.ok(output.indexOf('No Host rewrite')<output.indexOf('Operation partial'));
+  const store=createOperationStateStore(directory);await store.open();
+  try{
+    const result=await store.load(id);
+    assert.equal(result.status,'finished');assert.deepEqual(result.assessment,assessment);
+    assert.deepEqual(result.events.slice(0,prefix.events.length),prefix.events);
+    assert.equal(result.attempts.length,4);assert.equal(result.generation,prefix.generation);
+  }finally{await store.close();}
+}));

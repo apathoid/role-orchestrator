@@ -1725,3 +1725,109 @@ test('C28-R3 ACP synthetic correction survives failed reservation and actual Sto
     const f=await fragmentedCorrection({createAcpProvider,createLocalStateStore,setup},cwd,{mode:'schema',reopen:true});
     assertCorrectionIdentity(f,'schema');
   }));
+
+test('C33 ACP required bridge uses effective client capabilities after HTTP MCP refusal',linux,()=>withOwnedRun('C33-effective-bridge',async cwd=>{
+  const externalTools={list:()=>[{id:'external',description:'External read',effect:'read',inputSchema:{type:'object'}}],
+    async call(){return {status:'completed',effect:'none',output:'not called'};}};
+  for(const effective of [false,true]){
+    let sent=0;
+    const endpoint=provider(cwd,'basic',{mcpBridge:true,bridge:{'fs/read_text_file':async()=>({content:'fixture'})},
+      bridgeCapabilities:()=>({fs:{readTextFile:effective}}),
+      promptReporter:(_invocation,phase)=>{if(phase==='send_attempted')sent++;}});
+    await using call=await invoke(endpoint,{requiredCapabilities:['tools.bridge'],externalTools});
+    const result=await call.completion;
+    if(effective){
+      assert.equal(result.outcome.terminal,'completed',JSON.stringify(result));
+      assert.equal(sent,1);
+    }
+    else{
+      assert.equal(result.outcome.diagnostics[0]?.code,'CAPABILITY_UNAVAILABLE');
+      assert.equal(result.dispatchCertainty,'not_sent');
+      assert.equal(result.outcome.effect,'none');
+      assert.equal(sent,0);
+    }
+  }
+}));
+
+
+test('C33-R1 ACP effective external bridge matrix and owned MCP cleanup', {...linux,timeout:30000},()=>withOwnedRun('C33R1-bridge-matrix',async root=>{
+  const {Server}=await import('node:net');
+  const original=Server.prototype.listen,servers=[];
+  Server.prototype.listen=function(...args){servers.push(this);return original.apply(this,args);};
+  try{
+    for(const row of [
+      {name:'external-http',http:true,external:true,required:true,allowed:true,created:true,names:['external']},
+      {name:'empty-http',http:true,required:true,allowed:false,created:true},
+      {name:'control-http',http:true,control:true,required:true,allowed:false,created:true},
+      {name:'retrieval-http',http:true,retrieval:true,required:true,allowed:false,created:true},
+      {name:'client-http',http:true,client:true,required:true,allowed:true,created:true,names:[]},
+      {name:'client-no-http',client:true,required:true,allowed:true,created:false,names:[]},
+      {name:'external-no-http',external:true,required:true,allowed:false,created:false},
+      {name:'optional-http',http:true,allowed:true,created:true,names:[]},
+      {name:'optional-no-http',allowed:true,created:false,names:[]},
+    ]){
+      const cwd=join(root,row.name);await mkdir(cwd);
+      const externalTools={list:()=>row.external?[{id:'external',description:'Read external',effect:'read',inputSchema:{type:'object'}}]:[],
+        async call(){assert.fail('tools/list must not execute a tool');}};
+      const contextAccess=row.retrieval?{async list(){return {kind:'available',items:[]};},async fetch(){return {kind:'unavailable'};}}:undefined;
+      const endpoint=provider(cwd,row.http?'c33r1-bridge-http':'c33r1-bridge-no-http',{
+        mcpBridge:true,controllerIntent:row.control?'prefer_mcp':undefined,
+        bridge:{'fs/read_text_file':async()=>({content:'fixture'})},bridgeCapabilities:()=>({fs:{readTextFile:!!row.client}})});
+      const offset=servers.length;
+      await using call=await invoke(endpoint,{kind:row.control?'controller':'delegate',externalTools,contextAccess,requiredCapabilities:row.required?['tools.bridge']:[]});
+      const result=await call.completion;
+      await call.close();
+      const caps=JSON.parse(await readFile(join(cwd,'c33r1-initialize.json'),'utf8'));
+      assert.equal(caps.fs.readTextFile,!!row.client,row.name);
+      assert.equal(caps.fs.writeTextFile,false,row.name);
+      assert.equal(caps.terminal,false,row.name);
+      assert.equal(servers.length-offset,row.created?1:0,row.name);
+      for(const server of servers.slice(offset))assert.equal(server.listening,false,row.name+' MCP server must close');
+      if(row.allowed){
+        assert.equal(result.outcome.terminal,'completed',JSON.stringify({row,result}));
+        assert.equal(result.dispatchCertainty,'sent');
+        assert.deepEqual(JSON.parse(result.output),row.names);
+        const advertised=JSON.parse(await readFile(join(cwd,'c33r1-session.json'),'utf8'));
+        assert.equal(advertised.length,row.created?1:0);
+        await access(join(cwd,'closed'));
+      }else{
+        assert.equal(result.outcome.diagnostics[0].code,'CAPABILITY_UNAVAILABLE',row.name);
+        assert.equal(result.dispatchCertainty,'not_sent');
+        assert.equal(result.outcome.effect,'none');
+        await assert.rejects(access(join(cwd,'c33r1-session.json')),{code:'ENOENT'});
+      }
+    }
+  }finally{Server.prototype.listen=original;}
+}));
+
+for(const mode of ['legacy','text','mcp','fallback'])test('C33-R1 actual ACP correction with ordered input '+mode,{...linux,timeout:20000},()=>withOwnedRun('C33R1-wire-'+mode,async cwd=>{
+  await mkdir(join(cwd,'state'));
+  const store=createLocalStateStore(join(cwd,'state'));await store.open();
+  const measured=[];
+  const endpoint=provider(cwd,'c33r1-correction-'+mode,{
+    orderedContent:true,mcpBridge:['mcp','fallback'].includes(mode),controllerIntent:mode==='legacy'?undefined:mode==='text'?'text':'prefer_mcp',
+    promptReporter:(_inv,phase,details,prompt)=>{if(phase==='prepared')measured.push({details,prompt});}
+  });
+  const calls=[];
+  const wrapped={...endpoint,async invoke(handle,inv,observe,activity){
+    calls.push(inv);return endpoint.invoke(handle,inv,observe,activity);
+  }};
+  const fx=setup({store,profile,provider:wrapped,maxInvocations:3});
+  try{
+    const {text:_text,...input}=request({workspaceContext:{cwd},userConstraints:['Literal author (your profileId) 🧪']});
+    const result=await(await fx.api.submit({...input,content:[{kind:'text',text:'Ordered task 🧪'},
+      {kind:'link',uri:'file:///fixture-link',metadata:{name:'fixture link'}},{kind:'text',text:'Trailing literal'}]})).completion;
+    assert.equal(result.status,'finished',JSON.stringify(result.waiting));
+    assert.equal(result.assessment.answer,'Exact corrected answer 🧪\n');
+    assert.equal(calls.length,2);
+    const wire=(await readFile(join(cwd,'c33r1-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
+    assert.equal(wire.length,2);
+    const expected=calls[1].context.filter(item=>item.ref==='host:decision-error');
+    assert.equal(expected.length,1);
+    assert.deepEqual(wire[1].context.filter(item=>item.ref==='host:decision-error'),JSON.parse(JSON.stringify(expected)));
+    assert.ok(!wire[0].context.some(item=>item.ref==='host:decision-error'));
+    assert.equal(measured.length,2);
+    for(let i=0;i<wire.length;i++)assert.equal(measured[i].prompt,wire[i].prompt);
+    assert.equal(result.events.filter(event=>event.kind==='controller.invalid_proposal').length,1);
+  }finally{await fx.api.close();await store.close();}
+}));

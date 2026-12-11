@@ -2,6 +2,16 @@
 
 Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
 
+## Unreleased — C33 / C33-R1 / C33-R2 — Reliability and contract consistency
+
+- Preserve accepted cancellation intent and exact final Assessment across interrupted settlement. Local authorized finalization no longer depends on a retired Controller or an optional provider lookup; retain actual unknown effects and model-owned continuation semantics.
+- Extend accepted-final settlement to retained same-runtime Workers and late writers without fresh Controller resolution or optional status lookup. Recognize historical cancelled/rejected Actions without Attempts at the original final admission boundary, preserve live continuation, and confirm unacknowledged cancellation records before recovery abort. Correlated CLI acceptance precedes settlement progress.
+- Preserve model-owned continuation after explicitly reselecting a deferred historical Action; stop named Workers once withdrawal is confirmed even if later technical record restoration fails, retaining truthful Store errors and effect uncertainty.
+- Restore explicitly reselected historical Actions across process restart, retaining authorized unsent reservation identity and charge; a later wait target does not cancel earlier selected work. Unselected historical work is not automatically reactivated.
+- Preserve applicable authorized unsent Worker reservations arising through model-authored dependencies on restart, including original Attempt identity and charge, without restoring unselected historical admissions or replaying dispatched effects.
+- Keep ordinary and recovered final applicability consistent for newly selected historical Actions and same-Decision withdrawal, preserve terminal dependency facts after local technical settlement, and exclude rejected proposals from recovered selections without revoking earlier valid work.
+- Include isolated effect uncertainty in Worker technical facts; preserve active correction across delivery enrichment; check effective ACP integration bridge and avoid false advisory missing-context claims. No new mandatory workflow or native capability restriction. Verification and limitations: [C33 evidence](https://github.com/apathoid/role-orchestrator/blob/b37c35a4c58ac4593f5bd6ad4fa3b555682bbef7/docs/roadmap/C33_CONTRACT_RELIABILITY.md#c33-r1--review-remediation-and-engineering-evidence-2026-12-10).
+
 ## Unreleased — C32-R1 — Knowledge guidance consistency
 
 - Present concise shared knowledge guidance independently of selected history, avoiding a stale handoff decision and additional history traversal. Preserve scoped context, ordinary output and existing request identity.

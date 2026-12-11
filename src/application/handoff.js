@@ -137,7 +137,7 @@ export async function materializeSkillInstructions(selected, catalog, maxBytes, 
 export function handoffContext(operation, refs, maxBytes, lookups,projectText=false) {
   const selected = new Set(refs);
   const facts = coordinationFacts(operation, lookups);
-  const includeFacts = facts.unresolvedAttempts.length || facts.cancellations.length;
+  const includeFacts = facts.unresolvedAttempts.length || facts.cancellations.length || facts.effectUncertainties.length;
   const factsRef = 'host:operation-state';
   if (includeFacts) selected.delete(factsRef);
   /** @type {Map<string, ContextItem>} */

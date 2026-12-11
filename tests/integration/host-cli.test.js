@@ -208,3 +208,66 @@ test('C24 CLI lists shared settings and skills without a Store, applies explicit
   assert.notEqual(changedSkill.status,0);
   assert.match(changedSkill.stderr,/IDENTITY_CONFLICT/);
 }));
+
+
+test('C33-R1 CLI final text and JSON preserve answer and separate unknown effect',()=>withOwnedRun('C33R1-cli-effect',async(cwd,spawn)=>{
+  const config=join(cwd,'config.json');
+  await writeFile(config,JSON.stringify({schemaVersion:1,controllerProfile:'primary',
+    profiles:{primary:{provider:'test',model:'fixture'}},providers:{test:{adapter:'host-fixture'}},
+    storage:{directory:'state'},
+    plugins:[{id:'host-fixture',module:fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url))}]}));
+  const args=[entry,'run','c33r1-final-unknown','--config',config,'--presentation','compact'];
+  const exact='Exact final 🧪\nNo Host rewrite';
+  const text=spawn(process.execPath,args,{cwd});
+  assert.equal(text.status,0,text.stderr);
+  assert.equal(text.stdout,exact+'\n');
+  assert.match(text.stderr,/unknown/i);
+  const json=spawn(process.execPath,[...args,'--format','json'],{cwd});
+  assert.equal(json.status,0,json.stderr);
+  const state=JSON.parse(json.stdout);
+  assert.equal(state.status,'finished');assert.equal(state.assessment.answer,exact);
+  assert.equal(state.attempts.length,4);
+  assert.equal(state.attempts.find(a=>a.actionId==='slow').effect,'unknown');
+}));
+
+
+// A reducer-generated scoped prefix is a valid interrupted Operation,
+// not a mocked CLI response. The historical profile no longer exists.
+test('C33-R2 actual CLI local resume publishes correlated settlement and exact final',()=>withOwnedRun('C33R2-cli-local',async(cwd,spawn)=>{
+  const {createOperationStateStore}=await import('../../src/adapters/state/operation-store.js');
+  const config=join(cwd,'config.json'),directory=join(cwd,'state');
+  // If the executor is invoked, the launch cannot succeed.
+  await writeFile(config,JSON.stringify({schemaVersion:1,controllerProfile:'primary',
+    profiles:{primary:{provider:'test',model:'fixture'}},
+    providers:{test:{adapter:'acp',launch:{command:'/definitely/missing/role-orchestrator-fixture'}}},
+    storage:{directory:'state'}}));
+  const {seedAcceptedFinal}=await import('../fixtures/c33-local-prefix.js');
+  const {id,exact,assessment,prefix}=await seedAcceptedFinal(directory,cwd);
+  const store=createOperationStateStore(directory);await store.open();
+  try{
+    const args=[entry,'resume',id,'--config',config,'--presentation','detailed'];
+    const json=spawn(process.execPath,[...args,'--format','json'],{cwd});
+    assert.equal(json.status,0,json.stderr);
+    const view=JSON.parse(json.stdout);
+    assert.equal(view.operationId,id);assert.deepEqual(view.assessment,assessment);
+    assert.equal(view.status,'finished');assert.equal(view.attempts.length,4);
+    assert.equal(view.attempts.find(a=>a.actionId==='reserved').dispatchCertainty,'not_sent');
+    assert.equal(view.attempts.find(a=>a.actionId==='reserved').effect,'none');
+    assert.equal(view.attempts.find(a=>a.actionId==='dispatched').effect,'unknown');
+    assert.match(json.stderr,/Unknown effects\/outcomes remain/);
+    assert.equal((json.stderr.match(/Role Orchestrator · detailed/g)??[]).length,1);
+    assert.match(json.stderr,/Action cancelled/);
+    assert.match(json.stderr,/reported effect=unknown/);
+    assert.doesNotMatch(json.stderr,/Invocation dispatched/);
+    const finished=await store.load(id);
+    assert.deepEqual(finished.events.slice(0,prefix.events.length),prefix.events);
+    assert.equal(finished.generation,prefix.generation);
+    assert.equal(finished.events.filter(e=>e.kind==='action.cancelled').length,3);
+    const text=spawn(process.execPath,args,{cwd});
+    assert.equal(text.status,0,text.stderr);assert.equal(text.stdout,exact+'\n');
+    assert.match(text.stderr,/Unknown effects\/outcomes remain/);
+    assert.doesNotMatch(text.stderr,/Action cancelled|reported effect=unknown|Invocation dispatched/);
+    assert.deepEqual(await store.load(id),finished);
+    await store.assertOperationIdle(id);
+  }finally{await store.releaseOperation(id);await store.close();}
+}));

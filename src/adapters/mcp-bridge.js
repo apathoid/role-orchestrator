@@ -481,6 +481,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
   const { port } = address;
   return {
     url: 'http://127.0.0.1:' + port + path,
+    hasExternalTools: externalNames.size > 0,
     decisionToolName,contextListToolName,contextFetchToolName,evidenceListToolName,evidenceFetchToolName,
     finalizeDecision: pendingDecision ? () => pendingDecision.finalize() : undefined,
     close() {

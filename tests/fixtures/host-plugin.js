@@ -7,11 +7,18 @@ import { assessment, outcome } from './core.js';
 export const manifest = { id: 'host-fixture', version: '1', apiVersion: 1, exports: ['createProvider'] };
 
 export function createProvider({ providerId }) {
+  const started=new Map();
   return {
     async describe() { return { providerId, maxConcurrency: null, capabilities: {} }; },
     async open() { return { sessionId: crypto.randomUUID() }; },
     async invoke(_session, invocation, observe, activity) {
       if (invocation.kind === 'delegate') {
+        if(invocation.objective==='c33r1-slow'){
+          started.get(invocation.operationId).resolve();
+          await new Promise(resolve=>{if(invocation.signal.aborted)resolve();else invocation.signal.addEventListener('abort',resolve,{once:true});});
+          return {dispatchCertainty:'unknown',outcome:outcome(invocation.attemptId,{terminal:'unknown',effect:'unknown'})};
+        }
+        if(invocation.objective==='c33r1-fast')await started.get(invocation.operationId).promise;
         if (invocation.objective === 'quick-relay') {
           while (true) {
             try { await access(join(invocation.workspaceContext.cwd, 'relay-ready')); break; }
@@ -41,6 +48,16 @@ export function createProvider({ providerId }) {
       if (latest === 'tty-control') return final(invocation, {finalAssessment:assessment({author:invocation.profile.profileId,answer:unsafe,overall:'complete'})});
       if (original === 'clarify' && latest === 'clarify') {
         return final(invocation, { finalAssessment: undefined, clarification: { question: 'What scope?' } });
+      }
+      if(latest==='c33r1-final-unknown'){
+        if(!started.has(invocation.operationId)){
+          started.set(invocation.operationId,Promise.withResolvers());
+          const additions=['fast','slow'].map(actionId=>({kind:'delegate',actionId,profileId:invocation.profile.profileId,
+            objective:'c33r1-'+actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
+          return final(invocation,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:[{kind:'action',id:'fast'}]}});
+        }
+        started.delete(invocation.operationId);
+        return final(invocation,{cancellations:['slow'],finalAssessment:assessment({author:invocation.profile.profileId,answer:'Exact final 🧪\nNo Host rewrite',overall:'complete'})});
       }
       if (latest === 'relay-clarify') {
         if (invocation.context.some(item => item.value === 'Worker completed')) {

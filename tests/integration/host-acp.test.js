@@ -4856,3 +4856,113 @@ for(const mode of ['finished','background','background-invoke','background-artif
     },
   });
 });
+
+
+
+// The question boundary intentionally prohibits new Worker reservations.
+// Exercise a delayed Stop from the completed foreground on the next active
+// continuation, when an authorized Worker genuinely waits for a slot.
+test('C33-R1 stale foreground Stop preserves queued Worker on active continuation',{timeout:15000},async()=>{
+  const peerHeld=Promise.withResolvers(),peerRelease=Promise.withResolvers(),firstHeld=Promise.withResolvers(),firstRelease=Promise.withResolvers(),queued=Promise.withResolvers();
+  let op,controllers=0,heldAction,queuedSignal,artifactRef;
+  await sessionCloseCase('C33R1-stale-queue',async({store,fx,send,create,journal,messages})=>{
+    const id=await create(),peer=await create();
+    const independent=send(peer,'peer','peer');independent.catch(()=>{});
+    const peerId=await peerHeld.promise,peerBefore=await store.load(peerId);
+    assert.equal((await send(id,'work','old')).stopReason,'end_turn');
+    const old=(await journal(id)).operations[0],waiting=await store.load(old);
+    assert.equal(waiting.status,'waiting');op=old;
+    const pending=send(id,'answer','next');pending.catch(()=>{});
+    const [runningAction,queuedAction]=await Promise.race([Promise.all([firstHeld.promise,queued.promise]),delay(4000).then(()=>assert.fail('queue barrier: '+JSON.stringify({controllers,invocations:fx.invocations.map(i=>[i.kind,i.actionId]),errors:fx.respondErrors.map(String)})))]);
+    assert.notEqual(runningAction,queuedAction);
+    const before=await store.load(op);
+    assert.equal(before.status,'active');
+    assert.ok(before.attempts.some(a=>a.actionId===runningAction&&a.status==='dispatched'));
+    assert.ok(!before.attempts.some(a=>a.actionId===queuedAction));
+    assert.ok(before.events.some(e=>e.kind==='action.deferred'&&e.actionId===queuedAction&&e.resource==='concurrency'));
+    await assert.rejects(fx.api.cancel(op,'client',true,waiting.request.requestId),{code:'STALE_CANCELLATION'});
+    assert.deepEqual(await store.load(op),before);
+    assert.deepEqual(await store.load(peerId),peerBefore);
+    assert.deepEqual(fx.cancellations,[]);
+    firstRelease.resolve();
+    assert.equal((await pending).stopReason,'end_turn');
+    const after=await store.load(op),worker=after.attempts.find(a=>a.actionId===queuedAction);
+    assert.equal(after.status,'finished');
+    assert.equal(worker.outcome.terminal,'completed');assert.equal(worker.outcome.effect,'none');
+    assert.equal(worker.dispatchCertainty,'sent');assert.ok(queuedSignal&&!queuedSignal.aborted);
+    assert.equal(fx.invocations.filter(i=>i.actionId===queuedAction).length,1);
+    assert.deepEqual(fx.cancellations,[]);assert.deepEqual(fx.respondErrors,[]);
+    const observation=after.events.find(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===worker.attemptId).observations.find(o=>o.ref===artifactRef);
+    assert.equal(observation.provenance.sourceId,worker.attemptId);
+    const artifact=await store.readArtifact(observation.artifact,observation.artifact.size,op);
+    assert.equal(artifact.kind,'available');assert.deepEqual(Buffer.from(artifact.bytes),Buffer.from('queued Worker artifact'));
+    assert.deepEqual(await store.load(peerId),peerBefore);
+    assert.ok(messages.some(m=>m.sessionId===id&&m.update.content?.text==='Direct answer'));
+    await store.assertOperationIdle(op);
+    peerRelease.resolve();assert.equal((await independent).stopReason,'end_turn');
+  },{
+    maxInvocations:8,maxConcurrentInvocations:2,
+    cleanup:()=>{peerRelease.resolve();firstRelease.resolve();},
+    wrapStore:store=>({...store,async commit(id,revision,next,...rest){
+      const result=await store.commit(id,revision,next,...rest),e=next.events.at(-1);
+      if(result.kind==='committed'&&id===op&&e?.kind==='action.deferred'&&['first','slow'].includes(e.actionId)&&e.resource==='concurrency')queued.resolve(e.actionId);
+      return result;
+    }}),
+    async respond(inv){
+      const {final}=await import('../fixtures/application.js');
+      if(inv.kind==='controller'){
+        if(inv.context[0].value==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
+        if(++controllers===1)return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
+        if(controllers===2){
+          const additions=['first','slow'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',
+            objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
+          return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'all_requested',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
+        }
+        return final(inv);
+      }
+      // Both workers are equally authorized. The Store/Catalog I/O may
+      // let either acquire the remaining slot first; hold that worker
+      // and assert against the genuinely queued peer, not a guessed ID.
+      assert.ok(['first','slow'].includes(inv.actionId));
+      if(!heldAction){heldAction=inv.actionId;firstHeld.resolve(heldAction);await firstRelease.promise;}
+      else{
+        assert.notEqual(inv.actionId,heldAction);
+        queuedSignal=inv.signal;inv.signal.throwIfAborted();
+        artifactRef=await inv.contextAccess.captureArtifact(Buffer.from('queued Worker artifact'));
+        assert.ok(artifactRef);inv.signal.throwIfAborted();
+      }
+      return {dispatchCertainty:'sent',outcome:coreOutcome(inv.attemptId),output:inv.objective+' done'};
+    }
+  });
+});
+
+
+for(const [display,enabled] of [['inline',false],['notices',true],['notices',false]])test('C33-R1 actual ACP final preserves separate uncertainty '+display+'/'+enabled,{timeout:15000},()=>withOwnedRun('C33R1-effect-'+display+'-'+enabled,async cwd=>{
+  const config=await fixture(cwd);
+  const host=launch(cwd,config,app=>app,['--presentation','compact','--progress-display',display]);
+  const reader=createOperationStateStore(join(cwd,'state'));
+  try{
+    await host.agent.request(a.initialize,{protocolVersion:PROTOCOL_VERSION,clientCapabilities:enabled?{session:{notices:{}}}:{}});
+    const {sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+    const meta={roleOrchestrator:{requestId:'final-effect'}};
+    assert.equal((await prompt(host.agent,sessionId,'c33r1-final-unknown',meta)).stopReason,'end_turn');
+    const exact='Exact final 🧪\nNo Host rewrite';
+    const updates=host.messages.map(m=>m.update);
+    assert.deepEqual(updates.filter(u=>u.sessionUpdate==='agent_message_chunk'&&!u._meta?.roleOrchestratorSource).map(u=>u.content.text),[exact]);
+    const technical=updates.filter(u=>u._meta?.roleOrchestratorSource?.actionId==='slow'&&u._meta.roleOrchestratorSource.eventName==='attempt.outcome');
+    assert.equal(technical.length,display==='notices'&&!enabled?0:1);
+    if(technical.length)assert.match(technical[0].title??technical[0].content.text,/effect=unknown/);
+    const journal=JSON.parse(await readFile(join(cwd,'state','sessions-v2',sessionId,'journal.json'),'utf8'));
+    await reader.open();
+    const before=await reader.load(journal.operations[0]);
+    assert.equal(before.status,'finished');assert.equal(before.assessment.answer,exact);
+    assert.equal(before.attempts.length,4);
+    assert.equal(before.attempts.find(a=>a.actionId==='slow').outcome.effect,'unknown');
+    const start=host.messages.length;
+    assert.equal((await prompt(host.agent,sessionId,'c33r1-final-unknown',meta)).stopReason,'end_turn');
+    assert.deepEqual(await reader.load(before.operationId),before);
+    const replay=host.messages.slice(start).map(m=>m.update);
+    assert.deepEqual(replay.filter(u=>u.sessionUpdate==='agent_message_chunk'&&!u._meta?.roleOrchestratorSource).map(u=>u.content.text),[exact]);
+    assert.ok(!replay.some(u=>u.sessionUpdate==='notice'&&u._meta?.roleOrchestratorSource?.actionId==='slow'));
+  }finally{await reader.close();await host.close();}
+}));

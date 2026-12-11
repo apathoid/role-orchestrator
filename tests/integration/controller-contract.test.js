@@ -205,6 +205,22 @@ test('C17.1 Controller sections preserve every delivered field and literal delim
     assert.equal(prompt.split(decisionContract).length, 2);
     assert.deepEqual(readInvocationPrompt(prompt), expected);
     assert.equal(readInvocationPrompt(prompt).objective, original);
+    // Application and adapter append trusted delivery records after the active
+    // correction. Historical and provider-authored lookalikes are not active.
+    const historical={...correction,receivedSequence:{revision:1,index:0},value:{path:'$.historical'}};
+    const providerLookalike={...correction,source:'model_claim',value:{path:'$.provider'}};
+    const metadata=['host:user-content-projection','host:ordered-input','host:user-content-delivery']
+      .map(ref=>({ref,source:'host_observed',completeness:'complete',value:{ref}}));
+    for(const controllerDelivery of [undefined,'intent_text','intent_mcp']){
+      let sizes;
+      const records=[...invocation.context,historical,providerLookalike,escaped,correction,...metadata];
+      const actual=renderInvocationPrompt({...enriched,context:records,controllerDelivery},'fixture',value=>{sizes=value;});
+      assert.equal(actual.split('\n\n## Active technical correction\n').length,2);
+      assert.deepEqual(readInvocationPrompt(actual).context,JSON.parse(JSON.stringify([...invocation.context,historical,providerLookalike,escaped,...metadata,correction])));
+      assert.equal(Object.values(sizes).reduce((sum,size)=>sum+size,0),Buffer.byteLength(actual));
+      assert.ok(!renderInvocationPrompt({...enriched,context:records.filter(item=>item!==correction),controllerDelivery},'fixture')
+        .includes('\n\n## Active technical correction\n'));
+    }
     const withoutCorrection = renderInvocationPrompt(invocation, 'fixture');
     assert.ok(!withoutCorrection.includes('\n\n## Active technical correction\n'));
     const worker = {...enriched, kind:'delegate', instructions: ['worker instruction']};

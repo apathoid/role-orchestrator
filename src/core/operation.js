@@ -139,13 +139,19 @@ export function controllerFailureWaiting(state) {
       attempt.actionId === attempt.attemptId && attempt.status === 'terminal'));
 }
 
+/** @param {Event} event @param {string} actionId */
+function withdrawsAction(event, actionId) {
+  return (event.kind === 'action.cancelled' && event.actionId === actionId) ||
+    (event.kind === 'controller.responded' && event.decision.cancellations.includes(actionId));
+}
+
 /** @param {Operation} state @param {string} actionId */
 export function acceptedWorkerAllowed(state, actionId) {
   if (state.status !== 'active' && !controllerFailureWaiting(state)) return false;
   return state.events.some(event => event.kind === 'controller.responded' &&
     event.admissions?.some(item => item.kind === 'accepted' && item.action.actionId === actionId)) &&
-    !state.events.some(event => (event.kind === 'action.cancelled' || event.kind === 'action.rejected') &&
-      event.actionId === actionId);
+    !state.events.some(event => withdrawsAction(event, actionId) ||
+      (event.kind === 'action.rejected' && event.actionId === actionId));
 }
 
 /** @param {Operation} operation */
@@ -407,7 +413,7 @@ export function applyEvent(state, event) {
       if (event.actionId === event.attemptId) {
         if (event.reasoningDecisionId !== pendingReasoning?.decisionId) return reject('INVALID_PROPOSAL');
       } else if (event.reasoningDecisionId !== undefined) return reject('INVALID_PROPOSAL');
-      if (state.events.some(item => item.kind === 'action.cancelled' && item.actionId === event.actionId)) return reject('CANCELLED');
+      if (state.events.some(item => withdrawsAction(item, event.actionId))) return reject('CANCELLED');
       if (state.status !== 'active' && (event.actionId === event.attemptId ||
           !acceptedWorkerAllowed(state, event.actionId))) {
         return reject(state.status === 'cancelled' ? 'CANCELLED' : 'INVALID_PROPOSAL');
@@ -424,7 +430,8 @@ export function applyEvent(state, event) {
     }
     case 'attempt.dispatched':
       if (!attempt || attempt.status !== 'reserved') return reject('INVALID_PROPOSAL');
-      if (state.status === 'cancelled' || attempt.cancellation) return reject('CANCELLED');
+      if (state.status === 'cancelled' || attempt.cancellation ||
+          (attempt.actionId !== attempt.attemptId && state.events.some(item => withdrawsAction(item, attempt.actionId)))) return reject('CANCELLED');
       if (state.status === 'finished') return reject('INVALID_PROPOSAL');
       return apply(updateAttempt({
         ...attempt, status: 'dispatched', dispatchedAt: event.receivedAt, route: event.route, dispatchCertainty: 'unknown',

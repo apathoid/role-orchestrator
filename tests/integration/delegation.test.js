@@ -216,30 +216,38 @@ test('replanning cancels the named worker, preserves its unknown effect and exec
   assert.equal(state.attempts.find(item => item.actionId === 'fast').outcome.terminal, 'completed');
 });
 
-test('a final that requests cancellation is reconsidered with the resulting unknown effect', { timeout: 3000 }, async () => {
-  const { api } = setup({
-    maxInvocations: 5, maxConcurrentInvocations: 3,
+test('C33 accepted final with cancellation is preserved at the last invocation allowance', { timeout: 3000 }, async () => {
+  const started=Promise.withResolvers();
+  const accepted=assessment({overall:'complete',answer:'Exact accepted answer\n',unresolvedQuestions:[]});
+  const { api, invocations } = setup({
+    maxInvocations: 4, maxConcurrentInvocations: 3,
     async respond(invocation, count) {
       if (invocation.kind === 'delegate') {
-        if (invocation.actionId === 'pending') return abortOnly(invocation.signal);
+        if (invocation.actionId === 'pending') {
+          started.resolve();
+          return abortOnly(invocation.signal);
+        }
+        await started.promise;
         return report(invocation);
       }
-      const { contextCursor, outcomes } = invocation.context[1].value;
+      const { contextCursor } = invocation.context[1].value;
       if (count === 1) return propose(invocation, [delegate('pending'), delegate('quick')], {
         contextCursor, waitPolicy: { ...wait('pending', 'quick'), kind: 'next_completion' },
       });
-      const result = outcomes.find(item => item.actionId === 'pending');
-      if (!result) return final(invocation, { contextCursor, cancellations: ['pending'] });
-      assert.equal(result.effect, 'unknown');
-      return final(invocation, { contextCursor, finalAssessment: assessment({
-        overall: 'partial', unresolvedQuestions: ['Effect of cancelled action is unknown'],
-      }) });
+      return final(invocation, { contextCursor, cancellations: ['pending'], finalAssessment:accepted });
     },
   });
   const state = await (await api.submit(request())).completion;
   assert.equal(state.status, 'finished');
-  assert.equal(state.assessment.overall, 'partial');
-  assert.deepEqual(state.assessment.unresolvedQuestions, ['Effect of cancelled action is unknown']);
+  const decision=state.events.findLast(e=>e.kind==='controller.responded').decision;
+  assert.deepEqual(state.assessment,decision.finalAssessment);
+  assert.equal(state.assessment.answer,accepted.answer);
+  const pending=state.attempts.find(a=>a.actionId==='pending');
+  assert.equal(pending.cancellation,'superseded');
+  assert.equal(pending.outcome.effect,'unknown');
+  assert.equal(invocations.filter(i=>i.kind==='controller').length,2);
+  assert.equal(invocations.length,4);
+  await api.close();
 });
 
 test('disagreement and a failed check leave the next action to the Controller', async () => {

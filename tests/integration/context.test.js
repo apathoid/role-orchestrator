@@ -160,3 +160,45 @@ test('C12R.4 a known oversized artifact with missing bytes is not reported as me
     assert.deepEqual(await port.fetch('artifact:one'),{kind:'unavailable',reason});
   }
 });
+
+for (const effect of ['possible', 'unknown', 'none']) {
+  test('C33 Worker receives terminal effect uncertainty without unrelated context: '+effect, async () => {
+    let sourceRef;
+    const {api,invocations,respondErrors}=setup({maxInvocations:5,context:{handoffMaxBytes:1},async respond(invocation,count,observe){
+      if(invocation.actionId==='source'){
+        sourceRef=observe({ref:'private-output',kind:'provider_report',sourceId:'fixture',completeness:'complete',value:'Unselected report'});
+        return {dispatchCertainty:'sent',outcome:outcome(invocation.attemptId,{terminal:'failed',effect})};
+      }
+      if(invocation.actionId==='target'){
+        assert.equal((await invocation.contextAccess.fetch(sourceRef)).kind,'unavailable');
+        return {dispatchCertainty:'sent',outcome:outcome(invocation.attemptId)};
+      }
+      if(count===1)return propose(invocation,action('source'));
+      if(count===3)return propose(invocation,action('target',effect==='unknown'?['host:operation-state']:[]));
+      return final(invocation);
+    }});
+    try{
+      const state=await(await api.submit(request())).completion;
+      assert.deepEqual(respondErrors,[]);
+      assert.equal(state.status,'finished');
+      assert.equal(invocations.length,5);
+      const source=state.attempts.find(item=>item.actionId==='source');
+      assert.equal(source.outcome.terminal,'failed');
+      assert.equal(source.outcome.effect,effect);
+      const target=invocations.find(item=>item.actionId==='target');
+      assert.ok(target);
+      assert.ok(!target.context.some(item=>item.ref===sourceRef));
+      const facts=target.context.filter(item=>item.ref==='host:operation-state');
+      if(effect==='none')assert.deepEqual(facts,[]);
+      else{
+        assert.equal(facts.length,1);
+        assert.equal(facts[0].source,'host_observed');
+        assert.equal(facts[0].completeness,'complete');
+        assert.deepEqual(facts[0].value.unresolvedAttempts,[]);
+        assert.deepEqual(facts[0].value.cancellations,[]);
+        assert.deepEqual(facts[0].value.effectUncertainties,[{attemptId:source.attemptId,actionId:'source',
+          terminal:'failed',effect,dispatchCertainty:'sent'}]);
+      }
+    }finally{await api.close();}
+  });
+}
