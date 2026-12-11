@@ -710,12 +710,15 @@ export function createOrchestrator(deps) {
     const boundary = state.events.findLastIndex(event => event.kind === 'operation.continued');
     const last = state.events.slice(boundary + 1).findLast(event => event.kind === 'controller.responded');
     const decision = last?.kind === 'controller.responded' ? last.decision : undefined;
+    // A rejection belongs to this proposal, not to the immutable earlier
+    // Action or an independent execution obligation admitted earlier.
+    const rejected = new Set(last?.admissions?.flatMap(item => item.kind === 'rejected' ? [item.actionId] : []));
     const localWait = controllerFailureWaiting(state);
     const selected = localWait ? eligible : (decision?.waitPolicy?.targets ?? []).flatMap(target => {
       const actionId = target.kind === 'action' ? target.id :
         state.attempts.find(attempt => attempt.attemptId === target.id)?.actionId;
       const action = actionId === undefined ? undefined : actions.get(actionId);
-      return action && acceptedWorkerAllowed(state, action.actionId) ? [action] : [];
+      return action && !rejected.has(action.actionId) && acceptedWorkerAllowed(state, action.actionId) ? [action] : [];
     });
     const newResult = !decision?.waitPolicy || state.events.some((event,index) =>
       index + 1 > decision.contextCursor && event.kind === 'attempt.outcome' &&
@@ -752,12 +755,14 @@ export function createOrchestrator(deps) {
     const relevant=new Set();
     const closed=new Set();
     const reserved=new Map();
-    /** @param {Decision} decision */
-    const selectHistorical=decision=>{
+    /** @param {Extract<Event, {kind:'controller.responded'}>} event */
+    const selectHistorical=event=>{
       // Attempt targets already have a reservation; only Action targets
-      // can explicitly reselect older unreserved work.
-      for(const target of decision.waitPolicy?.targets??[])
-        if(target.kind==='action'&&known.has(target.id))relevant.add(target.id);
+      // can explicitly reselect older unreserved work. A rejected proposal
+      // does not create a new selection of the original Action.
+      for(const target of event.decision.waitPolicy?.targets??[])
+        if(target.kind==='action'&&known.has(target.id)&&
+          !event.admissions?.some(item=>item.kind==='rejected'&&item.actionId===target.id))relevant.add(target.id);
     };
     for(let i=0;i<index;i++){
       const event=state.events[i];
@@ -765,7 +770,7 @@ export function createOrchestrator(deps) {
         for(const entry of event.admissions??[])if(entry.kind==='accepted'){
           known.add(entry.action.actionId);relevant.add(entry.action.actionId);
         }
-        selectHistorical(event.decision);
+        selectHistorical(event);
         for(const id of event.decision.cancellations)closed.add(id);
       }else if(event.kind==='action.cancelled'||event.kind==='action.rejected')closed.add(event.actionId);
       else if(event.kind==='attempt.reserved')reserved.set(event.attemptId,event.actionId);
@@ -779,7 +784,11 @@ export function createOrchestrator(deps) {
         relevant.clear();reserved.clear();terminal.clear();
       }
     }
-    selectHistorical(last.decision);
+    selectHistorical(last);
+    // Withdrawal in the accepted Decision closes unreserved work at the
+    // admission boundary, even before its technical cancellation record.
+    // It does not turn a nonterminal reservation into a terminal outcome.
+    for(const id of last.decision.cancellations)closed.add(id);
     if([...reserved.keys()].every(id=>terminal.has(id))&&[...relevant].every(id=>closed.has(id)))
       return last.decision.finalAssessment;
   }
@@ -1871,29 +1880,27 @@ export function createOrchestrator(deps) {
     const choice = handoff.kind === 'accepted'
       ? resolveRequestedReasoning(execution.catalog, handoff.handoff.profile, action.reasoningLevel) : undefined;
     if (choice?.kind === 'rejected') {
-      await recordAction(state.operationId, action, 'action.rejected', 'CAPABILITY_UNAVAILABLE',
+      return recordAction(state.operationId, action, 'action.rejected', 'CAPABILITY_UNAVAILABLE',
         'reasoning:' + choice.profileId + ':' + (choice.requestedLevel ?? '(default)') +
         ' available=' + choice.availableLevels.join(','), 'reasoning');
-      return false;
     }
     const executor = handoff.kind === 'accepted' ? providerFor(handoff.handoff.profile) : undefined;
     if (handoff.kind === 'rejected' || !executor) {
-      await recordAction(state.operationId, action, 'action.rejected', 'CAPABILITY_UNAVAILABLE',
+      return recordAction(state.operationId, action, 'action.rejected', 'CAPABILITY_UNAVAILABLE',
         handoff.kind === 'rejected' ? handoff.resource : action.profileId,
         handoff.kind === 'rejected' ? handoff.category : 'adapter');
-      return false;
     }
     if (choice?.kind === 'selected' && choice.selection.mode === 'selectable' &&
         executor.supportsReasoningSelection !== true) {
-      await recordAction(state.operationId, action, 'action.rejected', 'CAPABILITY_UNAVAILABLE',
+      return recordAction(state.operationId, action, 'action.rejected', 'CAPABILITY_UNAVAILABLE',
         'reasoning:adapter_without_selectable_support:' + action.profileId, 'adapter');
-      return false;
     }
     const reserved = await reserve(state.operationId, stop, action.actionId);
     if (!reserved.attemptId) {
-      if (reserved.known) return true;
+      if (reserved.known) return reserved.state.attempts.some(attempt =>
+        attempt.actionId === action.actionId && attempt.status === 'terminal');
       if (!stop.aborted && acceptedWorkerAllowed(reserved.state, action.actionId)) {
-        await recordAction(state.operationId, action, 'action.deferred', 'RESOURCE_LIMIT', reserved.resource, 'resource');
+        return recordAction(state.operationId, action, 'action.deferred', 'RESOURCE_LIMIT', reserved.resource, 'resource');
       }
       return false;
     }
@@ -1945,7 +1952,7 @@ export function createOrchestrator(deps) {
    * @param {import('../core/operation.js').ActionFailureCategory} [category]
    */
   async function recordAction(operationId, action, kind, code, resource, category) {
-    await serialize(async () => {
+    return serialize(async () => {
       let current = await transition(await inspect(operationId), {kind, actionId:action.actionId, code, resource, category});
       const orphan = current.attempts.find(attempt => attempt.actionId === action.actionId &&
         attempt.status === 'reserved' && !liveAttempts.has(attempt.attemptId));
@@ -1953,7 +1960,9 @@ export function createOrchestrator(deps) {
         current = await transition(current, {kind:'attempt.outcome', dispatchCertainty:'not_sent',
           outcome:failedOutcome(orphan.attemptId, code, false)});
       }
-      return current;
+      // Acknowledged terminal receipt, not successful external execution,
+      // satisfies after_terminal and can wake a selected wait target.
+      return current.attempts.some(attempt => attempt.actionId === action.actionId && attempt.status === 'terminal');
     });
   }
 
@@ -2118,7 +2127,12 @@ export function createOrchestrator(deps) {
               if (assessment && !value.waitPolicy && state.attempts.some(attempt=>attempt.status!=='terminal'&&!liveAttempts.has(attempt.attemptId))) {
                 state=await settleOrphans(state);
               }
-              if (assessment && !live.size) return transition(state, { kind: 'operation.finished', assessment });
+              // Runtime idleness alone does not close an explicitly selected
+              // historical Action. A same-Decision withdrawal removes its
+              // authority, but cannot settle any still-live Attempt.
+              if (assessment && !live.size && (!value.waitPolicy || !round.selected.some(action =>
+                !state.attempts.some(attempt => attempt.actionId === action.actionId && attempt.status === 'terminal') &&
+                acceptedWorkerAllowed(state, action.actionId)))) return transition(state, { kind: 'operation.finished', assessment });
               if (assessment && value.waitPolicy && acceptedFinalAssessment(state)) {
                 // All admitted attempts were terminal before the Decision.
                 // Any remaining task here is technical cleanup, not work the

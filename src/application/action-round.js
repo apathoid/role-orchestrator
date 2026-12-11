@@ -7,12 +7,14 @@ import { pendingDependencies } from '../core/action-graph.js';
 /**
  * Run the model's selected action set. Wait for predecessor
  * termination only when the corresponding edge explicitly allows it.
+ * Completion booleans report a confirmed terminal Attempt, not external
+ * invocation success. Deferral without an Attempt must remain false.
  * @param {readonly Action[]} selected
  * @param {readonly Action[]} newlyAdmitted
  * @param {ReadonlyMap<string, Action>} actions
  * @param {Operation} state
  * @param {(action: Action, stop: AbortSignal) => Promise<boolean>} dispatch
- * @param {(action: Action, code: ReasonCode, resource?: string) => Promise<void>} defer
+ * @param {(action: Action, code: ReasonCode, resource?: string) => Promise<boolean>} defer
  * @param {Map<string, PendingAction>} pending
  * @param {'all_requested' | 'next_completion'} policy
  * @param {boolean} newUnseenResult
@@ -33,8 +35,7 @@ export async function runActionRound(selected, newlyAdmitted, actions, state, di
       for (const edge of pendingDependencies(action, terminal, accepted)) {
         const predecessor = actions.get(edge.actionId);
         if (edge.kind === 'after_model_acceptance' || !predecessor || !await run(predecessor)) {
-          if (!stop.signal.aborted) await defer(action, 'INVALID_PROPOSAL', edge.actionId);
-          return false;
+          return stop.signal.aborted ? false : defer(action, 'INVALID_PROPOSAL', edge.actionId);
         }
       }
       return dispatch(action, stop.signal);

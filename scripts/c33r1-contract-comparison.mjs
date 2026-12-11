@@ -13,7 +13,8 @@ const versions=[['B','1772c804c4e8cfc8c2157054b2b9c7f194ef1141'],
  ['R2','f48d79fd8320c87b669a6025b65cf6577c78be96'],
  ['R2.1','36f19ff938bb5d41af7fd916f22079f3ff2a7b3a'],
  ['R2.2','7e208a1b29e3ec1178e2c51c3eb2363a85db9090'],
- ['R2.3',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
+ ['R2.3','685ec4e69dbeb16b0306513a639b851f9e2db8e3'],
+ ['R3',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const profile={profileId:'primary',providerId:'fixture',model:'fake'};
 const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,expectedResult:'Result',contextRefs:['request-1'],dependsOn:[]});
@@ -23,8 +24,8 @@ const elapsed=start=>Math.round((performance.now()-start)*1000)/1000;
 await withOwnedRun('C33R1-comparison',async directory=>{
  const builds=[];
  for(const [label,sha] of versions){
-   const source=label==='R2.3'?root:join(directory,label);
-   if(label!=='R2.3'){
+   const source=label==='R3'?root:join(directory,label);
+   if(label!=='R3'){
      await mkdir(source);
      execFileSync('tar',['-xf','-','-C',source],{input:execFileSync('git',['archive',sha],{maxBuffer:32*1024*1024})});
      await symlink(resolve(root,'node_modules'),join(source,'node_modules'),'dir');
@@ -55,6 +56,25 @@ await withOwnedRun('C33R1-comparison',async directory=>{
  assert.match(redLog,/ℹ pass 0/);
  assert.equal((redLog.match(/AssertionError \[ERR_ASSERTION\]: only explicitly reselected historical work must reach ProviderPort\.invoke/g)??[]).length,2,redLog);
  console.log('C33R22_RESTART_BASELINE_RED '+redLog);
+ // Replay the exact corrected R3 tests on archived R2.3 production source.
+ // Require contract failures, not fixture normalization or infrastructure.
+ const parityBaseline=builds.find(build=>build.label==='R2.3').source;
+ for(const file of ['tests/integration/resume.test.js','tests/fixtures/historical-action-crash.js'])
+   await copyFile(join(root,file),join(parityBaseline,file));
+ let parityRed;
+ try{execFileSync(process.execPath,['--test','--test-reporter=spec','--test-name-pattern=C33-R3','tests/integration/resume.test.js'],
+   {cwd:parityBaseline,encoding:'utf8',timeout:60000,stdio:['ignore','pipe','pipe']});}
+ catch(error){parityRed=error;}
+ assert.equal(parityRed?.status,1,'expected R3 baseline contract failures');
+ const parityLog=parityRed.stdout+'\n'+parityRed.stderr;
+ assert.match(parityLog,/ℹ fail 4/);
+ assert.match(parityLog,/ℹ pass 4/);
+ for(const name of ['selection ordinary execution','withdrawal lost ACK recovery','conflict lost ACK recovery','terminal predecessor catalog rejection after restart'])
+   assert.ok(parityLog.includes('✖ C33-R3 '+name),parityLog);
+ assert.equal((parityLog.match(/AssertionError \[ERR_ASSERTION\]: only applicable selected work may invoke/g)??[]).length,2,parityLog);
+ assert.match(parityLog,/AssertionError \[ERR_ASSERTION\]: dependent must invoke after confirmed terminal predecessor failure/);
+ assert.match(parityLog,/actual: 'waiting'/);
+ console.log('C33R3_BASELINE_RED '+parityLog);
  const baseline=builds[0],{request,decision,outcome}=baseline.core;
  function prefix(rounds,withdraw){
    let n=0,state=baseline.operation.createOperation('history',request(),'fixture-authority',
@@ -180,8 +200,8 @@ await withOwnedRun('C33R1-comparison',async directory=>{
    const historicalState=decode(historical);
    for(const scenario of [{mode:'direct'},{mode:'historical-recovery',initial:historicalState},
      ...waitHistory.map(row=>({mode:'final-wait-closed',rounds:row.rounds,initial:decode(row.serialized)})),
-     ...(['R2.1','R2.2','R2.3'].includes(label)?reselectedHistory.map(row=>({mode:'historical-reselection',rounds:row.rounds,initial:decode(row.serialized)})):[]),
-     ...(['R2.2','R2.3'].includes(label)?predecessorHistory.map(row=>({mode:'reserved-predecessor',rounds:row.rounds,initial:decode(row.serialized)})):[])]){
+     ...(['R2.1','R2.2','R2.3','R3'].includes(label)?reselectedHistory.map(row=>({mode:'historical-reselection',rounds:row.rounds,initial:decode(row.serialized)})):[]),
+     ...(['R2.2','R2.3','R3'].includes(label)?predecessorHistory.map(row=>({mode:'reserved-predecessor',rounds:row.rounds,initial:decode(row.serialized)})):[])]){
      const {mode,initial,rounds}=scenario;
      const memory=new Map(initial?[[initial.operationId,initial]]:[]);
      const counts={loads:0,commits:0,open:0,invoke:0,cancel:0,close:0,lookup:0,promptBytes:0,loadedEventReads:0};
@@ -213,9 +233,9 @@ await withOwnedRun('C33R1-comparison',async directory=>{
          assert.equal(state.attempts.find(a=>a.attemptId==='withdrawn-attempt').outcome.effect,'unknown');
          assert.ok(!fx.invocations.some(i=>i.actionId==='withdrawn'));
          if(label!=='B'){assert.equal(state.assessment.answer,'Accepted before crash');assert.equal(counts.invoke,0);}
-         if(['R1','R2','R2.1','R2.2','R2.3'].includes(label))assert.equal(counts.lookup,0);
+         if(['R1','R2','R2.1','R2.2','R2.3','R3'].includes(label))assert.equal(counts.lookup,0);
        }else if(mode==='final-wait-closed'){
-         if(['R2','R2.1','R2.2','R2.3'].includes(label)){assert.equal(state.assessment.answer,'Final after closed Action');assert.equal(counts.invoke,0);assert.equal(counts.lookup,0);}
+         if(['R2','R2.1','R2.2','R2.3','R3'].includes(label)){assert.equal(state.assessment.answer,'Final after closed Action');assert.equal(counts.invoke,0);assert.equal(counts.lookup,0);}
          else assert.equal(counts.invoke,1);
        }else if(mode==='historical-reselection'){
          const attempts=state.attempts.filter(a=>a.actionId==='historical');
@@ -232,13 +252,13 @@ await withOwnedRun('C33R1-comparison',async directory=>{
        }else if(mode==='reserved-predecessor'){
          const gate=state.attempts.filter(a=>a.actionId==='gate');
          assert.equal(gate.length,1);assert.equal(gate[0].attemptId,'gate-attempt');
-         assert.equal(gate[0].outcome.terminal,label==='R2.3'?'completed':'failed');
-         assert.equal(gate[0].dispatchCertainty,label==='R2.3'?'sent':'not_sent');
+         assert.equal(gate[0].outcome.terminal,['R2.3','R3'].includes(label)?'completed':'failed');
+         assert.equal(gate[0].dispatchCertainty,['R2.3','R3'].includes(label)?'sent':'not_sent');
          if(label==='R2.2')assert.equal(gate[0].outcome.diagnostics[0].code,'PROVIDER_DISCONNECTED');
-         assert.deepEqual(fx.invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId),label==='R2.3'?['gate','historical']:['historical']);
+         assert.deepEqual(fx.invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId),['R2.3','R3'].includes(label)?['gate','historical']:['historical']);
          assert.equal(state.attempts.filter(a=>a.actionId==='historical').length,1);
          assert.ok(!state.attempts.some(a=>a.actionId==='untouched'));
-         assert.equal(counts.invoke,label==='R2.3'?3:2);assert.equal(counts.lookup,0);
+         assert.equal(counts.invoke,['R2.3','R3'].includes(label)?3:2);assert.equal(counts.lookup,0);
          assert.equal(state.attempts.length,initial.attempts.length+2);
        }else assert.equal(counts.invoke,1);
        results.push({label,sha,mode,rounds,...measured,ms:elapsed(start)});
@@ -326,5 +346,12 @@ await withOwnedRun('C33R1-comparison',async directory=>{
    for(const metric of ['loads','commits','open','invoke','cancel','close','lookup','promptBytes','loadedEventReads'])
      assert.equal(current[metric],prior[metric],current.mode+' '+metric);
  }
- console.log('C33R23_COMPARISON '+JSON.stringify({node:process.version,scope:'matched reducer prefixes, actual resume and provider port, admitted withdrawal and actual reducer boundary probes; event reads include reducer copy, not full runtime scans',results}));
+ // Match unchanged technical paths against the exact R2.3 checkpoint.
+ for(const current of results.filter(row=>row.label==='R3'&&['direct','historical-recovery','final-wait-closed','historical-reselection','reserved-predecessor'].includes(row.mode))){
+   const prior=results.find(row=>row.label==='R2.3'&&row.mode===current.mode&&row.rounds===current.rounds);
+   assert.ok(prior);
+   for(const metric of ['loads','commits','open','invoke','cancel','close','lookup','promptBytes','loadedEventReads'])
+     assert.equal(current[metric],prior[metric],current.mode+' '+metric);
+ }
+ console.log('C33R3_COMPARISON '+JSON.stringify({node:process.version,scope:'matched reducer prefixes, actual resume and provider port, admitted withdrawal and actual reducer boundary probes; event reads include reducer copy, not full runtime scans',results}));
 });
