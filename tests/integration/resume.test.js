@@ -1740,15 +1740,22 @@ for(const order of ['gate-first','slow-first'])test('C33-R3.1 T02 shared round '
 // Unlike T02 shared round, gate has no pending task when the dependent's
 // round starts. A later Decision explicitly selects it, observes completion,
 // and withdraws it before slow releases the older dependency consumer.
-test('C33-R3.1 T02 late selected predecessor',{timeout:15000},async t=>{
-  const {store}=await durableFixture(t);await store.open();
+for(const confirm of [true,false])test('C33-R3.1 T02 late selected predecessor'+(confirm?'':' unconfirmed revision'),{timeout:15000},async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'ro-r31-late-'));
+  const store=createOperationStateStore(directory);await store.open();
+  t.after(async()=>{await store.close();await fs.rm(directory,{recursive:true,force:true});});
   const gateDeferred=Promise.withResolvers(),slowEntered=Promise.withResolvers(),slowRelease=Promise.withResolvers();
-  let controllers=0,gateAttempt;
+  let controllers=0,gateAttempt,confirmations=0;
   const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],expectedResult:'Result',dependsOn:[]});
   const wait=(...ids)=>({kind:'all_requested',targets:ids.map(id=>({kind:'action',id}))});
   const gate={...action('gate'),dependsOn:[{actionId:'first',kind:'after_model_acceptance'}]};
   const fx=setup({store:{...store,async commit(id,revision,next,...rest){
-    const e=next.events.at(-1),result=await store.commit(id,revision,next,...rest);
+    const e=next.events.at(-1);
+    if(revision===next.revision&&next.attempts.some(a=>a.attemptId===gateAttempt&&a.status==='terminal')){
+      confirmations++;
+      if(!confirm)return {kind:'unavailable'};
+    }
+    const result=await store.commit(id,revision,next,...rest);
     if(result.kind==='committed'){
       if(e?.kind==='action.deferred'&&e.actionId==='gate')gateDeferred.resolve();
       if(e?.kind==='action.cancelled'&&e.actionId==='gate')slowRelease.resolve();
@@ -1791,10 +1798,24 @@ test('C33-R3.1 T02 late selected predecessor',{timeout:15000},async t=>{
     const first=await(await fx.api.submit(request())).completion;
     assert.equal(first.status,'finished');
     assert.ok(!first.attempts.some(a=>a.actionId==='gate'));
-    const result=await(await fx.api.resume(first.operationId,{requestId:'late-gate-follow',text:'Continue'})).completion;
+    const task=await fx.api.resume(first.operationId,{requestId:'late-gate-follow',text:'Continue'});
+    if(!confirm){
+      await assert.rejects(task.completion,{code:'STORE_UNAVAILABLE'});
+      assert.equal(confirmations,1);
+      const durable=await store.load(first.operationId);
+      assert.equal(durable.attempts.find(a=>a.attemptId===gateAttempt).status,'terminal');
+      assert.ok(!durable.attempts.some(a=>a.actionId==='dependent'));
+      assert.ok(!fx.invocations.some(i=>i.actionId==='dependent'));
+      assert.ok(!durable.events.some(e=>e.kind==='action.deferred'&&e.actionId==='dependent'));
+      assert.equal(controllers,5);
+      await store.assertOperationIdle(first.operationId);
+      return;
+    }
+    const result=await task.completion;
     assert.deepEqual(fx.invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId).sort(),
       ['dependent','first','gate','quick','slow'],'later selected terminal predecessor must release the earlier dependent');
     assert.equal(result.status,'finished');assert.equal(controllers,6);assert.equal(fx.respondErrors.length,0);
+    assert.equal(confirmations,1,'only the previously unobserved terminal fact needs revision confirmation');
     const durable=await store.load(result.operationId);
     assert.equal(durable.attempts.filter(a=>a.actionId==='gate').length,1);
     assert.equal(durable.attempts.find(a=>a.attemptId===gateAttempt).outcome.terminal,'completed');

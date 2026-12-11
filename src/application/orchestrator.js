@@ -1874,7 +1874,23 @@ export function createOrchestrator(deps) {
    * @param {ReadonlyMap<string, LookupStatus>} [lookups] */
   async function dispatchWorker(state, action, stop, execution, lookups) {
     const current = await inspect(state.operationId);
-    if (stop.aborted || !acceptedWorkerAllowed(current, action.actionId)) return false;
+    if (stop.aborted) return false;
+    // A later round may have completed work that this consumer never saw
+    // in its pending map or original snapshot. Terminal facts do not grant
+    // execution authority. Confirm the exact visible revision under the
+    // existing mutation/ownership boundary before reporting completion:
+    // a visible outcome alone can follow a failed acknowledgement.
+    if (current.attempts.some(attempt => attempt.actionId === action.actionId && attempt.status === 'terminal')) {
+      return serialize(async () => {
+        const observed = await inspect(state.operationId);
+        if (stop.aborted || !observed.attempts.some(attempt =>
+          attempt.actionId === action.actionId && attempt.status === 'terminal')) return false;
+        const failure = await commit(observed, observed.revision);
+        if (failure) throw failure.error;
+        return true;
+      });
+    }
+    if (!acceptedWorkerAllowed(current, action.actionId)) return false;
     const entries = await execution.catalog.list();
     const handoff = prepareHandoff(current, action, entries);
     const choice = handoff.kind === 'accepted'
