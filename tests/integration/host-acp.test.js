@@ -4864,7 +4864,7 @@ for(const mode of ['finished','background','background-invoke','background-artif
 // continuation, when an authorized Worker genuinely waits for a slot.
 test('C33-R1 stale foreground Stop preserves queued Worker on active continuation',{timeout:15000},async()=>{
   const peerHeld=Promise.withResolvers(),peerRelease=Promise.withResolvers(),firstHeld=Promise.withResolvers(),firstRelease=Promise.withResolvers(),queued=Promise.withResolvers();
-  let op,controllers=0,slowSignal,artifactRef;
+  let op,controllers=0,heldAction,queuedSignal,artifactRef;
   await sessionCloseCase('C33R1-stale-queue',async({store,fx,send,create,journal,messages})=>{
     const id=await create(),peer=await create();
     const independent=send(peer,'peer','peer');independent.catch(()=>{});
@@ -4873,22 +4873,24 @@ test('C33-R1 stale foreground Stop preserves queued Worker on active continuatio
     const old=(await journal(id)).operations[0],waiting=await store.load(old);
     assert.equal(waiting.status,'waiting');op=old;
     const pending=send(id,'answer','next');pending.catch(()=>{});
-    await Promise.race([Promise.all([firstHeld.promise,queued.promise]),delay(4000).then(()=>assert.fail('queue barrier: '+JSON.stringify({controllers,invocations:fx.invocations.map(i=>[i.kind,i.actionId]),errors:fx.respondErrors.map(String)})))]);
+    const [runningAction,queuedAction]=await Promise.race([Promise.all([firstHeld.promise,queued.promise]),delay(4000).then(()=>assert.fail('queue barrier: '+JSON.stringify({controllers,invocations:fx.invocations.map(i=>[i.kind,i.actionId]),errors:fx.respondErrors.map(String)})))]);
+    assert.notEqual(runningAction,queuedAction);
     const before=await store.load(op);
     assert.equal(before.status,'active');
-    assert.ok(!before.attempts.some(a=>a.actionId==='slow'));
-    assert.ok(before.events.some(e=>e.kind==='action.deferred'&&e.actionId==='slow'&&e.resource==='concurrency'));
+    assert.ok(before.attempts.some(a=>a.actionId===runningAction&&a.status==='dispatched'));
+    assert.ok(!before.attempts.some(a=>a.actionId===queuedAction));
+    assert.ok(before.events.some(e=>e.kind==='action.deferred'&&e.actionId===queuedAction&&e.resource==='concurrency'));
     await assert.rejects(fx.api.cancel(op,'client',true,waiting.request.requestId),{code:'STALE_CANCELLATION'});
     assert.deepEqual(await store.load(op),before);
     assert.deepEqual(await store.load(peerId),peerBefore);
     assert.deepEqual(fx.cancellations,[]);
     firstRelease.resolve();
     assert.equal((await pending).stopReason,'end_turn');
-    const after=await store.load(op),worker=after.attempts.find(a=>a.actionId==='slow');
+    const after=await store.load(op),worker=after.attempts.find(a=>a.actionId===queuedAction);
     assert.equal(after.status,'finished');
     assert.equal(worker.outcome.terminal,'completed');assert.equal(worker.outcome.effect,'none');
-    assert.equal(worker.dispatchCertainty,'sent');assert.ok(slowSignal&&!slowSignal.aborted);
-    assert.equal(fx.invocations.filter(i=>i.actionId==='slow').length,1);
+    assert.equal(worker.dispatchCertainty,'sent');assert.ok(queuedSignal&&!queuedSignal.aborted);
+    assert.equal(fx.invocations.filter(i=>i.actionId===queuedAction).length,1);
     assert.deepEqual(fx.cancellations,[]);assert.deepEqual(fx.respondErrors,[]);
     const observation=after.events.find(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===worker.attemptId).observations.find(o=>o.ref===artifactRef);
     assert.equal(observation.provenance.sourceId,worker.attemptId);
@@ -4903,7 +4905,7 @@ test('C33-R1 stale foreground Stop preserves queued Worker on active continuatio
     cleanup:()=>{peerRelease.resolve();firstRelease.resolve();},
     wrapStore:store=>({...store,async commit(id,revision,next,...rest){
       const result=await store.commit(id,revision,next,...rest),e=next.events.at(-1);
-      if(result.kind==='committed'&&id===op&&e?.kind==='action.deferred'&&e.actionId==='slow'&&e.resource==='concurrency')queued.resolve();
+      if(result.kind==='committed'&&id===op&&e?.kind==='action.deferred'&&['first','slow'].includes(e.actionId)&&e.resource==='concurrency')queued.resolve(e.actionId);
       return result;
     }}),
     async respond(inv){
@@ -4918,9 +4920,14 @@ test('C33-R1 stale foreground Stop preserves queued Worker on active continuatio
         }
         return final(inv);
       }
-      if(inv.actionId==='first'){firstHeld.resolve();await firstRelease.promise;}
-      if(inv.actionId==='slow'){
-        slowSignal=inv.signal;inv.signal.throwIfAborted();
+      // Both workers are equally authorized. The Store/Catalog I/O may
+      // let either acquire the remaining slot first; hold that worker
+      // and assert against the genuinely queued peer, not a guessed ID.
+      assert.ok(['first','slow'].includes(inv.actionId));
+      if(!heldAction){heldAction=inv.actionId;firstHeld.resolve(heldAction);await firstRelease.promise;}
+      else{
+        assert.notEqual(inv.actionId,heldAction);
+        queuedSignal=inv.signal;inv.signal.throwIfAborted();
         artifactRef=await inv.contextAccess.captureArtifact(Buffer.from('queued Worker artifact'));
         assert.ok(artifactRef);inv.signal.throwIfAborted();
       }
