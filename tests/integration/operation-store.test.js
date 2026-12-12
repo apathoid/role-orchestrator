@@ -573,7 +573,7 @@ test('C34 admitted publication retains scoped writer through cancellation; ackno
 }));
 
 
-test('C34R1 R01/R02 same Coordinator cancellation progresses while owned artifact verification waits',{timeout:15000},()=>withOwnedRun('C34R1-queue',async directory=>{
+test('C34R1 R01/R02 same Coordinator cancellation progresses while owned artifact verification waits',{timeout:15000},t=>withOwnedRun('C34R1-queue',async directory=>{
   const a=createOperationStateStore(directory),peer=createOperationStateStore(directory);
   await Promise.all([a.open({maxBytes:0}),peer.open()]);
   const entered=Promise.withResolvers(),release=Promise.withResolvers(),bReady=Promise.withResolvers(),nativeRelease=Promise.withResolvers(),receipt=Promise.withResolvers();
@@ -599,6 +599,7 @@ test('C34R1 R01/R02 same Coordinator cancellation progresses while owned artifac
     const progress=await Promise.race([cancel.then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),1500);})]);
     clearTimeout(timer);
     const delay=performance.now()-started;
+    t.diagnostic('C34R1_QUEUE '+JSON.stringify({neighborCancellationMs:delay,completedWhileReadHeld:progress}));
     assert.ok(progress,'Neighbor cancellation blocked by artifact verification for '+delay.toFixed(1)+'ms');
     assert.equal((await a.load(b.operation.operationId)).status,'cancelled');
     const cancelled=await fx.api.cancel(one.operation.operationId);
