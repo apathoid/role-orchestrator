@@ -531,10 +531,10 @@ test('C31 scoped read hints follow actual aliases, never external writes or subm
       cursor=result.nextCursor;
     } while(cursor!==undefined);
     for(const id of ids) assert.equal(entries.get(id).annotations.readOnlyHint,false);
-    for(const name of [bridge.contextListToolName,bridge.contextFetchToolName,bridge.evidenceListToolName,bridge.evidenceFetchToolName])
+    for(const name of [bridge.contextListToolName,bridge.contextFetchToolName,bridge.evidenceListToolName,bridge.evidenceFetchToolName,bridge.contextBatchToolName,bridge.evidenceBatchToolName])
       assert.equal(entries.get(name).annotations.readOnlyHint,true);
     assert.notEqual(entries.get(bridge.decisionToolName).annotations?.readOnlyHint,true);
-    assert.equal(entries.size,10);
+    assert.equal(entries.size,12);
   } finally {stop.abort();bridge.close();}
 });
 
@@ -562,4 +562,43 @@ test('C31 optional read hints cannot make a formerly fitting MCP tools page unav
   expected.result.tools.find(tool=>tool.name==='external').description=description;
   assert.deepEqual(exact,expected);
   assert.equal(Buffer.byteLength(JSON.stringify(exact)),256*1024);
+});
+
+
+test('C34 batch retrieval preserves single result shapes, order, local duplicate reads and bounded continuation',async()=>{
+  const stop=new AbortController();
+  let active=true,historyReads=0,liveReads=0;
+  const item={ref:'one',source:'model_claim',completeness:'complete'};
+  const bridge=await startMcpBridge({signal:stop.signal,isActive:()=>active,
+    contextAccess:{list:()=>({kind:'available',cursor:{revision:0,index:0},items:[]}),
+      async fetch(ref,source,range){historyReads++;if(ref==='missing')return {kind:'unavailable',reason:'missing'};
+        if(ref==='close'){active=false;return {kind:'available',item:{...item,value:'private'}};}
+        if(range)return {kind:'chunk',item,format:'utf8',offset:range.offset,totalBytes:8,base64:'YQ==',nextOffset:range.offset+1};
+        return {kind:'available',item:{...item,ref,value:source??'界"'}};},
+      captureArtifact:async()=>undefined},
+    evidenceAccess:{list:()=>({kind:'available',cursor:0,total:0,items:[],resumeCursor:0}),
+      fetch(ref){liveReads++;return {kind:'value',item:{...item,ref},value:ref==='huge'?'x'.repeat(160*1024):'small'};}},
+    externalTools:{list:()=>['context_fetch_many','evidence_fetch_many'].map(id=>({id,description:'external',inputSchema:{type:'object'},effect:'read'})),
+      async call(){return {status:'completed',effect:'none'};}}});
+  try{
+    const get=async(name,args)=>value(await invoke(bridge.url,1,name,args));
+    assert.notEqual(bridge.contextBatchToolName,'context_fetch_many');
+    assert.notEqual(bridge.evidenceBatchToolName,'evidence_fetch_many');
+    const requests=[{ref:'one'},{ref:'missing'},{ref:'one'},{ref:'one',offset:2},{ref:0}];
+    const page=await get(bridge.contextBatchToolName,{requests});
+    assert.equal(page.processed,5);assert.equal(page.nextIndex,undefined);assert.equal(historyReads,3);
+    assert.deepEqual(page.items[0],page.items[2]);
+    assert.equal(page.items[1].reason,'missing');assert.equal(page.items[3].nextOffset,3);
+    assert.equal(page.items[4].reason,'invalid_input');
+    const shared=await get(bridge.contextBatchToolName,{sourceOperationId:'other',requests:[{ref:'one'},{ref:'one'}]});
+    assert.equal(shared.processed,2);assert.equal(historyReads,5);
+    assert.equal((await get(bridge.contextBatchToolName,{requests:[]})).reason,'invalid_input');
+    assert.equal((await get(bridge.contextBatchToolName,{requests:Array(33).fill({ref:'one'})})).reason,'invalid_input');
+    const large=[{ref:'huge',representation:'value'},{ref:'huge',representation:'value'},{ref:'small'}];
+    const part=await get(bridge.evidenceBatchToolName,{requests:large});
+    assert.equal(part.processed,1);assert.equal(part.nextIndex,1);assert.equal(liveReads,1);
+    const rest=await get(bridge.evidenceBatchToolName,{requests:large.slice(part.nextIndex)});
+    assert.equal(rest.processed,2);assert.equal(rest.items[1].value,'small');
+    assert.deepEqual(await get(bridge.contextBatchToolName,{requests:[{ref:'one'},{ref:'close'},{ref:'one'}]}),{kind:'unavailable',reason:'closed'});
+  }finally{stop.abort();bridge.close();}
 });
