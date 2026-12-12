@@ -313,3 +313,28 @@ test('C34R1 G06/A07 revoked grant rejects new publication and retains acknowledg
     assert.deepEqual(state.events.filter(e=>e.kind==='findings.published').flatMap(e=>e.findings.map(f=>f.findingId)),['saved']);
   }finally{release.resolve();await fx.api.close();}
 });
+
+
+test('C34R1 S08 cross-operation identities and provider aliases cannot substitute for canonical supports',async()=>{
+  let sourceRef;
+  const fx=setup({maxInvocations:1,async respond(inv,_n,observe){
+    if(inv.objective==='source'){
+      sourceRef=observe({ref:'private',kind:'provider_tool',sourceId:'native',completeness:'complete',value:'PRIVATE source body'});
+      assert.equal((await inv.publishFindings({findings:[note('source-note',[sourceRef])]})).kind,'committed');
+    }else{
+      const local=observe({ref:'target',kind:'provider_tool',sourceId:'native',completeness:'complete',value:'Local capture'});
+      assert.ok(local);assert.notEqual(local,'target');
+      assert.deepEqual(await inv.publishFindings({findings:[note('alias',['target'])]}),{kind:'rejected',reason:'ambiguous'});
+      assert.deepEqual(await inv.publishFindings({findings:[note('foreign',[sourceRef,'finding:source-note'])]}),{kind:'rejected',reason:'invalid_proposal'});
+      assert.deepEqual(await inv.publishFindings({findings:[note('local',[local])]}),{kind:'committed',refs:['finding:local']});
+      assert.equal((await inv.contextAccess.fetch(sourceRef)).reason,'missing');
+    }
+    return final(inv);
+  }});
+  try{
+    await(await fx.api.submit(request({requestId:'source',text:'source'}))).completion;
+    const target=await(await fx.api.submit(request({requestId:'target',text:'target'}))).completion;
+    assert.equal(target.status,'finished');assert.deepEqual(fx.respondErrors,[]);
+    assert.deepEqual(target.events.filter(e=>e.kind==='findings.published').flatMap(e=>e.findings.map(f=>f.findingId)),['local']);
+  }finally{await fx.api.close();}
+});

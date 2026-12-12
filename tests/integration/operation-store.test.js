@@ -734,3 +734,84 @@ test('C34R1 AR01/AR04/AR06/AR07 owned artifact publication and finished retentio
     assert.equal(continued.events.filter(e=>e.kind==='findings.published').length,1);
   }finally{await fx.api.close();await store.close();}
 }));
+
+
+test('C34R1 R04-R06 concurrent large supporting artifact preparation keeps owned bytes and registers once',{timeout:20000},t=>withOwnedRun('C34R1-large-publication',async directory=>{
+  const store=createOperationStateStore(directory),peer=createOperationStateStore(directory);
+  await Promise.all([store.open({maxBytes:0}),peer.open({maxBytes:0})]);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  let reads=0,readBytes=0,readMs=0,refs;
+  const fx=setup({maxInvocations:1,context:{captureMaxBytes:8*1024*1024},
+    store:{...store,async readArtifact(ref,max,id){
+      if(++reads===2)entered.resolve();
+      await release.promise;
+      const start=performance.now();
+      const result=await store.readArtifact(ref,max,id);
+      readMs+=performance.now()-start;
+      if(result.kind==='available')readBytes+=result.bytes.byteLength;
+      return result;
+    }},
+    async respond(inv){
+      refs=[];
+      for(const [mib,byte] of [[7,41],[8,42],[2,43]])refs.push(await inv.contextAccess.captureArtifact(Buffer.alloc(mib*1024*1024,byte)));
+      assert.ok(refs.every(Boolean));
+      const note=(id,supports)=>({findingId:id,subject:'fixture',claim:id,supports});
+      assert.deepEqual(await inv.publishFindings({findings:[note('over-budget',refs)]}),{kind:'rejected',reason:'budget'});
+      assert.equal(reads,0);
+      const supports=refs.slice(0,2);
+      const requests=['a','b'].map(id=>({findings:[note(id,supports)]}));
+      const receipts=await Promise.all(requests.map(input=>inv.publishFindings(input)));
+      assert.deepEqual(receipts.map(r=>r.kind),['committed','committed']);
+      const before=reads;
+      assert.deepEqual(await inv.publishFindings(requests[0]),{kind:'previously_committed',refs:['finding:a']});
+      assert.equal(reads,before);
+      return final(inv);
+    }});
+  try{
+    const work=await fx.api.submit(request());const id=work.operation.operationId;
+    await entered.promise;
+    assert.equal(store.ownsOperation(id),true);
+    await assert.rejects(peer.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
+    release.resolve();
+    const saved=await work.completion;assert.equal(saved.status,'finished');assert.deepEqual(fx.respondErrors,[]);
+    const publications=saved.events.filter(e=>e.kind==='findings.published');
+    assert.equal(publications.length,2);
+    assert.deepEqual(publications.flatMap(e=>e.observations??[]).map(o=>o.ref),refs.slice(0,2));
+    assert.deepEqual(publications.map(e=>(e.observations??[]).length).sort(),[0,2]);
+    for(const ref of refs)assert.equal(saved.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ref).length,1);
+    assert.equal(reads,4);assert.equal(readBytes,30*1024*1024);
+    t.diagnostic('C34R1_ARTIFACT '+JSON.stringify({supportBytes:15*1024*1024,concurrentCalls:2,reads,readBytes,readMs}));
+    await fx.api.close();await peer.acquireOperation(id);await peer.releaseOperation(id);
+  }finally{release.resolve();await fx.api.close();await Promise.all([store.close(),peer.close()]);}
+}));
+
+test('C34R1 A06 shutdown drains owned artifact preparation without admitting a late publication',{timeout:15000},()=>withOwnedRun('C34R1-shutdown-publication',async directory=>{
+  const store=createOperationStateStore(directory),peer=createOperationStateStore(directory);
+  await Promise.all([store.open(),peer.open()]);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),cancelled=Promise.withResolvers(),receipt=Promise.withResolvers();
+  const fx=setup({maxInvocations:1,store:{...store,
+    async readArtifact(ref,max,id){entered.resolve();await release.promise;return store.readArtifact(ref,max,id);},
+    async commit(id,revision,next,...rest){
+      const result=await store.commit(id,revision,next,...rest);
+      if(result.kind==='committed'&&next.events.at(-1)?.kind==='operation.cancelled')cancelled.resolve();
+      return result;
+    }},async respond(inv){
+      const ref=await inv.contextAccess.captureArtifact(Buffer.from('Shutdown support'));
+      receipt.resolve(await inv.publishFindings({findings:[{findingId:'closed',subject:'fixture',claim:'Not admitted',supports:[ref]}]}));
+      return final(inv);
+    }});
+  try{
+    const work=await fx.api.submit(request());const id=work.operation.operationId;await entered.promise;
+    let closed=false;
+    const shutdown=fx.api.close().then(()=>{closed=true;});
+    await cancelled.promise;
+    await assert.rejects(peer.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
+    assert.equal(closed,false);
+    release.resolve();
+    assert.deepEqual(await receipt.promise,{kind:'rejected',reason:'closed'});
+    await shutdown;await work.completion;
+    const saved=await store.load(id);assert.equal(saved.status,'cancelled');
+    assert.ok(!saved.events.some(e=>e.kind==='findings.published'));
+    await peer.acquireOperation(id);await peer.releaseOperation(id);
+  }finally{release.resolve();await fx.api.close();await Promise.all([store.close(),peer.close()]);}
+}));
