@@ -305,7 +305,8 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
     const parsed = live ? decode(evidenceBatchArgs,args) : decode(contextBatchArgs,args);
     if (parsed.kind === 'rejected') return invalidInput(parsed.reason);
     const {requests} = parsed.value;
-    const sourceOperationId = 'sourceOperationId' in parsed.value ? parsed.value.sourceOperationId : undefined;
+    const sourceOperationId = 'sourceOperationId' in parsed.value && typeof parsed.value.sourceOperationId === 'string'
+      ? parsed.value.sourceOperationId : undefined;
     const open = () => !closed && !signal.aborted && (isActive?.() ?? true);
     /** @type {unknown[]} */
     const items = [];
@@ -435,6 +436,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
         // Preserve the pre-C18N front-page ordering for existing context and
         // external tools. Keep control discoverable near the front; new optional
         // evidence tools follow, without shadowing or hiding old tool IDs.
+        /** @type {{name:string|undefined,description:string,inputSchema:Record<string,unknown>,annotations?:{readOnlyHint:boolean}}[]} */
         const tools = [
           ...(contextAccess ? [{...listTool,name:contextListToolName},{...fetchTool,name:contextFetchToolName}] : []),
           ...(pendingDecision ? [{...decisionTool,name:decisionToolName}] : []),
