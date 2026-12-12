@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C34-R2 — Recovery integrity and working-note affordance
+
+- Baseline `9b8e821920cd15eb2208155e4cd29638a9317218`, branch `feature/knowledge-accessibility`. Verified code checkpoint `61eb20e4a651bb681b41ee635aa7b3d445172b12`: all five workflows SUCCESS ([Static](https://github.com/apathoid/role-orchestrator/actions/runs/49030518774), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49030518728), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49030518778), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49030518736), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49030518731)); 1218 root (1028 integration), 16 Linux PTY. Evidence-only follow-up requires its own exact-SHA checks.
+- F01/F02/F03 and F04 corrected; F05 exact retry can explicitly acknowledge a later visible prefix through the existing same-revision Store contract. F06 residual same-Operation optional lookup barrier confirmed, architectural change deferred; independent Operations progress. G01 optional working notes affordance clarified without new runtime obligations.
+- [R2 evidence and dispositions](C34_KNOWLEDGE_ACCESSIBILITY.md#13-c34-r2--recovery-integrity-and-working-note-affordance). C34R1-E07 remains OPEN. Earlier native observations are reported in NATIVE_ACCEPTANCE; final R2 native, isolated peak heap and complete real native cost comparison remain UNVERIFIED. No PR, merge or release.
+
 ## C34-R1 — Knowledge Authority, Persistence & Retrieval Integrity
 
 - Implementation and engineering remediation verified at `12b4fd4b8ec0e4e59189ee1add739aef3ac97855`: all five workflows SUCCESS ([Static](https://github.com/apathoid/role-orchestrator/actions/runs/49000674702), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49000674730), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49000674705), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49000674699), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49000674746)); 1205/1205 root (14 foundation, 31 Core, 141 provider contracts, 1015 integration, 4 acceptance), 16/16 Linux PTY. Evidence-only follow-up requires its own exact-HEAD checks.

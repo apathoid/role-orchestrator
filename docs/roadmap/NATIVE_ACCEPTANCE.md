@@ -274,3 +274,7 @@ Additional ordinary-path controls: optional MCP unavailable/denied/unsupported o
 ### C34-R1 follow-up
 
 Use the verified R1 code checkpoint `12b4fd4b8ec0e4e59189ee1add739aef3ac97855` (or record the actual later executable SHA), C34 baseline `f34086ddafdb1b82a70932bfb8b11c6db5b17054`, and existing C33/native controls. Prioritize N34-05/06/07/08/10 and ordinary/natural controls, including actual retained Worker continuation where supported. Engineering RED/GREEN, SDK/subprocess fixtures and Store crash evidence are not real model runs. N34-01–12 remain UNVERIFIED; prior native obligations remain unchanged.
+
+### C34-R2 follow-up
+
+The supplied architectural review reports prior N34-02/03/05/06/07/10 PASS and N34-04 PASS on the tested provider; N34-01/08/09/11/12 UNVERIFIED. These are reported historical observations, not independently verified exact-revision native evidence. R2 native N34-01–12 remain UNVERIFIED. Repeat the previously agreed natural prompts 1–3 on the actual R2 executable: new Operation, same-Operation continuation, then new Operation in another project. Do not prescribe Findings, Workers or publish_findings. Optional explicit publication control may verify functionality separately. Record provider/model/client versions, actual SHA, timing, tokens, support reuse, actual chosen calls and quality. Usage frequency alone is not acceptance. C34R1-E07 remains OPEN.
