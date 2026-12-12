@@ -472,8 +472,19 @@ export function applyEvent(state, event) {
   /** @param {Attempt} updated */
   const updateAttempt = updated => ({ attempts: state.attempts.map(item => item === attempt ? updated : item) });
   if (event.operationId !== state.operationId) return reject('INVALID_PROPOSAL');
-  const prior = state.events.find(item => item.eventId === event.eventId);
+  // Fold publication collision detection into the existing event-id scan.
+  // Never add a second history traversal to the unused ordinary path.
+  let publishedCollision=false;
+  /** @type {Set<string>|undefined} */ let newObservationRefs;
+  const prior = state.events.find(item => {
+    if(item.kind==='findings.published'&&event.kind==='attempt.outcome'&&event.observations?.length){
+      newObservationRefs??=new Set(event.observations.map(body=>body.ref));
+      if(item.observations?.some(body=>newObservationRefs?.has(body.ref)))publishedCollision=true;
+    }
+    return item.eventId===event.eventId;
+  });
   if (prior) return sameRecord(prior, event) ? duplicate : reject('IDENTITY_CONFLICT');
+  if(publishedCollision)return reject('IDENTITY_CONFLICT');
 
   switch (event.kind) {
     case 'attempt.reserved': {

@@ -1138,7 +1138,7 @@ export function createOrchestrator(deps) {
         kind: /** @type {const} */ ('attempt.outcome'),
         outcome: reply ? bindOutcomeEvidence(current.operationId, reply.outcome, known) : attempt.outcome,
         dispatchCertainty: reply?.dispatchCertainty ?? attempt.dispatchCertainty, observations, late: /** @type {const} */ (true),
-        resultRef: reply && resultRef && !current.events.some(event=>event.kind==='attempt.outcome' &&
+        resultRef: reply && resultRef && !registration.conflicts.includes(resultRef) && !current.events.some(event=>event.kind==='attempt.outcome' &&
           event.outcome.attemptId===attemptId && event.resultRef===resultRef) ? resultRef : undefined,
       };
       if (!validModelResult(current.events,receipt)) receipt.resultRef=undefined;
@@ -1536,15 +1536,17 @@ export function createOrchestrator(deps) {
         /** @type {ContextItem[]} */ const publishedItems=[];
         /** @type {Set<string>} */ const ownFindingRefs=new Set();
         /** @type {Set<string>} */ const acknowledgedEvents=new Set();
-        let publicationCalls=0;
+        let publicationCalls=0,acknowledgedRevision=dispatched.revision;
         /** @param {Operation} current */
         function rememberAcknowledged(current){
-          for(const [index,event] of current.events.entries()){
+          for(let index=acknowledgedRevision;index<current.events.length;index++){
+            const event=current.events[index];
             if(event.kind!=='findings.published'||event.attemptId!==attemptId||acknowledgedEvents.has(event.eventId))continue;
             acknowledgedEvents.add(event.eventId);
             publishedItems.push(...publicationContextItems(event,index+1));
             for(const finding of event.findings)ownFindingRefs.add(findingRef(finding));
           }
+          acknowledgedRevision=current.revision;
         }
         const publicationOpen=()=>isActive()&&acceptingActivity&&mayHaveSent&&!lateWritesClosed;
         /** @type {import('../core/ports.js').FindingPublicationPort} */

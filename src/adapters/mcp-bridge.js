@@ -339,7 +339,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
             JSON.parse(toolReply(await fetchContext({...item.value,sourceOperationId}),requestId).content[0].text);
         }
       }
-      if (!open()) return {kind:'unavailable',reason:'closed'};
+      if (!open()||(object(value)?.kind==='unavailable'&&object(value)?.reason==='closed')) return {kind:'unavailable',reason:'closed'};
       if (!fittingToolReply(page([...items,value]),requestId)) {
         if (items.length) break;
         // A single fetch may fit without the batch wrapper. Do not silently
