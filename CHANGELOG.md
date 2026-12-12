@@ -4,6 +4,8 @@ Current operational status: [roadmap STATUS](https://github.com/apathoid/role-or
 
 ## Unreleased — C34 — Knowledge accessibility
 
+- Recheck explicit historical batch share authority at delivery; retain independent publication for still-authorized Workers across ordinary user continuations. Move bounded stable owned-artifact verification outside the shared mutation queue with writer-held admission revalidation; preserve published native setting provenance in technical trace. Record residual reference-existence and sizing-read limitations.
+
 - Expose the common invocation-local evidence port to authorized Workers and add optional ordered bounded historical/live batch retrieval to the existing negotiated MCP bridge.
 - Save model-authored Findings independently of final decisions/results through a trusted invocation callback and negotiated MCP alias. Atomically register required supporting observations once, preserve exact outcome membership and correlation, and expose acknowledged own publications without widening historical scope.
 - Retain canonical Assessment presentation where durable common provenance cannot be established; clarify shared working-note guidance. Historical readers remain supported by the new runtime; older runtimes cannot decode new publication events. Stop old writers before upgrading. Engineering/native evidence is tracked separately in roadmap STATUS.

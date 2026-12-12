@@ -270,3 +270,7 @@ Use the [C34 plan](C34_KNOWLEDGE_ACCESSIBILITY.md), A253. Compare N (direct nati
 | N34-12 | Matched N/B/C whole-operation comparison, including unrelated small code change and non-coding investigation | Quality, costs and native tools remain available, no usage quota | UNVERIFIED |
 
 Additional ordinary-path controls: optional MCP unavailable/denied/unsupported or capability unused; preserve original native permissions and tool discovery, no forced session/retry. Do not induce unsafe external effects for interruption checks. Record actual executable SHA, provider/model/client versions, settings, Operation/Attempt refs, rendered prompts, actual tool advertisement, receipts, retrieval coverage, time, token/cache/approvals where supported, quality and failure provenance. Existing diagnostics only; no private logs in Git. More Findings/Workers or fewer bytes alone is not a quality improvement. Record unavailable checks as UNVERIFIED with reproducible procedure. Previous C32 A217 and N33 obligations remain separate.
+
+### C34-R1 follow-up
+
+Use the verified R1 code checkpoint `12b4fd4b8ec0e4e59189ee1add739aef3ac97855` (or record the actual later executable SHA), C34 baseline `f34086ddafdb1b82a70932bfb8b11c6db5b17054`, and existing C33/native controls. Prioritize N34-05/06/07/08/10 and ordinary/natural controls, including actual retained Worker continuation where supported. Engineering RED/GREEN, SDK/subprocess fixtures and Store crash evidence are not real model runs. N34-01–12 remain UNVERIFIED; prior native obligations remain unchanged.

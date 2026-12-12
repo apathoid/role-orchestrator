@@ -206,3 +206,86 @@ Assessment projection: NO CHANGE. Equal bodies and adjacency are insufficient du
 - tests/integration/operation-store.test.js: evidence follow-up adds admitted-publication commit barrier, cross-runtime writer exclusion and independent neighbor progress during cancellation, retained acknowledged note, post-cancellation rejection and writer handover. This specific follow-up requires final exact-SHA verification.
 
 Existing Comparative and Resource workflows pass at the implementation checkpoint; full C34-specific baseline/projection, schema/transport, peak heap, write amplification, startup/queue/fault matrix and complete long-history comparisons are not established. Publication-specific late/fault/authority/retention combinations need remaining scenario-family verification, not a fabricated universal PASS. See the sole A235–A254 acceptance matrix for individual dispositions. Real matched native N34-01–12 remain UNVERIFIED; earlier A217 and N33 remain unchanged. No PR, merge or release performed.
+
+
+## 12. C34-R1 — Engineering remediation and evidence
+
+Baseline: `f34086ddafdb1b82a70932bfb8b11c6db5b17054` (1184 root, 16 PTY, five green workflows). Verified remediation checkpoint: `12b4fd4b8ec0e4e59189ee1add739aef3ac97855` (1205 root, 16 PTY, zero failures). Exact-checkpoint runs: [Static](https://github.com/apathoid/role-orchestrator/actions/runs/49000674702), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49000674730), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49000674705), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49000674699), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49000674746). Documentation-only follow-up must independently pass the exact-HEAD workflows.
+
+### Findings and dispositions
+
+| Finding | Disposition and evidence |
+|---|---|
+| P1-01 | FIXED. Tests-only `1528ff8c30ae8` [RED](https://github.com/apathoid/role-orchestrator/actions/runs/48996581690): revoked earlier batch item could escape. `93259fead60ec` [GREEN](https://github.com/apathoid/role-orchestrator/actions/runs/48996943591): existing ContextPort scope rechecked synchronously at delivery, including coalesced requests; fail closed on missing explicit-source recheck capability. |
+| P2-01 | OPEN residual existence disclosure. Operation-wide support reference eligibility and truthful publication admission distinguish some existing and missing IDs and conflicts, even when body is out of dispatch-time read scope. Tests establish canonical/alias collision, foreign Operation rejection, denied body access and unchanged ordinary channels. No evidence that this grants forbidden payload access. Concealing all existence would change eligibility or receipt semantics; neither authorized. No new ACL. |
+| P2-02 | FIXED. Same RED/GREEN checkpoints: retained Worker remains authorized across a real user continuation; Controller generation binding unchanged. Two continuations, waiting, withdrawal, revocation, terminal and shutdown covered. Shared durable admission and live callback fence, not generation bypass for arbitrary Invocation. |
+| P2-03 | FIXED for scoped owned-artifact Store. Tests-only `bd72797a2d57` [RED](https://github.com/apathoid/role-orchestrator/actions/runs/48997558054): same-Coordinator neighbor cancellation blocked during held verification. `54f49a54ae21` adds optional Store stability guarantee, writer-held preparation outside queue, authoritative reload/closure and exact-body recheck before commit. `4c447ddfc98b` [GREEN](https://github.com/apathoid/role-orchestrator/actions/runs/48998216579): 1194 root, 16 PTY, all five workflows. Custom Stores without guarantee retain old serialized path. |
+| P2-04 | NO CHANGE. At aggregate limit a single next item may already have been read for sizing; explicit nextIndex denotes undelivered suffix. Actual measured amplification below. A retained payload cache or speculative sizing estimate adds lifecycle/authority complexity without established material net benefit. |
+| Additional trace regression | FIXED. `fc684e146072` [RED](https://github.com/apathoid/role-orchestrator/actions/runs/48998960970): published observation with native settings was omitted from trace (not_recorded instead of adapter_confirmed). `94e341c2fd6c` [GREEN](https://github.com/apathoid/role-orchestrator/actions/runs/48999722736): operationTrace uses existing observationOwner for both event kinds without changing provenance or outcome. |
+
+Audit followed direct and indirect journal consumers: Core event application/snapshot/finding/result correlation, Coordinator admission/registration/late and recovery paths, context history/positions/preflight, execution facts, Store persistence/retention, scoped ports and MCP delivery, CLI/ACP projections and trace. Existing Assessment presentation remains NO CHANGE: equal bodies or adjacent events are not durable common provenance. Existing accepted-final applicability is not that proof. No additional event, persisted correlation, Store, coordination loop or mandatory inference.
+
+### Engineering regressions and fault boundaries
+
+- `tests/integration/mcp-context.test.js` and authority integration suites: actual MCP delivery, explicit-source per-item revoked/denied/closed handling, ranges/positions, repeated refs, coalescing, partial results and bounds; existing single-fetch and optional bridge behavior.
+- Authority integration suite: actual continuations with live Worker, wait, two successive generations, withdrawn/revoked/terminal/stale callbacks, canonical alias/foreign ref controls; accepted withdrawal prefix fences publication even before technical cancellation record; Core and Snapshot reject forged publication.
+- Publication and Store integration suites: exact retry, mixed new/previous IDs, conflicts and concurrent Workers; actual process SIGKILL after acknowledged Controller/Worker publication before outcome, reopening and late result correlation; real atomic rename failure and lost HTTP response, uncertain acknowledgement not treated as committed; duplicate canonical bodies absent. Existing Decision/ProviderResult channels retained.
+- Operation Store tests: acknowledged publication survives finished retention; publication-specific late receipt after cancellation; queued versus admitted cancellation and writer handover; held 1 MiB verification permits unrelated Operation progress. Shutdown waits for already-started owned preparation I/O while preventing late admission. Two concurrent requests each verify 15 MiB of shared supporting artifacts (7 + 8 MiB), four reads/30 MiB, exactly two newly registered artifact observation bodies; retry does not reread; >16 MiB request rejected without reading. Tests include peer writer exclusion.
+- Intermediate test syntax/type/fixture mistakes were corrected, not counted as production defect evidence. Final green checkpoint includes all corrections. Physical power loss, all filesystem fault permutations and all combinations of native provider behavior are not claimed tested. Generic retention unlink-failure coverage remains; no separate claim of publication-specific failed-unlink injection.
+
+### Matched resource comparison
+
+`scripts/c34r1-knowledge-comparison.mjs`, added at `3aacf74edb51`, runs on archived locked sources and actual Store/MCP boundaries in the existing Comparative workflow. [Observed comparison](https://github.com/apathoid/role-orchestrator/actions/runs/49000318714), controller-context job 150715228234. B = merged C33 `4ea9d86b5d5f`; C = R1 baseline `f34086ddafdb`; R = remediation candidate. Two interleaved rounds, identical synthetic input, controlled provider/transport fixtures. Counts are observed instrumentation, not inferred native tokens or task quality.
+
+| Scenario | B | C | R |
+|---|---:|---:|---:|
+| Direct ordinary Invocation / commits / writes | 1 / 6 / 6 | 1 / 6 / 6 | 1 / 6 / 6 |
+| Direct prompt bytes | 15376 | 15303 | 15303 |
+| Direct context bytes | 2005 | 2005 | 2005 |
+| Direct snapshot bytes written / read | 17718 / 14618 | 17718 / 14618 | 17718 / 14618 |
+| 12 ordinary turns, Invocations / commits | 12 / 72 | 12 / 72 | 12 / 72 |
+| 12 ordinary turns, snapshot writes / reads | 72 / 174 | 72 / 174 | 72 / 174 |
+| 12 ordinary turns, bytes written / read | 2354366 / 5545699 | 2354366 / 5545699 | 2354366 / 5545699 |
+| 12 ordinary turns, loads / loaded event accesses | 92 / 6946 | 92 / 6946 | 92 / 6946 |
+| 12 ordinary turns, journal events / observations | 71 / 24 | 71 / 24 | 71 / 24 |
+| 12 turns + 24 voluntary publication commits, total commits | n/a | 96 | 96 |
+| Publication scenario snapshot bytes written / read | n/a | 3631407 / 8682122 | 3631407 / 8682122 |
+| Publication scenario loads / loaded event accesses | n/a | 128 / 18236 | 128 / 18236 |
+| Publication scenario journal events / observations | n/a | 95 / 24 | 95 / 24 |
+
+R prompt/context arrays identical to C; 12 ordinary turns final snapshot 64927 bytes and voluntary publication scenario final snapshot 74752 bytes. Publication scenario has 12 Invocations, no new commit on identical retry, 24 actual publication commits and unchanged observation-body count. Ordinary elapsed samples B 328.10/274.05 ms, C 307.99/291.83 ms, R 305.15/291.54 ms; publication C 492.44/433.81 ms, R 437.68/465.76 ms. Instrumented synthetic timings are not performance guarantees. Process heap/RSS samples include archive imports and order effects; isolated peak-memory comparison remains UNVERIFIED.
+
+MCP actual wire responses: 20 single calls and 20 reads (4253 bytes C/R), versus one batch, 20 reads, 2927 bytes and equal items. Two large distinct records at the bound require two requests, three reads and 414522 aggregate bytes over the two responses, each at most 262144. Large external tool schema control: old discovery remains available; B one page/181974 bytes, C two/184295, R two/184344 (+49 versus C). Startup timings logged, not robust latency proof. Same-Coordinator cancellation with verification held: C 1501.82805 ms (did not finish during hold), R 2.987811 ms (finished while held); not a general speedup ratio. Optional preparation is bounded and retains writer; no payload cache or mandatory new reads. Parallel verification of overlapping new requests can reread shared bytes before either registers them; measured, no speculative shared-preparation mechanism.
+
+### R1 acceptance dispositions
+
+These refine A235–A254, not new normative IDs. PASS denotes observed representative engineering coverage, not exhaustive permutations or native quality.
+
+| ID | Status / evidence |
+|---|---|
+| C34R1-E01 | PASS — five review findings reproduced or classified above; additional trace RED/GREEN. |
+| C34R1-E02 | PASS — consumer audit and trace regression above. |
+| C34R1-E03 | PASS — delivery-time scope check, coalescing and actual MCP. |
+| C34R1-E04 | PASS — revoked/denied/closed payload controls, including read-time revoke. |
+| C34R1-E05 | PASS — ordered/duplicate/partial/range/position and actual aggregate wire controls. |
+| C34R1-E06 | PASS — existing/missing/conflict and cross-Operation/alias boundaries established. |
+| C34R1-E07 | OPEN residual existence disclosure — explicit architectural limitation; no new eligibility restriction. |
+| C34R1-E08 | PASS — scoped reads and ordinary eligibility unchanged. |
+| C34R1-E09 | PASS — retained Worker after real and repeated continuation. |
+| C34R1-E10 | PASS representative negative paths — stale Controller, withdrawal, revoke, terminal, cancel, shutdown and crashed owner; no exhaustive same-action race permutations claimed. |
+| C34R1-E11 | PASS — shared durable predicate, forged event/snapshot rejection, runtime ownership. |
+| C34R1-E12 | PASS — matched queue hold comparison. |
+| C34R1-E13 | PASS — scoped writer-held preparation, revalidation, fallback and shutdown drain. |
+| C34R1-E14 | NO CHANGE — measured one sizing reread, documented bound and rationale. |
+| C34R1-E15 | PASS — actual SIGKILL/reopen before ordinary outcome, both roles. |
+| C34R1-E16 | PASS — publication-specific late receipt/authoritative outcome correlation. |
+| C34R1-E17 | PASS — real rename failure, lost HTTP acknowledgement and uncertain commit controls. |
+| C34R1-E18 | PASS — exact, mixed, conflict and concurrent publication. |
+| C34R1-E19 | PASS — cancellation admission barriers, writer exclusion/handover, shutdown. |
+| C34R1-E20 | PASS representative — retention, support closure, canonical positions/reopen. |
+| C34R1-E21 | PASS — canonical body counts in tested lifecycle paths. |
+| C34R1-E22 | PARTIAL — matched ordinary/publication/disk/MCP/queue evidence and resource checks green; isolated peak heap and complete real native cost comparison not established. |
+| C34R1-E23 | PASS at verified code checkpoint above; evidence-only follow-up exact-HEAD CI separately required. |
+| C34R1-E24 | Documented — contracts, matrix, measured evidence, explicit OPEN/UNVERIFIED limits and native procedures. |
+
+Native N34-01–12 remain UNVERIFIED (real model/provider/client runs unavailable in execution environment). No native usage target or closure of A217/N33 inferred. No PR, merge or release.

@@ -233,3 +233,5 @@ Implementation complete means checked code for the declared contract; regression
 ### C34 independent Findings
 
 `findings.published` is an acknowledged nonterminal journal mutation, not a provider outcome, Decision or evidence of external execution. An unavailable receipt is not a successful write; an unconfirmed Store acknowledgement can follow a visible revision. Do not infer publication success from an unacknowledged receipt or replay a native turn to recover it. The canonical observation first-registration position remains unchanged when an ordinary receipt references a previously registered observation.
+
+C34-R1 trace projection attributes observations through the shared observation owner for both publication and ordinary outcome events. Native setting provenance survives earlier canonical registration; publication alone does not establish a native execution outcome or invent a setting confirmation.
