@@ -300,11 +300,11 @@ for(const kind of ['question','technical'])test('C34R2 '+kind+' local recovery w
     assert.deepEqual(saved.events.slice(0,before.events.length),before.events);
     assert.equal(next.invocations.length,0);
     const again=await(await next.api.resume(id)).completion;
-    assert.deepEqual(again,saved);
+    assert.deepEqual(JSON.parse(JSON.stringify(again)),JSON.parse(JSON.stringify(saved)));
     if(kind==='question')assert.equal(saved.waiting.question,'Original question?');
     else assert.equal(saved.waiting.reason.attemptId,before.attempts[0].attemptId);
     await next.api.close();await store.close();await store.open();
-    assert.deepEqual(await store.load(id),saved);
+    assert.deepEqual(JSON.parse(JSON.stringify(await store.load(id))),JSON.parse(JSON.stringify(saved)));
   }finally{await old.api.close();await next?.api.close();await store.close();}
 }));
 

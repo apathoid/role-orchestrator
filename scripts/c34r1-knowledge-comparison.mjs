@@ -10,7 +10,8 @@ import {root,withOwnedRun} from './owned-run.mjs';
 // model latency, token, or exact peak-memory claim.
 const versions=[['B','4ea9d86b5d5fd791ef8a8a3d197a566d321a54c2'],
   ['C','f34086ddafdb1b82a70932bfb8b11c6db5b17054'],
-  ['R',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
+  ['R','9b8e821920cd15eb2208155e4cd29638a9317218'],
+  ['R2',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const size=value=>Buffer.byteLength(JSON.stringify(value));
 const note=(id,ref)=>({findingId:id,subject:'fixture',claim:'Saved source '+id,supports:[ref]});
@@ -18,8 +19,8 @@ const rounds=12;
 await withOwnedRun('C34R1-comparison',async directory=>{
   const builds=[];
   for(const [label,sha] of versions){
-    const dir=label==='R'?root:join(directory,label);
-    if(label!=='R'){
+    const dir=label==='R2'?root:join(directory,label);
+    if(label!=='R2'){
       await fs.mkdir(dir);
       execFileSync('tar',['-xf','-','-C',dir],{input:execFileSync('git',['archive',sha],{maxBuffer:32*1024*1024})});
       await fs.symlink(resolve(root,'node_modules'),join(dir,'node_modules'),'dir');
@@ -27,7 +28,7 @@ await withOwnedRun('C34R1-comparison',async directory=>{
     for(const lock of ['package-lock.json','flake.lock'])assert.deepEqual(await fs.readFile(join(dir,lock)),await fs.readFile(join(root,lock)));
     builds.push({label,sha,dir,fixture:await at(dir,'tests/fixtures/application.js'),
       core:await at(dir,'tests/fixtures/core.js'),renderer:await at(dir,'src/adapters/invocation-prompt.js'),
-      local:await at(dir,'src/adapters/state/local-store.js'),bridge:await at(dir,'src/adapters/mcp-bridge.js')});
+      guidance:await at(dir,'src/application/controller-context.js'),local:await at(dir,'src/adapters/state/local-store.js'),bridge:await at(dir,'src/adapters/mcp-bridge.js')});
   }
   async function lifecycle(build,turns,publish,round){
     const {label,fixture,core,renderer,local}=build;
@@ -35,7 +36,7 @@ await withOwnedRun('C34R1-comparison',async directory=>{
     await fs.mkdir(dir);
     const counts={invocations:0,opens:0,closes:0,commits:0,snapshotWrites:0,snapshotWriteBytes:0,
       snapshotReads:0,snapshotReadBytes:0,loads:0,loadedEventAccesses:0,artifactReads:0,publicationCommits:0,
-      publicationMs:[],promptBytes:[],contextBytes:[],sampledHeap:0,sampledRss:0,commitMs:0};
+      publicationMs:[],promptBytes:[],promptWithoutR2Guidance:[],contextBytes:[],sampledHeap:0,sampledRss:0,commitMs:0};
     const temp=new Map();
     function sample(){const m=process.memoryUsage();counts.sampledHeap=Math.max(counts.sampledHeap,m.heapUsed);counts.sampledRss=Math.max(counts.sampledRss,m.rss);}
     const store=local.createLocalStateStore(dir,{...fs,
@@ -73,6 +74,7 @@ await withOwnedRun('C34R1-comparison',async directory=>{
     async respond(inv,n,observe){
       counts.invocations++;
       counts.promptBytes.push(Buffer.byteLength(renderer.renderInvocationPrompt(inv,'matched text-only fixture')));
+      if(label==='R2')counts.promptWithoutR2Guidance.push(Buffer.byteLength(renderer.renderInvocationPrompt({...inv,instructions:builds.find(b=>b.label==='R').guidance.controllerInstructions},'matched text-only fixture')));
       counts.contextBytes.push(size(inv.context));
       const ref=observe({ref:'record-'+n,kind:'provider_tool',sourceId:'native',completeness:'complete',value:'same source '+n+' '+ '界'.repeat(800)});
       assert.ok(ref);
@@ -145,7 +147,7 @@ await withOwnedRun('C34R1-comparison',async directory=>{
       do{const page=await rpc('tools/list',cursor===undefined?{}:{cursor});pages++;tools.push(...page.tools);cursor=page.nextCursor;}while(cursor!==undefined);
       assert.equal(new Set(tools.map(t=>t.name)).size,tools.length);
       assert.ok(tools.some(t=>t.name===server.contextFetchToolName));assert.ok(tools.some(t=>t.name==='external'));
-      const discovery={pages,wireBytes:wire,schemaBytes:size(tools),names:tools.map(t=>t.name)};
+      const discovery={pages,wireBytes:wire,schemaBytes:size(tools),names:tools.map(t=>t.name),publicationDescriptionBytes:Buffer.byteLength(tools.find(t=>t.name===server.publicationToolName)?.description??'')};
       const requests=Object.keys(data).slice(0,20).map(ref=>({ref}));
       const single=await measure(async()=>{const out=[];for(const req of requests)out.push(await call(server.contextFetchToolName,req));return out;});
       assert.equal(single.calls,20);assert.equal(single.reads,20);
@@ -175,13 +177,15 @@ await withOwnedRun('C34R1-comparison',async directory=>{
     }
     for(const turns of [1,rounds]){
       const group=metrics.filter(m=>m.round===round&&m.turns===turns&&!m.publish);
-      const [b,c,r]=['B','C','R'].map(label=>group.find(m=>m.label===label));
+      const [b,c,r,r2]=['B','C','R','R2'].map(label=>group.find(m=>m.label===label));
       for(const field of ['invocations','opens','closes','commits','snapshotWrites','events','observations']) {
         assert.equal(c[field],b[field],field+' C33/C34');assert.equal(r[field],c[field],field+' C34/R1');
       }
       assert.deepEqual(r.promptBytes,c.promptBytes);assert.deepEqual(r.contextBytes,c.contextBytes);
       assert.equal(r.snapshotWriteBytes,c.snapshotWriteBytes);
       assert.equal(r.snapshotReadBytes,c.snapshotReadBytes);
+      for(const field of ['invocations','opens','closes','commits','snapshotWrites','snapshotReads','snapshotWriteBytes','snapshotReadBytes','events','observations'])assert.equal(r2[field],r[field],field+' R1/R2');
+      assert.deepEqual(r2.promptWithoutR2Guidance,r.promptBytes);assert.deepEqual(r2.contextBytes,r.contextBytes);
     }
   }
   // Repeat the exact queue reproducer on C and R, not a timing-only proxy.

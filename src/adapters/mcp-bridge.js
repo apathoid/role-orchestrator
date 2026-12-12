@@ -109,7 +109,7 @@ const evidenceBatchTool = {
 };
 
 const publicationTool={
-  name:'publish_findings',description:'Save selected working notes during this Invocation, then continue work. A committed receipt means the Operation journal acknowledged the notes and necessary accepted support records; they survive later interruption. Findings are model-authored claims, not verified facts. Use findingId, subject, claim, optional supports (recorded refs), uncertainties and supersedes. Author is bound to this profile. Reuse acknowledged refs rather than publishing a new record under the same ID.',
+  name:'publish_findings',description:'Save useful discoveries, conclusions or hypotheses as reusable working notes during this Invocation without waiting for its final result; continue working afterward. Findings are model-authored claims, not verified facts. Author is bound to this profile; findingId addresses finding:<id>. Use subject, claim, optional supports (recorded refs), uncertainties and supersedes. committed/previously_committed acknowledge durable notes and necessary accepted supports; uncertain is not an ACK. Exact retry reuses IDs; retrieval follows scope.',
   inputSchema:{type:'object',properties:{findings:{type:'array',minItems:1,maxItems:32,items:{type:'object',properties:{
     findingId:{type:'string'},subject:{type:'string'},claim:{type:'string'},supports:{type:'array',items:{type:'string'}},
     uncertainties:{type:'array',items:{type:'string'}},supersedes:{type:'string'},author:{type:'string'}},
@@ -133,7 +133,7 @@ export function retrievalDetail(enabled, names = {}, kind = 'controller') {
       ' expose accepted observations and canonical refs. Live observations are not durable until committed.'
     : '') + (names.contextBatchToolName ? '\n' + names.contextBatchToolName + ' retrieves several chosen historical records in one bounded call.' : '') +
     (names.evidenceBatchToolName ? '\n' + names.evidenceBatchToolName + ' retrieves several chosen current observations in one bounded call.' : '') +
-    (names.publicationToolName ? '\n' + names.publicationToolName + ' saves your working notes during execution without ending the native turn; acknowledged notes survive interruption.' : '');
+    (names.publicationToolName ? '\n' + names.publicationToolName + ' saves your working notes during the current Invocation without ending it.' : '');
 }
 
 /** @param {unknown} value @returns {Record<string, unknown> | undefined} */
