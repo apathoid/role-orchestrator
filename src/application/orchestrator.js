@@ -5,7 +5,7 @@ import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, canPublishFindings, registerObservations, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
 import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory, publicationContextItems } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
@@ -269,7 +269,8 @@ export function createOrchestrator(deps) {
     const failure = await commit(result.state, state.revision, attemptId,payloads);
     if (failure) {
       const { observed, error } = failure;
-      if (!observed || (event.kind !== 'attempt.outcome' && event.kind !== 'operation.finished')) throw error;
+      if (!observed || (event.kind !== 'attempt.outcome' && event.kind !== 'operation.finished' &&
+          !(event.kind==='operation.waiting'&&sameRecord(observed,result.state)))) throw error;
       // Retry only the local record, using the original event identity.
       // An already visible record still needs a durability acknowledgement.
       if (event.kind === 'attempt.outcome' && event.findings?.length &&
@@ -566,6 +567,20 @@ export function createOrchestrator(deps) {
         return withOperation(operationId,async()=>{
           const state=await inspect(operationId);
           if(readOnly(state))return activeSubmission(state);
+          const waiting=missingWaiting(state);
+          if(waiting){
+            // A missing local transition is not a request for fresh execution.
+            authorizeOperationManagement(state);
+            requireAdmission(admission);
+            requireAdmission(attachmentAdmission);
+            const settled=await settleOrphans(state,true);
+            authorizeOperationManagement(settled);
+            requireAdmission(admission);
+            requireAdmission(attachmentAdmission);
+            const restored=await restoreWaiting(settled,waiting);
+            notifyAccepted(accepted,operationId);
+            return {operation:restored,completion:Promise.resolve(restored)};
+          }
           // An already accepted final needs local settlement, not a fresh
           // execution grant or a provider configuration. Use the same scoped
           // management boundary as addressed orphan settlement.
@@ -748,6 +763,36 @@ export function createOrchestrator(deps) {
     }
   }
 
+  /** Derive only an applicable missing waiting transition. An old orphan
+   * receipt is not evidence that an ordinary Controller failed. The new
+   * receipt marker is set at the actual ordinary Controller stop boundary.
+   * @param {Operation} state
+   * @returns {{kind:'question',question:string}|{kind:'technical',reason:Reason}|undefined} */
+  function missingWaiting(state){
+    if(state.status!=='active')return;
+    const last=state.events.findLast(event=>event.kind==='controller.responded'||
+      event.kind==='controller.invalid_proposal'||event.kind==='operation.continued'||
+      event.kind==='operation.waiting'||event.kind==='operation.finished'||event.kind==='operation.cancelled'||
+      (event.kind==='attempt.reserved'&&event.actionId===event.attemptId)||
+      (event.kind==='attempt.outcome'&&event.controllerStop));
+    if(last?.kind==='controller.responded'&&last.decision.clarification)
+      return {kind:'question',question:last.decision.clarification.question};
+    if(last?.kind==='attempt.outcome'&&last.controllerStop){
+      const attempt=state.attempts.find(item=>item.attemptId===last.outcome.attemptId);
+      if(attempt?.status==='terminal')return {kind:'technical',reason:{
+        code:last.outcome.diagnostics[0]?.code??'PROTOCOL_ERROR',operationId:state.operationId,
+        attemptId:attempt.attemptId,actionId:attempt.actionId,dispatchCertainty:attempt.dispatchCertainty,effect:attempt.outcome.effect}};
+    }
+    const threshold=decisionRecovery(state).thresholdRejection;
+    if(threshold)return {kind:'technical',reason:decisionRecoveryReason(state,threshold)};
+  }
+
+  /** @param {Operation} state @param {NonNullable<ReturnType<typeof missingWaiting>>} missing */
+  function restoreWaiting(state,missing){
+    return missing.kind==='question'?transition(state,{kind:'operation.waiting',waiting:{
+      kind:'question',questionId:'question:'+ids.newId(),question:missing.question}}):technicalWait(state,missing.reason);
+  }
+
   /** @param {Operation} state @returns {import('../core/contracts.js').Assessment | undefined} */
   function acceptedFinalAssessment(state) {
     if (state.status !== 'active') return;
@@ -905,7 +950,7 @@ export function createOrchestrator(deps) {
             const recorded = attemptObservations(current.events,attempt.attemptId);
             const outcome = bindOutcomeEvidence(current.operationId, result.outcome, recorded);
             await transition(current, {
-              kind: 'attempt.outcome', outcome, dispatchCertainty: result.dispatchCertainty,
+              kind: 'attempt.outcome', outcome, dispatchCertainty: result.dispatchCertainty, statusLookup:true,
               observations: [observation({
                 ref: 'attempt-status:' + ids.newId(), completeness: 'complete', value: { ...result, outcome },
               }, { kind: 'provider_report', sourceId: attempt.route?.providerId ?? attempt.attemptId, receivedAt })],
@@ -1402,8 +1447,7 @@ export function createOrchestrator(deps) {
         if (!action?.retryOf) return executor.supportsIdempotency ? attemptId : undefined;
         const prior = current.attempts.find(item => item.attemptId === action.retryOf);
         if (prior?.status === 'terminal') {
-          if (action.retryBasis === 'no_effect' && prior.outcome.effect === 'none' &&
-              prior.outcome.terminal !== 'unknown') return executor.supportsIdempotency ? attemptId : undefined;
+          if (action.retryBasis === 'no_effect' && noEffectRetryAllowed(current,prior.attemptId)) return executor.supportsIdempotency ? attemptId : undefined;
           if (action.retryBasis === 'user_approval' && approveRetry?.({
             operationId: current.operationId, attemptId: prior.attemptId,
             actionId: action.actionId, profileId: selectedProfile.profileId,
@@ -1970,6 +2014,8 @@ export function createOrchestrator(deps) {
           // Crash-gap guard: a durable threshold rejection may precede its
           // technical wait commit. Never reserve another Controller in that gap.
           if (!actionId && state.status === 'active') {
+            const waiting=missingWaiting(state);
+            if(waiting)return {state:await restoreWaiting(state,waiting)};
             const finished = await finishAcceptedAssessment(state);
             if (finished.status === 'finished') return {state:finished};
             const threshold = decisionRecovery(state).thresholdRejection;
@@ -2211,7 +2257,8 @@ export function createOrchestrator(deps) {
         });
       const next = await serialize(async () => {
         const current=await inspect(operationId);
-        let state=await transition(current,ordinaryReceipt(current,response));
+        const stopController=current.status==='active'&&response.outcome.terminal!=='completed';
+        let state=await transition(current,{...ordinaryReceipt(current,response),...(stopController&&{controllerStop:/** @type {const} */(true)})});
         if (state.status === 'active' && response.outcome.terminal !== 'completed') {
           state = await technicalWait(state, {
             code: response.outcome.diagnostics[0]?.code ?? 'PROTOCOL_ERROR',

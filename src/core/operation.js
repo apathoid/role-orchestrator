@@ -34,7 +34,7 @@ import { admitPublication, evidenceRefs } from './finding.js';
  *   {kind: 'attempt.reserved', actionId: string, attemptId: string, reasoningDecisionId?: string} |
  *   {kind: 'attempt.dispatched', attemptId: string, route?: DispatchRoute} |
  *   {kind: 'attempt.cancel_requested', attemptId: string, source: CancellationSource} |
- *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true} |
+ *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true, statusLookup?: true, controllerStop?: true} |
  *   {kind:'findings.published',attemptId:string,findings:readonly Finding[],observations?:readonly Observation[]} |
  *   {kind: 'controller.responded', decision: Decision, attemptId?: string, admissions?: readonly Admission[]} |
  *   {kind: 'controller.invalid_proposal', attemptId: string, decisionId?: string, reason: FieldError,
@@ -213,7 +213,9 @@ export function resolveOutcome(prior, event) {
   const { outcome, dispatchCertainty } = event;
   if (prior.status !== 'terminal') return { outcome, dispatchCertainty };
   const current = prior.outcome;
-  if (!event.late) {
+  // Unmarked historical non-late reports retain their original resolution.
+  // New status lookup receipts use the same compatible fact merge as late reports.
+  if (!event.late && !event.statusLookup) {
     if (current.terminal === 'unknown' && outcome.terminal !== 'unknown' &&
         (prior.dispatchCertainty === 'unknown' || prior.dispatchCertainty === dispatchCertainty)) {
       return { outcome, dispatchCertainty };
@@ -243,6 +245,26 @@ export function resolveOutcome(prior, event) {
       sameRecord(usage, current.usage) && outputRefs.length === current.outputRefs.length) return undefined;
   const base = terminal !== current.terminal ? outcome : current;
   return { outcome: { ...base, terminal, effect, usage, outputRefs }, dispatchCertainty: certainty };
+}
+
+/** Retry authority is stricter than the authoritative outcome projection.
+ * A contradictory confirmed report is durable evidence of risk even when
+ * the reducer could not reconcile it with a previously accepted none.
+ * @param {Operation} state @param {string} attemptId */
+export function noEffectRetryAllowed(state,attemptId){
+  const prior=state.attempts.find(item=>item.attemptId===attemptId);
+  return prior?.status==='terminal'&&prior.outcome.terminal!=='unknown'&&prior.outcome.effect==='none'&&
+    !state.events.some(event=>event.kind==='attempt.outcome'&&event.outcome.attemptId===attemptId&&event.outcome.effect==='confirmed');
+}
+
+/** Host-owned receipt markers distinguish ordinary Controller failure from
+ * orphan settlement and new status lookup from historical non-late reports.
+ * @param {Attempt} prior @param {Extract<Event,{kind:'attempt.outcome'}>} event */
+export function validOutcomeOrigin(prior,event){
+  if(event.statusLookup&&(event.late||event.controllerStop||prior.status!=='terminal'))return false;
+  if(event.controllerStop&&(event.late||prior.status==='terminal'||prior.actionId!==prior.attemptId||
+    event.outcome.terminal==='completed'))return false;
+  return true;
 }
 
 /** Shared technical classification of a report against its actual prior Attempt.
@@ -532,12 +554,12 @@ export function applyEvent(state, event) {
       return apply(updateAttempt({ ...attempt, cancellation: event.source }), 'CANCELLED',
         attempt.status === 'dispatched' ? [{ kind: 'cancel', attemptId: attempt.attemptId, source: event.source }] : []);
     case 'attempt.outcome': {
-      if (!attempt || !validRegisteredObservationRefs(state.events,event) || !validModelResult(state.events,event)) return reject('INVALID_PROPOSAL');
+      if (!attempt || !validOutcomeOrigin(attempt,event) || !validRegisteredObservationRefs(state.events,event) || !validModelResult(state.events,event)) return reject('INVALID_PROPOSAL');
       if (attempt.status === 'terminal') {
         const recorded = state.events.some(item => item.kind === 'attempt.outcome' &&
           item.dispatchCertainty === event.dispatchCertainty && sameRecord(item.outcome, event.outcome) &&
           sameRecord(item.observations, event.observations) && sameRecord(item.registeredObservationRefs,event.registeredObservationRefs) && sameRecord(item.findings, event.findings) &&
-          item.resultRef===event.resultRef);
+          item.resultRef===event.resultRef && item.statusLookup===event.statusLookup && item.controllerStop===event.controllerStop);
         if (recorded) return duplicate;
       }
       const report=classifyOutcomeReport(attempt,event,state.status==='cancelled',state.generation);

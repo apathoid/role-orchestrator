@@ -2,7 +2,7 @@ import { admitFindings, admitPublication, eventFindings, evidenceRefs, findingRe
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, Operation} from './operation.js' */
@@ -90,6 +90,8 @@ const event = tagged('kind', {
   'attempt.outcome': record({
     ...eventFields, kind: oneOf('attempt.outcome'), outcome, dispatchCertainty: certainty,
     observations: optional(arrayOf(contextItem)), registeredObservationRefs:optional(arrayOf(id)), findings: optional(findings), resultRef: optional(id), late: optional((input, path) => input === true ? /** @type {const} */ (true) : invalid(path, 'true')),
+    statusLookup:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
+    controllerStop:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
   }),
   'findings.published':record({...eventFields,kind:oneOf('findings.published'),attemptId:id,findings,observations:optional(arrayOf(contextItem))}),
   'controller.responded': record({
@@ -373,6 +375,7 @@ function validateSnapshot(value,path,onOutcome) {
           ...prior, status: 'dispatched', dispatchCertainty: 'unknown', dispatchedAt: item.receivedAt, route: item.route,
         });
       } else if (item.kind === 'attempt.outcome') {
+        if(!validOutcomeOrigin(prior,item))invalid(at+'.kind','a receipt origin consistent with the recorded attempt');
         if (prior.actionId === attemptId && prior.status !== 'terminal' && !item.late) {
           initialControllerReceipts.set(attemptId, item);
         }
