@@ -67,6 +67,14 @@ for (const adapter of ['codex-cli', 'acp']) {
         assert.equal(evidence.filter(item => item.provenance?.sourceId === 'echo_text').length, 1);
         assert.equal(tool.value.attemptId, resumed.attempts[1].attemptId);
         assert.equal(tool.value.output, 'from live MCP');
+        const publication=resumed.events.find(event=>event.kind==='findings.published');
+        assert.ok(publication);
+        assert.equal(resumed.events.filter(event=>event.kind==='findings.published').length,1);
+        assert.equal(publication.attemptId,resumed.attempts[1].attemptId);
+        assert.deepEqual(resumed.assessment.findingRefs,['finding:mcp-published']);
+        assert.deepEqual(publication.observations.map(item=>item.ref),[tool.ref]);
+        assert.ok(resumed.events.find(event=>event.kind==='attempt.outcome'&&event.outcome.attemptId===publication.attemptId).registeredObservationRefs.includes(tool.ref));
+        assert.equal(publication.findings[0].author,'primary');
         const url = await readFile(join(cwd, 'mcp-url'), 'utf8');
         await assert.rejects(fetch(url), TypeError);
       } finally {

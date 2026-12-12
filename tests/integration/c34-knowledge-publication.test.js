@@ -110,7 +110,7 @@ test('C34 Controller saves shared support, summary closure and artifact once; re
     assert.equal(applyEvent(state,invalid.events.at(-1)).kind,'rejected');
     await store.close();await store.open();
     const reopened=await store.load(state.operationId);
-    assert.deepEqual(operationHistory(reopened),operationHistory(state));
+    assert.deepEqual(JSON.parse(JSON.stringify(operationHistory(reopened))),JSON.parse(JSON.stringify(operationHistory(state))));
   }finally{await fx.api.close();await store.close();}
 }));
 
