@@ -1555,7 +1555,7 @@ export function createOrchestrator(deps) {
           }
           acknowledgedRevision=current.revision;
         }
-        const publicationOpen=()=>isActive()&&acceptingActivity&&mayHaveSent&&!lateWritesClosed;
+        const publicationOpen=()=>isActive()&&acceptingActivity&&mayHaveSent&&!lateWritesClosed&&liveAttempts.has(attemptId);
         /** @type {import('../core/ports.js').FindingPublicationPort} */
         const publishFindings=async input=>{
           if(!publicationOpen())return {kind:'rejected',reason:'closed'};
@@ -1573,7 +1573,7 @@ export function createOrchestrator(deps) {
               if(!publicationOpen())return {kind:'rejected',reason:'closed'};
               assertOwner(dispatched.operationId,true);
               const current=await inspect(dispatched.operationId);
-              const authorized=()=>publicationOpen()&&current.generation===dispatched.generation&&
+              const authorized=()=>publicationOpen()&&
                 authority.authorize(current.authorityRef,selectedProfile.profileId)==='ALLOWED'&&canPublishFindings(current,attemptId);
               if(!authorized())return {kind:'rejected',reason:'closed'};
               const refs=evidenceRefs(current.request.requestId,current.events);

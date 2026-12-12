@@ -39,6 +39,18 @@ export function bindContextAccess(scope) {
   const { state, store, maxBytes, captureMaxBytes = maxBytes, profileId, attemptId, selected, publishedItems=[], isActive } = scope;
   /** @param {Extract<ContextFetch, {kind: 'unavailable'}>['reason']} reason @returns {ContextFetch} */
   const unavailable = reason => ({ kind: 'unavailable', reason });
+  /** Recheck a previously requested explicit source without loading any record.
+   * Local selection remains enforced by fetch itself; this does not grant access.
+   * @param {string|import('../core/ports.js').ContextPosition} ref @param {string} sourceOperationId
+   * @returns {'allowed'|'denied'|'closed'} */
+  function recheckSharedRead(ref,sourceOperationId){
+    if(!isActive())return 'closed';
+    if(sourceOperationId===state.operationId)return 'allowed';
+    try{
+      return typeof ref==='string'&&(!selected||selected.has(ref))&&
+        scope.allowShare?.({sourceOperationId,targetOperationId:state.operationId,ref,profileId})===true?'allowed':'denied';
+    }catch{return 'denied';}
+  }
   /** @type {ContextItem[] | undefined} */
   let history;
   const localHistory = () => history ??= operationHistory(state);
@@ -48,6 +60,7 @@ export function bindContextAccess(scope) {
   /** @type {{revision: number, items: ContextItem[]} | undefined} */
   let directory;
   return {
+    recheckSharedRead,
     list(cursor = 0) {
       if (!isActive()) return { kind: 'unavailable', reason: 'closed' };
       const parsed = decode(historyCursor, cursor);
@@ -129,8 +142,7 @@ export function bindContextAccess(scope) {
         }
       }
       if (selected && !own && !selected.has(historical?.ref ?? (typeof ref === 'string' ? ref : ''))) return unavailable('denied');
-      const allowed = () => !sharedRequest || (typeof ref === 'string' &&
-        scope.allowShare?.({ sourceOperationId, targetOperationId: state.operationId, ref, profileId }) === true);
+      const allowed = () => recheckSharedRead(ref,sourceOperationId)==='allowed';
       let source = state;
       if (sharedRequest) {
         try {

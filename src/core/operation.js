@@ -159,14 +159,24 @@ export function acceptedWorkerAllowed(state, actionId) {
 
 /** Durable admission fence for an already active native invocation.
  * A Worker may still be working while the Operation waits, but withdrawal,
- * cancellation, generation changes and terminal state close publication.
+ * cancellation and terminal state close publication. A retained authorized
+ * Worker can span continuations; Controllers remain generation-bound.
  * @param {Operation} state @param {string} attemptId */
 export function canPublishFindings(state,attemptId){
   const attempt=state.attempts.find(item=>item.attemptId===attemptId);
-  return Boolean(attempt?.status==='dispatched'&&attempt.route&&attempt.generation===state.generation&&
+  return Boolean(attempt?.status==='dispatched'&&attempt.route&&publicationGenerationAllowed(attempt,state.generation)&&
+    (attempt.generation===state.generation||state.events.some(event=>event.kind==='controller.responded'&&
+      event.admissions?.some(item=>item.kind==='accepted'&&item.action.actionId===attempt.actionId)))&&
     !attempt.cancellation&&state.status!=='cancelled'&&state.status!=='finished'&&
     (attempt.actionId===attempt.attemptId||!state.events.some(item=>withdrawsAction(item,attempt.actionId)||
       (item.kind==='action.rejected'&&item.actionId===attempt.actionId))));
+}
+
+/** The durable generation predicate is shared by reducer and snapshot.
+ * Runtime ownership and the live callback remain Application checks.
+ * @param {Attempt} attempt @param {number} generation */
+export function publicationGenerationAllowed(attempt,generation){
+  return attempt.generation===generation||(attempt.actionId!==attempt.attemptId&&attempt.generation<generation);
 }
 
 /** @param {Operation} operation */

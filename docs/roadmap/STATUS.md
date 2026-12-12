@@ -1,5 +1,9 @@
 # Current engineering status
 
+## C34-R1 — Knowledge Authority, Persistence & Retrieval Integrity (in progress)
+
+- R1 baseline `f34086ddafdb1b82a70932bfb8b11c6db5b17054`, 1184/1184 root and 16/16 PTY, five workflows SUCCESS. Tests-only `1528ff8c30ae86a8905adc4e2539adeec3fa4616` [Regression RED](https://github.com/apathoid/role-orchestrator/actions/runs/48996581690) reproduces B02 (revoked earlier record returned) and G03 (active retained Worker receives rejected/closed after actual user continuation). Candidate adds existing scope delivery recheck and shared durable generation predicate plus runtime live-attempt fence. Exact candidate CI pending; remaining R1 verification open.
+
 ## C34 — Knowledge Accessibility & Context Efficiency (implementation checkpoint verified, 2026-12-12)
 
 - Baseline `4ea9d86b5d5fd791ef8a8a3d197a566d321a54c2` (merged C33, PR #17); planning HEAD `8053fde5f72c979223cb180845f25cc587040996`; work branch `feature/knowledge-accessibility`. All five baseline workflows SUCCESS; [baseline regression](https://github.com/apathoid/role-orchestrator/actions/runs/48971466616): 1174/1174 root (14 foundation, 31 Core, 141 provider contracts, 984 integration, 4 acceptance), 16/16 PTY.

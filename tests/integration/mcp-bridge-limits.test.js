@@ -575,7 +575,7 @@ test('C34 batch retrieval preserves single result shapes, order, local duplicate
         if(ref==='close'){active=false;return {kind:'available',item:{...item,value:'private'}};}
         if(range)return {kind:'chunk',item,format:'utf8',offset:range.offset,totalBytes:8,base64:'YQ==',nextOffset:range.offset+1};
         return {kind:'available',item:{...item,ref,value:source??'界"'}};},
-      captureArtifact:async()=>undefined},
+      captureArtifact:async()=>undefined,recheckSharedRead:()=> 'allowed'},
     evidenceAccess:{list:()=>({kind:'available',cursor:0,total:0,items:[],resumeCursor:0}),
       fetch(ref){liveReads++;return {kind:'value',item:{...item,ref},value:ref==='huge'?'x'.repeat(160*1024):'small'};}},
     externalTools:{list:()=>['context_fetch_many','evidence_fetch_many'].map(id=>({id,description:'external',inputSchema:{type:'object'},effect:'read'})),

@@ -161,7 +161,8 @@
  * @typedef {{
  *   list: (cursor?: HistoryCursor) => ContextList,
  *   fetch: (ref: string | ContextPosition, sourceOperationId?: string, range?: {offset: number, maxBytes?: number}) => Promise<ContextFetch>,
- *   captureArtifact: (bytes: Uint8Array) => Promise<string | undefined>
+ *   captureArtifact: (bytes: Uint8Array) => Promise<string | undefined>,
+ *   recheckSharedRead?: (ref:string|ContextPosition,sourceOperationId:string)=>'allowed'|'denied'|'closed'
  * }} ContextPort
  * @typedef {{kind: 'available', item: ContextItem, bytes?: Uint8Array} |
  *   {kind: 'chunk', item: ContextDirectoryItem & {provenance?: ContextItem['provenance'], artifact?: ContextItem['artifact']},

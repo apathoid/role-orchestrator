@@ -94,7 +94,7 @@ const evidenceFetchTool = {
 };
 
 // Separate optional tools retain the exact single-fetch schemas and contracts.
-const batchDescription = 'Read 1–32 independently selected records in request order. Each item uses the single-fetch arguments and result shape. items is the represented prefix; processed is its length; nextIndex identifies the unprocessed suffix of requests (submit that suffix separately). A first item too large for the batch is an explicit budget outcome. No implicit follow-up reads.';
+const batchDescription = 'Read 1–32 independently selected records in request order. Each item uses the single-fetch arguments and result shape. items is the represented prefix; processed is its length; nextIndex identifies the undelivered suffix (submit it separately); at most one undelivered record may already have been read for sizing. A first item too large for the batch is an explicit budget outcome. No implicit follow-up reads.';
 const contextBatchTool = {
   name:'context_fetch_many', description:batchDescription + ' Historical scope: one optional sourceOperationId for the whole batch. Use ref and optional offset/maxBytes for each request.',
   inputSchema:{type:'object',properties:{requests:{type:'array',minItems:1,maxItems:maxBatchItems,items:{
@@ -336,6 +336,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
         } else {
           const item = decode(contextBatchItem,request);
           value = item.kind === 'rejected' ? invalidInput(item.reason) :
+            sourceOperationId!==undefined&&!contextAccess?.recheckSharedRead ? {kind:'unavailable',reason:'denied'} :
             JSON.parse(toolReply(await fetchContext({...item.value,sourceOperationId}),requestId).content[0].text);
         }
       }
@@ -351,6 +352,42 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
       if (sourceOperationId === undefined && object(value)?.kind !== 'unavailable') cache.set(key,value);
     }
     return page(items);
+  }
+
+  /** Recheck buffered explicit-source results at the synchronous wire boundary,
+   * including redelivery of an in-flight call. Never reread payloads or cache grants.
+   * @param {unknown} reply @param {unknown} args @param {string|number} requestId */
+  function guardHistoricalBatch(reply,args,requestId){
+    const parsed=decode(contextBatchArgs,args);
+    if(parsed.kind!=='accepted'||parsed.value.sourceOperationId===undefined)return reply;
+    const source=parsed.value.sourceOperationId;
+    const content=object(reply)?.content;
+    if(!Array.isArray(content)||typeof content[0]?.text!=='string')return reply;
+    const page=object(JSON.parse(content[0].text));
+    if(page?.kind!=='available'||!Array.isArray(page.items))return reply;
+    const items=page.items.slice();
+    let changed=false;
+    for(let i=0;i<items.length;i++){
+      const item=decode(contextBatchItem,parsed.value.requests[i]);
+      if(item.kind!=='accepted')continue;
+      let access;
+      try{access=contextAccess?.recheckSharedRead?.(item.value.ref,source)??'denied';}
+      catch{access='denied';}
+      if(access==='closed')return toolReply({kind:'unavailable',reason:'closed'},requestId);
+      if(access!=='allowed'&&object(items[i])?.reason!=='denied'){
+        items[i]={kind:'unavailable',reason:'denied'};changed=true;
+      }
+    }
+    if(!changed)return reply;
+    // A replacement may be a few bytes larger than an unavailable result.
+    // Preserve the represented prefix and the exact aggregate envelope limit.
+    while(items.length){
+      const bounded=fittingToolReply({kind:'available',items,processed:items.length,
+        ...(items.length<parsed.value.requests.length&&{nextIndex:items.length})},requestId);
+      if(bounded)return bounded;
+      items.pop();
+    }
+    return toolReply({kind:'unavailable',reason:'budget'},requestId);
   }
 
   /** @param {string} name @param {unknown} args @param {string|number} [requestId] */
@@ -554,6 +591,10 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
           }
           result = call ? await call.response :
             toolReply({kind:'unavailable',reason:'budget'},requestId);
+          if(call&&(params.name===contextBatchToolName||params.name===evidenceBatchToolName)){
+            if(closed||signal.aborted||!(isActive?.()??true))result=toolReply({kind:'unavailable',reason:'closed'},requestId);
+            else if(params.name===contextBatchToolName)result=guardHistoricalBatch(result,args,requestId);
+          }
         }
         break;
       }

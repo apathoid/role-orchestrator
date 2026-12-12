@@ -2,7 +2,7 @@ import { admitFindings, admitPublication, eventFindings, evidenceRefs, findingRe
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, Operation} from './operation.js' */
@@ -223,7 +223,8 @@ function validateSnapshot(value,path,onOutcome) {
     }
     if(item.kind==='findings.published'){
       const reporting=ledger.get(item.attemptId);
-      if(!reporting?.route||reporting.status!=='dispatched'||reporting.generation!==generation||
+      if(!reporting?.route||reporting.status!=='dispatched'||!publicationGenerationAllowed(reporting,generation)||
+        (reporting.generation!==generation&&!priorAdmissions.has(reporting.actionId))||
         cancelled||finished||cancelledAttempts.has(item.attemptId)||withdrawnActions.has(reporting.actionId))
         invalid(at+'.attemptId','an authorized dispatched attempt at this journal prefix');
       if(!admitPublication(refs,item,reporting.route.profileId))invalid(at+'.findings','new attributed Findings and necessary supporting observations');
