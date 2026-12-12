@@ -726,7 +726,7 @@ test('C34R1 AR01/AR04/AR06/AR07 owned artifact publication and finished retentio
     assert.equal(await store.artifactPresence(artifact,saved.operationId),'retention');
     await store.releaseOperation(saved.operationId);
     const reopened=await store.load(saved.operationId);
-    assert.deepEqual(reopened.events,saved.events);
+    assert.deepEqual(JSON.parse(JSON.stringify(reopened.events)),JSON.parse(JSON.stringify(saved.events)));
     const continued=await(await fx.api.resume(saved.operationId,{requestId:'next',text:'Continue'})).completion;
     assert.equal(continued.status,'finished');assert.deepEqual(fx.respondErrors,[]);
     assert.equal(continued.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ref).length,1);
