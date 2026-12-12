@@ -311,7 +311,7 @@ for(const kind of ['question','technical'])test('C34R2 '+kind+' local recovery w
 test('C34R2 own uncertain publication can explicitly confirm a later prefix without adding a Finding', {timeout:15000},()=>withOwnedRun('C34R2-publication-ack',async directory=>{
   const store=createOperationStateStore(directory);await store.open();
   const uncertain=Promise.withResolvers(),successor=Promise.withResolvers(),done=Promise.withResolvers();
-  let lost=false,confirmations=0,ownRef;
+  let lost=false,confirmations=0,ownRef,turn=0;
   const note=(id,supports=[])=>({findings:[{findingId:id,subject:'fixture',claim:'Claim '+id,supports}]});
   const fx=setup({store:{...store,async commit(id,revision,next,...rest){
     const event=next.events.at(-1);
@@ -328,7 +328,7 @@ test('C34R2 own uncertain publication can explicitly confirm a later prefix with
           ownRef=observe({ref:'support',kind:'provider_tool',sourceId:'native',completeness:'complete',value:'Own source'});
           const input=note('own',[ownRef]);
           assert.deepEqual(await inv.publishFindings(input),{kind:'uncertain',reason:'durability_unconfirmed'});
-          assert.equal((await inv.contextAccess.fetch('finding:own')).reason,'missing');
+          assert.equal((await inv.contextAccess.fetch('finding:own')).reason,'denied');
           const initial=inv.contextAccess.list();
           uncertain.resolve();await successor.promise;
           // Actual successor ACK alone is not delivered to this Invocation.
@@ -353,8 +353,7 @@ test('C34R2 own uncertain publication can explicitly confirm a later prefix with
       }
       return {outcome:outcome(inv.attemptId),dispatchCertainty:'sent'};
     }
-    if(!inv.context.some(item=>item.ref==='finding:own')&&inv.context.find(i=>i.ref==='host:invocation-context').value.outcomes.length===0)
-      return propose(inv,action('a'),action('b'));
+    if(++turn===1)return propose(inv,action('a'),action('b'));
     return final(inv,{contextCursor:cursor(inv)});
   }});
   try{

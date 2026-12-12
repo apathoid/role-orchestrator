@@ -1672,18 +1672,33 @@ export function createOrchestrator(deps) {
               if(scope.ambiguous)return {kind:'rejected',reason:'ambiguous'};
               const requestedRefs=bound.map(findingRef);
               if(new Set(requestedRefs).size!==requestedRefs.length)return {kind:'rejected',reason:'identity_conflict'};
-              const existing=new Map(current.events.flatMap(event=>(eventFindings(event)??[]).map(item=>[findingRef(item),{event,item}])));
+              const existing=new Map(current.events.flatMap((event,index)=>(eventFindings(event)??[]).map(item=>[findingRef(item),{event,item,revision:index+1}])));
               /** @type {import('../core/finding.js').Finding[]} */ const fresh=[];
-              let unconfirmed=false;
+              let unconfirmedRevision=0;
               for(const finding of bound){
                 const prior=existing.get(findingRef(finding));
                 if(!prior){fresh.push(finding);continue;}
                 if(prior.event.kind!=='findings.published'||prior.event.attemptId!==attemptId||!sameRecord(prior.item,finding))
                   return {kind:'rejected',reason:'identity_conflict'};
-                if(!acknowledgedEvents.has(prior.event.eventId))unconfirmed=true;
+                if(!acknowledgedEvents.has(prior.event.eventId))unconfirmedRevision=Math.max(unconfirmedRevision,prior.revision);
               }
-              if(!fresh.length)return unconfirmed?{kind:'uncertain',reason:'durability_unconfirmed'}:
-                {kind:'previously_committed',refs:requestedRefs};
+              if(!fresh.length){
+                if(unconfirmedRevision){
+                  // The same visible publication is still uncertain. If a
+                  // successor exists, an explicit exact retry can request
+                  // acknowledgement of that *exact* prefix using the existing
+                  // same-revision Store contract. A higher revision alone
+                  // proves nothing. No new event, polling or shared ACK state.
+                  if(current.revision<=unconfirmedRevision)return {kind:'uncertain',reason:'durability_unconfirmed'};
+                  try{
+                    const failure=await commit(current,current.revision,attemptId);
+                    if(failure)return {kind:'uncertain',reason:'durability_unconfirmed'};
+                  }catch{return {kind:'uncertain',reason:'durability_unconfirmed'};}
+                  if(!authorized())return {kind:'rejected',reason:'closed'};
+                  rememberAcknowledged(current);
+                }
+                return {kind:'previously_committed',refs:requestedRefs};
+              }
               // Only explicit supports and their structural raw-summary closure
               // can move from the accepted live array to the journal.
               const live=new Map(samples.map(item=>[item.ref,item]));
