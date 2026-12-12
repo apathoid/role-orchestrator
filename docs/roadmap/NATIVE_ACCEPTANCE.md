@@ -249,3 +249,24 @@ The user-supplied R3 review records cloud and local model runs, including operat
 | N33-08 | Functional evidence — work outside Git and Host Catalog skills. |
 
 Cloud model reported three audit Findings with supports; ordinary MCP ControllerIntent completed in one Controller Invocation. Local models sometimes ended a native turn without submit_decision. Keep this as an investigation observation, not a basis for delivery changes or mandatory Findings/Worker use. The supplied review reports subsequent active correction without observed duplication. R3 deterministic engineering RED/GREEN establishes the technical defects separately. No additional native trials authorized or performed; preserve C32 A217 PARTIAL / OPEN and C32.4 NO CHANGE. No private diagnostic data committed.
+
+## C34 — Knowledge Accessibility & Context Efficiency (N34, PLANNED / UNVERIFIED)
+
+Use the [C34 plan](C34_KNOWLEDGE_ACCESSIBILITY.md), A253. Compare N (direct native), B (C33 merge `4ea9d86b5d5fd791ef8a8a3d197a566d321a54c2`) and C (candidate); D/R/K checkpoints if useful. Match exact provider/model/client versions, effort, permissions, workspace, task, resource limits and cache/order. Independent runs use separate Operations; continuations use their original Operation. Natural prompts must not mention RO capabilities; explicit controls are separate. Use safe fixtures for deterministic Store failure boundaries; never infer native PASS from them.
+
+| ID | Procedure | Required observation | Status |
+| --- | --- | --- | --- |
+| N34-01 | Small ordinary task (including no-tool answer) | Direct path and ordinary overhead | UNVERIFIED |
+| N34-02 | Natural architectural investigation: review context, evidence, recovery and needless complexity in RO; repeat on unrelated project | Natural knowledge choice and quality | UNVERIFIED |
+| N34-03 | Continue N34-02: identify which problems require fixes, reassess contested conclusions and propose minimal changes | Actual reuse without mandatory reporting | UNVERIFIED |
+| N34-04 | Natural many-source investigation; include logs/documents outside coding | Evidence access and unnecessary repeated work | UNVERIFIED |
+| N34-05 | Explicit control: investigate historical retrieval, save useful Findings with supports when possible, inspect selected sources | Actual reference and publication usability | UNVERIFIED |
+| N34-06 | Explicit control: ask RO Worker to independently assess one aspect, access own live observations and publish chosen Findings; use result | Worker actual shared capabilities without Controller authority | UNVERIFIED |
+| N34-07 | Explicit control: investigate observation recovery, publish useful Finding with support during active Invocation, continue research and ordinary result | Confirmed publication independent of completion | UNVERIFIED |
+| N34-08 | Safely interrupt after N34-07 acknowledged durable receipt, reopen/continue ordinarily | Canonical Finding and support survive; no duplicate or automatic native replay | UNVERIFIED |
+| N34-09 | Controlled workspace change between continuations: ask what changed, which prior conclusions still apply and what needs checking | Model-owned applicability, no Host freshness gate | UNVERIFIED |
+| N34-10 | Explicit request to retrieve several already selected records in one call where supported | Batch actual availability, completeness and cost | UNVERIFIED |
+| N34-11 | Actual local model and available independent provider(s); native skill/file/script/subagent where useful, non-Git directory | Provider/environment independence | UNVERIFIED |
+| N34-12 | Matched N/B/C whole-operation comparison, including unrelated small code change and non-coding investigation | Quality, costs and native tools remain available, no usage quota | UNVERIFIED |
+
+Additional ordinary-path controls: optional MCP unavailable/denied/unsupported or capability unused; preserve original native permissions and tool discovery, no forced session/retry. Do not induce unsafe external effects for interruption checks. Record actual executable SHA, provider/model/client versions, settings, Operation/Attempt refs, rendered prompts, actual tool advertisement, receipts, retrieval coverage, time, token/cache/approvals where supported, quality and failure provenance. Existing diagnostics only; no private logs in Git. More Findings/Workers or fewer bytes alone is not a quality improvement. Record unavailable checks as UNVERIFIED with reproducible procedure. Previous C32 A217 and N33 obligations remain separate.
