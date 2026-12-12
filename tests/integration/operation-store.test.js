@@ -617,3 +617,119 @@ test('C34R1 R01/R02 same Coordinator cancellation progresses while owned artifac
     await peer.acquireOperation(state.operationId);await peer.releaseOperation(state.operationId);
   }finally{clearTimeout(timer);release.resolve();nativeRelease.resolve();await fx.api.close();await Promise.all([a.close(),peer.close()]);}
 }));
+
+
+test('C34R1 L02-L08/L10 late Worker result reuses published native observation after cancelled unknown receipt',{timeout:15000},()=>withOwnedRun('C34R1-late-result',async directory=>{
+  const store=createOperationStateStore(directory);await store.open();
+  const ready=Promise.withResolvers(),reply=Promise.withResolvers(),closing=Promise.withResolvers(),detached=Promise.withResolvers(),grace=Promise.withResolvers(),late=Promise.withResolvers();
+  let workerId,modelRef,secondaryRef,newRef,holding=false;
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    const committed=await store.commit(id,revision,next,...rest);
+    const event=next.events.at(-1);
+    if(committed.kind==='committed'&&event?.kind==='attempt.outcome'&&event.late&&event.outcome.attemptId===workerId&&event.resultRef===modelRef)late.resolve(event);
+    return committed;
+  }},maxInvocations:3,maxConcurrentInvocations:2,invocationTimeoutMs:null,
+    schedule(ms,callback){assert.equal(ms,2000);if(holding)grace.resolve(callback);return()=>{};},
+    close(){if(holding){closing.resolve();return detached.promise;}},
+    async respond(inv,_count,observe){
+      if(inv.kind==='controller')return final(inv,{finalAssessment:undefined,
+        additions:[{kind:'delegate',actionId:'slow',profileId:'primary',objective:'Slow work',expectedResult:'report',contextRefs:[],dependsOn:[]}],
+        waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'slow'}]}});
+      workerId=inv.attemptId;
+      const model={ref:'native-output',kind:'model',sourceId:'native-worker',completeness:'complete',value:'Exact native report'};
+      const support={ref:'support',kind:'provider_tool',sourceId:'native-worker',completeness:'complete',value:'Original evidence'};
+      modelRef=observe(model);secondaryRef=observe(support);
+      assert.deepEqual(await inv.publishFindings({findings:[{findingId:'saved',subject:'task',claim:'Saved before stop',supports:[modelRef,secondaryRef]}]}),
+        {kind:'committed',refs:['finding:saved']});
+      holding=true;ready.resolve();await reply.promise;
+      assert.equal(observe(model),modelRef);
+      assert.equal(observe({...support,value:'Conflicting evidence'}),undefined);
+      newRef=observe({ref:'late-support',kind:'provider_tool',sourceId:'native-worker',completeness:'complete',value:'Late evidence'});
+      return {dispatchCertainty:'sent',outcome:outcome(workerId,{outputRefs:[{ref:modelRef,kind:'output',source:'model_claim'}]}),
+        output:model.value,outputObservationRef:modelRef,findings:[{findingId:'late-note',author:'primary',claim:'Late finding',subject:'task',supports:[modelRef,newRef],uncertainties:[]}]};
+    }});
+  try{
+    const running=await fx.api.submit(request());const id=running.operation.operationId;await ready.promise;
+    await fx.api.cancel(id);await closing.promise;(await grace.promise)();
+    const cancelled=await running.completion;assert.equal(cancelled.status,'cancelled');
+    const before=await store.load(id);
+    const initial=before.events.find(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===workerId);
+    assert.equal(initial.outcome.effect,'unknown');
+    assert.equal(initial.resultRef,undefined);
+    assert.ok(before.events.some(e=>e.kind==='findings.published'&&e.attemptId===workerId));
+    reply.resolve();const receipt=await late.promise;
+    assert.equal(receipt.resultRef,modelRef);
+    assert.ok(receipt.findings.some(f=>f.findingId==='late-note'&&f.supports.includes(modelRef)));
+    assert.ok(receipt.observations.some(o=>o.ref===newRef));
+    const saved=await store.load(id);assert.equal(saved.status,'cancelled');
+    assert.deepEqual(saved.events.find(e=>e.eventId===initial.eventId),initial);
+    for(const ref of [modelRef,secondaryRef,newRef])assert.equal(saved.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ref).length,1);
+    assert.equal(saved.events.flatMap(e=>e.observations??[]).find(o=>o.ref===secondaryRef).value,'Original evidence');
+    detached.resolve();await fx.api.close();await store.close();await store.open();
+    const reopened=await store.load(id);
+    assert.ok(reopened.events.some(e=>e.eventId===receipt.eventId&&e.resultRef===modelRef));
+    assert.deepEqual(fx.respondErrors,[]);
+  }finally{reply.resolve();detached.resolve();await fx.api.close();await store.close();}
+}));
+
+test('C34R1 A01/A08 queued publications behind cancellation cannot commit',{timeout:10000},()=>withOwnedRun('C34R1-queued-stop',async directory=>{
+  const store=createOperationStateStore(directory);await store.open();
+  const ready=Promise.withResolvers(),entered=Promise.withResolvers(),release=Promise.withResolvers(),nativeRelease=Promise.withResolvers();
+  let port,ref;
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    if(next.events.at(-1)?.kind==='operation.cancelled'){entered.resolve();await release.promise;}
+    return store.commit(id,revision,next,...rest);
+  }},maxInvocations:1,async respond(inv,_count,observe){
+    port=inv.publishFindings;ref=observe({ref:'queued',kind:'provider_tool',sourceId:'fixture',completeness:'complete',value:'Queued'});
+    ready.resolve();await nativeRelease.promise;return final(inv);
+  }});
+  try{
+    const running=await fx.api.submit(request());await ready.promise;
+    const cancel=fx.api.cancel(running.operation.operationId);cancel.catch(()=>{});await entered.promise;
+    const pending=['a','b'].map(findingId=>port({findings:[{findingId,subject:'task',claim:'Not admitted',supports:[ref]}]}));
+    release.resolve();await cancel;
+    assert.deepEqual(await Promise.all(pending),[{kind:'rejected',reason:'closed'},{kind:'rejected',reason:'closed'}]);
+    nativeRelease.resolve();const saved=await running.completion;
+    assert.equal(saved.status,'cancelled');assert.equal(saved.events.filter(e=>e.kind==='findings.published').length,0);
+    await fx.api.close();
+    assert.equal(store.ownsOperation(saved.operationId),false);
+  }finally{release.resolve();nativeRelease.resolve();await fx.api.close();await store.close();}
+}));
+
+test('C34R1 AR01/AR04/AR06/AR07 owned artifact publication and finished retention preserve notes and identity',{timeout:10000},()=>withOwnedRun('C34R1-retention',async directory=>{
+  const store=createOperationStateStore(directory);await store.open({maxBytes:0});
+  let ref,artifact;
+  const fx=setup({store,maxInvocations:3,async respond(inv,count){
+    if(count===1){
+      ref=await inv.contextAccess.captureArtifact(Buffer.from('Retained until terminal'));
+      assert.ok(ref);
+      const findings=['first','second'].map(findingId=>({findingId,subject:'task',claim:'Saved',supports:[ref]}));
+      assert.equal((await inv.publishFindings({findings})).kind,'committed');
+      assert.equal((await inv.publishFindings({findings})).kind,'previously_committed');
+      const current=await store.load(inv.operationId);
+      artifact=current.events.flatMap(e=>e.observations??[]).find(o=>o.ref===ref).artifact;
+      assert.equal(await store.artifactPresence(artifact,inv.operationId),'present');
+      return final(inv);
+    }
+    assert.equal((await inv.contextAccess.fetch('finding:first')).kind,'available');
+    const missing=await inv.contextAccess.fetch(ref);
+    assert.equal(missing.kind,'unavailable');
+    assert.equal(missing.reason,'retention');
+    return final(inv);
+  }});
+  try{
+    const saved=await(await fx.api.submit(request())).completion;
+    assert.equal(saved.status,'finished');
+    const bodies=saved.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ref);
+    assert.equal(bodies.length,1);assert.equal(await store.artifactPresence(artifact,saved.operationId),'present');
+    await store.acquireOperation(saved.operationId);
+    assert.equal(await store.artifactPresence(artifact,saved.operationId),'retention');
+    await store.releaseOperation(saved.operationId);
+    const reopened=await store.load(saved.operationId);
+    assert.deepEqual(reopened.events,saved.events);
+    const continued=await(await fx.api.resume(saved.operationId,{requestId:'next',text:'Continue'})).completion;
+    assert.equal(continued.status,'finished');assert.deepEqual(fx.respondErrors,[]);
+    assert.equal(continued.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ref).length,1);
+    assert.equal(continued.events.filter(e=>e.kind==='findings.published').length,1);
+  }finally{await fx.api.close();await store.close();}
+}));
