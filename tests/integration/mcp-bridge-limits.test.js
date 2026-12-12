@@ -620,3 +620,28 @@ test('C34 matched twenty-record retrieval comparison preserves content and reads
     t.diagnostic('C34_MATCHED '+JSON.stringify({single:{calls:20,reads:single.reads,ms:single.ms,payloadBytes:single.result.reduce((n,x)=>n+Buffer.byteLength(JSON.stringify(x)),0)},batch:{calls:1,reads:many.reads,ms:many.ms,payloadBytes:Buffer.byteLength(JSON.stringify(many.result))}}));
   }finally{stop.abort();bridge.close();}
 });
+
+
+test('C34R1 R08-R10 bounded distinct record continuation exposes one sizing read',async t=>{
+  const stop=new AbortController(),reads=[];
+  const data={a:'界"\\'.repeat(18000),b:'🧪"\\'.repeat(18000)};
+  const bridge=await startMcpBridge({signal:stop.signal,contextAccess:{
+    list:()=>({kind:'available',cursor:{revision:0,index:0},items:[]}),
+    async fetch(ref){reads.push(ref);return {kind:'available',item:{ref,source:'model_claim',completeness:'complete',value:data[ref]}};},
+    captureArtifact:async()=>undefined}});
+  try{
+    const request=[{ref:'a'},{ref:'b'}];
+    const first=await invoke(bridge.url,1,bridge.contextBatchToolName,{requests:request});
+    const part=value(first);
+    assert.equal(part.processed,1);assert.equal(part.nextIndex,1);
+    assert.deepEqual(reads,['a','b']);
+    const second=await invoke(bridge.url,2,bridge.contextBatchToolName,{requests:request.slice(part.nextIndex)});
+    const rest=value(second);
+    assert.equal(rest.processed,1);assert.equal(rest.nextIndex,undefined);
+    assert.equal(part.items[0].item.value,data.a);assert.equal(rest.items[0].item.value,data.b);
+    assert.deepEqual(reads,['a','b','b']);
+    const bytes=[first,second].map(x=>Buffer.byteLength(JSON.stringify(x.body)));
+    assert.ok(bytes.every(n=>n<=256*1024));
+    t.diagnostic('C34R1_BATCH '+JSON.stringify({requests:2,reads:reads.length,deliveredWireBytes:bytes}));
+  }finally{stop.abort();bridge.close();}
+});

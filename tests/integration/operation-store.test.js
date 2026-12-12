@@ -571,3 +571,49 @@ test('C34 admitted publication retains scoped writer through cancellation; ackno
     assert.ok((await b.load(id)).events.some(e=>e.kind==='findings.published'));
   }finally{release.resolve();nativeRelease.resolve();await Promise.allSettled([first.api.close(),peer.api.close()]);await Promise.all([a.close(),b.close()]);}
 }));
+
+
+test('C34R1 R01/R02 same Coordinator cancellation progresses while owned artifact verification waits',{timeout:15000},()=>withOwnedRun('C34R1-queue',async directory=>{
+  const a=createOperationStateStore(directory),peer=createOperationStateStore(directory);
+  await Promise.all([a.open({maxBytes:0}),peer.open()]);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),bReady=Promise.withResolvers(),nativeRelease=Promise.withResolvers(),receipt=Promise.withResolvers();
+  let artifactOperation,artifactRef,reads=0;
+  const fx=setup({maxInvocations:1,maxConcurrentInvocations:2,store:{...a,
+    async readArtifact(ref,max,id){
+      if(id===artifactOperation){reads++;entered.resolve();await release.promise;}
+      return a.readArtifact(ref,max,id);
+    }},idPrefix:'queue-',async respond(inv){
+      if(inv.objective==='neighbor'){bReady.resolve();await nativeRelease.promise;return final(inv);}
+      artifactOperation=inv.operationId;
+      artifactRef=await inv.contextAccess.captureArtifact(Buffer.alloc(1024*1024,113));
+      assert.ok(artifactRef);
+      receipt.resolve(await inv.publishFindings({findings:[{findingId:'large',subject:'fixture',claim:'Large support',supports:[artifactRef]}]}));
+      await nativeRelease.promise;return final(inv);
+    }});
+  let timer;
+  try{
+    const b=await fx.api.submit(request({requestId:'neighbor',text:'neighbor'}));await bReady.promise;
+    const one=await fx.api.submit(request({requestId:'artifact',text:'artifact'}));await entered.promise;
+    const started=performance.now();
+    const cancel=fx.api.cancel(b.operation.operationId);
+    const progress=await Promise.race([cancel.then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),1500);})]);
+    clearTimeout(timer);
+    const delay=performance.now()-started;
+    assert.ok(progress,'Neighbor cancellation blocked by artifact verification for '+delay.toFixed(1)+'ms');
+    assert.equal((await a.load(b.operation.operationId)).status,'cancelled');
+    const cancelled=await fx.api.cancel(one.operation.operationId);
+    assert.equal(cancelled.status,'cancelled');
+    assert.equal(a.ownsOperation(one.operation.operationId),true);
+    await assert.rejects(peer.acquireOperation(one.operation.operationId),{code:'STATE_STORE_IN_USE'});
+    release.resolve();
+    assert.deepEqual(await receipt.promise,{kind:'rejected',reason:'closed'});
+    nativeRelease.resolve();
+    await Promise.all([one.completion,b.completion]);
+    assert.equal(reads,1);
+    const state=await a.load(one.operation.operationId);
+    assert.ok(!state.events.some(e=>e.kind==='findings.published'));
+    assert.equal(state.status,'cancelled');
+    await fx.api.close();
+    await peer.acquireOperation(state.operationId);await peer.releaseOperation(state.operationId);
+  }finally{clearTimeout(timer);release.resolve();nativeRelease.resolve();await fx.api.close();await Promise.all([a.close(),peer.close()]);}
+}));

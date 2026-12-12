@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {join} from 'node:path';
 import {mkdir} from 'node:fs/promises';
+import * as fs from 'node:fs/promises';
 import {setup,final} from '../fixtures/application.js';
 import {assessment,outcome,request} from '../fixtures/core.js';
 import {createLocalStateStore} from '../../src/adapters/state/local-store.js';
@@ -228,4 +229,91 @@ test('C34 definite preparation failure does not publish or block ordinary comple
     assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');
     assert.equal(published(state).length,0);assert.equal(publicationCommits,0);
   }finally{await fx.api.close();}
+});
+
+
+for(const fault of ['before_rename','after_rename'])test('C34R1 F02/F03 actual LocalStateStore '+fault+' publication fault, retry and ordinary completion',()=>withOwnedRun('C34R1-'+fault,async cwd=>{
+  const dir=join(cwd,'store');await mkdir(dir);
+  let phase='normal',publicationWrites=0;
+  const store=createLocalStateStore(dir,{...fs,
+    async open(path,...args){
+      const file=await fs.open(path,...args);
+      if(typeof args[0]==='number'){
+        const sync=file.sync.bind(file);
+        file.sync=async()=>{
+          if(phase==='renamed'){phase='normal';throw Object.assign(new Error('directory sync failure'),{code:'EIO'});}
+          return sync();
+        };
+      }
+      return file;
+    },
+    async rename(from,to){
+      if(phase==='fault'&&String(to).endsWith('.json')){
+        publicationWrites++;
+        if(fault==='before_rename'){phase='normal';throw Object.assign(new Error('rename failure'),{code:'EIO'});}
+        await fs.rename(from,to);phase='renamed';return;
+      }
+      return fs.rename(from,to);
+    }});
+  await store.open();let ref;
+  const fx=setup({store,maxInvocations:1,async respond(inv,_count,observe){
+    ref=observeValue(observe,'fault-support','durable support');
+    const input={findings:[note('fault-note',[ref])]};
+    phase='fault';
+    assert.deepEqual(await inv.publishFindings(input),{kind:'uncertain',reason:'durability_unconfirmed'});
+    assert.equal(phase,'normal');
+    const visible=await store.load(inv.operationId);
+    assert.equal(published(visible).length,fault==='after_rename'?1:0);
+    assert.equal((await inv.contextAccess.fetch('finding:fault-note')).reason,'missing');
+    if(fault==='after_rename'){
+      assert.deepEqual(await inv.publishFindings(input),{kind:'uncertain',reason:'durability_unconfirmed'});
+      // Ordinary outcome acknowledges the prefix without requiring another
+      // independent publication or an invented acknowledgement registry.
+    }else{
+      assert.deepEqual(await inv.publishFindings(input),{kind:'committed',refs:['finding:fault-note']});
+    }
+    return final(inv);
+  }});
+  try{
+    const state=await(await fx.api.submit(request())).completion;
+    assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');
+    assert.equal(publicationWrites,1);assert.equal(published(state).length,1);
+    assert.equal(allBodies(state).filter(i=>i.ref===ref).length,1);
+    assert.ok(state.events.find(e=>e.kind==='attempt.outcome').registeredObservationRefs.includes(ref));
+    await store.close();await store.open();
+    assert.equal(published(await store.load(state.operationId)).length,1);
+  }finally{await fx.api.close();await store.close();}
+}));
+
+test('C34R1 F04 actual lost MCP delivery after acknowledged publication does not duplicate',()=>withOwnedRun('C34R1-lost-response',async cwd=>{
+  const dir=join(cwd,'store');await mkdir(dir);
+  const store=createLocalStateStore(dir);await store.open();
+  const fx=setup({store,maxInvocations:1,async respond(inv){
+    const ack=Promise.withResolvers(),release=Promise.withResolvers(),delivered=Promise.withResolvers();
+    let first=true;
+    const bridge=await startMcpBridge({...inv,async publishFindings(input){
+      const receipt=await inv.publishFindings(input);
+      if(first){first=false;ack.resolve(receipt);await release.promise;delivered.resolve();}
+      return receipt;
+    }});
+    const client=new AbortController();
+    const args={findings:[note('lost')]};
+    const lost=fetch(bridge.url,{method:'POST',signal:client.signal,headers:{'content-type':'application/json'},
+      body:JSON.stringify({jsonrpc:'2.0',id:10,method:'tools/call',params:{name:bridge.publicationToolName,arguments:args}})});
+    lost.catch(()=>{});
+    try{
+      assert.deepEqual(await ack.promise,{kind:'committed',refs:['finding:lost']});
+      const visible=await store.load(inv.operationId);
+      assert.equal(published(visible).length,1);
+      client.abort();await assert.rejects(lost,{name:'AbortError'});
+      release.resolve();await delivered.promise;
+      assert.deepEqual(await call(bridge,11,bridge.publicationToolName,args),{kind:'previously_committed',refs:['finding:lost']});
+      assert.equal((await store.load(inv.operationId)).revision,visible.revision);
+      return final(inv);
+    }finally{release.resolve();bridge.close();}
+  }});
+  try{
+    const state=await(await fx.api.submit(request())).completion;
+    assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');assert.equal(published(state).length,1);
+  }finally{await fx.api.close();await store.close();}
 });

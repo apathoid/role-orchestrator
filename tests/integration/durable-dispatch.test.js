@@ -501,3 +501,48 @@ test('C30-R8.1 SIGKILL after one orphan outcome preserves the remaining active t
     await store.assertOperationIdle(id);
   }finally{await api.close();}
 });
+
+
+for(const kind of ['controller','delegate'])test('C34R1 crash after acknowledged '+kind+' publication before outcome',{timeout:10000},async t=>{
+  const directory=await fs.mkdtemp(join(tmpdir(),'ro-c34r1-crash-'));
+  t.after(()=>fs.rm(directory,{recursive:true,force:true}));
+  const child=fork(new URL('../fixtures/c34-publication-crash.js',import.meta.url),[directory,kind],{silent:true});
+  const exit=once(child,'exit');
+  t.after(async()=>{child.kill('SIGKILL');await exit;});
+  let stderr='';child.stderr.on('data',data=>{stderr+=data;});
+  const {operationId,attemptId,ref,artifact}=await Promise.race([
+    once(child,'message').then(([message])=>message),
+    exit.then(()=>assert.fail('Child exited before publication acknowledgement: '+stderr))
+  ]);
+  child.kill('SIGKILL');assert.deepEqual(await exit,[null,'SIGKILL']);
+  const store=createOperationStateStore(directory);await store.open({maxBytes:0});
+  t.after(()=>store.close());
+  const persisted=await store.load(operationId);
+  const original=persisted.events.find(e=>e.kind==='findings.published');
+  assert.equal(original.attemptId,attemptId);assert.equal(original.findings[0].author,'primary');
+  assert.deepEqual(original.findings[0].supports,[ref,artifact]);
+  assert.equal(persisted.attempts.find(a=>a.attemptId===attemptId).status,'dispatched');
+  assert.ok(!persisted.events.some(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===attemptId));
+  assert.ok(!persisted.attempts.some(a=>a.actionId==='dependent'));
+  const position={revision:persisted.events.indexOf(original)+1,index:0};
+  const fx=setup({store,idPrefix:'recovered-c34-',maxInvocations:6,maxConcurrentInvocations:2,async respond(inv){
+    assert.equal(inv.kind,'controller');assert.notEqual(inv.attemptId,attemptId);
+    assert.equal((await inv.contextAccess.fetch('finding:crash-note')).item.value.claim,'Preserved claim');
+    const support=await inv.contextAccess.fetch(position);
+    assert.equal(support.item.ref,ref);assert.equal(support.item.value,'Survives abrupt crash');
+    const bytes=await inv.contextAccess.fetch(artifact);
+    assert.deepEqual(Buffer.from(bytes.bytes),Buffer.from('crash artifact 🧪'));
+    return final(inv);
+  }});
+  try{
+    assert.equal(fx.invocations.length,0);
+    const recovered=await(await fx.api.resume(operationId)).completion;
+    assert.deepEqual(fx.respondErrors,[]);
+    assert.equal(recovered.status,'finished');assert.equal(fx.invocations.length,1);
+    const attempt=recovered.attempts.find(a=>a.attemptId===attemptId);
+    assert.equal(attempt.outcome.terminal,'unknown');assert.equal(attempt.outcome.effect,'unknown');
+    assert.equal(recovered.events.filter(e=>e.kind==='findings.published').length,1);
+    for(const id of [ref,artifact])assert.equal(recovered.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===id).length,1);
+    assert.equal(await fs.readFile(join(directory,'external-effects'),'utf8'),'effect\n');
+  }finally{await fx.api.close();}
+});

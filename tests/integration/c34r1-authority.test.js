@@ -103,3 +103,53 @@ test('C34R1 G03 authorized retained Worker publishes after actual user continuat
     assert.deepEqual(await workerPort({findings:[note('closed')]}),{kind:'rejected',reason:'closed'});
   }finally{ready.resolve();resumed.resolve();reported.resolve();finishWorker.resolve();await fx.api.close();}
 });
+
+
+test('C34R1 S04-S12 reference eligibility does not grant hidden body access or reveal foreign metadata', {timeout:10000},async()=>{
+  const ready=Promise.withResolvers(),done=Promise.withResolvers();
+  let turns=0,liveForeign;
+  const fx=setup({maxInvocations:4,maxConcurrentInvocations:2,async respond(inv,_count,observe){
+    if(inv.kind==='delegate'){
+      if(inv.actionId==='a'){
+        liveForeign=observe({ref:'foreign-live',kind:'provider_tool',sourceId:'a',completeness:'complete',value:'PRIVATE LIVE BODY'});
+        assert.deepEqual(await inv.publishFindings({findings:[{...note('foreign'),claim:'PRIVATE CLAIM'}]}),
+          {kind:'committed',refs:['finding:foreign']});
+        ready.resolve();await done.promise;
+        return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),
+          findings:[{...note('ordinary-worker',[liveForeign]),author:'primary',uncertainties:[]}]};
+      }
+      await ready.promise;
+      try{
+        for(const ref of ['finding:historical','finding:foreign',liveForeign])
+          assert.deepEqual(await inv.contextAccess.fetch(ref),{kind:'unavailable',reason:'denied'});
+        const response=await inv.publishFindings({findings:[note('uses-existing',['finding:historical','finding:foreign'])]});
+        assert.deepEqual(response,{kind:'committed',refs:['finding:uses-existing']});
+        assert.deepEqual(await inv.publishFindings({findings:[note('uses-missing',['finding:absent'])]}),{kind:'rejected',reason:'invalid_proposal'});
+        assert.deepEqual(await inv.publishFindings({findings:[note('uses-live',[liveForeign])]}),{kind:'rejected',reason:'invalid_proposal'});
+        assert.deepEqual(await inv.publishFindings({findings:[note('foreign')]}),{kind:'rejected',reason:'identity_conflict'});
+        const own=await inv.contextAccess.fetch('finding:uses-existing');
+        assert.equal(own.item.value.claim,'Claim uses-existing');
+        assert.deepEqual(own.item.value.supports,['finding:historical','finding:foreign']);
+        const list=inv.contextAccess.list();
+        assert.ok(!JSON.stringify(list).includes('finding:foreign'));
+        for(const ref of ['finding:historical','finding:foreign',liveForeign])
+          assert.deepEqual(await inv.contextAccess.fetch(ref),{kind:'unavailable',reason:'denied'});
+        return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'Independent report'};
+      }finally{done.resolve();}
+    }
+    const contextCursor=cursor(inv);
+    if(++turns===1)return final(inv,{contextCursor,finalAssessment:undefined,
+      findings:[{...note('historical'),claim:'HISTORICAL PRIVATE CLAIM',author:'primary',uncertainties:[]}],
+      additions:[action('a'),action('b')],waitPolicy:wait(['a','b'])});
+    assert.ok(inv.context.some(i=>i.ref==='finding:ordinary-worker'));
+    return final(inv,{contextCursor});
+  }});
+  try{
+    const state=await(await fx.api.submit(request())).completion;
+    assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');
+    const events=state.events.filter(e=>e.kind==='findings.published');
+    assert.equal(events.length,2);
+    assert.deepEqual(events.find(e=>e.findings[0].findingId==='uses-existing').observations,[]);
+    assert.ok(state.events.some(e=>e.kind==='attempt.outcome'&&e.findings?.some(f=>f.findingId==='ordinary-worker')));
+  }finally{ready.resolve();done.resolve();await fx.api.close();}
+});
