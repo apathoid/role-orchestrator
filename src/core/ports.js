@@ -87,6 +87,7 @@
  *   open: (retention?: ArtifactRetention) => Promise<void>,
  *   load: (operationId: string) => Promise<Operation | undefined>,
  *   supportsUserPayloadCommit?:true,
+ *   stableOwnedArtifacts?:true,
  *   acquireOperation?: (operationId: string, create?: boolean, prepare?: boolean) => Promise<void>,
  *   prepareOperation?: (operationId: string, publishControl?: boolean) => Promise<void>,
  *   releaseOperation?: (operationId: string) => Promise<void>,

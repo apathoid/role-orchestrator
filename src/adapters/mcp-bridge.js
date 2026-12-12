@@ -593,7 +593,10 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
             toolReply({kind:'unavailable',reason:'budget'},requestId);
           if(call&&(params.name===contextBatchToolName||params.name===evidenceBatchToolName)){
             if(closed||signal.aborted||!(isActive?.()??true))result=toolReply({kind:'unavailable',reason:'closed'},requestId);
-            else if(params.name===contextBatchToolName)result=guardHistoricalBatch(result,args,requestId);
+            else if(params.name===contextBatchToolName){
+              result=guardHistoricalBatch(result,args,requestId);
+              if(closed||signal.aborted||!(isActive?.()??true))result=toolReply({kind:'unavailable',reason:'closed'},requestId);
+            }
           }
         }
         break;

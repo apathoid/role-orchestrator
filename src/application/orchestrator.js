@@ -361,6 +361,10 @@ export function createOrchestrator(deps) {
   // receipt. This is not a second execution state machine.
   /** @type {Map<string,number>} */
   const lateWriters=new Map();
+  // Only actual bounded owned artifact reads moved out of the mutation queue.
+  // Shutdown still drains these I/O obligations before the Store can close.
+  /** @type {Set<Promise<unknown>>} */
+  const publicationPreparations=new Set();
   /** @param {string} operationId */
   function hasLocalExecutionObligations(operationId){
     return running.has(operationId)||Boolean(workers.get(operationId)?.size)||lateWriters.has(operationId);
@@ -1056,6 +1060,7 @@ export function createOrchestrator(deps) {
       // Fence detached paths before the final queue drain and Store close.
       // Unknown external effects remain unknown; no wait for external process death.
       lateWritesClosed=true;
+      if(publicationPreparations.size)await Promise.allSettled([...publicationPreparations]);
       await writes;
       const failure = cancelled.find(result => result.status === 'rejected');
       if (failure) throw failure.reason;
@@ -1568,8 +1573,15 @@ export function createOrchestrator(deps) {
           if(parsed.kind==='rejected')return {kind:'rejected',reason:'invalid_input',diagnostic:boundedFieldError(parsed.reason)};
           publicationCalls++;
           const release=retainWrite(dispatched.operationId);
-          try{
-            return await serialize(async()=>{
+          // Only a Store with explicit owned-artifact stability may prepare
+          // immutable payloads outside the mutation queue. Custom Stores
+          // retain the original in-queue verification contract.
+          const canPrepare=store.stableOwnedArtifacts===true&&store.releaseOperation!==undefined&&
+            store.ownsOperation?.(dispatched.operationId)===true;
+          let samples=observations;
+          /** @param {ReadonlyMap<string,Observation>} [verified]
+           * @returns {Promise<import('../core/ports.js').FindingPublicationReceipt|{kind:'prepare',bodies:readonly Observation[]}>} */
+          async function admit(verified){
               if(!publicationOpen())return {kind:'rejected',reason:'closed'};
               assertOwner(dispatched.operationId,true);
               const current=await inspect(dispatched.operationId);
@@ -1577,7 +1589,7 @@ export function createOrchestrator(deps) {
                 authority.authorize(current.authorityRef,selectedProfile.profileId)==='ALLOWED'&&canPublishFindings(current,attemptId);
               if(!authorized())return {kind:'rejected',reason:'closed'};
               const refs=evidenceRefs(current.request.requestId,current.events);
-              const scope=scopedEvidenceAliases(observations,[],refs);
+              const scope=scopedEvidenceAliases(samples,[],refs);
               const bound=bindFindingEvidence(parsed.value,scope.resolve);
               if(scope.ambiguous)return {kind:'rejected',reason:'ambiguous'};
               const requestedRefs=bound.map(findingRef);
@@ -1596,7 +1608,7 @@ export function createOrchestrator(deps) {
                 {kind:'previously_committed',refs:requestedRefs};
               // Only explicit supports and their structural raw-summary closure
               // can move from the accepted live array to the journal.
-              const live=new Map(observations.map(item=>[item.ref,item]));
+              const live=new Map(samples.map(item=>[item.ref,item]));
               const needed=new Set(fresh.flatMap(item=>item.supports));
               for(const ref of needed){
                 if(needed.size>512)return {kind:'rejected',reason:'budget'};
@@ -1604,7 +1616,7 @@ export function createOrchestrator(deps) {
                 if(body?.summary&&!refs.observations.has(ref))
                   for(const covered of body.summary.coveredObservationRefs)needed.add(covered);
               }
-              const selectedBodies=observations.filter(item=>needed.has(item.ref));
+              const selectedBodies=samples.filter(item=>needed.has(item.ref));
               const registration=registerObservations(attemptObservations(current.events,attemptId),selectedBodies);
               if(registration.conflicts.length)return {kind:'rejected',reason:'identity_conflict'};
               const bodies=registration.observations;
@@ -1612,7 +1624,22 @@ export function createOrchestrator(deps) {
               for(const body of bodies){
                 bytes+=Buffer.byteLength(JSON.stringify(body))+(body.artifact?.size??0);
                 if(bytes>16*1024*1024)return {kind:'rejected',reason:'budget'};
-                if(body.artifact){
+              }
+              const artifacts=bodies.filter(body=>body.artifact!==undefined);
+              if(canPrepare&&!verified&&artifacts.length){
+                // Freeze the accepted capture prefix for this request, not the
+                // authoritative journal. No later provider-local alias can
+                // silently change which immutable payload was prepared.
+                samples=samples.slice();
+                return {kind:'prepare',bodies:artifacts};
+              }
+              for(const body of artifacts){
+                if(!body.artifact)continue;
+                if(verified){
+                  // Recompute closure and first-registration membership from
+                  // current state. Already registered bodies need no reread.
+                  if(!sameRecord(verified.get(body.ref),body))return {kind:'rejected',reason:'payload'};
+                }else{
                   const read=await store.readArtifact?.(body.artifact,body.artifact.size,current.operationId);
                   if(!authorized())return {kind:'rejected',reason:'closed'};
                   if(read?.kind!=='available'||read.bytes.byteLength!==body.artifact.size)
@@ -1634,7 +1661,33 @@ export function createOrchestrator(deps) {
                 // equality is promoted to acknowledged durability.
                 return {kind:'uncertain',reason:'durability_unconfirmed'};
               }
-            });
+          }
+          try{
+            const first=await serialize(()=>admit());
+            if(first.kind!=='prepare')return first;
+            if(!publicationOpen())return {kind:'rejected',reason:'closed'};
+            /** @type {Map<string,Observation>} */ const verified=new Map();
+            /** @returns {Promise<import('../core/ports.js').FindingPublicationReceipt|undefined>} */
+            async function prepareArtifacts(){
+              for(const body of first.kind==='prepare'?first.bodies:[]){
+                if(!publicationOpen())return {kind:'rejected',reason:'closed'};
+                assertOwner(dispatched.operationId,true);
+                if(!body.artifact)return {kind:'rejected',reason:'payload'};
+                const read=await store.readArtifact?.(body.artifact,body.artifact.size,dispatched.operationId);
+                if(!publicationOpen())return {kind:'rejected',reason:'closed'};
+                if(read?.kind!=='available'||read.bytes.byteLength!==body.artifact.size)return {kind:'rejected',reason:'payload'};
+                verified.set(body.ref,body);
+              }
+            }
+            const preparation=prepareArtifacts();
+            publicationPreparations.add(preparation);
+            let failure;
+            try{failure=await preparation;}finally{publicationPreparations.delete(preparation);}
+            if(failure)return failure;
+            // Actual admission linearizes here, not at preparation. The held
+            // writer protects the verified bytes across this recheck and commit.
+            const result=await serialize(()=>admit(verified));
+            return result.kind==='prepare'?{kind:'rejected',reason:'payload'}:result;
           }catch{return {kind:'rejected',reason:'unavailable'};}
           finally{publicationCalls--;release();}
         };

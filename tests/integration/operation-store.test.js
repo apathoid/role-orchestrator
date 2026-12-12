@@ -578,7 +578,7 @@ test('C34R1 R01/R02 same Coordinator cancellation progresses while owned artifac
   await Promise.all([a.open({maxBytes:0}),peer.open()]);
   const entered=Promise.withResolvers(),release=Promise.withResolvers(),bReady=Promise.withResolvers(),nativeRelease=Promise.withResolvers(),receipt=Promise.withResolvers();
   let artifactOperation,artifactRef,reads=0;
-  const fx=setup({maxInvocations:1,maxConcurrentInvocations:2,store:{...a,
+  const fx=setup({maxInvocations:1,maxConcurrentInvocations:2,context:{captureMaxBytes:1024*1024},store:{...a,
     async readArtifact(ref,max,id){
       if(id===artifactOperation){reads++;entered.resolve();await release.promise;}
       return a.readArtifact(ref,max,id);

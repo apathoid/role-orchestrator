@@ -140,6 +140,10 @@ export function createOperationStateStore(directory,ownership={}){
 
   return {
     supportsUserPayloadCommit:true,
+    // While an Operation writer remains owned after preparation, retention
+    // is not rerun and writes to a digest can only publish identical bytes.
+    // This guarantee concerns managed Store operations, not external tampering.
+    stableOwnedArtifacts:true,
     async open(retention){
       if(opened)return;
       if(retention&&(retention.maxAgeMs===undefined&&retention.maxBytes===undefined||

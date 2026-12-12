@@ -316,4 +316,4 @@ test('C34R1 F04 actual lost MCP delivery after acknowledged publication does not
     const state=await(await fx.api.submit(request())).completion;
     assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');assert.equal(published(state).length,1);
   }finally{await fx.api.close();await store.close();}
-});
+}));
