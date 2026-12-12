@@ -307,7 +307,7 @@ test('C34R1 F04 actual lost MCP delivery after acknowledged publication does not
       assert.equal(published(visible).length,1);
       client.abort();await assert.rejects(lost,{name:'AbortError'});
       release.resolve();await delivered.promise;
-      assert.deepEqual(await call(bridge,11,bridge.publicationToolName,args),{kind:'previously_committed',refs:['finding:lost']});
+      assert.deepEqual(await call(bridge.url,11,bridge.publicationToolName,args),{kind:'previously_committed',refs:['finding:lost']});
       assert.equal((await store.load(inv.operationId)).revision,visible.revision);
       return final(inv);
     }finally{release.resolve();bridge.close();}

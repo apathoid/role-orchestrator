@@ -1571,6 +1571,7 @@ export function createOrchestrator(deps) {
             parsed=decodeFindingPublication(input,selectedProfile.profileId);
           }catch{return {kind:'rejected',reason:'invalid_input'};}
           if(parsed.kind==='rejected')return {kind:'rejected',reason:'invalid_input',diagnostic:boundedFieldError(parsed.reason)};
+          const requestedFindings=parsed.value;
           publicationCalls++;
           const release=retainWrite(dispatched.operationId);
           // Only a Store with explicit owned-artifact stability may prepare
@@ -1590,7 +1591,7 @@ export function createOrchestrator(deps) {
               if(!authorized())return {kind:'rejected',reason:'closed'};
               const refs=evidenceRefs(current.request.requestId,current.events);
               const scope=scopedEvidenceAliases(samples,[],refs);
-              const bound=bindFindingEvidence(parsed.value,scope.resolve);
+              const bound=bindFindingEvidence(requestedFindings,scope.resolve);
               if(scope.ambiguous)return {kind:'rejected',reason:'ambiguous'};
               const requestedRefs=bound.map(findingRef);
               if(new Set(requestedRefs).size!==requestedRefs.length)return {kind:'rejected',reason:'identity_conflict'};
