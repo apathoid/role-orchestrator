@@ -373,21 +373,29 @@ test('C32 selected Worker knowledge uses shared guidance without changing ordina
   const skill = {kind:'skill',value:{id:'fixture-skill',instructions:'Literal skill instructions'}};
   const known = {findingId:'known',author:'primary',claim:'Reusable claim',subject:'fixture',supports:[],uncertainties:['May change'],supersedes:undefined};
   const other = {...known,findingId:'other',claim:'Unselected claim'};
-  let controllers = 0;
-  const fx = setup({maxInvocations:6,extraCatalog:[role,skill],async respond(inv){
+  let controllers = 0, foreignRef, workerEvidence;
+  const fx = setup({maxInvocations:6,extraCatalog:[role,skill],async respond(inv,count,observe){
     if(inv.kind==='delegate'){
       assert.ok(inv.instructions.includes(role.value.instructions));
       assert.deepEqual(inv.skillInstructions,[{id:'fixture-skill',status:'complete',instructions:skill.value.instructions}]);
       const prompt = readInvocationPrompt(renderInvocationPrompt(inv,'fixture'));
       assert.deepEqual(prompt.instructions,inv.instructions);
       assert.deepEqual(prompt.skillInstructions,inv.skillInstructions);
-      assert.ok(prompt.instructions.some(line=>line.includes('Findings preserve model-selected, reusable claims')));
+      assert.ok(prompt.instructions.some(line=>line.includes('Findings are your working notes')));
       assert.ok(prompt.instructions.includes(findingUseGuidance));
       assert.match(findingUseGuidance,/model_claim, not Host-confirmed facts/);
       assert.ok(!prompt.instructions.some(line=>line.includes('submit_decision')));
       assert.deepEqual(inv.context.find(item=>item.ref==='finding:known')?.value,known);
       assert.ok(!inv.context.some(item=>item.ref==='finding:other'));
-      assert.equal(inv.evidenceAccess,undefined);
+      assert.ok(inv.evidenceAccess);
+      assert.equal(inv.evidenceAccess.list().total,0);
+      assert.equal(inv.evidenceAccess.fetch(foreignRef).reason,'missing');
+      const ownRef=observe({ref:'worker-evidence',kind:'provider_tool',sourceId:'worker',completeness:'complete',value:'Worker-owned evidence'});
+      assert.ok(ownRef);
+      assert.equal(inv.evidenceAccess.fetch(ownRef).value,'Worker-owned evidence');
+      assert.equal(inv.evidenceAccess.fetch({index:0}).item.ref,ownRef);
+      assert.deepEqual(inv.evidenceAccess.list().items.map(item=>item.ref),[ownRef]);
+      workerEvidence=inv.evidenceAccess;
       assert.equal(inv.preflightIntent,undefined);
       const listing = inv.contextAccess.list();
       assert.equal(listing.kind,'available');
@@ -395,7 +403,11 @@ test('C32 selected Worker knowledge uses shared guidance without changing ordina
       return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'Ordinary Worker report'};
     }
     const contextCursor=inv.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
-    if(++controllers===1)return final(inv,{contextCursor,finalAssessment:undefined,findings:[known,other],nextController:{continue:true}});
+    if(++controllers===1){
+      foreignRef=observe({ref:'controller-evidence',kind:'provider_tool',sourceId:'controller',completeness:'complete',value:'Controller-owned evidence'});
+      assert.ok(foreignRef);
+      return final(inv,{contextCursor,finalAssessment:undefined,findings:[known,other],nextController:{continue:true}});
+    }
     if(controllers===2)return final(inv,{contextCursor,finalAssessment:undefined,additions:[{
       actionId:'selected',kind:'delegate',profileId:'primary',roleId:'fixture-role',skills:['fixture-skill'],
       objective:'Review selected context',expectedResult:'ordinary report',contextRefs:['finding:known'],dependsOn:[],
@@ -409,6 +421,8 @@ test('C32 selected Worker knowledge uses shared guidance without changing ordina
     assert.equal(state.status,'finished');
     assert.equal(controllers,3);
     assert.equal(fx.invocations.filter(inv=>inv.kind==='delegate').length,1);
+    assert.deepEqual(workerEvidence.list(),{kind:'unavailable',reason:'closed'});
+    assert.deepEqual(workerEvidence.fetch({index:0}),{kind:'unavailable',reason:'closed'});
   } finally { await fx.api.close(); }
 });
 

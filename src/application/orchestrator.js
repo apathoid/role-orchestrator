@@ -1543,8 +1543,7 @@ export function createOrchestrator(deps) {
         });
         // Both views borrow the existing accepted observation array. Neither
         // discovers native capabilities or writes a second evidence journal.
-        const evidenceAccess = !handoff
-          ? bindLiveEvidenceAccess({observations, isActive}) : undefined;
+        const evidenceAccess = bindLiveEvidenceAccess({observations, isActive});
         const preflightIntent = !handoff
           ? bindControllerPreflight({
             requestId: dispatched.request.requestId, attachments: userAttachments(dispatched), events: dispatched.events,

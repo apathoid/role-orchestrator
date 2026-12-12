@@ -6,7 +6,7 @@ import {workerRequestHash} from '../../src/application/worker-request-identity.j
 
 // Real admitted Actions, normal ProviderResult and reducer commits. The
 // publication is held until the other Action is waiting at the named boundary.
-export async function lateFindingFixture(version={setup,final},boundary='open',budget=65536){
+export async function lateFindingFixture(version={setup,final},boundary='open',budget=65536,ownLive=true){
   const entered=Promise.withResolvers(),committed=Promise.withResolvers();
   const invocations=[],errors=[];
   const primary={profileId:'primary',providerId:'fixture',model:'fake'};
@@ -56,7 +56,8 @@ export async function lateFindingFixture(version={setup,final},boundary='open',b
         assert.equal(inv.profile.profileId,'reader');
         assert.ok(inv.instructions.includes(role.value.instructions));
         assert.deepEqual(inv.skillInstructions,[{id:'checks',status:'complete',instructions:skill.value.instructions}]);
-        assert.equal(inv.evidenceAccess,undefined);
+        if(ownLive)assert.equal(inv.evidenceAccess.list().total,0);
+        else assert.equal(inv.evidenceAccess,undefined);
         assert.equal(inv.preflightIntent,undefined);
         assert.ok(!inv.context.some(i=>i.ref==='finding:unselected'));
         assert.deepEqual(inv.contextAccess.list().items.map(i=>i.ref),['finding:late']);
