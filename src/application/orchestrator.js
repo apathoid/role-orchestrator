@@ -567,7 +567,8 @@ export function createOrchestrator(deps) {
         return withOperation(operationId,async()=>{
           const state=await inspect(operationId);
           if(readOnly(state))return activeSubmission(state);
-          const waiting=missingWaiting(state);
+          const boundary=controllerBoundary(state);
+          const waiting=missingWaiting(state,boundary);
           if(waiting){
             // A missing local transition is not a request for fresh execution.
             authorizeOperationManagement(state);
@@ -584,7 +585,7 @@ export function createOrchestrator(deps) {
           // An already accepted final needs local settlement, not a fresh
           // execution grant or a provider configuration. Use the same scoped
           // management boundary as addressed orphan settlement.
-          if (acceptedFinalAssessment(state) &&
+          if (acceptedFinalAssessment(state,boundary) &&
               state.attempts.every(attempt=>attempt.status==='terminal' ||
                 (attempt.actionId!==attempt.attemptId && !acceptedWorkerAllowed(state,attempt.actionId)))) {
             authorizeOperationManagement(state);
@@ -763,18 +764,25 @@ export function createOrchestrator(deps) {
     }
   }
 
-  /** Derive only an applicable missing waiting transition. An old orphan
-   * receipt is not evidence that an ordinary Controller failed. The new
-   * receipt marker is set at the actual ordinary Controller stop boundary.
-   * @param {Operation} state
-   * @returns {{kind:'question',question:string}|{kind:'technical',reason:Reason}|undefined} */
-  function missingWaiting(state){
-    if(state.status!=='active')return;
-    const last=state.events.findLast(event=>event.kind==='controller.responded'||
+  /** Shared reverse applicability boundary for locally accepted decisions and
+   * the marked ordinary Controller stop. Do not rescan the history for each.
+   * @param {Operation} state */
+  function controllerBoundary(state){
+    const index=state.status==='active'?state.events.findLastIndex(event=>event.kind==='controller.responded'||
       event.kind==='controller.invalid_proposal'||event.kind==='operation.continued'||
       event.kind==='operation.waiting'||event.kind==='operation.finished'||event.kind==='operation.cancelled'||
       (event.kind==='attempt.reserved'&&event.actionId===event.attemptId)||
-      (event.kind==='attempt.outcome'&&event.controllerStop));
+      (event.kind==='attempt.outcome'&&event.controllerStop)):-1;
+    return {index,last:index<0?undefined:state.events[index]};
+  }
+
+  /** Derive only an applicable missing waiting transition. An old orphan
+   * receipt is not evidence that an ordinary Controller failed. The new
+   * receipt marker is set at the actual ordinary Controller stop boundary.
+   * @param {Operation} state @param {ReturnType<typeof controllerBoundary>} boundary
+   * @returns {{kind:'question',question:string}|{kind:'technical',reason:Reason}|undefined} */
+  function missingWaiting(state,{last}){
+    if(state.status!=='active')return;
     if(last?.kind==='controller.responded'&&last.decision.clarification)
       return {kind:'question',question:last.decision.clarification.question};
     if(last?.kind==='attempt.outcome'&&last.controllerStop){
@@ -783,8 +791,10 @@ export function createOrchestrator(deps) {
         code:last.outcome.diagnostics[0]?.code??'PROTOCOL_ERROR',operationId:state.operationId,
         attemptId:attempt.attemptId,actionId:attempt.actionId,dispatchCertainty:attempt.dispatchCertainty,effect:attempt.outcome.effect}};
     }
-    const threshold=decisionRecovery(state).thresholdRejection;
-    if(threshold)return {kind:'technical',reason:decisionRecoveryReason(state,threshold)};
+    if(last?.kind==='controller.invalid_proposal'){
+      const threshold=decisionRecovery(state).thresholdRejection;
+      if(threshold)return {kind:'technical',reason:decisionRecoveryReason(state,threshold)};
+    }
   }
 
   /** @param {Operation} state @param {NonNullable<ReturnType<typeof missingWaiting>>} missing */
@@ -793,13 +803,10 @@ export function createOrchestrator(deps) {
       kind:'question',questionId:'question:'+ids.newId(),question:missing.question}}):technicalWait(state,missing.reason);
   }
 
-  /** @param {Operation} state @returns {import('../core/contracts.js').Assessment | undefined} */
-  function acceptedFinalAssessment(state) {
+  /** @param {Operation} state @param {ReturnType<typeof controllerBoundary>} [boundary] @returns {import('../core/contracts.js').Assessment | undefined} */
+  function acceptedFinalAssessment(state,boundary=controllerBoundary(state)) {
     if (state.status !== 'active') return;
-    const index = state.events.findLastIndex(event => event.kind === 'controller.responded' ||
-      event.kind === 'controller.invalid_proposal' || event.kind === 'operation.continued' || event.kind === 'operation.finished' ||
-      (event.kind === 'attempt.reserved' && event.actionId === event.attemptId));
-    const last=state.events[index];
+    const {index,last}=boundary;
     if (last?.kind !== 'controller.responded' || !last.decision.finalAssessment) return;
     if (!last.decision.waitPolicy) return last.decision.finalAssessment;
     // The existing immediate-final branch admits a wait policy when no work
@@ -2014,8 +2021,6 @@ export function createOrchestrator(deps) {
           // Crash-gap guard: a durable threshold rejection may precede its
           // technical wait commit. Never reserve another Controller in that gap.
           if (!actionId && state.status === 'active') {
-            const waiting=missingWaiting(state);
-            if(waiting)return {state:await restoreWaiting(state,waiting)};
             const finished = await finishAcceptedAssessment(state);
             if (finished.status === 'finished') return {state:finished};
             const threshold = decisionRecovery(state).thresholdRejection;
