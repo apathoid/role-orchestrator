@@ -1,4 +1,4 @@
-import { arrayOf, id, optional, record, text } from './decode.js';
+import { arrayOf, decode, id, invalid, optional, record, text } from './decode.js';
 
 /** @import {Event} from './operation.js' */
 /** @import {FieldError} from './decode.js' */
@@ -10,6 +10,35 @@ const finding = record({
 
 export const findings = arrayOf(finding);
 
+/** Bind only trusted author and the same empty-array defaults as ControllerIntent.
+ * @param {unknown} input @param {string} author */
+export function decodeFindingPublication(input,author) {
+  const item = record({findingId:id,author:optional(id),claim:id,subject:id,
+    supports:optional(arrayOf(id)),uncertainties:optional(arrayOf(text)),supersedes:optional(id)});
+  return decode((value,path)=>{
+    const envelope=record({findings:(input,at)=>{
+      if(!Array.isArray(input)||!input.length||input.length>32)invalid(at,'an array of 1–32 Findings');
+      return arrayOf(item)(input,at);
+    }})(value,path);
+    return envelope.findings.map((entry,index)=>{
+      if(entry.author!==undefined&&entry.author!==author)invalid(path+'.findings['+index+'].author','the reporting model profile id');
+      return finding({...entry,author,supports:entry.supports??[],uncertainties:entry.uncertainties??[]},path+'.findings['+index+']');
+    });
+  },input);
+}
+
+/** @param {Event} event */
+export function observationOwner(event) {
+  if(event.kind==='attempt.outcome')return event.outcome.attemptId;
+  if(event.kind==='findings.published')return event.attemptId;
+}
+
+/** @param {readonly Event[]} events @param {string} attemptId @returns {import('./observation.js').Observation[]} */
+export function attemptObservations(events,attemptId) {
+  return events.flatMap(event=>(event.kind==='attempt.outcome'||event.kind==='findings.published')&&
+    observationOwner(event)===attemptId ? event.observations??[] : []);
+}
+
 /** @typedef {ReturnType<typeof finding>} Finding */
 /** @typedef {{observations: Set<string>, rawObservations: Set<string>, findings: Set<string>, findingOutputs: Set<string>}} EvidenceRefs */
 /** @typedef {Pick<Extract<Event, {kind: 'attempt.outcome'}>, 'kind' | 'outcome' | 'observations'>} OutcomeEvidence */
@@ -19,7 +48,7 @@ export const findingRef = item => 'finding:' + item.findingId;
 
 /** @param {Event} event */
 export function eventFindings(event) {
-  if (event.kind === 'attempt.outcome') return event.findings;
+  if (event.kind === 'attempt.outcome' || event.kind === 'findings.published') return event.findings;
   if (event.kind === 'controller.responded') return event.decision.findings;
 }
 
@@ -30,12 +59,12 @@ export function recordObservationRefs(refs, event) {
     refs.observations.add(ref);
     refs.rawObservations.add(ref);
   }
-  if (event.kind === 'attempt.outcome') {
+  if (event.kind === 'attempt.outcome' || event.kind === 'findings.published') {
     for (const item of event.observations ?? []) {
       if (item.summary) refs.observations.add(item.ref);
       else raw(item.ref);
     }
-    for (const item of event.outcome.outputRefs) {
+    for (const item of event.kind === 'attempt.outcome' ? event.outcome.outputRefs : []) {
       refs.observations.add(item.ref);
       if (item.kind === 'finding') refs.findingOutputs.add(item.ref);
     }
@@ -91,6 +120,31 @@ export function admitFindings(refs, batch, path, author) {
     added.add(ref);
   }
   for (const ref of added) refs.findings.add(ref);
+}
+
+/** Validate the complete new durable batch against its exact journal prefix.
+ * Bodies must be the structurally necessary support closure, in capture order.
+ * @param {EvidenceRefs} refs @param {Extract<Event,{kind:'findings.published'}>} event
+ * @param {string} author */
+export function admitPublication(refs,event,author) {
+  if(!event.findings.length)return false;
+  const bodies=event.observations??[];
+  const byRef=new Map(bodies.map(item=>[item.ref,item]));
+  if(byRef.size!==bodies.length)return false;
+  const needed=new Set(event.findings.flatMap(item=>item.supports));
+  for(const ref of needed){
+    const body=byRef.get(ref);
+    if(body?.summary)for(const covered of body.summary.coveredObservationRefs)needed.add(covered);
+  }
+  for(const body of bodies){
+    if(!needed.has(body.ref)||refs.observations.has(body.ref)||refs.findings.has(body.ref)||
+      !body.provenance||body.source==='user')return false;
+    if(body.summary){
+      if(body.summary.author!==author||body.summary.coveredObservationRefs.some(ref=>!refs.rawObservations.has(ref)))return false;
+    }else refs.rawObservations.add(body.ref);
+    refs.observations.add(body.ref);
+  }
+  return !admitFindings(refs,event.findings,'$.findings',author);
 }
 
 /** @param {EvidenceRefs} refs @param {import('./contracts.js').Assessment} assessment @param {string} author

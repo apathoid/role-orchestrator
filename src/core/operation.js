@@ -1,3 +1,5 @@
+import { admitPublication, evidenceRefs } from './finding.js';
+
 /** @import {Assessment, CancellationSource, Decision, Outcome, ReasonCode, Request} from './contracts.js' */
 /** @import {DiagnosticEvent} from './diagnostics.js' */
 /** @import {Observation} from './observation.js' */
@@ -32,7 +34,8 @@
  *   {kind: 'attempt.reserved', actionId: string, attemptId: string, reasoningDecisionId?: string} |
  *   {kind: 'attempt.dispatched', attemptId: string, route?: DispatchRoute} |
  *   {kind: 'attempt.cancel_requested', attemptId: string, source: CancellationSource} |
- *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], findings?: readonly Finding[], resultRef?: string, late?: true} |
+ *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true} |
+ *   {kind:'findings.published',attemptId:string,findings:readonly Finding[],observations?:readonly Observation[]} |
  *   {kind: 'controller.responded', decision: Decision, attemptId?: string, admissions?: readonly Admission[]} |
  *   {kind: 'controller.invalid_proposal', attemptId: string, decisionId?: string, reason: FieldError,
  *     category?: 'invalid_json' | 'non_object' | 'depth' | 'schema_invalid' | 'admission_invalid', result?: RejectedResultReference} |
@@ -289,6 +292,7 @@ export function journalReasonCode(event) {
     case 'operation.cancelled': return 'CANCELLED';
     case 'attempt.outcome': return event.outcome.diagnostics[0]?.code ?? event.outcome.terminal.toUpperCase();
     case 'controller.responded': return 'ACCEPTED';
+    case 'findings.published': return 'FINDINGS_RECORDED';
     case 'controller.invalid_proposal': return event.reason.code;
     case 'action.rejected':
     case 'action.deferred': return event.code;
@@ -299,17 +303,67 @@ export function journalReasonCode(event) {
   }
 }
 
+/** Shared registration of first accepted bodies. Existing bodies are never
+ * rewritten; exact reused refs remain addressable in the original event.
+ * @param {readonly Observation[]} known @param {readonly Observation[]} samples */
+export function registerObservations(known,samples) {
+  const byRef=new Map(known.map(item=>[item.ref,item]));
+  const durable=new Set(byRef.keys());
+  /** @type {Observation[]} */ const observations=[];
+  const reused=new Set();
+  /** @type {string[]} */ const conflicts=[];
+  for(const sample of samples){
+    const prior=byRef.get(sample.ref);
+    if(prior){
+      if(!sameRecord(prior,sample))conflicts.push(sample.ref);
+      else if(durable.has(sample.ref))reused.add(sample.ref);
+    }else{
+      byRef.set(sample.ref,sample);
+      observations.push(sample);
+    }
+  }
+  return {observations,registeredObservationRefs:[...reused],conflicts};
+}
+
+/** @typedef {Pick<Extract<Event,{kind:'attempt.outcome'}>,'outcome'|'observations'|'registeredObservationRefs'|'dispatchCertainty'|'late'>} ReceiptBodies */
+
+/** @param {readonly Event[]} events @param {ReceiptBodies} receipt @param {number} throughRevision */
+function registeredBodies(events,receipt,throughRevision){
+  const wanted=new Set(receipt.registeredObservationRefs??[]);
+  /** @type {Observation[]} */ const bodies=[];
+  if(!wanted.size)return bodies;
+  for(let i=0;i<throughRevision;i++){
+    const event=events[i];
+    if(event.kind==='findings.published'&&event.attemptId===receipt.outcome.attemptId)
+      for(const body of event.observations??[])if(wanted.has(body.ref))bodies.push(body);
+  }
+  return bodies;
+}
+
+/** @param {readonly Event[]} events @param {ReceiptBodies} receipt @param {number} [throughRevision] */
+export function validRegisteredObservationRefs(events,receipt,throughRevision=events.length){
+  const refs=receipt.registeredObservationRefs;
+  if(!refs?.length)return true;
+  const unique=new Set(refs);
+  return !receipt.late&&receipt.dispatchCertainty!=='not_sent'&&unique.size===refs.length&&
+    !(receipt.observations??[]).some(item=>unique.has(item.ref))&&
+    registeredBodies(events,receipt,throughRevision).length===refs.length;
+}
+
 /**
  * Validate an optional link against the original completed receipt, not a
  * later observation or an arbitrary equal-text message. The adapter's explicit
  * result identity is selected by Application while it receives the reply.
- * @param {Pick<Extract<Event, {kind: 'attempt.outcome'}>, 'outcome' | 'observations' | 'dispatchCertainty' | 'late'> | undefined} receipt
+ * @param {ReceiptBodies | undefined} receipt
  * @param {RejectedResultReference} result
+ * @param {readonly Event[]} [events] @param {number} [throughRevision]
  */
-export function validRejectedResult(receipt, result) {
+export function validRejectedResult(receipt, result, events=[], throughRevision=events.length) {
   if (!receipt || receipt.late || receipt.dispatchCertainty === 'not_sent' ||
       receipt.outcome.terminal !== 'completed') return false;
   const matches = (receipt.observations ?? []).filter(item => item.ref === result.ref);
+  if(!matches.length&&receipt.registeredObservationRefs?.includes(result.ref))
+    matches.push(...registeredBodies(events,receipt,throughRevision).filter(item=>item.ref===result.ref));
   if (matches.length !== 1) return false;
   const item = matches[0];
   if (item.source !== 'model_claim' || item.provenance?.kind !== 'model' || item.summary ||
@@ -330,7 +384,7 @@ export function validRejectedResult(receipt, result) {
  * or successful-effect assertion. A late receipt may point to a previously
  * captured observation of the same attempt, never to a different attempt.
  * @param {readonly Event[]} events
- * @param {Pick<Extract<Event,{kind:'attempt.outcome'}>,'outcome'|'observations'|'dispatchCertainty'|'resultRef'|'late'>} receipt
+ * @param {ReceiptBodies & {resultRef?:string}} receipt
  * @param {number} [throughRevision]
  */
 export function validModelResult(events, receipt, throughRevision = events.length) {
@@ -339,10 +393,13 @@ export function validModelResult(events, receipt, throughRevision = events.lengt
   const matches = (receipt.observations ?? []).filter(item => item.ref === receipt.resultRef);
   // Ordinary receipts contain their selected result. Scan only the prior
   // prefix for a late pointer whose body has already been committed.
+  if(!matches.length&&receipt.registeredObservationRefs?.includes(receipt.resultRef))
+    matches.push(...registeredBodies(events,receipt,throughRevision).filter(item=>item.ref===receipt.resultRef));
   if (!matches.length && receipt.late) {
     for (let i=0;i<throughRevision;i++) {
       const prior=events[i];
-      if (prior.kind==='attempt.outcome' && prior.outcome.attemptId===receipt.outcome.attemptId) {
+      if ((prior.kind==='attempt.outcome'&&prior.outcome.attemptId===receipt.outcome.attemptId)||
+          (prior.kind==='findings.published'&&prior.attemptId===receipt.outcome.attemptId)) {
         matches.push(...(prior.observations ?? []).filter(item=>item.ref===receipt.resultRef));
       }
     }
@@ -442,11 +499,11 @@ export function applyEvent(state, event) {
       return apply(updateAttempt({ ...attempt, cancellation: event.source }), 'CANCELLED',
         attempt.status === 'dispatched' ? [{ kind: 'cancel', attemptId: attempt.attemptId, source: event.source }] : []);
     case 'attempt.outcome': {
-      if (!attempt || !validModelResult(state.events,event)) return reject('INVALID_PROPOSAL');
+      if (!attempt || !validRegisteredObservationRefs(state.events,event) || !validModelResult(state.events,event)) return reject('INVALID_PROPOSAL');
       if (attempt.status === 'terminal') {
         const recorded = state.events.some(item => item.kind === 'attempt.outcome' &&
           item.dispatchCertainty === event.dispatchCertainty && sameRecord(item.outcome, event.outcome) &&
-          sameRecord(item.observations, event.observations) && sameRecord(item.findings, event.findings) &&
+          sameRecord(item.observations, event.observations) && sameRecord(item.registeredObservationRefs,event.registeredObservationRefs) && sameRecord(item.findings, event.findings) &&
           item.resultRef===event.resultRef);
         if (recorded) return duplicate;
       }
@@ -469,13 +526,22 @@ export function applyEvent(state, event) {
       }
       return apply(patch,report.reasonCode,[],report.eventName);
     }
+    case 'findings.published': {
+      if(!attempt||attempt.status!=='dispatched'||!attempt.route||attempt.generation!==state.generation||
+        attempt.cancellation||state.status==='cancelled'||state.status==='finished'||
+        (attempt.actionId!==attempt.attemptId&&state.events.some(item=>withdrawsAction(item,attempt.actionId)||
+          (item.kind==='action.rejected'&&item.actionId===attempt.actionId))))return reject('CANCELLED');
+      if(!admitPublication(evidenceRefs(state.request.requestId,state.events),event,attempt.route.profileId))
+        return reject('INVALID_PROPOSAL');
+      return apply({},'FINDINGS_RECORDED');
+    }
     case 'controller.invalid_proposal':
       if (state.status !== 'active' || attempt?.actionId !== event.attemptId ||
           attempt.status !== 'terminal' || attempt.outcome.terminal !== 'completed') return reject('INVALID_PROPOSAL');
       if (event.result) {
         const receipt = state.events.find(item => item.kind === 'attempt.outcome' &&
           item.outcome.attemptId === event.attemptId && !item.late);
-        if (receipt?.kind !== 'attempt.outcome' || !validRejectedResult(receipt, event.result)) {
+        if (receipt?.kind !== 'attempt.outcome' || !validRejectedResult(receipt, event.result,state.events)) {
           return reject('INVALID_PROPOSAL');
         }
       }

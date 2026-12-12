@@ -4,7 +4,7 @@ import { decisionRecovery } from './decision-recovery.js';
 import { compactContext, defaultContextMaxBytes, isLiteralUserMessage } from './context-bundle.js';
 /** @import {Catalog, CatalogEntry} from '../core/ports.js' */
 /** @import {ContextItem} from '../core/observation.js' */
-import { eventFindings, findingRef } from '../core/finding.js';
+import { eventFindings, findingRef, observationOwner } from '../core/finding.js';
 import { observation } from '../core/observation.js';
 /** @import {FieldError} from '../core/decode.js' */
 /** @import {LookupStatus} from './recovery.js' */
@@ -77,18 +77,19 @@ export function operationHistory(state, throughRevision = state.events.length,pr
     receivedSequence: { revision: 0, index: 0 } },
   ];
   appendUserContent(state.request,0,state.acceptedAt);
-  const observedOwners = new Map(events.flatMap(event => event.kind === 'attempt.outcome'
-    ? (event.observations ?? []).map(item => [item.ref, event.outcome.attemptId])
+  const observedOwners = new Map(events.flatMap(event => event.kind === 'attempt.outcome'||event.kind==='findings.published'
+    ? (event.observations ?? []).map(item => [item.ref, observationOwner(event)])
     : []));
   /** @type {Map<string, string>} */
   const owners = new Map();
   for (const [index, event] of events.entries()) {
     const revision = index + 1;
     let offset = 0;
-    if (event.kind === 'attempt.outcome') {
+    if (event.kind === 'attempt.outcome'||event.kind==='findings.published') {
+      const attemptId=event.kind==='attempt.outcome'?event.outcome.attemptId:event.attemptId;
       for (const [index, item] of (event.observations ?? []).entries()) {
-        items.push({ ...item, attemptId: event.outcome.attemptId, receivedSequence: { revision, index } });
-        owners.set(item.ref, event.outcome.attemptId);
+        items.push({ ...item, attemptId, receivedSequence: { revision, index } });
+        owners.set(item.ref, attemptId);
       }
       offset = event.observations?.length ?? 0;
     } else if (event.kind === 'controller.responded') {
@@ -106,7 +107,7 @@ export function operationHistory(state, throughRevision = state.events.length,pr
     const findings = eventFindings(event);
     if (findings) {
       const attemptId = event.kind === 'attempt.outcome' ? event.outcome.attemptId
-        : event.kind === 'controller.responded' ? event.attemptId : undefined;
+        : event.kind === 'controller.responded'||event.kind==='findings.published' ? event.attemptId : undefined;
       for (const [index, item] of findings.entries()) {
         items.push({
           ...observation({ ref: findingRef(item), completeness: 'complete', value: item },

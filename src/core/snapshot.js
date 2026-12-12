@@ -1,8 +1,8 @@
-import { admitFindings, eventFindings, evidenceRefs, findingRef, findings, recordObservationRefs } from './finding.js';
+import { admitFindings, admitPublication, eventFindings, evidenceRefs, findingRef, findings, recordObservationRefs } from './finding.js';
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validModelResult, pendingControllerDecision } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, Operation} from './operation.js' */
@@ -89,8 +89,9 @@ const event = tagged('kind', {
   }),
   'attempt.outcome': record({
     ...eventFields, kind: oneOf('attempt.outcome'), outcome, dispatchCertainty: certainty,
-    observations: optional(arrayOf(contextItem)), findings: optional(findings), resultRef: optional(id), late: optional((input, path) => input === true ? /** @type {const} */ (true) : invalid(path, 'true')),
+    observations: optional(arrayOf(contextItem)), registeredObservationRefs:optional(arrayOf(id)), findings: optional(findings), resultRef: optional(id), late: optional((input, path) => input === true ? /** @type {const} */ (true) : invalid(path, 'true')),
   }),
+  'findings.published':record({...eventFields,kind:oneOf('findings.published'),attemptId:id,findings,observations:optional(arrayOf(contextItem))}),
   'controller.responded': record({
     ...eventFields, kind: oneOf('controller.responded'), decision, attemptId: optional(id), admissions: optional(arrayOf(admission)),
   }),
@@ -173,7 +174,8 @@ function validateSnapshot(value,path,onOutcome) {
   /** @type {Map<string, Extract<import('./operation.js').Event, {kind:'attempt.outcome'}>>} */
   const initialControllerReceipts = new Map();
   let generation = 0;
-  let cancelled=false;
+  let cancelled=false,finished=false;
+  const cancelledAttempts=new Set(),withdrawnActions=new Set();
   /** @type {{decisionId: string, reasoningLevel?: string} | undefined} */
   let pendingController;
   let restoredController=false;
@@ -193,6 +195,7 @@ function validateSnapshot(value,path,onOutcome) {
     if (events.has(item.eventId)) invalid(at + '.eventId', 'a unique event id');
     events.add(item.eventId);
     if (item.kind === 'attempt.outcome') {
+      if (!validRegisteredObservationRefs(value.events,item,index)) invalid(at+'.registeredObservationRefs','unique previously published observations of this attempt');
       if (!validModelResult(value.events,item,index)) invalid(at+'.resultRef','a correlated model result in this attempt');
       for (const [index, pointer] of item.outcome.outputRefs.entries()) {
         register(pointer.ref, at + '.outcome.outputRefs[' + index + '].ref', item.outcome.attemptId);
@@ -218,9 +221,25 @@ function validateSnapshot(value,path,onOutcome) {
       }
       recordObservationRefs(refs, item);
     }
-    const batch = eventFindings(item);
+    if(item.kind==='findings.published'){
+      const reporting=ledger.get(item.attemptId);
+      if(!reporting?.route||reporting.status!=='dispatched'||reporting.generation!==generation||
+        cancelled||finished||cancelledAttempts.has(item.attemptId)||withdrawnActions.has(reporting.actionId))
+        invalid(at+'.attemptId','an authorized dispatched attempt at this journal prefix');
+      if(!admitPublication(refs,item,reporting.route.profileId))invalid(at+'.findings','new attributed Findings and necessary supporting observations');
+      for(const [position,body] of (item.observations??[]).entries()){
+        if(observations.has(body.ref))invalid(at+'.observations['+position+'].ref','a unique observation reference');
+        observations.add(body.ref);register(body.ref,at+'.observations['+position+'].ref',item.attemptId);
+      }
+      for(const [position,finding] of item.findings.entries())register(findingRef(finding),at+'.findings['+position+'].findingId');
+    }
+    const batch = item.kind==='findings.published'?undefined:eventFindings(item);
     if(item.kind==='operation.cancelled')cancelled=true;
-    if(item.kind==='operation.continued')cancelled=false;
+    if(item.kind==='operation.finished')finished=true;
+    if(item.kind==='operation.continued'){cancelled=false;finished=false;}
+    if(item.kind==='attempt.cancel_requested')cancelledAttempts.add(item.attemptId);
+    if(item.kind==='action.cancelled'||item.kind==='action.rejected')withdrawnActions.add(item.actionId);
+    if(item.kind==='controller.responded')for(const actionId of item.decision.cancellations)withdrawnActions.add(actionId);
     if (item.kind === 'operation.continued' || item.kind === 'operation.recovered') {
       generation++;
       // A crash/reopen is not a user decision to supersede an unconsumed choice.
@@ -273,7 +292,7 @@ function validateSnapshot(value,path,onOutcome) {
     }
     if (item.kind === 'controller.responded') register('decision:' + item.decision.decisionId, at + '.decision.decisionId');
     if (item.kind === 'operation.finished') register('assessment:' + item.eventId, at + '.eventId');
-    if (item.kind !== 'attempt.outcome') recordObservationRefs(refs, item);
+    if (item.kind !== 'attempt.outcome' && item.kind!=='findings.published') recordObservationRefs(refs, item);
     if (!attemptId) continue;
     if (!attempts.has(attemptId)) invalid(at + '.attemptId', 'an attempt in this snapshot');
     const prior = ledger.get(attemptId);
@@ -302,7 +321,7 @@ function validateSnapshot(value,path,onOutcome) {
         invalid(at + '.attemptId', 'a completed Controller attempt');
       }
       if (item.kind === 'controller.invalid_proposal' && item.result &&
-          !validRejectedResult(initialControllerReceipts.get(attemptId), item.result)) {
+          !validRejectedResult(initialControllerReceipts.get(attemptId), item.result,value.events,index)) {
         invalid(at + '.result', 'a correlated observation in the original completed Controller receipt');
       }
       if (item.kind === 'attempt.dispatched') {
