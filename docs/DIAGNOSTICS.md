@@ -229,3 +229,7 @@ do not automatically replay an invocation with unknown effects.
 ### Verification provenance at distribution boundary
 
 Implementation complete means checked code for the declared contract; regression verified means OBSERVED result of specific commands/CI on a specific commit; native integration verified means separately OBSERVED result of a real agent/client scenario with versions. These are independent. The historical branch at `cbd8e70` passed [GitHub Actions run 42868825084](https://github.com/apathoid/role-orchestrator/actions/runs/42868825084); this does not verify a newer structure or a particular model. Current detailed results and open obligations belong to the single STATUS, not this normative description.
+
+### C34 independent Findings
+
+`findings.published` is an acknowledged nonterminal journal mutation, not a provider outcome, Decision or evidence of external execution. An unavailable receipt is not a successful write; an unconfirmed Store acknowledgement can follow a visible revision. Do not infer publication success from an unacknowledged receipt or replay a native turn to recover it. The canonical observation first-registration position remains unchanged when an ordinary receipt references a previously registered observation.

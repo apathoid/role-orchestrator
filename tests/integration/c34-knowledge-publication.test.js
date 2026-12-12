@@ -204,3 +204,28 @@ test('C34 concurrent Workers publish independent notes without terminal or forei
     assert.equal(decodeSnapshot(encodeSnapshot(state)).kind,'accepted');
   }finally{arrived.resolve();await fx.api.close();}
 });
+
+
+test('C34 definite preparation failure does not publish or block ordinary completion',async()=>{
+  const memory=new Map();let rejectPrepare=false,publicationCommits=0;
+  const store={async open(){},async close(){},async list(){return structuredClone([...memory.values()]);},
+    async load(id){return structuredClone(memory.get(id));},
+    async prepareOperation(){if(rejectPrepare){rejectPrepare=false;throw new Error('injected preparation failure');}},
+    async commit(id,revision,next){
+      if((memory.get(id)?.revision??null)!==revision)return {kind:'conflict'};
+      if(next.events.at(-1)?.kind==='findings.published')publicationCommits++;
+      memory.set(id,structuredClone(next));return {kind:'committed'};
+    }};
+  const fx=setup({store,maxInvocations:1,async respond(inv){
+    rejectPrepare=true;
+    assert.deepEqual(await inv.publishFindings({findings:[note('unwritten')]}),{kind:'rejected',reason:'unavailable'});
+    assert.equal(publicationCommits,0);
+    assert.equal((await inv.contextAccess.fetch('finding:unwritten')).reason,'missing');
+    return final(inv,{contextCursor:cursor(inv)});
+  }});
+  try{
+    const state=await(await fx.api.submit(request())).completion;
+    assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');
+    assert.equal(published(state).length,0);assert.equal(publicationCommits,0);
+  }finally{await fx.api.close();}
+});

@@ -602,3 +602,21 @@ test('C34 batch retrieval preserves single result shapes, order, local duplicate
     assert.deepEqual(await get(bridge.contextBatchToolName,{requests:[{ref:'one'},{ref:'close'},{ref:'one'}]}),{kind:'unavailable',reason:'closed'});
   }finally{stop.abort();bridge.close();}
 });
+
+
+test('C34 matched twenty-record retrieval comparison preserves content and reads',async t=>{
+  const stop=new AbortController();let reads=0;
+  const requests=Array.from({length:20},(_,i)=>({ref:'record-'+i}));
+  const bridge=await startMcpBridge({signal:stop.signal,
+    contextAccess:{list:()=>({kind:'available',cursor:{revision:0,index:0},items:[]}),
+      async fetch(ref){reads++;return {kind:'available',item:{ref,source:'model_claim',completeness:'complete',value:'note '+ref}};},
+      captureArtifact:async()=>undefined}});
+  try{
+    const measure=async(fn)=>{const start=performance.now(),before=reads;const result=await fn();return {result,reads:reads-before,ms:performance.now()-start};};
+    const single=await measure(async()=>{const result=[];for(const req of requests)result.push(value(await invoke(bridge.url,1,bridge.contextFetchToolName,req)));return result;});
+    const many=await measure(async()=>value(await invoke(bridge.url,1,bridge.contextBatchToolName,{requests})));
+    assert.equal(many.result.processed,20);assert.deepEqual(many.result.items,single.result);
+    assert.equal(single.reads,20);assert.equal(many.reads,20);
+    t.diagnostic('C34_MATCHED '+JSON.stringify({single:{calls:20,reads:single.reads,ms:single.ms,payloadBytes:single.result.reduce((n,x)=>n+Buffer.byteLength(JSON.stringify(x)),0)},batch:{calls:1,reads:many.reads,ms:many.ms,payloadBytes:Buffer.byteLength(JSON.stringify(many.result))}}));
+  }finally{stop.abort();bridge.close();}
+});

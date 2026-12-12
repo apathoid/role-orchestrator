@@ -73,7 +73,7 @@ export async function retrieveContext(url, invocation) {
     assert.equal(batch.items[1].reason,'budget');
     if(refs.length>1){
       const live=await call('evidence_fetch',{ref:refs[1]});
-      assert.equal(live.kind,'available');
+      assert.equal(live.kind,'value');
       const many=await call('evidence_fetch_many',{requests:[{ref:refs[1]},{ref:refs[1]}]});
       assert.equal(many.processed,2);assert.deepEqual(many.items,[live,live]);
     }

@@ -59,6 +59,8 @@ function isAvailable(item) {
   return !('kind' in item);
 }
 
+class PublicationPreparationError extends Error {}
+
 export class OrchestrationError extends Error {
   /** @param {ReasonCode|'STALE_CANCELLATION'} code @param {string} message @param {string} [path] */
   constructor(code, message, path) {
@@ -256,7 +258,12 @@ export function createOrchestrator(deps) {
 
     // Only the authoritative reducer can admit a mutation. Retain the old
     // snapshot for retention eligibility until its validated successor commits.
-    await store.prepareOperation?.(state.operationId);
+    try { await store.prepareOperation?.(state.operationId); }
+    catch (error) {
+      // Preparation failed before the publication commit was attempted.
+      if(event.kind==='findings.published')throw new PublicationPreparationError('Unable to prepare publication',{cause:error});
+      throw error;
+    }
     const attemptId = event.kind === 'attempt.outcome' ? event.outcome.attemptId
       : 'attemptId' in event ? event.attemptId : undefined;
     const failure = await commit(result.state, state.revision, attemptId,payloads);
@@ -1619,6 +1626,7 @@ export function createOrchestrator(deps) {
                 rememberAcknowledged(next);
                 return {kind:'committed',refs:requestedRefs};
               }catch(error){
+                if(error instanceof PublicationPreparationError)return {kind:'rejected',reason:'unavailable'};
                 if(error instanceof OrchestrationError&&error.code==='INVALID_PROPOSAL')return {kind:'rejected',reason:'invalid_proposal'};
                 if(error instanceof OrchestrationError&&error.code==='CANCELLED')return {kind:'rejected',reason:'closed'};
                 if(error instanceof OrchestrationError&&error.code==='STORE_CONFLICT')return {kind:'rejected',reason:'store_conflict'};
