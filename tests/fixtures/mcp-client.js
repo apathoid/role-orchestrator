@@ -35,6 +35,23 @@ export async function retrieveContext(url, invocation) {
   assert.ok(names.includes('context_fetch'));
   assert.ok(names.includes('evidence_list'));
   assert.ok(names.includes('evidence_fetch'));
+  if(invocation.kind==='delegate'){
+    assert.ok(names.includes('publish_findings')&&names.includes('evidence_fetch_many'));
+    assert.ok(!names.includes('submit_decision'));
+    assert.deepEqual((await call('evidence_list',{})).items,[]);
+    const receipt=await call('echo_text',{text:'Worker native support'});
+    assert.equal(receipt.status,'completed');
+    const live=await call('evidence_fetch',{ref:receipt.ref});
+    assert.equal(live.kind,'value');
+    const batch=await call('evidence_fetch_many',{requests:[{ref:receipt.ref},{ref:receipt.ref}]});
+    assert.deepEqual(batch.items,[live,live]);
+    const note={findingId:'worker-native',subject:'Worker note',claim:'Worker found evidence',supports:[receipt.ref]};
+    assert.deepEqual(await call('publish_findings',{findings:[note]}),{kind:'committed',refs:['finding:worker-native']});
+    const own=await call('context_fetch',{ref:'finding:worker-native'});
+    assert.equal(own.item.value.author,invocation.profileId);
+    await writeFile('mcp-url',url);
+    return 'Worker ordinary result';
+  }
   const items = [];
   let cursor;
   do {

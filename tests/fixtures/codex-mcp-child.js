@@ -13,6 +13,6 @@ const invocation = readInvocationPrompt(prompt);
 const decision = await retrieveContext(url, invocation);
 for (const event of [
   { type: 'thread.started', thread_id: 'mcp-fixture' }, { type: 'turn.started' },
-  { type: 'item.completed', item: { type: 'agent_message', id: 'decision', text: JSON.stringify(decision) } },
+  { type: 'item.completed', item: { type: 'agent_message', id: 'decision', text: typeof decision==='string'?decision:JSON.stringify(decision) } },
   { type: 'turn.completed', usage: {} },
 ]) process.stdout.write(JSON.stringify(event) + '\n');

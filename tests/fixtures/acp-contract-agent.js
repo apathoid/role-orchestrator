@@ -1002,8 +1002,8 @@ agent()
     }
     if (scenario === 'mcp') {
       assert.match(prompt, /Optional MCP context_list and context_fetch/);
-      const decision = await retrieveContext(mcpUrl, { attemptId, profileId, operationId, context });
-      await message('result', JSON.stringify(decision));
+      const decision = await retrieveContext(mcpUrl, { attemptId, profileId, operationId, context,kind });
+      await message('result', typeof decision==='string'?decision:JSON.stringify(decision));
       return { stopReason: 'end_turn' };
     }
     if (scenario === 'mcp-unsupported') {
