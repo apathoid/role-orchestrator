@@ -533,3 +533,41 @@ test('C30-R2 T36-T37 cancellation during actual artifact rename drains writer be
     await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([a.close(),b.close()]);
   }
 }));
+
+
+test('C34 admitted publication retains scoped writer through cancellation; acknowledged notes survive',{timeout:10000},()=>withOwnedRun('C34-publish-cancel',async directory=>{
+  const a=createOperationStateStore(directory),b=createOperationStateStore(directory);
+  await Promise.all([a.open(),b.open()]);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),nativeRelease=Promise.withResolvers(),receipt=Promise.withResolvers();
+  let port,ref;
+  const first=setup({store:{...a,async commit(id,revision,next,...rest){
+    if(next.events.at(-1)?.kind==='findings.published'){entered.resolve();await release.promise;}
+    return a.commit(id,revision,next,...rest);
+  }},idPrefix:'publication-a-',async respond(inv,_count,observe){
+    port=inv.publishFindings;
+    ref=observe({ref:'support',kind:'provider_tool',sourceId:'fixture',completeness:'complete',value:'Captured before cancellation'});
+    receipt.resolve(await port({findings:[{findingId:'saved',subject:'fixture',claim:'Saved note',supports:[ref]}]}));
+    await nativeRelease.promise;return final(inv);
+  }});
+  const peer=setup({store:b,idPrefix:'publication-b-'});
+  try{
+    const work=await first.api.submit(request({requestId:'publication'}));const id=work.operation.operationId;
+    await entered.promise;
+    const cancel=first.api.cancel(id);cancel.catch(()=>{});
+    await assert.rejects(b.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
+    assert.equal((await(await peer.api.submit(request({requestId:'neighbor'}))).completion).status,'finished');
+    release.resolve();
+    assert.deepEqual(await receipt.promise,{kind:'committed',refs:['finding:saved']});
+    await cancel;
+    assert.deepEqual(await port({findings:[{findingId:'closed',subject:'fixture',claim:'Too late'}]}),{kind:'rejected',reason:'closed'});
+    nativeRelease.resolve();
+    const saved=await work.completion;assert.equal(saved.status,'cancelled');
+    const events=saved.events.filter(e=>e.kind==='findings.published');
+    assert.equal(events.length,1);assert.equal(events[0].findings[0].findingId,'saved');
+    assert.ok(saved.events.indexOf(events[0])<saved.events.findIndex(e=>e.kind==='operation.cancelled'));
+    assert.equal(saved.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ref).length,1);
+    await first.api.close();
+    await b.acquireOperation(id);await b.releaseOperation(id);
+    assert.ok((await b.load(id)).events.some(e=>e.kind==='findings.published'));
+  }finally{release.resolve();nativeRelease.resolve();await Promise.allSettled([first.api.close(),peer.api.close()]);await Promise.all([a.close(),b.close()]);}
+}));
