@@ -67,6 +67,18 @@ export function coordinationFacts(state, lookups) {
   };
 }
 
+/** The same first-registration projection is used for history and the
+ * invocation-local acknowledged own-publication view.
+ * @param {Extract<import('../core/operation.js').Event,{kind:'findings.published'}>} event
+ * @param {number} revision @returns {ContextItem[]} */
+export function publicationContextItems(event,revision){
+  const bodies=event.observations??[];
+  return [...bodies.map((item,index)=>({...item,attemptId:event.attemptId,receivedSequence:{revision,index}})),
+    ...event.findings.map((item,index)=>({...observation({ref:findingRef(item),completeness:'complete',value:item},
+      {kind:'model',sourceId:item.author,receivedAt:event.receivedAt}),
+      kind:/** @type {const} */('finding'),attemptId:event.attemptId,receivedSequence:{revision,index:bodies.length+index}}))];
+}
+
 /** @param {Operation} state @param {number} [throughRevision] @param {boolean} [projectText] @returns {ContextItem[]} */
 export function operationHistory(state, throughRevision = state.events.length,projectText=false) {
   const events = throughRevision === state.events.length ? state.events : state.events.slice(0, throughRevision);
@@ -85,8 +97,14 @@ export function operationHistory(state, throughRevision = state.events.length,pr
   for (const [index, event] of events.entries()) {
     const revision = index + 1;
     let offset = 0;
-    if (event.kind === 'attempt.outcome'||event.kind==='findings.published') {
-      const attemptId=event.kind==='attempt.outcome'?event.outcome.attemptId:event.attemptId;
+    if(event.kind==='findings.published'){
+      const published=publicationContextItems(event,revision);
+      items.push(...published);
+      for(const item of event.observations??[])owners.set(item.ref,event.attemptId);
+      continue;
+    }
+    if (event.kind === 'attempt.outcome') {
+      const attemptId=event.outcome.attemptId;
       for (const [index, item] of (event.observations ?? []).entries()) {
         items.push({ ...item, attemptId, receivedSequence: { revision, index } });
         owners.set(item.ref, attemptId);
@@ -107,7 +125,7 @@ export function operationHistory(state, throughRevision = state.events.length,pr
     const findings = eventFindings(event);
     if (findings) {
       const attemptId = event.kind === 'attempt.outcome' ? event.outcome.attemptId
-        : event.kind === 'controller.responded'||event.kind==='findings.published' ? event.attemptId : undefined;
+        : event.kind === 'controller.responded' ? event.attemptId : undefined;
       for (const [index, item] of findings.entries()) {
         items.push({
           ...observation({ ref: findingRef(item), completeness: 'complete', value: item },

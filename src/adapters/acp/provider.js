@@ -591,7 +591,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // Unsupported optional MCP falls back to the same intent via native text.
       const controllerDelivery = invocation.kind === 'controller' && configuration.controllerIntent
         ? (configuration.controllerIntent === 'prefer_mcp' && httpMcp ? 'intent_mcp' : 'intent_text') : undefined;
-      if (httpMcp && (invocation.contextAccess || invocation.evidenceAccess || invocation.externalTools || controllerDelivery === 'intent_mcp')) {
+      if (httpMcp && (invocation.contextAccess || invocation.evidenceAccess || invocation.publishFindings || invocation.externalTools || controllerDelivery === 'intent_mcp')) {
         // This adapter opens exactly one native session and accepts updates only
         // from that session; its tool-call IDs have invocation-local scope.
         mcp = await startMcpBridge({ ...invocation, controllerDelivery, signal, nativeToolCallIdsScoped:true });

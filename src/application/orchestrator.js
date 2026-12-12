@@ -1,13 +1,13 @@
 import { prepareUserContent, userAttachments, orderedTurns, userTextProjection, projectOrderedTurns, defaultUserContentMaxBytes, maximumUserContentMaxBytes } from './user-content.js';
 import { executionFact } from './execution-facts.js';
-import { admitFindings, checkAssessment, evidenceRefs, eventFindings, findings, recordObservationRefs } from '../core/finding.js';
+import { admitFindings, attemptObservations, checkAssessment, decodeFindingPublication, evidenceRefs, eventFindings, findingRef, findings, recordObservationRefs } from '../core/finding.js';
 import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/contracts.js';
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, canPublishFindings, registerObservations, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
-import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory } from './controller-context.js';
+import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory, publicationContextItems } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
 import { handoffContext, materializeSkillInstructions, prepareHandoff } from './handoff.js';
 import { workerRequestHash } from './worker-request-identity.js';
@@ -891,8 +891,7 @@ export function createOrchestrator(deps) {
           if (stop.aborted) return;
           trace(current, 'attempt.status_lookup', status.toUpperCase(), attempt.attemptId);
           if (result) {
-            const recorded = current.events.flatMap(event => event.kind === 'attempt.outcome' &&
-              event.outcome.attemptId === attempt.attemptId ? event.observations ?? [] : []);
+            const recorded = attemptObservations(current.events,attempt.attemptId);
             const outcome = bindOutcomeEvidence(current.operationId, result.outcome, recorded);
             await transition(current, {
               kind: 'attempt.outcome', outcome, dispatchCertainty: result.dispatchCertainty,
@@ -1080,6 +1079,7 @@ export function createOrchestrator(deps) {
     let denied;
     /** @type {Observation[]} */
     const observations = [];
+    let publicationAttempted=false;
     let acceptingObservations = true;
     let acceptingActivity = true;
     let contextOpen = false;
@@ -1128,14 +1128,11 @@ export function createOrchestrator(deps) {
       const attempt = current.attempts.find(item => item.attemptId === attemptId);
       if (attempt?.status !== 'terminal') return current;
 
-      const known = current.events.flatMap(event => event.kind === 'attempt.outcome' &&
-        event.outcome.attemptId === attemptId ? event.observations ?? [] : []);
-      const observations = [];
-      for (const sample of samples) {
-        if (known.some(item => item.ref === sample.ref)) continue;
-        observations.push(sample);
-        known.push(sample);
-      }
+      const known=attemptObservations(current.events,attemptId);
+      const registration=registerObservations(known,samples);
+      const observations=registration.observations;
+      known.push(...observations);
+      if(registration.conflicts.length)trace(current,'attempt.observation_invalid','IDENTITY_CONFLICT',attemptId);
       if (!reply && !observations.length) return current;
       const receipt = {
         kind: /** @type {const} */ ('attempt.outcome'),
@@ -1536,9 +1533,104 @@ export function createOrchestrator(deps) {
           signal, isActive, deadline, clock, report: (event, reason) => trace(dispatched, event, reason, attemptId) });
         const reportActivity = activity.bind({ operationId: state.operationId, attemptId,
           profileId: selectedProfile.profileId, providerId: selectedProfile.providerId, actionId:context.actionId, invocationKind:context.kind }, () => acceptingActivity && isActive());
+        /** @type {ContextItem[]} */ const publishedItems=[];
+        /** @type {Set<string>} */ const ownFindingRefs=new Set();
+        /** @type {Set<string>} */ const acknowledgedEvents=new Set();
+        let publicationCalls=0;
+        /** @param {Operation} current */
+        function rememberAcknowledged(current){
+          for(const [index,event] of current.events.entries()){
+            if(event.kind!=='findings.published'||event.attemptId!==attemptId||acknowledgedEvents.has(event.eventId))continue;
+            acknowledgedEvents.add(event.eventId);
+            publishedItems.push(...publicationContextItems(event,index+1));
+            for(const finding of event.findings)ownFindingRefs.add(findingRef(finding));
+          }
+        }
+        const publicationOpen=()=>isActive()&&acceptingActivity&&mayHaveSent&&!lateWritesClosed;
+        /** @type {import('../core/ports.js').FindingPublicationPort} */
+        const publishFindings=async input=>{
+          if(!publicationOpen())return {kind:'rejected',reason:'closed'};
+          if(publicationCalls>=4)return {kind:'rejected',reason:'budget'};
+          let parsed;
+          try{
+            if(Buffer.byteLength(JSON.stringify(input)??'')>32*1024)return {kind:'rejected',reason:'budget'};
+            parsed=decodeFindingPublication(input,selectedProfile.profileId);
+          }catch{return {kind:'rejected',reason:'invalid_input'};}
+          if(parsed.kind==='rejected')return {kind:'rejected',reason:'invalid_input',diagnostic:boundedFieldError(parsed.reason)};
+          publicationCalls++;
+          const release=retainWrite(dispatched.operationId);
+          try{
+            return await serialize(async()=>{
+              if(!publicationOpen())return {kind:'rejected',reason:'closed'};
+              assertOwner(dispatched.operationId,true);
+              const current=await inspect(dispatched.operationId);
+              const authorized=()=>publicationOpen()&&current.generation===dispatched.generation&&
+                authority.authorize(current.authorityRef,selectedProfile.profileId)==='ALLOWED'&&canPublishFindings(current,attemptId);
+              if(!authorized())return {kind:'rejected',reason:'closed'};
+              const refs=evidenceRefs(current.request.requestId,current.events);
+              const scope=scopedEvidenceAliases(observations,[],refs);
+              const bound=bindFindingEvidence(parsed.value,scope.resolve);
+              if(scope.ambiguous)return {kind:'rejected',reason:'ambiguous'};
+              const requestedRefs=bound.map(findingRef);
+              if(new Set(requestedRefs).size!==requestedRefs.length)return {kind:'rejected',reason:'identity_conflict'};
+              const existing=new Map(current.events.flatMap(event=>(eventFindings(event)??[]).map(item=>[findingRef(item),{event,item}])));
+              /** @type {import('../core/finding.js').Finding[]} */ const fresh=[];
+              let unconfirmed=false;
+              for(const finding of bound){
+                const prior=existing.get(findingRef(finding));
+                if(!prior){fresh.push(finding);continue;}
+                if(prior.event.kind!=='findings.published'||prior.event.attemptId!==attemptId||!sameRecord(prior.item,finding))
+                  return {kind:'rejected',reason:'identity_conflict'};
+                if(!acknowledgedEvents.has(prior.event.eventId))unconfirmed=true;
+              }
+              if(!fresh.length)return unconfirmed?{kind:'uncertain',reason:'durability_unconfirmed'}:
+                {kind:'previously_committed',refs:requestedRefs};
+              // Only explicit supports and their structural raw-summary closure
+              // can move from the accepted live array to the journal.
+              const live=new Map(observations.map(item=>[item.ref,item]));
+              const needed=new Set(fresh.flatMap(item=>item.supports));
+              for(const ref of needed){
+                if(needed.size>512)return {kind:'rejected',reason:'budget'};
+                const body=live.get(ref);
+                if(body?.summary&&!refs.observations.has(ref))
+                  for(const covered of body.summary.coveredObservationRefs)needed.add(covered);
+              }
+              const selectedBodies=observations.filter(item=>needed.has(item.ref));
+              const registration=registerObservations(attemptObservations(current.events,attemptId),selectedBodies);
+              if(registration.conflicts.length)return {kind:'rejected',reason:'identity_conflict'};
+              const bodies=registration.observations;
+              let bytes=0;
+              for(const body of bodies){
+                bytes+=Buffer.byteLength(JSON.stringify(body))+(body.artifact?.size??0);
+                if(bytes>16*1024*1024)return {kind:'rejected',reason:'budget'};
+                if(body.artifact){
+                  const read=await store.readArtifact?.(body.artifact,body.artifact.size,current.operationId);
+                  if(!authorized())return {kind:'rejected',reason:'closed'};
+                  if(read?.kind!=='available'||read.bytes.byteLength!==body.artifact.size)
+                    return {kind:'rejected',reason:'payload'};
+                }
+              }
+              if(!authorized())return {kind:'rejected',reason:'closed'};
+              publicationAttempted=true;
+              try{
+                const next=await transition(current,{kind:'findings.published',attemptId,findings:fresh,observations:bodies});
+                rememberAcknowledged(next);
+                return {kind:'committed',refs:requestedRefs};
+              }catch(error){
+                if(error instanceof OrchestrationError&&error.code==='INVALID_PROPOSAL')return {kind:'rejected',reason:'invalid_proposal'};
+                if(error instanceof OrchestrationError&&error.code==='CANCELLED')return {kind:'rejected',reason:'closed'};
+                if(error instanceof OrchestrationError&&error.code==='STORE_CONFLICT')return {kind:'rejected',reason:'store_conflict'};
+                // A failed ACK may follow a visible rename. No load-visible
+                // equality is promoted to acknowledged durability.
+                return {kind:'uncertain',reason:'durability_unconfirmed'};
+              }
+            });
+          }catch{return {kind:'rejected',reason:'unavailable'};}
+          finally{publicationCalls--;release();}
+        };
         const contextAccess = bindContextAccess({
           state: dispatched, store, maxBytes: fetchMaxBytes, captureMaxBytes, profileId: selectedProfile.profileId, attemptId,
-          selected, allowShare: allowContextShare, newId: () => ids.newId(), now: () => clock.now(), receive,
+          selected, publishedItems, allowShare: allowContextShare, newId: () => ids.newId(), now: () => clock.now(), receive,
           isActive,
         });
         // Both views borrow the existing accepted observation array. Neither
@@ -1547,7 +1639,7 @@ export function createOrchestrator(deps) {
         const preflightIntent = !handoff
           ? bindControllerPreflight({
             requestId: dispatched.request.requestId, attachments: userAttachments(dispatched), events: dispatched.events,
-            observations, profileId: selectedProfile.profileId, isActive,
+            observations, profileId: selectedProfile.profileId, isActive,ownFindingRefs,
           }) : undefined;
         const externalTools = tools?.bind({
           attemptId, operationId: dispatched.operationId, isActive, signal: AbortSignal.any([signal, toolStop.signal]),
@@ -1621,7 +1713,7 @@ export function createOrchestrator(deps) {
             if(!item||!('payload' in item)||!item.payload)return;
             const read=await store.readArtifact?.(item.payload,item.payload.size,state.operationId);
             return isActive()&&read?.kind==='available'?read.bytes:undefined;
-          }}), isActive, contextAccess, evidenceAccess, preflightIntent, externalTools, idempotencyKey, attachments:invocationAttachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
+          }}), isActive, contextAccess, evidenceAccess, publishFindings, preflightIntent, externalTools, idempotencyKey, attachments:invocationAttachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
           permissions: boundPermissions ? { request: boundPermissions.request } : undefined,
           interactions: boundInteractions ? { request: boundInteractions.request, supports: boundInteractions.supports } : undefined,
         }, item => {
@@ -1766,7 +1858,7 @@ export function createOrchestrator(deps) {
     }
     return {
       outcome, certainty, output, contextCursor, recordLate, reportedFindings, decisionTextError, controllerDeclaration,
-      reasoningFailure,featureFailure,contentFailure,
+      reasoningFailure,featureFailure,contentFailure,publicationAttempted,
       resultRef: validModelResult(state.events,{outcome,observations,dispatchCertainty:certainty,resultRef}) ? resultRef : undefined,
       declaredResult: outcome.terminal === 'completed' ? declaredResult : undefined,
       observations: certainty === 'not_sent' ? observations.filter(item => !item.summary) : observations,
@@ -1926,10 +2018,7 @@ export function createOrchestrator(deps) {
       const response = await invoke(reserved.state, attemptId, stop, execution, undefined, invocation, executor, lookups, action);
       await serialize(async () => {
         const current = await inspect(state.operationId);
-        const receipt = {
-          kind: /** @type {const} */ ('attempt.outcome'),
-          outcome: response.outcome, dispatchCertainty: response.certainty, observations: response.observations, resultRef: response.resultRef,
-        };
+        const receipt=ordinaryReceipt(current,response);
         return response.recordLate(await transition(current, {
           ...receipt, findings: receiveWorkerFindings(current, receipt, response.reportedFindings),
         }));
@@ -1938,6 +2027,20 @@ export function createOrchestrator(deps) {
     } finally {
       releaseAttempt(attemptId);
     }
+  }
+
+  /** Construct the ordinary receipt from all accepted bodies, without writing
+   * a second copy of independently registered observations.
+   * @param {Operation} state @param {{outcome:Outcome,certainty:import('../core/operation.js').DispatchCertainty,observations:readonly Observation[],resultRef?:string,publicationAttempted?:boolean}} response */
+  function ordinaryReceipt(state,response){
+    const known=response.publicationAttempted?state.events.flatMap(event=>event.kind==='findings.published'&&
+      event.attemptId===response.outcome.attemptId?event.observations??[]:[]):[];
+    const registration=registerObservations(known,response.observations);
+    if(registration.conflicts.length)throw new OrchestrationError('IDENTITY_CONFLICT','Conflicting accepted observation identity');
+    const reused=registration.registeredObservationRefs;
+    return {kind:/** @type {const} */('attempt.outcome'),outcome:response.outcome,dispatchCertainty:response.certainty,
+      observations:registration.observations,resultRef:response.resultRef,
+      ...(reused.length&&response.certainty!=='not_sent'&&{registeredObservationRefs:reused})};
   }
 
   /**
@@ -1953,8 +2056,7 @@ export function createOrchestrator(deps) {
     if (parsed.kind === 'accepted' && author && receipt.dispatchCertainty !== 'not_sent') {
       const refs = evidenceRefs(state.request.requestId, state.events);
       recordObservationRefs(refs, receipt);
-      const known = state.events.flatMap(event => event.kind === 'attempt.outcome' && event.outcome.attemptId === attemptId
-        ? event.observations ?? [] : []);
+      const known=attemptObservations(state.events,attemptId);
       const scope = scopedEvidenceAliases([...known, ...(receipt.observations ?? [])], receipt.outcome.outputRefs, refs);
       const bound = bindFindingEvidence(parsed.value, scope.resolve);
       if (!scope.ambiguous && !admitFindings(refs, bound, '$.findings', author)) return bound;
@@ -2044,9 +2146,8 @@ export function createOrchestrator(deps) {
           throw error;
         });
       const next = await serialize(async () => {
-        let state = await transition(await inspect(operationId), {
-          kind: 'attempt.outcome', outcome: response.outcome, dispatchCertainty: response.certainty, observations: response.observations, resultRef: response.resultRef,
-        });
+        const current=await inspect(operationId);
+        let state=await transition(current,ordinaryReceipt(current,response));
         if (state.status === 'active' && response.outcome.terminal !== 'completed') {
           state = await technicalWait(state, {
             code: response.outcome.diagnostics[0]?.code ?? 'PROTOCOL_ERROR',

@@ -16,10 +16,10 @@ import { bindAssessmentEvidence, bindFindingEvidence, reservedEvidenceRef } from
  * state. Nothing is indexed by relevance, content, effect or tool type.
  *
  * @param {{requestId:string,attachments?:readonly {ref:string}[],events:readonly Event[],observations:readonly Observation[],
- *   profileId:string,isActive:()=>boolean}} scope
+ *   profileId:string,isActive:()=>boolean,ownFindingRefs?:ReadonlySet<string>}} scope
  * @returns {ControllerPreflight}
  */
-export function bindControllerPreflight({requestId, attachments = [], events, observations, profileId, isActive}) {
+export function bindControllerPreflight({requestId, attachments = [], events, observations, profileId, isActive,ownFindingRefs}) {
   const historical = evidenceRefs(requestId, events);
   // Attachment identities are context selections, not evidence references.
   const attachmentRefs = new Set(attachments.map(item=>item.ref));
@@ -58,7 +58,7 @@ export function bindControllerPreflight({requestId, attachments = [], events, ob
       /** @param {string} ref */
       const resolve = ref => {
         const mapped = aliases.get(ref) ?? ref;
-        if (mapped !== ref && (historical.observations.has(ref) || historical.findings.has(ref) || live.has(ref))) {
+        if (mapped !== ref && (historical.observations.has(ref) || historical.findings.has(ref) || ownFindingRefs?.has(ref) || live.has(ref))) {
           ambiguous = true;
         }
         return mapped;
@@ -89,7 +89,7 @@ export function bindControllerPreflight({requestId, attachments = [], events, ob
       for (const ref of relevant) {
         if (historical.observations.has(ref) || live.has(ref)) refs.observations.add(ref);
         if (historical.rawObservations.has(ref) || rawLive.has(ref)) refs.rawObservations.add(ref);
-        if (historical.findings.has(ref)) refs.findings.add(ref);
+        if (historical.findings.has(ref)||ownFindingRefs?.has(ref)) refs.findings.add(ref);
         if (historical.findingOutputs.has(ref)) refs.findingOutputs.add(ref);
       }
       /** @type {Extract<PreflightResult,{kind:'checked'}>['issues']} */

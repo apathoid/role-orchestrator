@@ -157,6 +157,18 @@ export function acceptedWorkerAllowed(state, actionId) {
       (event.kind === 'action.rejected' && event.actionId === actionId));
 }
 
+/** Durable admission fence for an already active native invocation.
+ * A Worker may still be working while the Operation waits, but withdrawal,
+ * cancellation, generation changes and terminal state close publication.
+ * @param {Operation} state @param {string} attemptId */
+export function canPublishFindings(state,attemptId){
+  const attempt=state.attempts.find(item=>item.attemptId===attemptId);
+  return Boolean(attempt?.status==='dispatched'&&attempt.route&&attempt.generation===state.generation&&
+    !attempt.cancellation&&state.status!=='cancelled'&&state.status!=='finished'&&
+    (attempt.actionId===attempt.attemptId||!state.events.some(item=>withdrawsAction(item,attempt.actionId)||
+      (item.kind==='action.rejected'&&item.actionId===attempt.actionId))));
+}
+
 /** @param {Operation} operation */
 export function workspaceContextFor(operation) {
   const latest = operation.events.findLast(event => event.kind === 'operation.continued' && event.input.workspaceContext);
@@ -527,10 +539,7 @@ export function applyEvent(state, event) {
       return apply(patch,report.reasonCode,[],report.eventName);
     }
     case 'findings.published': {
-      if(!attempt||attempt.status!=='dispatched'||!attempt.route||attempt.generation!==state.generation||
-        attempt.cancellation||state.status==='cancelled'||state.status==='finished'||
-        (attempt.actionId!==attempt.attemptId&&state.events.some(item=>withdrawsAction(item,attempt.actionId)||
-          (item.kind==='action.rejected'&&item.actionId===attempt.actionId))))return reject('CANCELLED');
+      if(!attempt?.route||!canPublishFindings(state,event.attemptId))return reject('CANCELLED');
       if(!admitPublication(evidenceRefs(state.request.requestId,state.events),event,attempt.route.profileId))
         return reject('INVALID_PROPOSAL');
       return apply({},'FINDINGS_RECORDED');

@@ -108,8 +108,16 @@ const evidenceBatchTool = {
     required:['requests'],additionalProperties:false},
 };
 
+const publicationTool={
+  name:'publish_findings',description:'Save selected working notes during this Invocation, then continue work. A committed receipt means the Operation journal acknowledged the notes and necessary accepted support records; they survive later interruption. Findings are model-authored claims, not verified facts. Use findingId, subject, claim, optional supports (recorded refs), uncertainties and supersedes. Author is bound to this profile. Reuse acknowledged refs rather than publishing a new record under the same ID.',
+  inputSchema:{type:'object',properties:{findings:{type:'array',minItems:1,maxItems:32,items:{type:'object',properties:{
+    findingId:{type:'string'},subject:{type:'string'},claim:{type:'string'},supports:{type:'array',items:{type:'string'}},
+    uncertainties:{type:'array',items:{type:'string'}},supersedes:{type:'string'},author:{type:'string'}},
+    required:['findingId','subject','claim'],additionalProperties:false}}},required:['findings'],additionalProperties:false},
+};
+
 /** @param {boolean} enabled
- *  @param {{contextListToolName?:string,contextFetchToolName?:string,evidenceListToolName?:string,evidenceFetchToolName?:string,contextBatchToolName?:string,evidenceBatchToolName?:string}} [names]
+ *  @param {{contextListToolName?:string,contextFetchToolName?:string,evidenceListToolName?:string,evidenceFetchToolName?:string,contextBatchToolName?:string,evidenceBatchToolName?:string,publicationToolName?:string}} [names]
  *  @param {Invocation['kind']} [kind] */
 export function retrievalDetail(enabled, names = {}, kind = 'controller') {
   const list = names.contextListToolName ?? 'context_list';
@@ -124,7 +132,8 @@ export function retrievalDetail(enabled, names = {}, kind = 'controller') {
     ? '\nOptional current-invocation MCP ' + names.evidenceListToolName + ' and ' + names.evidenceFetchToolName +
       ' expose accepted observations and canonical refs. Live observations are not durable until committed.'
     : '') + (names.contextBatchToolName ? '\n' + names.contextBatchToolName + ' retrieves several chosen historical records in one bounded call.' : '') +
-    (names.evidenceBatchToolName ? '\n' + names.evidenceBatchToolName + ' retrieves several chosen current observations in one bounded call.' : '');
+    (names.evidenceBatchToolName ? '\n' + names.evidenceBatchToolName + ' retrieves several chosen current observations in one bounded call.' : '') +
+    (names.publicationToolName ? '\n' + names.publicationToolName + ' saves your working notes during execution without ending the native turn; acknowledged notes survive interruption.' : '');
 }
 
 /** @param {unknown} value @returns {Record<string, unknown> | undefined} */
@@ -224,9 +233,9 @@ async function readRequest(request, limit) {
 /**
  * Stateless Streamable HTTP endpoint for one invocation. It binds only loopback,
  * uses an unguessable attempt URL and exposes only the supplied live ports.
- * @param {Pick<Invocation, 'contextAccess' | 'evidenceAccess' | 'preflightIntent' | 'externalTools' | 'signal' | 'controllerDelivery' | 'isActive'> & {attemptId?: string,nativeToolCallIdsScoped?:true}} invocation
+ * @param {Pick<Invocation, 'contextAccess' | 'evidenceAccess' | 'publishFindings' | 'preflightIntent' | 'externalTools' | 'signal' | 'controllerDelivery' | 'isActive'> & {attemptId?: string,nativeToolCallIdsScoped?:true}} invocation
  */
-export async function startMcpBridge({ contextAccess, evidenceAccess, preflightIntent, externalTools, signal, attemptId, controllerDelivery, isActive, nativeToolCallIdsScoped }) {
+export async function startMcpBridge({ contextAccess, evidenceAccess, publishFindings, preflightIntent, externalTools, signal, attemptId, controllerDelivery, isActive, nativeToolCallIdsScoped }) {
   signal.throwIfAborted();
   const path = '/' + randomUUID();
   let closed = false;
@@ -260,6 +269,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
   const evidenceFetchToolName = evidenceAccess ? builtinName(evidenceFetchTool.name) : undefined;
   const contextBatchToolName = contextAccess ? builtinName(contextBatchTool.name) : undefined;
   const evidenceBatchToolName = evidenceAccess ? builtinName(evidenceBatchTool.name) : undefined;
+  const publicationToolName=publishFindings?builtinName(publicationTool.name):undefined;
   let decisionCalls = 0;
   // Ordinary correlation exists only while a call is in flight. A completed
   // request id may be delivered again and run anew: no transport exactly-once.
@@ -375,6 +385,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
       }
       if (name === contextBatchToolName && contextAccess) return await fetchMany(false,args,requestId);
       if (name === evidenceBatchToolName && evidenceAccess) return await fetchMany(true,args,requestId);
+      if(name===publicationToolName&&publishFindings)return await publishFindings(args);
       return externalTools ? await externalTools.call(name, args) : { kind: 'unavailable', reason: 'missing' };
     } finally {
       active--;
@@ -448,6 +459,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
         const originalCount = tools.length;
         if (contextBatchToolName) tools.push({...contextBatchTool,name:contextBatchToolName});
         if (evidenceBatchToolName) tools.push({...evidenceBatchTool,name:evidenceBatchToolName});
+        if(publicationToolName)tools.push({...publicationTool,name:publicationToolName,annotations:{readOnlyHint:false}});
         const cursor = params?.cursor === undefined ? 0 :
           typeof params.cursor === 'string' && /^[0-9]+$/.test(params.cursor) ? Number(params.cursor) : -1;
         if (cursor < 0 || cursor > tools.length) { error = { code: -32602, message: 'Invalid cursor' }; break; }
@@ -575,7 +587,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
   return {
     url: 'http://127.0.0.1:' + port + path,
     hasExternalTools: externalNames.size > 0,
-    decisionToolName,contextListToolName,contextFetchToolName,evidenceListToolName,evidenceFetchToolName,contextBatchToolName,evidenceBatchToolName,
+    decisionToolName,contextListToolName,contextFetchToolName,evidenceListToolName,evidenceFetchToolName,contextBatchToolName,evidenceBatchToolName,publicationToolName,
     finalizeDecision: pendingDecision ? () => pendingDecision.finalize() : undefined,
     close() {
       if (closed) return;
