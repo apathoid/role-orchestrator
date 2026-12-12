@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { journalReasonCode, pendingControllerReasoning, resourceSnapshot, workspaceContextFor } from '../core/operation.js';
+import { observationOwner } from '../core/finding.js';
 import { redactDiagnostic } from '../application/redact-diagnostic.js';
 
 /** @import {Operation} from '../core/operation.js' */
@@ -99,10 +100,12 @@ export function operationTrace(operation, redaction = {}) {
   /** @type {Map<string, import('../core/observation.js').Observation[]>} */
   const receipts = new Map();
   for (const event of events) {
-    if (event.kind !== 'attempt.outcome') continue;
-    const known = receipts.get(event.outcome.attemptId) ?? [];
+    if (event.kind !== 'attempt.outcome' && event.kind !== 'findings.published') continue;
+    const owner = observationOwner(event);
+    if (owner === undefined) continue;
+    const known = receipts.get(owner) ?? [];
     known.push(...(event.observations ?? []));
-    receipts.set(event.outcome.attemptId, known);
+    receipts.set(owner, known);
   }
   const attemptStart = Math.max(0, operation.attempts.length - limit);
   const visibleAttempts = operation.attempts.slice(attemptStart);
