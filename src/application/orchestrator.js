@@ -133,6 +133,16 @@ export function createOrchestrator(deps) {
   const undetached = new Set();
   /** @type {Set<string>} */
   const liveAttempts = new Set();
+  // Only actual received, not-yet-acknowledged confirmed effects. This volatile
+  // dispatch fence closes the gap while the existing journal mutation waits;
+  // it is not a durable registry, payload queue or additional writer lifetime.
+  /** @type {Map<string,Set<string>>} */ const unacknowledgedEffects=new Map();
+  /** @param {string} operationId @param {Outcome} report */
+  function rememberConfirmedEffect(operationId,report){
+    if(report.effect!=='confirmed')return;
+    const pending=unacknowledgedEffects.get(operationId)??new Set();
+    pending.add(report.attemptId);unacknowledgedEffects.set(operationId,pending);
+  }
   /** @type {{operationId: string, actionId?: string, stop: AbortSignal}[]} */
   const reservationQueue = [];
   /** @type {ResolveExecution} */
@@ -233,6 +243,13 @@ export function createOrchestrator(deps) {
       trace(observed ?? next, observed && sameRecord(observed, next)
         ? 'store.unconfirmed_revision_visible' : 'store.commit_unconfirmed', code, attemptId);
       return { error: new OrchestrationError(code, 'Unable to persist operation state'), observed };
+    }
+    const pending=unacknowledgedEffects.get(next.operationId);
+    if(pending){
+      // A real commit ACK proves this exact prefix, never merely a loaded
+      // revision. Durable reports now protect no-effect retry independently.
+      for(const event of next.events)if(event.kind==='attempt.outcome'&&event.outcome.effect==='confirmed')pending.delete(event.outcome.attemptId);
+      if(!pending.size)unacknowledgedEffects.delete(next.operationId);
     }
   }
 
@@ -949,6 +966,7 @@ export function createOrchestrator(deps) {
         const receivedAt = clock.now();
         lookups.set(attempt.attemptId, status);
         if (stop.aborted) break;
+        if(result)rememberConfirmedEffect(operationId,result.outcome);
         await serialize(async () => {
           const current = await inspect(operationId);
           if (stop.aborted) return;
@@ -1114,6 +1132,7 @@ export function createOrchestrator(deps) {
       lateWritesClosed=true;
       if(publicationPreparations.size)await Promise.allSettled([...publicationPreparations]);
       await writes;
+      unacknowledgedEffects.clear();
       const failure = cancelled.find(result => result.status === 'rejected');
       if (failure) throw failure.reason;
     })();
@@ -1186,8 +1205,10 @@ export function createOrchestrator(deps) {
     async function recordLate(current) {
       recordingLate = true;
       const reply = lateReply;
-      lateReply = undefined;
-      const samples = lateObservations.splice(0);
+      // Borrow this exact prefix until the corresponding receipt succeeds.
+      // A later existing flush can retry it after failure; appended callbacks
+      // are not consumed by an in-flight write. No automatic retry loop.
+      const samples = lateObservations.slice();
       if (!reply && !samples.length) return current;
       const attempt = current.attempts.find(item => item.attemptId === attemptId);
       if (attempt?.status !== 'terminal') return current;
@@ -1197,7 +1218,7 @@ export function createOrchestrator(deps) {
       const observations=registration.observations;
       known.push(...observations);
       if(registration.conflicts.length)trace(current,'attempt.observation_invalid','IDENTITY_CONFLICT',attemptId);
-      if (!reply && !observations.length) return current;
+      if (!reply && !observations.length){lateObservations.splice(0,samples.length);return current;}
       const receipt = {
         kind: /** @type {const} */ ('attempt.outcome'),
         outcome: reply ? bindOutcomeEvidence(current.operationId, reply.outcome, known) : attempt.outcome,
@@ -1206,9 +1227,12 @@ export function createOrchestrator(deps) {
           event.outcome.attemptId===attemptId && event.resultRef===resultRef) ? resultRef : undefined,
       };
       if (!validModelResult(current.events,receipt)) receipt.resultRef=undefined;
-      return transition(current, {
+      const next=await transition(current, {
         ...receipt, findings: handoff && receiveWorkerFindings(current, receipt, reply?.findings),
       });
+      if(lateReply===reply)lateReply=undefined;
+      lateObservations.splice(0,samples.length);
+      return next;
     }
 
     function scheduleLateCommit() {
@@ -1331,6 +1355,7 @@ export function createOrchestrator(deps) {
         }
         if (signal.aborted) {
           lateReply = result;
+          rememberConfirmedEffect(state.operationId,result.outcome);
           scheduleLateCommit();
         }
       }
@@ -1454,7 +1479,8 @@ export function createOrchestrator(deps) {
         if (!action?.retryOf) return executor.supportsIdempotency ? attemptId : undefined;
         const prior = current.attempts.find(item => item.attemptId === action.retryOf);
         if (prior?.status === 'terminal') {
-          if (action.retryBasis === 'no_effect' && noEffectRetryAllowed(current,prior.attemptId)) return executor.supportsIdempotency ? attemptId : undefined;
+          if (action.retryBasis === 'no_effect' && noEffectRetryAllowed(current,prior.attemptId)&&
+              !unacknowledgedEffects.get(current.operationId)?.has(prior.attemptId)) return executor.supportsIdempotency ? attemptId : undefined;
           if (action.retryBasis === 'user_approval' && approveRetry?.({
             operationId: current.operationId, attemptId: prior.attemptId,
             actionId: action.actionId, profileId: selectedProfile.profileId,
@@ -1918,7 +1944,10 @@ export function createOrchestrator(deps) {
         : mayHaveSent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED');
       certainty = mayHaveSent ? 'unknown' : 'not_sent';
       outcome = failedOutcome(attemptId, code, mayHaveSent);
-      if (signal.aborted) lateReply ??= receivedReply;
+      if(signal.aborted){
+        lateReply??=receivedReply;
+        if(lateReply)rememberConfirmedEffect(state.operationId,lateReply.outcome);
+      }
     } finally {
       // Decisions stop at abort. Facts remain attributable until the adapter
       // acknowledges detachment of this invocation's owned session.
