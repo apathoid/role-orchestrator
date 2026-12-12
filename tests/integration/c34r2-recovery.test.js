@@ -3,6 +3,9 @@ import {test} from 'node:test';
 import {setup,final} from '../fixtures/application.js';
 import {request,outcome} from '../fixtures/core.js';
 import {applyEvent,createOperation,noEffectRetryAllowed,resolveOutcome} from '../../src/core/operation.js';
+import {createAuthorityGrant} from '../../src/main/index.js';
+import {createOperationStateStore} from '../../src/adapters/state/operation-store.js';
+import {withOwnedRun} from '../../scripts/owned-run.mjs';
 import {decodeSnapshot,encodeSnapshot} from '../../src/core/snapshot.js';
 
 function interruptedStore(){
@@ -266,4 +269,144 @@ test('C34R2 failed late receipt retains original accepted sample and report for 
     assert.equal(saved.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ref).length,1);
     assert.equal(decodeSnapshot(encodeSnapshot(saved)).kind,'accepted');
   }finally{reply.resolve();detached.resolve();await fx.api.close();}
+});
+
+
+for(const kind of ['question','technical'])test('C34R2 '+kind+' local recovery with retired Controller and no execution authority', {timeout:10000},()=>withOwnedRun('C34R2-local-wait',async directory=>{
+  const store=createOperationStateStore(directory);await store.open();
+  let fail=true;
+  const old=setup({store:{...store,async commit(id,revision,next,...rest){
+    if(fail&&next.events.at(-1)?.kind==='operation.waiting'){fail=false;return {kind:'unavailable'};}
+    return store.commit(id,revision,next,...rest);
+  }},respond(inv){
+    if(kind==='question')return final(inv,{finalAssessment:undefined,clarification:{question:'Original question?'}});
+    return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId,{terminal:'failed',effect:'unknown',diagnostics:[{code:'PROVIDER_DISCONNECTED'}]})};
+  }});
+  let next;
+  try{
+    const running=await old.api.submit(request({controllerProfile:'primary'}));
+    await assert.rejects(running.completion,{code:'STORE_UNAVAILABLE'});
+    await old.api.close();
+    const id=running.operation.operationId,before=await store.load(id);
+    assert.equal(before.status,'active');
+    assert.equal(store.ownsOperation(id),false);
+    const profile={profileId:'replacement',providerId:'different',model:'new'};
+    const authority=createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['replacement']});
+    next=setup({store,profile,authority,idPrefix:'replacement-',open(){assert.fail('No provider open for local recovery');},
+      async lookupStatus(){assert.fail('No status lookup for local recovery');}});
+    const saved=await(await next.api.resume(id)).completion;
+    assert.equal(saved.waiting.kind,kind);
+    assert.equal(saved.events.length,before.events.length+1);
+    assert.deepEqual(saved.events.slice(0,before.events.length),before.events);
+    assert.equal(next.invocations.length,0);
+    const again=await(await next.api.resume(id)).completion;
+    assert.deepEqual(again,saved);
+    if(kind==='question')assert.equal(saved.waiting.question,'Original question?');
+    else assert.equal(saved.waiting.reason.attemptId,before.attempts[0].attemptId);
+    await next.api.close();await store.close();await store.open();
+    assert.deepEqual(await store.load(id),saved);
+  }finally{await old.api.close();await next?.api.close();await store.close();}
+}));
+
+test('C34R2 own uncertain publication can explicitly confirm a later prefix without adding a Finding', {timeout:15000},()=>withOwnedRun('C34R2-publication-ack',async directory=>{
+  const store=createOperationStateStore(directory);await store.open();
+  const uncertain=Promise.withResolvers(),successor=Promise.withResolvers(),done=Promise.withResolvers();
+  let lost=false,confirmations=0,ownRef;
+  const note=(id,supports=[])=>({findings:[{findingId:id,subject:'fixture',claim:'Claim '+id,supports}]});
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    const event=next.events.at(-1);
+    if(revision===next.revision)confirmations++;
+    const committed=await store.commit(id,revision,next,...rest);
+    if(!lost&&committed.kind==='committed'&&event?.kind==='findings.published'&&event.findings[0].findingId==='own'){
+      lost=true;return {kind:'unavailable'};
+    }
+    return committed;
+  }},maxInvocations:5,maxConcurrentInvocations:3,async respond(inv,_n,observe){
+    if(inv.kind==='delegate'){
+      if(inv.actionId==='a'){
+        try{
+          ownRef=observe({ref:'support',kind:'provider_tool',sourceId:'native',completeness:'complete',value:'Own source'});
+          const input=note('own',[ownRef]);
+          assert.deepEqual(await inv.publishFindings(input),{kind:'uncertain',reason:'durability_unconfirmed'});
+          assert.equal((await inv.contextAccess.fetch('finding:own')).reason,'missing');
+          const initial=inv.contextAccess.list();
+          uncertain.resolve();await successor.promise;
+          // Actual successor ACK alone is not delivered to this Invocation.
+          // An explicit retry may confirm the exact existing prefix through
+          // the existing Store boundary, never from revision comparison alone.
+          const before=confirmations;
+          assert.deepEqual(await inv.publishFindings(input),{kind:'previously_committed',refs:['finding:own']});
+          assert.equal(confirmations,before+1);
+          assert.deepEqual(await inv.publishFindings(input),{kind:'previously_committed',refs:['finding:own']});
+          assert.equal(confirmations,before+1);
+          assert.equal((await inv.contextAccess.fetch('finding:own')).kind,'available');
+          assert.equal((await inv.contextAccess.fetch(ownRef)).item.value,'Own source');
+          assert.equal((await inv.contextAccess.fetch('finding:foreign')).reason,'denied');
+          assert.ok(inv.contextAccess.list().items.some(item=>item.ref==='finding:own'));
+          assert.deepEqual(inv.contextAccess.list(initial.cursor),initial);
+        }finally{uncertain.resolve();done.resolve();}
+      }else{
+        await uncertain.promise;
+        try{assert.deepEqual(await inv.publishFindings(note('foreign')),{kind:'committed',refs:['finding:foreign']});}
+        finally{successor.resolve();}
+        await done.promise;
+      }
+      return {outcome:outcome(inv.attemptId),dispatchCertainty:'sent'};
+    }
+    if(!inv.context.some(item=>item.ref==='finding:own')&&inv.context.find(i=>i.ref==='host:invocation-context').value.outcomes.length===0)
+      return propose(inv,action('a'),action('b'));
+    return final(inv,{contextCursor:cursor(inv)});
+  }});
+  try{
+    const saved=await(await fx.api.submit(request())).completion;
+    assert.equal(saved.status,'finished');assert.deepEqual(fx.respondErrors,[]);
+    assert.equal(saved.events.filter(e=>e.kind==='findings.published').length,2);
+    assert.equal(saved.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ownRef).length,1);
+  }finally{uncertain.resolve();successor.resolve();done.resolve();await fx.api.close();await store.close();}
+}));
+
+test('C34R2 measured existing optional lookup barrier: independent Operation proceeds but admitted same-Operation work waits', {timeout:15000},async t=>{
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  const base=memoryStore();let failed=false,original,turn=0,lookups=0;
+  const store={...base,async commit(id,revision,next){
+    const committed=await base.commit(id,revision,next);
+    const e=next.events.at(-1);
+    if(!failed&&e?.kind==='controller.responded'&&e.decision.additions.some(a=>a.actionId==='independent')){
+      failed=true;return {kind:'unavailable'};
+    }
+    return committed;
+  }};
+  const fx=setup({store,maxInvocations:9,maxConcurrentInvocations:3,
+    capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
+    async lookupStatus({attemptId}){assert.equal(attemptId,original);lookups++;entered.resolve();await release.promise;
+      return {outcome:outcome(attemptId,{effect:'none'}),dispatchCertainty:'sent'};},
+    respond(inv){
+      if(inv.objective==='neighbor')return final(inv,{contextCursor:cursor(inv)});
+      if(inv.kind==='delegate'){
+        if(inv.actionId==='original'){original=inv.attemptId;return {outcome:outcome(original,{terminal:'unknown',effect:'unknown'}),dispatchCertainty:'unknown'};}
+        return {outcome:outcome(inv.attemptId),dispatchCertainty:'sent'};
+      }
+      if(++turn===1)return propose(inv,action('original'));
+      if(turn===2)return propose(inv,action('independent'),action('dependent',{dependsOn:[{actionId:'original',kind:'after_terminal'}]}),
+        action('retry',{retryOf:original,retryBasis:'no_effect'}));
+      return final(inv,{contextCursor:cursor(inv)});
+    }});
+  try{
+    const work=await fx.api.submit(request());await assert.rejects(work.completion);
+    const before=await store.load(work.operation.operationId);
+    assert.equal(before.status,'active');
+    assert.ok(before.events.some(e=>e.kind==='controller.responded'&&e.decision.additions.some(a=>a.actionId==='independent')));
+    const resumed=await fx.api.resume(before.operationId);await entered.promise;
+    const start=performance.now();
+    const neighbor=await(await fx.api.submit(request({requestId:'neighbor',text:'neighbor'}))).completion;
+    const heldMs=performance.now()-start;
+    assert.equal(neighbor.status,'finished');
+    assert.deepEqual(fx.invocations.filter(i=>i.operationId===before.operationId&&i.kind==='delegate').map(i=>i.actionId),['original']);
+    t.diagnostic('C34R2_LOOKUP_BARRIER '+JSON.stringify({heldMs,neighborCompleted:true,sameOperationIndependentStarted:false,lookupCalls:lookups}));
+    release.resolve();const saved=await resumed.completion;
+    assert.equal(saved.status,'finished');assert.deepEqual(fx.respondErrors,[]);
+    assert.deepEqual(fx.invocations.filter(i=>i.operationId===before.operationId&&i.kind==='delegate').map(i=>i.actionId).sort(),
+      ['dependent','independent','original','retry']);
+    assert.equal(lookups,1);
+  }finally{release.resolve();await fx.api.close();}
 });
