@@ -20,7 +20,7 @@ import { attachmentBlocks, configureReasoning, configureSession, modelOption, su
 /** @typedef {{capabilities: (operationId: string) => {requests: string[], notifications: string[]},
  * request: (method: string, params: Record<string, unknown>, scope: ToolScope) => Promise<unknown>,
  * notify: (method: string, params: Record<string, unknown>, scope: ToolScope) => Promise<void>}} ExtensionRelay */
-/** @typedef {{attemptId: string, stop: AbortController, result: Promise<ProviderResult>, cleanup?: Promise<unknown>}} Call */
+/** @typedef {{attemptId: string, stop: AbortController, result: Promise<ProviderResult>, finished?: Promise<ProviderResult>, completed?: boolean, cleanup?: Promise<unknown>}} Call */
 /** @typedef {{profile: Profile, call?: Call, closing?: Promise<void>}} Session */
 
 const maxOutputBytes = 1024 * 1024;
@@ -100,7 +100,14 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       const stop = new AbortController();
       const signal = AbortSignal.any([stop.signal, invocation.signal]);
       /** @type {Call} */
-      const call = { attemptId: invocation.attemptId, stop, result: Promise.resolve().then(() => run(invocation, signal, observe, activity, cleanup => { call.cleanup = cleanup; })) };
+      const ready = Promise.withResolvers();
+      const call = { attemptId: invocation.attemptId, stop, result: ready.promise };
+      call.finished = Promise.resolve().then(() => run(invocation, signal, observe, activity,
+        cleanup => { call.cleanup = cleanup; }, result => {
+          call.completed = true;
+          ready.resolve(result);
+        }));
+      void call.finished.then(ready.resolve, ready.reject);
       state.call = call;
       return call.result;
     },
@@ -114,8 +121,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       state.closing ??= (async () => {
         const call = state.call;
         if (call) {
-          call.stop.abort();
-          await call.result;
+          if (!call.completed) call.stop.abort();
+          await call.finished;
           // Invocation finality and confirmation of process detachment are separate.
           await call.cleanup;
         }
@@ -125,8 +132,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     },
   };
 
-  /** @param {Invocation} invocation @param {AbortSignal} signal @param {Parameters<ProviderPort['invoke']>[2]} observe @param {Parameters<ProviderPort['invoke']>[3]} activity @param {(cleanup: Promise<unknown>) => void} registerCleanup */
-  async function run(invocation, signal, observe, activity, registerCleanup) {
+  /** @param {Invocation} invocation @param {AbortSignal} signal @param {Parameters<ProviderPort['invoke']>[2]} observe @param {Parameters<ProviderPort['invoke']>[3]} activity @param {(cleanup: Promise<unknown>) => void} registerCleanup @param {(result: ProviderResult) => void} complete */
+  async function run(invocation, signal, observe, activity, registerCleanup, complete) {
     if (signal.aborted) return resultFor(invocation, 'CANCELLED', 'cancelled');
     const required = invocation.requiredCapabilities ?? [];
     const { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError, MessageTooLargeError, CreateElicitationRequest, CreateElicitationResponse } = await import('@agentclientprotocol/sdk');
@@ -782,6 +789,12 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             resultTruncated, historyBytes:outputBytes, historyOmittedEvents:omittedEvents, resultBytes,
             toolIdentityBytes, toolIdentityIncomplete, cancelRequested: signal.aborted } });
         for(const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stopRef;
+        // Only a fully assembled, correlated result crosses this boundary.
+        // Native end_turn alone is insufficient while proposal finalization runs.
+        if (result.outcome.terminal === 'completed' && !signal.aborted) {
+          result.outcome.outputRefs = refs.slice();
+          complete(structuredClone(result));
+        }
         return result;
       } finally {
         active = false;
