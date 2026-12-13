@@ -25,7 +25,10 @@ export function providerContract(name, withFixture, { skip = false } = {}) {
     assert.deepEqual(response.outcome.usage, unknownUsage);
     assert.deepEqual(call.modelMessages(), ['progress attempt-alpha', 'result attempt-alpha']);
     assert.equal(call.timeline.filter(item => item.kind === 'terminal').length, 1);
-    assert.equal(call.timeline.at(-1).kind, 'terminal');
+    // Native result delivery precedes close confirmation. Only technical
+    // cleanup observations may follow it; model/tool activity may not.
+    const terminal=call.timeline.findIndex(item=>item.kind==='terminal');
+    assert.ok(call.timeline.slice(terminal+1).every(item=>item.kind==='observation'&&item.observation.provenance?.kind==='host_transport'));
     assertReferences(response, call);
   });
 
