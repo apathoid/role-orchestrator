@@ -150,10 +150,14 @@ export function bindContextAccess(scope) {
           const shared = await store.load(sourceOperationId);
           if (!isActive()) return unavailable('closed');
           if (!allowed()) return unavailable('denied');
-          if (!shared || shared.operationId !== sourceOperationId) return unavailable('missing');
+          if (!shared) return unavailable('missing');
+          if (shared.operationId !== sourceOperationId) return unavailable('payload');
           source = shared;
         } catch {
-          return unavailable(isActive() ? 'missing' : 'closed');
+          // Rejected I/O is not proof of absence. Recheck the same scope
+          // as for a fulfilled read, without exposing Store error details.
+          const permission = recheckSharedRead(ref, sourceOperationId);
+          return unavailable(permission === 'allowed' ? 'payload' : permission);
         }
       }
       const items = source === state ? localHistory() : operationHistory(source);
@@ -212,7 +216,8 @@ export function bindContextAccess(scope) {
               chunk = read.bytes.subarray(range.offset, range.offset + wanted);
             }
           } catch {
-            return unavailable(isActive() ? 'payload' : 'closed');
+            const permission = recheckSharedRead(ref, sourceOperationId);
+            return unavailable(permission === 'allowed' ? 'payload' : permission);
           }
         } else {
           chunk = /** @type {Buffer} */ (inline).subarray(range.offset, range.offset + wanted);
@@ -243,7 +248,8 @@ export function bindContextAccess(scope) {
           if (result.bytes.byteLength !== item.artifact.size) return unavailable('integrity_error');
           return { kind: 'available', item: structuredClone(item), bytes: result.bytes };
         } catch {
-          return unavailable(isActive() ? 'payload' : 'closed');
+          const permission = recheckSharedRead(ref, sourceOperationId);
+          return unavailable(permission === 'allowed' ? 'payload' : permission);
         }
       }
       if (item.completeness === 'unavailable') return unavailable(item.unavailableReason === 'duplicate_inline' ? 'payload' : item.unavailableReason ?? 'payload');
