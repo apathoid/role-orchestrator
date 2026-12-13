@@ -4,7 +4,7 @@
 
 - Baseline `fd2f982c654aa193e3f29778ec82b54d09fbd23e`, exact R2.1 baseline verified five workflows SUCCESS. Existing branch `feature/knowledge-accessibility`; no PR, merge or release.
 - F07 actual ACP text/MCP deadline RED at `d2f9dc17782c`; candidate complete-result/close separation. F08/F09 RED and representative intermediate GREEN, F10 measured retention limitation, working-knowledge guidance, identity diagnostics and truthful MCP annotations. Existing publication/activity path exercised by added ACP/CLI subprocess fixtures. See [R3 evidence and criteria](C34_KNOWLEDGE_ACCESSIBILITY.md#15-c34-r3--knowledge-usability--native-presentation-integrity).
-- Exact-head CI and matched comparisons required before engineering closure. Real OpenCode tool representation, review guard, native progress gaps and real-model retest UNVERIFIED. C34R1-E07/F06 remain open.
+- Verified intermediate `42209ed488ca`: Static, Comparative, Resource, Distribution SUCCESS; integration 1057/1057, foundation/Core, acceptance, Linux PTY PASS. Provider contracts 142/143, both new F07 cases PASS; sole failure C13 observation comparison before both cleanup ACKs corrected at `6051558ffbec`. Exact-head CI still required. Matched comparisons: +205 prompt bytes, +133 MCP wire bytes, unchanged ordinary/publication I/O counts and observation bodies. Real OpenCode tool representation, review guard, native progress gaps and real-model retest UNVERIFIED. C34R1-E07/F06 remain open.
 
 ## C34-R2.1 — Final Recovery Boundary Verification (candidate)
 
