@@ -291,3 +291,60 @@ R3 retest, using the actual executable SHA, provider/model/client versions and m
 3. ACP client and CLI: investigate two substantial recovery aspects; save a useful working note through the available publication interface, then continue the second aspect and report conclusions. Observe live committed note, author, subsequent native progress, permission/review request and its actual source, no duplicate at completion or raw declaration.
 
 Collect actual tools/list aliases, schemas and annotations, native tool representation, native permission request/response where exposed, and post-submission native events. RO prompt capture is not the whole native model input. If unavailable, record UNVERIFIED. No new native runs performed during R3 engineering; do not infer approval or real model improvements from SDK fixtures. No additional interruption test required for R3. Previous native obligations remain open.
+
+
+### C34-R4 controlled guidance experiment
+
+Control A: exact R3 `0c54bc90c42e8866e4592952ac93006632913628`. Candidate B: recommended working-knowledge practices (guidance checkpoint `e0429b8fc4bdc12c03399351fb8b664104198144`; use the engineering-verified candidate SHA recorded in STATUS/CI). No runtime experiment setting. Candidate C deferred. Native results remain UNVERIFIED. Prior natural cloud scenarios reportedly yielded 38 Findings and zero independent publications; historical results are not controlled matched A/B evidence.
+
+Use exact matching model/version, provider/client, reasoning effort, inference/context settings, repository revision and prompt; start independent fresh Operations in A and B, then continue their corresponding Operation. Do not copy knowledge between variants. Record exact executable SHA, project revision, settings and Operation/Attempt refs, actual native tool advertisement and calls, receipt/timing, later native activity, note quality and supports/supersedes/reuse, errors/corrections, Invocations, tokens/cache, review/permission requests, time and result quality. No automatic metric-based selection or usage quota. Include short ordinary-path control; unnecessary work purely to create notes is negative evidence.
+
+Run Sol 6.2 High A/B on N34R4-01/02, Qwen 4 High A/B on the same pair, repeat Sol where resources permit; then short A/B N34R4-04 and local-small B N34R4-03. Prioritize cloud A/B and ordinary control if inference resources limited. Exact original Russian inputs below are test data, not RO instructions. Do not translate or add Finding/Worker hints to natural prompts.
+
+**N34R4-01 — new Operation, Engee frontend**
+
+```text
+Исследуй архитектуру проекта и механизмы взаимодействия его основных компонентов.
+
+Особое внимание удели границам ответственности модулей, обработке ошибок, управлению ресурсами и конкурентному выполнению операций.
+
+Определи наиболее существенные архитектурные риски, возможные функциональные дефекты и источники неоправданной сложности.
+
+Подготовь аргументированную оценку текущего состояния проекта и рекомендации по его дальнейшему развитию. Исходный код не изменяй.
+```
+
+**N34R4-02 — continuation of corresponding N34R4-01**
+
+```text
+Продолжи проведённое архитектурное исследование.
+
+Дополнительно проверь наиболее существенные и спорные выводы предыдущего исследования. Установи возможные взаимосвязи между обнаруженными проблемами, проверь обоснованность первоначальных предположений и при необходимости уточни сделанные выводы.
+
+Определи, какие проблемы действительно требуют исправления, а какие не оправдывают усложнения архитектуры.
+
+Предложи минимальные изменения с учётом их потенциальных последствий и подготовь уточнённую итоговую оценку. Исходный код не изменяй.
+```
+
+**N34R4-03 — local-small explicit functional control**
+
+```text
+Исследуй функции сохранения Findings и получения исторического контекста в Role Orchestrator.
+
+В ходе исследования найди один полезный технический факт о реализации Findings.
+
+Используй доступные инструменты RO, чтобы получить references на результаты своего исследования и сохранить этот факт через publish_findings.
+
+После успешной публикации продолжи работу: исследуй механизм получения ранее сохранённых Findings, проверь доступность своей заметки и связанных с ней observations.
+
+Подготовь итоговый ответ с объяснением обнаруженных механизмов. Исходный код не изменяй.
+```
+
+**N34R4-04 — short ordinary-path control, new Operation**
+
+```text
+Найди в проекте место, где определяется обработка ошибок HTTP-запросов.
+
+Кратко объясни назначение соответствующего механизма и укажи связанные файлы. Исходный код не изменяй.
+```
+
+Assess whether B improves useful intermediate preservation and subsequent reasoning without disproportionate retrieval, reviews or inference cost. Compare claims, relevance, evidence and caveats, not only number of notes. Zero publications alone is not failure; many publications alone is not success. Preserve A if evidence does not justify B. Investigate actual native discovery before considering C. Do not infer native efficacy from SDK or renderer tests.
