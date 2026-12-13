@@ -442,3 +442,41 @@ Two matched rounds ([controller-context job](https://github.com/apathoid/role-or
 The +205 bytes per Controller prompt (1.34% direct) and +133 discovery bytes (0.072%) are the measured guidance/annotation overhead. No additional mandatory calls, commits or context body duplication in these matched workloads. No isolated peak heap, real model latency, token-efficiency or whole-system performance claim. Prior comparative RED controls retained; normalization uses the matching historical renderer because a mixed-version renderer duplicated the old Decision contract.
 
 E02–E10, E12–E13, E14–E17, E23–E26 and E28 have representative engineering evidence at the checkpoint; E18–E20 remain partial across all requested native/attached/uncertain cases; E11/E21/native retest remain UNVERIFIED. E27/E29 exact final regression/CI remain OPEN until verified. E30 documentation updated; real-model conclusions remain open.
+
+
+### R3 final engineering evidence
+
+Exact R3 HEAD `0c54bc90c42e8866e4592952ac93006632913628`: all five workflows SUCCESS ([Static](https://github.com/apathoid/role-orchestrator/actions/runs/49126927973), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49126927985), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49126928001), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49126928032), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49126927971)). Root 1249/1249: foundation 14, Core 31, provider contracts 143, integration 1057, acceptance 4; Linux PTY 16/16, no skipped/failed/cancelled tests. The earlier C13 fixture correction is verified. Native and partially covered delivery/cleanup scenarios listed above remain open; no retrospective native PASS.
+
+## 16. C34-R4 — Model-facing Knowledge Practices & Guided Adoption
+
+Scope R4.0–R4.6; preserve A235–A254 and earlier obligations. Existing branch `feature/knowledge-accessibility`; no PR, merge or release authorization. Control A is exact R3 HEAD `0c54bc90c42e8866e4592952ac93006632913628` with the above verified CI. Candidate B guidance checkpoint `e0429b8fc4bdc12c03399351fb8b664104198144` replaces only existing common Finding guidance and negotiated MCP descriptions. No runtime configuration switch. Candidate C (more explicit recommendation to publish while substantial work remains) is deferred unless B evidence and discovery audit justify it. Neither B nor C is selected as final without native evidence.
+
+Reported prior natural cloud tasks: 38 Findings, zero voluntary independent publications. Reported recent Engee frontend runs: Qwen 4 High 0 initial/4 continuation notes, zero supports and supersedes; Sol 6.2 High 6 initial/4 continuation notes, four continuation notes with 9 supports and 4 supersedes; zero independent publications in both. These are reported historical evidence, not matched A/B runs. H01 final-report mental model and H02 insufficient practical recommendations are the primary hypotheses; H03 extra tool cost, H04 effort to find recorded refs, H05 sufficient native context and H06 native discovery remain alternatives. No extra infrastructure for unconfirmed hypotheses.
+
+### Implementation and engineering protocol
+
+- R4.0: common instructions originate in controller-context, shared with Worker via existing handoff and worker request hash. ACP and Codex render the same literal instructions with negotiated retrievalDetail; text fallback has no MCP promise and Controller can use existing nextController.contextRequest. Decision/ControllerIntent contracts and schemas remain unchanged.
+- R4.1/R4.2: B recommends working notes throughout the task, focused discoveries, recorded supports distinct from source file citations, uncertainties and revision with supersedes. Publication while research continues and ordinary-result notes remain equivalent knowledge semantics. Selection, timing and sufficiency belong to the model. Known refs do not require discovery or fetching; select records when their contents are needed, batch when several are useful. No mandatory note cadence, list/fetch/publish sequence or additional admission validation. No shape example added without evidence of need.
+- R4.3: audit actual bridge aliases, discovery pages, scopes and rendered Controller/Worker ACP and Codex paths, including fallback. Existing native SDK/CLI and Worker hash regressions retained. Native OpenCode tool representation, discovery overhead, review guard and underlying model settings require actual native diagnostics; no provider-specific instruction or native ref injection.
+- R4.4/R4.5: follow [native acceptance protocol](NATIVE_ACCEPTANCE.md#c34-r4-controlled-guidance-experiment). Match prompts, model/version/provider/effort/settings, project revision and initial Operation history. Compare practical note quality, intermediate timing/continued research, evidence reuse, supersedes, final task quality and costs (tool calls, rejected proposals, Invocations, tokens, approvals, elapsed time). Neither note count nor publication count is a usage KPI. Select the least forceful compact effective version; keep A if B adds cost without value, consider C only if justified; conflicting evidence remains inconclusive.
+- R4.6: compare exact R3 and current candidate using existing comparative script, ordinary/published 12-turn Store counts, discovery wire/schema/pages and actual Controller/Worker rendered prompt variants. Keep all earlier regression assertions. Engineering tests do not establish native behavior. No production changes to schema, admission, ProviderPort, persistence, scheduler, permissions, native presentation, context selection or hash computation.
+
+| Criterion | Candidate disposition before exact-head CI |
+| --- | --- |
+| C34R4-E01 | Exact baseline verified; guidance and delivery code audited. |
+| E02–E03 | Recommended practices permitted in architecture; model retains ownership. |
+| E04–E11 | Candidate B implemented: working notes, recommendation, both preservation paths, evidence/retrieval, focused revision, no quota or required schedule. |
+| E12–E13 | Common Controller/Worker literal guidance; negotiated alias and fallback regression controls, candidate CI required. |
+| E14 | Engineering discovery paths inspected; actual OpenCode discovery/representation UNVERIFIED. |
+| E15–E17 | Existing schema, provenance, scope, receipts and ordinary no-Finding paths retained; candidate regression required. |
+| E18 | A exact baseline, separate B checkpoint, no runtime experiment system. |
+| E19 | Native quality/cost evaluation prepared; actual matched runs UNVERIFIED. |
+| E20 | Short ordinary-path native control prepared, not executed. |
+| E21 | Only production description changes; no new runtime mechanism. |
+| E22 | OPEN — B experimental, no final selection and no C without evidence. |
+| E23 | Matched comparison extended; candidate results pending. |
+| E24 | Exact candidate SHA all five workflows required; final selection later requires its own CI. |
+| E25 | Protocol and reported historical evidence documented; native outcome UNVERIFIED. |
+
+F06, C34R1-E07, F10 limitation and R3 late cleanup/uncertain publication presentation/attached CLI coverage remain as recorded. R4 is not their corrective scope.
