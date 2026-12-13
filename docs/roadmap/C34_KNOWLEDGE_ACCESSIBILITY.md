@@ -333,3 +333,43 @@ Comparative job [controller-context](https://github.com/apathoid/role-orchestrat
 | E26 | DOCUMENTED — updated existing matrix, native observations and remaining obligations. |
 
 Prior native observations supplied by the review: N34-02/03/05/06/07/10 reported PASS; N34-04 reported PASS on the tested provider; N34-01/08/09/11/12 UNVERIFIED. Actual tested revisions and raw native evidence not independently established in this execution; R2 real native remains UNVERIFIED. Repeat agreed natural prompts 1–3 as R2-N1 (new Operation), R2-N2 (same Operation), R2-N3 (new Operation in another project), without instructions to use RO tools; optional explicit publication control separately. No closure of C34R1-E07, A217/N33 or other prior native obligations. No PR, merge or release.
+
+
+## 14. C34-R2.1 — Final Recovery Boundary Verification
+
+Review baseline `e812cbe97399253474e5d9337f38b416c909fa7e`, branch `feature/knowledge-accessibility`. No new coordination loop, provider protocol, schema, writer, retry subsystem or model-facing guidance. Only confirmed defects justify production changes.
+
+| Finding | Disposition and evidence |
+| --- | --- |
+| P1-01 | CONFIRMED / FIXED in the first regression scenario. Tests-only `323ed85175f99d232a155cda1f70843f91cd5c79` [RED](https://github.com/apathoid/role-orchestrator/actions/runs/49088880012): actual original, retry and independent invocations. `6c881bfab1d18bf0e6f9b2a42e58e14e25b72821` and `c2aa04f4b695fcef78e385bc3942f12c19943ad1` preserve confirmed partial status evidence and deduplicate acknowledged identical reports. At `8bc6d761cf9b1b27da9f19edb6eedd2bf96ccafa` the P1 scenario passed within the integration suite; the only failure was the new P2 reproduction. |
+| P2-01 | CONFIRMED. [RED](https://github.com/apathoid/role-orchestrator/actions/runs/49089204182/job/151001806748): real LocalStateStore directory sync failure after rename, followed by failed same-revision confirmation and an already queued flush; only two commit attempts instead of three. Production correction `5ec61dd55dd9664a2987d0f4618fafa53119cf53` retains invocation-local uncertainty until an acknowledged exact revision or applied successor. No new event for same-revision ACK; no automatic retry. GREEN requires the new integration run. |
+| P2/P3-02 | NO CHANGE to production based on the existing management/execution authority distinction. First restore the missing local wait, retaining eligible unsent reservations; subsequent explicit authorized execution resume can continue those reservations without new Controller inference. Added seeded durable-journal cases for current and retired profiles, including an orphan and a withdrawal. Results require CI. |
+| P3-01 | NO CHANGE to production fence lifetime. Removing a received confirmed identity merely because persistence fails would re-enable unsafe retry in this runtime. Existing acknowledged-prefix cleanup and shutdown boundary remain. Added actual failed-status-persistence / subsequent retry scenario. Results require CI. The volatile fence does not survive process loss; permanent Store failure is not durable preservation. |
+| P3-02 | NO CHANGE to production. New actual Controller scenario at `8bc6d761cf9b1b27da9f19edb6eedd2bf96ccafa` passes: uncertain own publication, another Invocation's successor, explicit own retry with exact same-revision acknowledgement, own historical retrieval and advisory preflight, unchanged original cursor and denied foreign access; repeated acknowledged retry adds no commit. |
+
+### Checkpoints and comparative evidence
+
+The intermediate integration run [#49089204182](https://github.com/apathoid/role-orchestrator/actions/runs/49089204182) executed 1031 tests: 1030 pass, one expected RED (P2), no skip/cancellation. Foundation, Core, provider contracts, acceptance and Linux PTY jobs passed. [Static](https://github.com/apathoid/role-orchestrator/actions/runs/49089204239), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49089204161), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49089204152) and [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49089204177) succeeded at that intermediate SHA.
+
+Two matched comparison rounds retained prior R2 counts: ordinary direct 1 invocation/6 commits; 12 ordinary turns 12 invocations, 72 commits/writes, 174 reads, 92 loads, 6946 loaded-event accesses, 2354366 write bytes, 5545699 read bytes, 71 events and 24 observation bodies. Voluntary publication: 96 commits/writes, 234 reads, 128 loads, 18236 loaded-event accesses, 3631407 write bytes, 8682122 read bytes, 95 events and 24 bodies. MCP discovery wire 184402 bytes; no model-facing changes. These measurements precede the P2 correction; no final-SHA performance or native inference claim.
+
+Expanded tests `4e794a47e69c4cfe83dd541c5e028834e01c6bc5`, `c453963d75f50d097b60776babb8f2acf4e3f881` add durable reopen, compatible terminal refinement, failed Store persistence fence, two-stage waiting recovery and duplicate late ProviderResult. These are candidate tests, not PASS claims until the exact run completes.
+
+### R2.1 acceptance dispositions at documentation checkpoint
+
+| Criteria | Disposition |
+| --- | --- |
+| C34R21-E01 | Classified; two reproduced defects, other production changes not justified by the present audit. |
+| E02–E04 | Representative PASS at intermediate SHA for partial confirmation, identical report, contradiction and actual retry refusal; full candidate regression pending. |
+| E05 | PARTIAL — durable reopen and same-runtime failed-persistence cases added; candidate CI pending. |
+| E06 | CONFIRMED — actual uncertain directory sync and repeated failed acknowledgement, existing definite-failure cases retained. |
+| E07–E09 | IMPLEMENTED / candidate verification pending — late prefix correction, exact-revision ACK and duplicate receipt tests; existing bounded cleanup and lifecycle. |
+| E10–E12 | NO CHANGE to production; representative added cases pending; no claim of exhaustive live/cancel/recovery interleavings. |
+| E13 | PASS at intermediate SHA — Controller own publication and preflight; candidate regression pending. |
+| E14 | NO CHANGE to fence lifetime; new runtime scenario pending, permanent Store loss/process loss limitation remains. |
+| E15 | No new guidance, scope or coordination contracts in production diff; full candidate regression pending. |
+| E16 | PARTIAL — intermediate matched comparison/resource evidence above; final candidate checks pending. |
+| E17 | OPEN until all five workflows succeed on exact final HEAD. |
+| E18 | Documented to this checkpoint; final evidence and remaining gaps must match actual CI, not inherited PASS. |
+
+A235–A254 and earlier R2 dispositions remain scoped to their recorded evidence. F06 same-Operation lookup barrier and C34R1-E07 reference existence limitation remain open. No new native runs; earlier reported N34 observations and prior native obligations unchanged. Local Git checkout was blocked by DNS and local Node was not the project's Node24; verification uses existing GitHub Actions. No PR, merge or release authorization.
