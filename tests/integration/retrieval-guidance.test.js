@@ -115,3 +115,92 @@ test('C21 advertises negotiated aliases and only the role-appropriate no-MCP pat
     assert.equal(state.status,'finished',respondErrors.map(String).join('\n'));
   }finally{await api.close()}
 });
+
+
+test('C34R4 recommended practice reaches actual Controller and Worker Invocations with only available aliases',async()=>{
+  const {findingUseGuidance}=await import('../../src/application/controller-context.js');
+  const {renderInvocationPrompt}=await import('../../src/adapters/invocation-prompt.js');
+  const {renderCodexPrompt}=await import('../../src/adapters/cli/codex-prompt.js');
+  const {startMcpBridge}=await import('../../src/adapters/mcp-bridge.js');
+  const {setup,final}=await import('../fixtures/application.js');
+  const {request,outcome}=await import('../fixtures/core.js');
+  const originalRole='Literal role instructions 🧪';
+  const originalSkill='Literal skill instructions 🌍';
+  const constraints=['Keep the task scope unchanged.'];
+  const aliases=['publish_findings','context_list','context_fetch','evidence_list','evidence_fetch','context_fetch_many','evidence_fetch_many','submit_decision'];
+  const delivered=[];
+  const fx=setup({maxInvocations:3,extraCatalog:[
+    {kind:'role',value:{id:'r4-role',instructions:originalRole}},
+    {kind:'skill',value:{id:'r4-skill',instructions:originalSkill}}
+  ],async respond(inv){
+    assert.equal(inv.instructions.filter(i=>i===findingUseGuidance).length,1);
+    assert.deepEqual(inv.userConstraints,constraints);
+    const role=inv.kind;
+    const externalTools={list:()=>aliases.map(id=>({id,description:'External '+id,effect:'read',inputSchema:{type:'object'}})),
+      async call(){return {status:'completed',effect:'none'};}};
+    const bridge=await startMcpBridge({...inv,externalTools,...(role==='controller'&&{controllerDelivery:'intent_mcp'})});
+    try{
+      const names=['contextListToolName','contextFetchToolName','evidenceListToolName','evidenceFetchToolName',
+        'contextBatchToolName','evidenceBatchToolName','publicationToolName'].map(key=>bridge[key]);
+      assert.ok(names.every(Boolean));assert.ok(names.every(name=>!aliases.includes(name)));
+      assert.equal(Boolean(bridge.decisionToolName),role==='controller');
+      let cursor,tools=[],id=0;
+      do{
+        const response=await fetch(bridge.url,{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({jsonrpc:'2.0',id:++id,method:'tools/list',params:cursor===undefined?{}:{cursor}})});
+        assert.equal(response.status,200);const page=(await response.json()).result;
+        tools.push(...page.tools);cursor=page.nextCursor;
+      }while(cursor!==undefined);
+      assert.ok(names.every(name=>tools.some(t=>t.name===name)));
+      const publication=tools.find(t=>t.name===bridge.publicationToolName);
+      assert.match(publication.description,/Use publication to retain intermediate discoveries/);
+      assert.match(publication.description,/uncertain is not an ACK/);
+      assert.match(publication.description,/Exact retry reuses IDs and content/);
+      assert.deepEqual(publication.annotations,{readOnlyHint:false,destructiveHint:false,openWorldHint:false});
+      const detail=retrievalDetail(true,bridge,role);
+      assert.match(detail,/Use known refs directly/);
+      assert.match(detail,/reduce separate calls/);
+      assert.match(detail,/while your investigation continues/);
+      const input={...inv,...(role==='controller'&&{controllerDelivery:'intent_mcp',controllerDecisionToolName:bridge.decisionToolName})};
+      const prompts=[renderInvocationPrompt(input,detail),renderCodexPrompt(input,'fixture',true,undefined,bridge)];
+      for(const prompt of prompts){
+        assert.ok(prompt.includes(JSON.stringify(findingUseGuidance)));
+        assert.ok(names.every(name=>prompt.includes(name)));
+        assert.equal(prompt.split(JSON.stringify(findingUseGuidance)).length,2);
+        if(role==='delegate'){assert.ok(!prompt.includes('submit_decision'));assert.ok(prompt.includes(originalRole));assert.ok(prompt.includes(originalSkill));}
+      }
+      const fallbackModes=role==='controller'?[undefined,'intent_text']:[undefined];
+      for(const controllerDelivery of fallbackModes){
+        const fallbackInput={...inv,controllerDelivery};
+        for(const prompt of [renderInvocationPrompt(fallbackInput,retrievalDetail(false,{},role)),renderCodexPrompt(fallbackInput,'fixture',false)]){
+          assert.ok(prompt.includes(JSON.stringify(findingUseGuidance)));
+          assert.ok(names.every(name=>!prompt.includes(name)));
+          assert.doesNotMatch(prompt,/publish_findings|evidence_list|evidence_fetch_many/);
+          if(role==='delegate')assert.doesNotMatch(prompt,/nextController\.contextRequest|submit_decision/);
+        }
+      }
+      delivered.push(role);
+    }finally{bridge.close();}
+    if(role==='delegate')return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'Worker ordinary result',
+      findings:[{findingId:'r4-note',author:'primary',subject:'Fixture',claim:'Worker ordinary finding',supports:[],uncertainties:[]}]};
+    const contextCursor=inv.context.find(i=>i.ref==='host:invocation-context').value.contextCursor;
+    if(!inv.context.some(item=>item.value==='Worker ordinary result'))return final(inv,{contextCursor,finalAssessment:undefined,
+      additions:[{kind:'delegate',actionId:'worker',profileId:'primary',roleId:'r4-role',skills:['r4-skill'],objective:'Inspect source',
+        expectedResult:'Report',contextRefs:[],dependsOn:[]}],waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'worker'}]}});
+    return final(inv,{contextCursor});
+  }});
+  try{
+    assert.match(findingUseGuidance,/Use them throughout your task/);
+    assert.match(findingUseGuidance,/focused notes/);
+    assert.match(findingUseGuidance,/canonical observation ref identifies the recorded result/);
+    assert.match(findingUseGuidance,/scope, budgets and available interfaces/);
+    assert.match(findingUseGuidance,/new findingId and supersedes/);
+    const state=await(await fx.api.submit(request({userConstraints:constraints}))).completion;
+    assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');
+    assert.deepEqual(delivered,['controller','delegate','controller']);
+    assert.equal(fx.invocations.length,3);
+    assert.ok(state.events.some(event=>event.findings?.some(f=>f.findingId==='r4-note')));
+    assert.equal(state.events.filter(event=>event.kind==='findings.published').length,0);
+    assert.deepEqual(state.assessment.findingRefs,[]);
+  }finally{await fx.api.close();}
+});
