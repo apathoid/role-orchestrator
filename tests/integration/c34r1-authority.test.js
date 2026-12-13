@@ -130,7 +130,7 @@ test('C34R1 S04-S12 reference eligibility does not grant hidden body access or r
         assert.deepEqual(response,{kind:'committed',refs:['finding:uses-existing']});
         assert.deepEqual(await inv.publishFindings({findings:[note('uses-missing',['finding:absent'])]}),{kind:'rejected',reason:'invalid_proposal'});
         assert.deepEqual(await inv.publishFindings({findings:[note('uses-live',[liveForeign])]}),{kind:'rejected',reason:'invalid_proposal'});
-        assert.deepEqual(await inv.publishFindings({findings:[note('foreign')]}),{kind:'rejected',reason:'identity_conflict'});
+        assert.deepEqual(await inv.publishFindings({findings:[note('foreign')]}),{kind:'rejected',reason:'identity_conflict',diagnostic:{code:'INVALID_PROPOSAL',path:'$.findings[0].findingId',expected:'a findingId not already in use in this Operation or batch. Previously saved notes need not be resubmitted; refer to relevant saved notes by canonical refs, or revise with a new findingId and supersedes.'}});
         const own=await inv.contextAccess.fetch('finding:uses-existing');
         assert.equal(own.item.value.claim,'Claim uses-existing');
         assert.deepEqual(own.item.value.supports,['finding:historical','finding:foreign']);
