@@ -10,6 +10,9 @@ const finding = record({
 
 export const findings = arrayOf(finding);
 
+// One non-disclosing explanation for all new-note identity collisions.
+export const findingIdentityExpectation = 'a findingId not already in use in this Operation or batch. Previously saved notes need not be resubmitted; refer to relevant saved notes by canonical refs, or revise with a new findingId and supersedes.';
+
 /** Bind only trusted author and the same empty-array defaults as ControllerIntent.
  * @param {unknown} input @param {string} author */
 export function decodeFindingPublication(input,author) {
@@ -105,7 +108,7 @@ export function admitFindings(refs, batch, path, author) {
     if (author !== undefined && item.author !== author) return error('.author', 'the reporting model profile id');
     const ref = findingRef(item);
     if (refs.findings.has(ref) || refs.observations.has(ref) || added.has(ref)) {
-      return error('.findingId', 'a new finding id in this operation');
+      return error('.findingId', findingIdentityExpectation);
     }
     /** @param {string} ref */
     const hasFinding = ref => refs.findings.has(ref) || added.has(ref);
