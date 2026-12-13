@@ -480,3 +480,44 @@ Reported prior natural cloud tasks: 38 Findings, zero voluntary independent publ
 | E25 | Protocol and reported historical evidence documented; native outcome UNVERIFIED. |
 
 F06, C34R1-E07, F10 limitation and R3 late cleanup/uncertain publication presentation/attached CLI coverage remain as recorded. R4 is not their corrective scope.
+
+
+### R4 candidate B engineering evidence
+
+Checkpoint `8ebb6de7717d413751146e7c319d9f71cca4b346`: [Static](https://github.com/apathoid/role-orchestrator/actions/runs/49149703571), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49149703523), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49149703546), and [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49149703631) SUCCESS; [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49149703570) was pending without assigned jobs at evidence capture. Do not infer completion. Root 1250/1250 (14 foundation, 31 Core, 143 provider contracts, 1058 integration, 4 acceptance); Linux PTY 16/16. One additional actual Controller/Worker Invocation/bridge/renderer test verifies aliases, supported delivery and fallback, literal role/skill/constraints, ordinary Worker Finding and completion without publication or required citation. Existing native SDK/CLI and request hash regression tests retained.
+
+Two matched ordinary/publication workload rounds and actual admitted Controller/Worker renderer fixtures: [controller-context job](https://github.com/apathoid/role-orchestrator/actions/runs/49149703546/job/151193539086), logs C34R4_DELIVERY, C34R4_PROMPT_DELTA, C34R1_LIFECYCLE and C34R1_RETRIEVAL.
+
+| Metric | A (R3) | B (R4) |
+| --- | ---: | ---: |
+| Common Finding guidance bytes | 774 | 1036 |
+| Direct Controller prompt bytes | 15541 | 15803 |
+| Last prompt, 12 ordinary turns | 35237 | 35499 |
+| ACP legacy Controller text fallback | 15821 | 16083 |
+| ACP legacy Controller text with knowledge MCP | 16149 | 16654 |
+| ACP ControllerIntent text fallback | 15314 | 15576 |
+| ACP ControllerIntent text with knowledge MCP | 15642 | 16147 |
+| ACP ControllerIntent MCP | 16553 | 17058 |
+| ACP Worker text fallback | 1262 | 1524 |
+| ACP Worker with knowledge MCP | 1832 | 2337 |
+| Codex legacy Controller text fallback | 15838 | 16100 |
+| Codex legacy Controller text with knowledge MCP | 16166 | 16671 |
+| Codex ControllerIntent text fallback | 15331 | 15593 |
+| Codex ControllerIntent text with knowledge MCP | 15659 | 16164 |
+| Codex Worker text fallback | 1279 | 1541 |
+| Codex Worker with knowledge MCP | 1849 | 2354 |
+| Publication description bytes | 620 | 691 |
+| Original discovery wire/schema bytes | 184535 / 184429 | 184606 / 184500 |
+| Original discovery pages | 2 | 2 |
+| Collision fixture knowledge-only pages/wire/schema bytes | 4 / 9464 / 9233 | 4 / 9535 / 9304 |
+| Collision fixture ACP Intent MCP pages/wire/schema bytes | 5 / 12680 / 12386 | 5 / 12751 / 12457 |
+| Ordinary 12-turn Invocations/commits/writes/reads | 12 / 72 / 72 / 174 | 12 / 72 / 72 / 174 |
+| Ordinary snapshot written/read bytes | 2354366 / 5545699 | 2354366 / 5545699 |
+| Publication Invocations/commits/writes/reads | 12 / 96 / 96 / 234 | 12 / 96 / 96 / 234 |
+| Publication snapshot written/read bytes | 3631407 / 8682122 | 3631407 / 8682122 |
+| Durable observations, both 12-turn workloads | 24 | 24 |
+| Single/batch retrieval reads, calls, wire bytes | 20/20, 20/1, 4253/2927 | 20/20, 20/1, 4253/2927 |
+
+The common recommendation adds 262 bytes, and available-interface descriptions add 243 more in these actual rendered fixtures. Direct Controller increase 1.69%; short Worker MCP prompt increase 27.57%, fallback 20.76%. This is a material relative increase for a short Worker request, not a proven efficiency improvement. B is retained for the controlled experiment because the additional text explains evidence distinction, focused notes, revision and selective retrieval; acceptance depends on useful native behavior versus cost. No new required structural work, schema/annotation changes or selected context changes. Codex uses text result delivery with or without a knowledge bridge, not ACP Intent MCP. No isolated peak memory or native token-efficiency claim.
+
+E01–E13 and E15–E18/E21 have representative engineering evidence; E14 native discovery, E19 native utility, E20 actual short native control, E22 final selection remain open. E23 matched comparative PASS. E24 is not complete until all five workflows succeed on the exact candidate SHA; any later documentation-inclusive HEAD and final selected version require their own verification. E25 documented to this evidence checkpoint. No final selection or changelog claim of adopted practice before native results.
