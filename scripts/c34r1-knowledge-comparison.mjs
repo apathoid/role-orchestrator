@@ -181,34 +181,48 @@ await withOwnedRun('C34R1-comparison',async directory=>{
     const fx=fixture.setup({maxInvocations:3,async respond(inv){
       if(!measures.some(m=>m.kind===inv.kind)){
         const role=inv.kind;
-        const server=await bridge.startMcpBridge({...inv,externalTools,...(role==='controller'&&{controllerDelivery:'intent_mcp'})});
-        try{
-          let cursor,pages=0,wireBytes=0,tools=[];
-          do{
-            const response=await fetch(server.url,{method:'POST',headers:{'content-type':'application/json'},
-              body:JSON.stringify({jsonrpc:'2.0',id:++pages,method:'tools/list',params:cursor===undefined?{}:{cursor}})});
-            assert.equal(response.status,200);const raw=await response.text();wireBytes+=Buffer.byteLength(raw);
-            const page=JSON.parse(raw).result;tools.push(...page.tools);cursor=page.nextCursor;
-          }while(cursor!==undefined);
-          assert.ok(server.publicationToolName);assert.notEqual(server.publicationToolName,'publish_findings');
-          assert.equal(Boolean(server.decisionToolName),role==='controller');
-          const detail=bridge.retrievalDetail(Boolean(server.contextListToolName),server,role);
-          const noMcp=bridge.retrievalDetail(false,{},role);
-          const modes=role==='controller'?[undefined,'intent_text','intent_mcp']:[undefined];
-          const prompts={};
-          for(const delivery of modes){
-            const available=delivery==='intent_mcp'||role==='delegate';
-            const input={...inv,controllerDelivery:delivery,...(delivery==='intent_mcp'&&{controllerDecisionToolName:server.decisionToolName})};
-            prompts[delivery??'legacy_or_worker']=Buffer.byteLength(renderer.renderInvocationPrompt(input,available?detail:noMcp));
-          }
-          if(role==='delegate')prompts.text_fallback=Buffer.byteLength(renderer.renderInvocationPrompt(inv,noMcp));
-          const cliInput={...inv,...(role==='controller'&&{controllerDelivery:'intent_mcp',controllerDecisionToolName:server.decisionToolName})};
-          prompts.codex_mcp=Buffer.byteLength(renderCodexPrompt(cliInput,'matched approval',Boolean(server.contextListToolName),undefined,server));
-          prompts.codex_fallback=Buffer.byteLength(renderCodexPrompt(inv,'matched approval',false));
-          const publication=tools.find(t=>t.name===server.publicationToolName);
-          measures.push({kind:role,prompts,pages,wireBytes,schemaBytes:size(tools),publicationDescriptionBytes:Buffer.byteLength(publication.description)});
-          contracts.push({kind:role,tools:tools.map(({description,...contract})=>contract),context:inv.context});
-        }finally{server.close();}
+        const prompts={},discovery=[];
+        const noMcp=bridge.retrievalDetail(false,{},role);
+        const modes=role==='controller'?[undefined,'intent_text']:[undefined];
+        for(const delivery of modes){
+          const name=delivery??'legacy_or_worker';
+          const input={...inv,controllerDelivery:delivery};
+          prompts['acp_'+name+'_fallback']=Buffer.byteLength(renderer.renderInvocationPrompt(input,noMcp));
+          prompts['codex_'+name+'_fallback']=Buffer.byteLength(renderCodexPrompt(input,'matched approval',false));
+        }
+        // Codex uses text result delivery even with its knowledge bridge.
+        // ACP HTTP MCP can carry knowledge independently of Controller control.
+        for(const controllerDelivery of role==='controller'?[undefined,'intent_mcp']:[undefined]){
+          const server=await bridge.startMcpBridge({...inv,externalTools,controllerDelivery});
+          try{
+            let cursor,pages=0,wireBytes=0,tools=[];
+            do{
+              const response=await fetch(server.url,{method:'POST',headers:{'content-type':'application/json'},
+                body:JSON.stringify({jsonrpc:'2.0',id:++pages,method:'tools/list',params:cursor===undefined?{}:{cursor}})});
+              assert.equal(response.status,200);const raw=await response.text();wireBytes+=Buffer.byteLength(raw);
+              const page=JSON.parse(raw).result;tools.push(...page.tools);cursor=page.nextCursor;
+            }while(cursor!==undefined);
+            assert.ok(server.publicationToolName);assert.notEqual(server.publicationToolName,'publish_findings');
+            assert.equal(Boolean(server.decisionToolName),controllerDelivery==='intent_mcp');
+            const detail=bridge.retrievalDetail(Boolean(server.contextListToolName),server,role);
+            if(controllerDelivery==='intent_mcp'){
+              const input={...inv,controllerDelivery,controllerDecisionToolName:server.decisionToolName};
+              prompts.acp_intent_mcp=Buffer.byteLength(renderer.renderInvocationPrompt(input,detail));
+            }else{
+              for(const delivery of modes){
+                const name=delivery??'legacy_or_worker';
+                const input={...inv,controllerDelivery:delivery};
+                prompts['acp_'+name+'_knowledge']=Buffer.byteLength(renderer.renderInvocationPrompt(input,detail));
+                prompts['codex_'+name+'_knowledge']=Buffer.byteLength(renderCodexPrompt(input,'matched approval',Boolean(server.contextListToolName),undefined,server));
+              }
+            }
+            const publication=tools.find(t=>t.name===server.publicationToolName);
+            const mode=controllerDelivery??'knowledge_only';
+            discovery.push({mode,pages,wireBytes,schemaBytes:size(tools),publicationDescriptionBytes:Buffer.byteLength(publication.description)});
+            contracts.push({kind:role,mode,tools:tools.map(({description,...contract})=>contract),context:inv.context});
+          }finally{server.close();}
+        }
+        measures.push({kind:role,prompts,discovery});
       }
       if(inv.kind==='delegate')return {dispatchCertainty:'sent',outcome:core.outcome(inv.attemptId),output:'Matched Worker report'};
       if(!inv.context.some(item=>item.value==='Matched Worker report'))return fixture.final(inv,{contextCursor:inv.context.find(i=>i.ref==='host:invocation-context').value.contextCursor,
@@ -227,7 +241,7 @@ await withOwnedRun('C34R1-comparison',async directory=>{
   const aDelivery=await guidanceDelivery(builds.find(b=>b.label==='R3'));
   const bDelivery=await guidanceDelivery(builds.find(b=>b.label==='R4'));
   assert.deepEqual(bDelivery.contracts,aDelivery.contracts,'same bridge schemas, names, annotations and selected context');
-  assert.deepEqual(bDelivery.measures.map(m=>m.pages),aDelivery.measures.map(m=>m.pages));
+  assert.deepEqual(bDelivery.measures.map(m=>m.discovery.map(d=>d.pages)),aDelivery.measures.map(m=>m.discovery.map(d=>d.pages)));
   // Alternate order; comparisons use identical user/provider work and locks.
   const metrics=[],retrievalMetrics=[];
   for(let round=0;round<2;round++){
