@@ -4,6 +4,9 @@ Current operational status: [roadmap STATUS](https://github.com/apathoid/role-or
 
 ## Unreleased — C34 — Knowledge accessibility
 
+- Clarify Findings as reusable working knowledge and distinguish new IDs from canonical references. Preserve independently saved notes without resubmission or mandatory citation; improve generic duplicate-ID correction guidance. Advertise publication as a non-destructive closed-world mutation, not read-only; preserve native approval policy.
+- Preserve fully assembled ACP results before owned cleanup, prevent cancelled dependency traversals from starting additional work, and recheck shared access after failed reads while distinguishing missing sources from technical unavailability. Existing provider detachment, admission and Store boundaries remain authoritative. Add live ACP/CLI publication regression fixtures; native model and review-guard retest remains open.
+
 - Retain confirmed effects from valid unknown-terminal status reports without claiming terminal resolution. Require actual durability acknowledgement before consuming a late receipt prefix after a failed commit, including an otherwise duplicate flush. Ordinary duplicates and model-facing interfaces remain unchanged.
 
 - Restore applicable accepted clarification and marked ordinary technical waiting without additional inference or a live Controller profile. Preserve compatible status facts and fence conflicting no-effect retries, retain late receipt prefix until acknowledgement, and allow explicit own-publication retry to confirm a later prefix without new records. Clarify optional working-note publication; preserve native autonomy. Same-Operation lookup barrier and residual reference existence limitation remain documented.
