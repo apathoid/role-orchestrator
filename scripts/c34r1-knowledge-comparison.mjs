@@ -11,7 +11,8 @@ import {root,withOwnedRun} from './owned-run.mjs';
 const versions=[['B','4ea9d86b5d5fd791ef8a8a3d197a566d321a54c2'],
   ['C','f34086ddafdb1b82a70932bfb8b11c6db5b17054'],
   ['R','9b8e821920cd15eb2208155e4cd29638a9317218'],
-  ['R2',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
+  ['R2','fd2f982c654aa193e3f29778ec82b54d09fbd23e'],
+  ['R3',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const size=value=>Buffer.byteLength(JSON.stringify(value));
 const note=(id,ref)=>({findingId:id,subject:'fixture',claim:'Saved source '+id,supports:[ref]});
@@ -19,8 +20,8 @@ const rounds=12;
 await withOwnedRun('C34R1-comparison',async directory=>{
   const builds=[];
   for(const [label,sha] of versions){
-    const dir=label==='R2'?root:join(directory,label);
-    if(label!=='R2'){
+    const dir=label==='R3'?root:join(directory,label);
+    if(label!=='R3'){
       await fs.mkdir(dir);
       execFileSync('tar',['-xf','-','-C',dir],{input:execFileSync('git',['archive',sha],{maxBuffer:32*1024*1024})});
       await fs.symlink(resolve(root,'node_modules'),join(dir,'node_modules'),'dir');
@@ -186,7 +187,14 @@ await withOwnedRun('C34R1-comparison',async directory=>{
       assert.equal(r.snapshotReadBytes,c.snapshotReadBytes);
       for(const field of ['invocations','opens','closes','commits','snapshotWrites','snapshotReads','snapshotWriteBytes','snapshotReadBytes','events','observations'])assert.equal(r2[field],r[field],field+' R1/R2');
       assert.deepEqual(r2.promptWithoutR2Guidance,r.promptBytes);assert.deepEqual(r2.contextBytes,r.contextBytes);
+      const r3=group.find(m=>m.label==='R3');
+      for(const field of ['invocations','opens','closes','commits','snapshotWrites','snapshotReads','snapshotWriteBytes','snapshotReadBytes','loads','loadedEventAccesses','events','observations'])assert.equal(r3[field],r2[field],field+' R2.1/R3');
+      assert.deepEqual(r3.contextBytes,r2.contextBytes);
+      console.log('C34R3_PROMPT_DELTA '+JSON.stringify({round,turns,baseline:r2.promptBytes,candidate:r3.promptBytes}));
     }
+    const r2=metrics.find(m=>m.round===round&&m.label==='R2'&&m.publish),r3=metrics.find(m=>m.round===round&&m.label==='R3'&&m.publish);
+    for(const field of ['invocations','opens','closes','commits','snapshotWrites','snapshotReads','snapshotWriteBytes','snapshotReadBytes','loads','loadedEventAccesses','publicationCommits','events','observations'])assert.equal(r3[field],r2[field],field+' publication R2.1/R3');
+    assert.deepEqual(r3.contextBytes,r2.contextBytes);
   }
   // Repeat the exact queue reproducer on C and R, not a timing-only proxy.
   const baseline=builds.find(b=>b.label==='C').dir;
