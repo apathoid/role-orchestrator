@@ -4,6 +4,8 @@ Current operational status: [roadmap STATUS](https://github.com/apathoid/role-or
 
 ## Unreleased — C34 — Knowledge accessibility
 
+- Retain confirmed effects from valid unknown-terminal status reports without claiming terminal resolution. Require actual durability acknowledgement before consuming a late receipt prefix after a failed commit, including an otherwise duplicate flush. Ordinary duplicates and model-facing interfaces remain unchanged.
+
 - Restore applicable accepted clarification and marked ordinary technical waiting without additional inference or a live Controller profile. Preserve compatible status facts and fence conflicting no-effect retries, retain late receipt prefix until acknowledgement, and allow explicit own-publication retry to confirm a later prefix without new records. Clarify optional working-note publication; preserve native autonomy. Same-Operation lookup barrier and residual reference existence limitation remain documented.
 
 - Recheck explicit historical batch share authority at delivery; retain independent publication for still-authorized Workers across ordinary user continuations. Move bounded stable owned-artifact verification outside the shared mutation queue with writer-held admission revalidation; preserve published native setting provenance in technical trace. Record residual reference-existence and sizing-read limitations.
