@@ -519,3 +519,60 @@ test('C34R21 visible late observation prefix requires ACK even when next queued 
     assert.equal(decodeSnapshot(encodeSnapshot(saved)).kind,'accepted');
   }finally{armSync=false;reply.resolve();detached.resolve();await fx.api.close();await local.close();}
 }));
+
+test('C34R21 Controller advisory preflight recognizes explicitly acknowledged own publication', {timeout:15000},()=>withOwnedRun('C34R21-controller-ack',async directory=>{
+  const store=createOperationStateStore(directory);await store.open();
+  const uncertain=Promise.withResolvers(),successor=Promise.withResolvers(),done=Promise.withResolvers();
+  let lost=false,confirmations=0,ownRef,turn=0;
+  const note=(id,supports=[])=>({findings:[{findingId:id,subject:'fixture',claim:'Claim '+id,supports}]});
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    const event=next.events.at(-1);
+    if(revision===next.revision)confirmations++;
+    const committed=await store.commit(id,revision,next,...rest);
+    if(!lost&&committed.kind==='committed'&&event?.kind==='findings.published'&&event.findings[0].findingId==='own'){
+      lost=true;return {kind:'unavailable'};
+    }
+    return committed;
+  }},maxInvocations:8,maxConcurrentInvocations:3,async respond(inv,_n,observe){
+    if(inv.kind==='delegate'){
+      if(inv.actionId==='b'){
+        await uncertain.promise;
+        try{assert.deepEqual(await inv.publishFindings(note('foreign')),{kind:'committed',refs:['finding:foreign']});}
+        finally{successor.resolve();}
+        await done.promise;
+      }
+      return {outcome:outcome(inv.attemptId),dispatchCertainty:'sent'};
+    }
+    if(++turn===1)return final(inv,{contextCursor:cursor(inv),finalAssessment:undefined,additions:[action('a'),action('b')],
+      waitPolicy:{kind:'next_completion',targets:[{kind:'action',id:'a'},{kind:'action',id:'b'}]}});
+    if(turn!==2)return final(inv,{contextCursor:cursor(inv)});
+    try{
+      ownRef=observe({ref:'support',kind:'provider_tool',sourceId:'native',completeness:'complete',value:'Own source'});
+      const input=note('own',[ownRef]);
+      assert.deepEqual(await inv.publishFindings(input),{kind:'uncertain',reason:'durability_unconfirmed'});
+      assert.equal((await inv.contextAccess.fetch('finding:own')).kind,'unavailable');
+      const initial=inv.contextAccess.list();
+      uncertain.resolve();await successor.promise;
+      const before=confirmations;
+      assert.deepEqual(await inv.publishFindings(input),{kind:'previously_committed',refs:['finding:own']});
+      assert.equal(confirmations,before+1);
+      assert.deepEqual(await inv.publishFindings(input),{kind:'previously_committed',refs:['finding:own']});
+      assert.equal(confirmations,before+1);
+      assert.equal((await inv.contextAccess.fetch('finding:own')).kind,'available');
+      assert.equal((await inv.contextAccess.fetch(ownRef)).item.value,'Own source');
+      assert.equal((await inv.contextAccess.fetch('finding:foreign')).kind,'unavailable');
+      assert.deepEqual(inv.contextAccess.list(initial.cursor),initial);
+      const response=final(inv,{contextCursor:cursor(inv)});
+      response.output.finalAssessment.findingRefs=['finding:own'];
+      response.output.finalAssessment.observationRefs=[ownRef];
+      assert.deepEqual(inv.preflightIntent(response.output),{kind:'checked',issues:[],omittedCount:0,advisory:true});
+      return response;
+    }finally{uncertain.resolve();done.resolve();}
+  }});
+  try{
+    const saved=await(await fx.api.submit(request())).completion;
+    assert.equal(saved.status,'finished');assert.deepEqual(fx.respondErrors,[]);
+    assert.equal(saved.events.filter(e=>e.kind==='findings.published').length,2);
+    assert.equal(saved.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ownRef).length,1);
+  }finally{uncertain.resolve();successor.resolve();done.resolve();await fx.api.close();await store.close();}
+}));
