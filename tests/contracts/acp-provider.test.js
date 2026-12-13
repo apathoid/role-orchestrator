@@ -803,6 +803,7 @@ test('C13 ACP native activity is delivered before terminal without changing resu
     assert.equal(observed.length, 4);
     await using baseline = await invoke(endpoint);
     const baselineResult = await baseline.completion;
+    await Promise.all([live.close(),baseline.close()]);
     assert.deepEqual(result, baselineResult);
     assert.deepEqual(live.observations, baseline.observations);
   }));
