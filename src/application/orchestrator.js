@@ -1,6 +1,6 @@
 import { prepareUserContent, userAttachments, orderedTurns, userTextProjection, projectOrderedTurns, defaultUserContentMaxBytes, maximumUserContentMaxBytes } from './user-content.js';
 import { executionFact } from './execution-facts.js';
-import { admitFindings, attemptObservations, checkAssessment, decodeFindingPublication, evidenceRefs, eventFindings, findingRef, findings, recordObservationRefs } from '../core/finding.js';
+import { admitFindings, attemptObservations, checkAssessment, decodeFindingPublication, evidenceRefs, eventFindings, findingIdentityExpectation, findingRef, findings, recordObservationRefs } from '../core/finding.js';
 import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/contracts.js';
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
@@ -1698,15 +1698,20 @@ export function createOrchestrator(deps) {
               const bound=bindFindingEvidence(requestedFindings,scope.resolve);
               if(scope.ambiguous)return {kind:'rejected',reason:'ambiguous'};
               const requestedRefs=bound.map(findingRef);
-              if(new Set(requestedRefs).size!==requestedRefs.length)return {kind:'rejected',reason:'identity_conflict'};
+              const duplicateIndex=requestedRefs.findIndex((ref,index)=>requestedRefs.indexOf(ref)!==index);
+              /** @param {number} index @returns {import('../core/ports.js').FindingPublicationReceipt} */
+              const identityConflict=index=>({kind:'rejected',reason:'identity_conflict',diagnostic:{
+                code:'INVALID_PROPOSAL',path:'$.findings['+index+'].findingId',expected:findingIdentityExpectation}});
+              if(duplicateIndex>=0)return identityConflict(duplicateIndex);
               const existing=new Map(current.events.flatMap((event,index)=>(eventFindings(event)??[]).map(item=>[findingRef(item),{event,item,revision:index+1}])));
               /** @type {import('../core/finding.js').Finding[]} */ const fresh=[];
               let unconfirmedRevision=0;
-              for(const finding of bound){
+              for(const [index,finding] of bound.entries()){
+                if(refs.observations.has(findingRef(finding)))return identityConflict(index);
                 const prior=existing.get(findingRef(finding));
                 if(!prior){fresh.push(finding);continue;}
                 if(prior.event.kind!=='findings.published'||prior.event.attemptId!==attemptId||!sameRecord(prior.item,finding))
-                  return {kind:'rejected',reason:'identity_conflict'};
+                  return identityConflict(index);
                 if(!acknowledgedEvents.has(prior.event.eventId))unconfirmedRevision=Math.max(unconfirmedRevision,prior.revision);
               }
               if(!fresh.length){
