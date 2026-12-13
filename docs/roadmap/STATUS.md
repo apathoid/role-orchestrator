@@ -3,6 +3,7 @@
 ## C34-R4 — Model-facing Knowledge Practices & Guided Adoption (experimental B)
 
 - A: exact R3 `0c54bc90c42e8866e4592952ac93006632913628`, all five workflows SUCCESS; 1249/1249 root, 16/16 PTY. Branch `feature/knowledge-accessibility`. B guidance checkpoint `e0429b8fc4bdc12c03399351fb8b664104198144`; only common instructions and negotiated tool descriptions. No experiment runtime or final selection; C deferred.
+- Candidate B engineering checkpoint `8ebb6de7717d413751146e7c319d9f71cca4b346`: Static, Regression, Comparative, Resource SUCCESS; 1250/1250 root, 16/16 PTY; Distribution pending at evidence capture. Matched direct Controller +262 bytes, short Worker with MCP +505 bytes (27.57%), discovery wire +71 bytes, unchanged structural I/O and schemas. See the [measured evidence](C34_KNOWLEDGE_ACCESSIBILITY.md#r4-candidate-b-engineering-evidence). Documentation-inclusive HEAD requires its own CI.
 - [R4 scope, evidence and dispositions](C34_KNOWLEDGE_ACCESSIBILITY.md#16-c34-r4--model-facing-knowledge-practices--guided-adoption); [native A/B protocol](NATIVE_ACCEPTANCE.md#c34-r4-controlled-guidance-experiment). Exact candidate CI required. Actual native model/provider/client runs, OpenCode discovery and cost/quality improvement UNVERIFIED. Prior F06, C34R1-E07, F10 and R3 partial delivery/cleanup obligations remain open. No PR, merge or release.
 
 ## C34-R3 — Knowledge Usability & Native Presentation Integrity (engineering verified)
