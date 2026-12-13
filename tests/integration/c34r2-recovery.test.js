@@ -409,3 +409,49 @@ test('C34R2 measured existing optional lookup barrier: independent Operation pro
     assert.equal(lookups,1);
   }finally{release.resolve();await fx.api.close();}
 });
+
+test('C34R21 unknown-terminal confirmed lookup survives later contradiction and prevents actual retry',async()=>{
+  let original,turn=0,lookups=0;
+  const effects=[];
+  const fx=setup({maxInvocations:12,maxConcurrentInvocations:2,
+    capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
+    async lookupStatus({attemptId}){
+      assert.equal(attemptId,original);
+      return {outcome:outcome(attemptId,++lookups<=2?{terminal:'unknown',effect:'confirmed'}:{effect:'none'}),dispatchCertainty:'sent'};
+    },
+    respond(inv){
+      if(inv.kind==='delegate'){
+        effects.push(inv.actionId);
+        if(inv.actionId==='original'){
+          original=inv.attemptId;
+          return {outcome:outcome(original,{terminal:'unknown',effect:'unknown'}),dispatchCertainty:'sent'};
+        }
+        return {outcome:outcome(inv.attemptId),dispatchCertainty:'sent'};
+      }
+      if(++turn===1)return propose(inv,action('original'));
+      if(turn<=4)return final(inv,{contextCursor:cursor(inv),finalAssessment:undefined,clarification:{question:'Continue?'}});
+      if(turn===5)return propose(inv,action('retry',{retryOf:original,retryBasis:'no_effect'}),action('independent'));
+      return final(inv,{contextCursor:cursor(inv)});
+    }});
+  try{
+    let saved=await(await fx.api.submit(request())).completion;
+    const checkpoints=[];
+    for(let i=0;i<3;i++){
+      assert.equal(saved.waiting.kind,'question');
+      saved=await(await fx.api.resume(saved.operationId,{requestId:'answer-'+i,questionId:saved.waiting.questionId,text:'yes'})).completion;
+      checkpoints.push(saved);
+    }
+    assert.equal(saved.status,'finished');
+    assert.deepEqual(fx.respondErrors,[]);
+    assert.equal(lookups,3);
+    assert.deepEqual(effects,['original','independent'],'A confirmed effect must prevent the actual retry invocation');
+    assert.equal(checkpoints[0].attempts.find(a=>a.attemptId===original).outcome.terminal,'unknown');
+    assert.equal(checkpoints[0].attempts.find(a=>a.attemptId===original).outcome.effect,'confirmed');
+    const reports=saved.events.filter(e=>e.kind==='attempt.outcome'&&e.statusLookup&&e.outcome.attemptId===original);
+    assert.equal(reports.filter(e=>e.outcome.effect==='confirmed').length,1);
+    assert.equal(reports.filter(e=>e.outcome.effect==='none').length,1);
+    assert.equal(saved.attempts.find(a=>a.actionId==='retry').outcome.diagnostics[0].code,'RETRY_NOT_AUTHORIZED');
+    assert.equal(noEffectRetryAllowed(saved,original),false);
+    assert.equal(decodeSnapshot(encodeSnapshot(saved)).kind,'accepted');
+  }finally{await fx.api.close();}
+});
