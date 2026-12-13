@@ -109,7 +109,7 @@ const evidenceBatchTool = {
 };
 
 const publicationTool={
-  name:'publish_findings',description:'Preserve useful working knowledge as it emerges: discoveries, conclusions and hypotheses for further reasoning, revision and authorized exchange. Committed notes survive interruption independently of later results; continue work in this Invocation. Model-authored claims, not verified facts; author is bound to this profile. New findingId "note-1" yields ref "finding:note-1". Use subject, claim, supports (recorded refs), uncertainties and supersedes. committed/previously_committed acknowledge notes and necessary accepted supports; uncertain is not an ACK. Exact retry reuses IDs and content; retrieval follows scope.',
+  name:'publish_findings',description:'Save useful working knowledge as it emerges. Use publication to retain intermediate discoveries, conclusions and hypotheses for further research, verification or authorized exchange. Committed notes survive interruption independently of later results and can be retrieved within scope; continue work in this Invocation. Model-authored claims, not verified facts; author is bound to this profile. New findingId "note-1" yields ref "finding:note-1". Use subject, claim, supports (recorded refs), uncertainties and supersedes. committed/previously_committed acknowledge notes and necessary accepted supports; uncertain is not an ACK. Exact retry reuses IDs and content; retrieval follows scope.',
   inputSchema:{type:'object',properties:{findings:{type:'array',minItems:1,maxItems:32,items:{type:'object',properties:{
     findingId:{type:'string'},subject:{type:'string'},claim:{type:'string'},supports:{type:'array',items:{type:'string'}},
     uncertainties:{type:'array',items:{type:'string'}},supersedes:{type:'string'},author:{type:'string'}},
@@ -123,17 +123,17 @@ export function retrievalDetail(enabled, names = {}, kind = 'controller') {
   const list = names.contextListToolName ?? 'context_list';
   const fetch = names.contextFetchToolName ?? 'context_fetch';
   const context = enabled
-    ? 'Optional MCP ' + list + ' and ' + fetch + ' retrieve scoped historical records when useful.' +
+    ? 'Optional MCP ' + list + ' and ' + fetch + ' retrieve scoped historical records when useful: locate relevant saved refs and read selected records when their contents are needed.' +
       (kind === 'delegate' ? ' Report material unavailable evidence explicitly.' : '')
     : kind === 'controller'
       ? 'Context retrieval is unavailable in this transport via MCP. Optional nextController.contextRequest can still select saved refs, positions, byte offsets or journal-prefix cursors (copy nextCursor exactly; 0 starts a fresh traversal) for a subsequent Controller turn without MCP; report material missing evidence when relevant.'
       : 'Historical context retrieval via MCP is unavailable in this transport. Supplied context retains its original scope and completeness.';
   return context + (names.evidenceListToolName && names.evidenceFetchToolName
-    ? '\nOptional current-invocation MCP ' + names.evidenceListToolName + ' and ' + names.evidenceFetchToolName +
-      ' expose accepted observations and canonical refs. Live observations are not durable until committed.'
-    : '') + (names.contextBatchToolName ? '\n' + names.contextBatchToolName + ' retrieves several chosen historical records in one bounded call.' : '') +
-    (names.evidenceBatchToolName ? '\n' + names.evidenceBatchToolName + ' retrieves several chosen current observations in one bounded call.' : '') +
-    (names.publicationToolName ? '\n' + names.publicationToolName + ' preserves your working notes as knowledge emerges, without ending this Invocation.' : '');
+    ? '\nCurrent-invocation MCP ' + names.evidenceListToolName + ' and ' + names.evidenceFetchToolName +
+      ' locate relevant accepted observations and canonical refs, and retrieve selected recorded results when needed. Use known refs directly. Live observations are not durable until committed.'
+    : '') + (names.contextBatchToolName ? '\n' + names.contextBatchToolName + ' retrieves several chosen historical records in one bounded call to reduce separate calls.' : '') +
+    (names.evidenceBatchToolName ? '\n' + names.evidenceBatchToolName + ' retrieves several chosen current observations in one bounded call to reduce separate calls.' : '') +
+    (names.publicationToolName ? '\n' + names.publicationToolName + ': preserve useful discoveries as working notes while your investigation continues, without ending this Invocation.' : '');
 }
 
 /** @param {unknown} value @returns {Record<string, unknown> | undefined} */
