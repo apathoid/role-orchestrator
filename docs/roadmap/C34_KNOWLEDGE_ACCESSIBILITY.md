@@ -412,3 +412,33 @@ The supplied native reviews report independent publication in explicit controls,
 | E30 | User-reported evidence and retest procedure recorded; final native model/provider/client verification OPEN. |
 
 C34R1-E07 and F06 remain OPEN. Historical Assessment deduplication remains NO CHANGE. No separate knowledge lifecycle, scheduler, Store, permission or presentation system. The implementation uses GitHub API and existing Node24/Nix CI; local checkout unavailable due to DNS. No inference-quality or native overhead claim from synthetic fixtures.
+
+
+### R3 verified engineering checkpoint
+
+At `42209ed488ca564150538788941d810e179e22c3`, [Static](https://github.com/apathoid/role-orchestrator/actions/runs/49126562574), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49126562564), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49126562530) and [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49126562570) succeeded. [Integration](https://github.com/apathoid/role-orchestrator/actions/runs/49126562551/job/151119639503) 1057/1057 PASS, no skips/cancellations; foundation/Core, acceptance and Linux PTY jobs passed. [Provider contracts](https://github.com/apathoid/role-orchestrator/actions/runs/49126562551/job/151119639561) 142/143 PASS: both new F07 text/MCP held-cleanup cases passed, as did the earlier cleanup-retained slot controls. Sole failure C13 compared one complete observation array to a still-cleaning call; `6051558ffbecaf30731ca06681d40477db6cc7d5` changes the test to await both existing close acknowledgements before the original exact comparisons. No observation assertion removed. Final documentation-inclusive exact SHA CI remains mandatory.
+
+Representative R3 engineering GREEN at 42209ed488ca: F07 result delivery, F08 actual withdrawal/provider calls, F09 failed I/O and scope, F10 measurement, live ACP Controller/Worker publications (inline/negotiated notices/unsupported fallback), history replay and CLI compact/detailed/debug, identity retry/rejection, SDK activity after proposal submission/replacement. R3.4 attached CLI and uncertain-then-acknowledged live notification cross-product, native OpenCode behavior and exhaustive cancellation/cleanup interleavings remain open.
+
+Two matched rounds ([controller-context job](https://github.com/apathoid/role-orchestrator/actions/runs/49126562570/job/151119663338)):
+
+| Metric | R2.1 baseline | R3 checkpoint |
+| --- | ---: | ---: |
+| Direct rendered prompt bytes | 15336 | 15541 |
+| 12 ordinary turns, last prompt bytes | 35032 | 35237 |
+| Ordinary Invocations / commits / writes | 12 / 72 / 72 | 12 / 72 / 72 |
+| Ordinary snapshot reads / loaded event accesses | 174 / 6946 | 174 / 6946 |
+| Ordinary snapshot written/read bytes | 2354366 / 5545699 | 2354366 / 5545699 |
+| Publication scenario Invocations / commits / writes | 12 / 96 / 96 | 12 / 96 / 96 |
+| Publication scenario snapshot reads / loaded event accesses | 234 / 18236 | 234 / 18236 |
+| Publication scenario written/read bytes | 3631407 / 8682122 | 3631407 / 8682122 |
+| Observation bodies, both 12-turn workloads | 24 | 24 |
+| MCP discovery pages / wire bytes | 2 / 184402 | 2 / 184535 |
+| Publication description bytes | 537 | 620 |
+| MCP schema bytes | 184296 | 184429 |
+| Single/batch retrieval reads | 20 / 20 | 20 / 20 |
+| Single/batch calls | 20 / 1 | 20 / 1 |
+
+The +205 bytes per Controller prompt (1.34% direct) and +133 discovery bytes (0.072%) are the measured guidance/annotation overhead. No additional mandatory calls, commits or context body duplication in these matched workloads. No isolated peak heap, real model latency, token-efficiency or whole-system performance claim. Prior comparative RED controls retained; normalization uses the matching historical renderer because a mixed-version renderer duplicated the old Decision contract.
+
+E02–E10, E12–E13, E14–E17, E23–E26 and E28 have representative engineering evidence at the checkpoint; E18–E20 remain partial across all requested native/attached/uncertain cases; E11/E21/native retest remain UNVERIFIED. E27/E29 exact final regression/CI remain OPEN until verified. E30 documentation updated; real-model conclusions remain open.
