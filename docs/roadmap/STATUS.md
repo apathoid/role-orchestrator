@@ -1,10 +1,15 @@
 # Current engineering status
 
-## C34-R3 — Knowledge Usability & Native Presentation Integrity (candidate)
+## C34-R4 — Model-facing Knowledge Practices & Guided Adoption (experimental B)
+
+- A: exact R3 `0c54bc90c42e8866e4592952ac93006632913628`, all five workflows SUCCESS; 1249/1249 root, 16/16 PTY. Branch `feature/knowledge-accessibility`. B guidance checkpoint `e0429b8fc4bdc12c03399351fb8b664104198144`; only common instructions and negotiated tool descriptions. No experiment runtime or final selection; C deferred.
+- [R4 scope, evidence and dispositions](C34_KNOWLEDGE_ACCESSIBILITY.md#16-c34-r4--model-facing-knowledge-practices--guided-adoption); [native A/B protocol](NATIVE_ACCEPTANCE.md#c34-r4-controlled-guidance-experiment). Exact candidate CI required. Actual native model/provider/client runs, OpenCode discovery and cost/quality improvement UNVERIFIED. Prior F06, C34R1-E07, F10 and R3 partial delivery/cleanup obligations remain open. No PR, merge or release.
+
+## C34-R3 — Knowledge Usability & Native Presentation Integrity (engineering verified)
 
 - Baseline `fd2f982c654aa193e3f29778ec82b54d09fbd23e`, exact R2.1 baseline verified five workflows SUCCESS. Existing branch `feature/knowledge-accessibility`; no PR, merge or release.
 - F07 actual ACP text/MCP deadline RED at `d2f9dc17782c`; candidate complete-result/close separation. F08/F09 RED and representative intermediate GREEN, F10 measured retention limitation, working-knowledge guidance, identity diagnostics and truthful MCP annotations. Existing publication/activity path exercised by added ACP/CLI subprocess fixtures. See [R3 evidence and criteria](C34_KNOWLEDGE_ACCESSIBILITY.md#15-c34-r3--knowledge-usability--native-presentation-integrity).
-- Verified intermediate `42209ed488ca`: Static, Comparative, Resource, Distribution SUCCESS; integration 1057/1057, foundation/Core, acceptance, Linux PTY PASS. Provider contracts 142/143, both new F07 cases PASS; sole failure C13 observation comparison before both cleanup ACKs corrected at `6051558ffbec`. Exact-head CI still required. Matched comparisons: +205 prompt bytes, +133 MCP wire bytes, unchanged ordinary/publication I/O counts and observation bodies. Real OpenCode tool representation, review guard, native progress gaps and real-model retest UNVERIFIED. C34R1-E07/F06 remain open.
+- Verified intermediate `42209ed488ca`: Static, Comparative, Resource, Distribution SUCCESS; integration 1057/1057, foundation/Core, acceptance, Linux PTY PASS. Provider contracts 142/143, both new F07 cases PASS; sole failure C13 observation comparison before both cleanup ACKs corrected at `6051558ffbec`. Exact final HEAD `0c54bc90c42e8866e4592952ac93006632913628`: [Static](https://github.com/apathoid/role-orchestrator/actions/runs/49126927973), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49126927985), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49126928001), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49126928032), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49126927971) SUCCESS; 1249/1249 root, 16/16 Linux PTY. Matched comparisons: +205 prompt bytes, +133 MCP wire bytes, unchanged ordinary/publication I/O counts and observation bodies. Real OpenCode tool representation, review guard, native progress gaps and real-model retest UNVERIFIED. C34R1-E07/F06 remain open.
 
 ## C34-R2.1 — Final Recovery Boundary Verification (candidate)
 
