@@ -1707,7 +1707,6 @@ export function createOrchestrator(deps) {
               /** @type {import('../core/finding.js').Finding[]} */ const fresh=[];
               let unconfirmedRevision=0;
               for(const [index,finding] of bound.entries()){
-                if(refs.observations.has(findingRef(finding)))return identityConflict(index);
                 const prior=existing.get(findingRef(finding));
                 if(!prior){fresh.push(finding);continue;}
                 if(prior.event.kind!=='findings.published'||prior.event.attemptId!==attemptId||!sameRecord(prior.item,finding))
