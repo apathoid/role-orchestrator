@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {setup,final} from '../fixtures/application.js';
-import {request,outcome} from '../fixtures/core.js';
+import {request,outcome,decision} from '../fixtures/core.js';
 import {applyEvent,createOperation,noEffectRetryAllowed,resolveOutcome} from '../../src/core/operation.js';
 import {createAuthorityGrant} from '../../src/main/index.js';
 import * as fs from 'node:fs/promises';
@@ -575,4 +575,146 @@ test('C34R21 Controller advisory preflight recognizes explicitly acknowledged ow
     assert.equal(saved.events.filter(e=>e.kind==='findings.published').length,2);
     assert.equal(saved.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ownRef).length,1);
   }finally{uncertain.resolve();successor.resolve();done.resolve();await fx.api.close();await store.close();}
+}));
+
+for(const mode of ['authorized','management-only'])test('C34R21 missing technical wait preserves admitted Worker for explicit execution resume: '+mode, {timeout:15000},()=>withOwnedRun('C34R21-wait-workers',async directory=>{
+  const store=createLocalStateStore(directory);await store.open();
+  const limits={maxInvocations:10,maxConcurrentInvocations:4};
+  let state=createOperation('waiting-op',request(),'fixture-authority',limits),n=0;
+  assert.deepEqual(await store.commit(state.operationId,null,state),{kind:'committed'});
+  const apply=async event=>{
+    const result=applyEvent(state,{eventId:'seed-'+ ++n,operationId:state.operationId,receivedAt:n,...event});
+    assert.equal(result.kind,'applied',JSON.stringify(result.reason));
+    assert.deepEqual(await store.commit(state.operationId,state.revision,result.state),{kind:'committed'});state=result.state;
+  };
+  const additions=[action('reserved'),action('orphan'),action('withdrawn')];
+  await apply({kind:'attempt.reserved',attemptId:'controller-1',actionId:'controller-1'});
+  await apply({kind:'attempt.dispatched',attemptId:'controller-1'});
+  await apply({kind:'attempt.outcome',outcome:outcome('controller-1'),dispatchCertainty:'sent'});
+  await apply({kind:'controller.responded',attemptId:'controller-1',decision:decision({operationId:state.operationId,contextCursor:state.revision,
+    finalAssessment:undefined,additions,waitPolicy:{kind:'all_requested',targets:additions.map(a=>({kind:'action',id:a.actionId}))}}),
+    admissions:additions.map(action=>({kind:'accepted',action}))});
+  await apply({kind:'attempt.reserved',attemptId:'reserved-id',actionId:'reserved'});
+  await apply({kind:'attempt.reserved',attemptId:'orphan-id',actionId:'orphan'});
+  await apply({kind:'attempt.dispatched',attemptId:'orphan-id'});
+  await apply({kind:'action.cancelled',actionId:'withdrawn',source:'superseded'});
+  await apply({kind:'attempt.reserved',attemptId:'controller-2',actionId:'controller-2'});
+  await apply({kind:'attempt.dispatched',attemptId:'controller-2'});
+  await apply({kind:'attempt.outcome',outcome:outcome('controller-2',{terminal:'failed',effect:'possible',diagnostics:[{code:'PROVIDER_DISCONNECTED'}]}),
+    dispatchCertainty:'sent',controllerStop:true});
+  const first=setup({store,idPrefix:'restore-',...limits,...(mode==='management-only'?{
+    profile:{profileId:'replacement',providerId:'fixture',model:'fake'},
+    authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['replacement']})
+  }:{})});
+  let second;
+  try{
+    const restored=await(await first.api.resume(state.operationId)).completion;
+    assert.equal(restored.waiting.kind,'technical');
+    assert.equal(restored.waiting.reason.attemptId,'controller-2');
+    assert.equal(first.invocations.length,0);
+    assert.deepEqual(restored.events.slice(0,state.events.length),state.events);
+    assert.equal(restored.attempts.find(a=>a.attemptId==='reserved-id').status,'reserved');
+    assert.equal(restored.attempts.find(a=>a.attemptId==='orphan-id').outcome.effect,'unknown');
+    await first.api.close();
+    second=setup({store,idPrefix:'execute-',...limits,respond(i){
+      assert.equal(i.kind,'delegate');assert.equal(i.attemptId,'reserved-id');
+      return {outcome:outcome(i.attemptId),dispatchCertainty:'sent'};
+    }});
+    const recovered=await(await second.api.resume(state.operationId)).completion;
+    assert.equal(recovered.waiting.kind,'technical');
+    assert.deepEqual(second.invocations.map(i=>i.actionId),['reserved']);
+    assert.deepEqual(second.respondErrors,[]);
+    assert.equal(recovered.attempts.filter(a=>a.actionId==='reserved').length,1);
+    assert.equal(recovered.attempts.find(a=>a.attemptId==='reserved-id').outcome.terminal,'completed');
+    await(await second.api.resume(state.operationId)).completion;
+    assert.equal(second.invocations.length,1);
+  }finally{await second?.api.close();await first.api.close();await store.close();}
+}));
+
+test('C34R21 unacknowledged lookup effect fences retry after definite Store failure and later unrelated ACKs',async()=>{
+  const base=memoryStore();let failed=0,original,turn=0,lookups=0;
+  const store={...base,async commit(id,revision,next){
+    const event=next.events.at(-1);
+    if(event?.kind==='attempt.outcome'&&event.statusLookup&&event.outcome.effect==='confirmed'){
+      failed++;return {kind:'unavailable'};
+    }
+    return base.commit(id,revision,next);
+  }};
+  const fx=setup({store,maxInvocations:10,maxConcurrentInvocations:2,
+    capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
+    async lookupStatus({attemptId}){
+      assert.equal(attemptId,original);
+      return {outcome:outcome(attemptId,++lookups===1?{terminal:'unknown',effect:'confirmed'}:{effect:'none'}),dispatchCertainty:'sent'};
+    },
+    respond(inv){
+      if(inv.kind==='delegate'){
+        if(inv.actionId==='original'){
+          original=inv.attemptId;
+          return {outcome:outcome(original,{terminal:'unknown',effect:'unknown'}),dispatchCertainty:'sent'};
+        }
+        return {outcome:outcome(inv.attemptId),dispatchCertainty:'sent'};
+      }
+      if(++turn===1)return propose(inv,action('original'));
+      if(turn===2)return final(inv,{contextCursor:cursor(inv),finalAssessment:undefined,clarification:{question:'Continue?'}});
+      if(turn===3)return propose(inv,action('retry',{retryOf:original,retryBasis:'no_effect'}),action('independent'));
+      return final(inv,{contextCursor:cursor(inv)});
+    }});
+  try{
+    const waiting=await(await fx.api.submit(request())).completion;
+    const first=await fx.api.resume(waiting.operationId,{requestId:'answer',questionId:waiting.waiting.questionId,text:'yes'});
+    await assert.rejects(first.completion,{code:'STORE_UNAVAILABLE'});
+    assert.equal(failed,2);
+    const before=await base.load(waiting.operationId);
+    assert.ok(!before.events.some(e=>e.kind==='attempt.outcome'&&e.outcome.effect==='confirmed'));
+    const saved=await(await fx.api.resume(waiting.operationId)).completion;
+    assert.equal(saved.status,'finished');assert.equal(lookups,2);
+    assert.equal(noEffectRetryAllowed(saved,original),true,'The durable journal alone has no confirmed effect');
+    assert.deepEqual(fx.invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId),['original','independent']);
+    assert.equal(saved.attempts.find(a=>a.actionId==='retry').outcome.diagnostics[0].code,'RETRY_NOT_AUTHORIZED');
+    assert.deepEqual(fx.respondErrors,[]);
+  }finally{await fx.api.close();}
+});
+
+for(const effect of ['none','confirmed'])test('C34R21 partial confirmed status survives actual Store reopen: '+effect,{timeout:15000},()=>withOwnedRun('C34R21-status-reopen',async directory=>{
+  let store=createOperationStateStore(directory);await store.open();
+  let original,turn=0,lookups=0;
+  const options={maxInvocations:10,maxConcurrentInvocations:2,
+    capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
+    async lookupStatus({attemptId}){
+      assert.equal(attemptId,original);
+      return {outcome:outcome(attemptId,++lookups===1?{terminal:'unknown',effect:'confirmed'}:{effect}),dispatchCertainty:'sent'};
+    },
+    respond(inv){
+      if(inv.kind==='delegate'){
+        if(inv.actionId==='original'){
+          original=inv.attemptId;
+          return {outcome:outcome(original,{terminal:'unknown',effect:'unknown'}),dispatchCertainty:'sent'};
+        }
+        return {outcome:outcome(inv.attemptId),dispatchCertainty:'sent'};
+      }
+      if(++turn===1)return propose(inv,action('original'));
+      if(turn<=3)return final(inv,{contextCursor:cursor(inv),finalAssessment:undefined,clarification:{question:'Continue?'}});
+      if(turn===4)return propose(inv,action('retry',{retryOf:original,retryBasis:'no_effect'}),action('independent'));
+      return final(inv,{contextCursor:cursor(inv)});
+    }};
+  const first=setup({...options,store});let second;
+  try{
+    let saved=await(await first.api.submit(request())).completion;
+    saved=await(await first.api.resume(saved.operationId,{requestId:'answer-1',questionId:saved.waiting.questionId,text:'yes'})).completion;
+    assert.equal(saved.attempts.find(a=>a.attemptId===original).outcome.effect,'confirmed');
+    assert.equal(saved.attempts.find(a=>a.attemptId===original).outcome.terminal,'unknown');
+    await first.api.close();await store.close();
+    store=createOperationStateStore(directory);await store.open();
+    const prefix=await store.load(saved.operationId);
+    assert.deepEqual(prefix,saved);
+    second=setup({...options,store,idPrefix:'reopened-'});
+    const result=await(await second.api.resume(saved.operationId,{requestId:'answer-2',questionId:saved.waiting.questionId,text:'yes'})).completion;
+    assert.equal(result.status,'finished');assert.equal(lookups,2);
+    const originalOutcome=result.attempts.find(a=>a.attemptId===original).outcome;
+    assert.equal(originalOutcome.effect,'confirmed');
+    assert.equal(originalOutcome.terminal,effect==='confirmed'?'completed':'unknown');
+    assert.deepEqual(second.invocations.filter(i=>i.kind==='delegate').map(i=>i.actionId),['independent']);
+    assert.equal(noEffectRetryAllowed(result,original),false);
+    assert.deepEqual(first.respondErrors,[]);assert.deepEqual(second.respondErrors,[]);
+  }finally{await second?.api.close();await first.api.close();await store.close();}
 }));
