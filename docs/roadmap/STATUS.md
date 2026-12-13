@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C34-R3 — Knowledge Usability & Native Presentation Integrity (candidate)
+
+- Baseline `fd2f982c654aa193e3f29778ec82b54d09fbd23e`, exact R2.1 baseline verified five workflows SUCCESS. Existing branch `feature/knowledge-accessibility`; no PR, merge or release.
+- F07 actual ACP text/MCP deadline RED at `d2f9dc17782c`; candidate complete-result/close separation. F08/F09 RED and representative intermediate GREEN, F10 measured retention limitation, working-knowledge guidance, identity diagnostics and truthful MCP annotations. Existing publication/activity path exercised by added ACP/CLI subprocess fixtures. See [R3 evidence and criteria](C34_KNOWLEDGE_ACCESSIBILITY.md#15-c34-r3--knowledge-usability--native-presentation-integrity).
+- Exact-head CI and matched comparisons required before engineering closure. Real OpenCode tool representation, review guard, native progress gaps and real-model retest UNVERIFIED. C34R1-E07/F06 remain open.
+
 ## C34-R2.1 — Final Recovery Boundary Verification (candidate)
 
 - Baseline `e812cbe97399253474e5d9337f38b416c909fa7e`, branch `feature/knowledge-accessibility`. P1 actual unsafe retry RED at `323ed85175f9`; P1 fix and Controller preflight PASS at intermediate `8bc6d761cf9b`, [regression](https://github.com/apathoid/role-orchestrator/actions/runs/49089204182): 1030/1031 integration, sole failure new P2 real Store late ACK reproduction. Other four workflows SUCCESS at that SHA.
