@@ -1173,6 +1173,10 @@ export function createOrchestrator(deps) {
     const observations = [];
     let publicationAttempted=false;
     let acceptingObservations = true;
+    let cleanupObservationOnly = false;
+    let outcomeReturned = false;
+    /** @type {Outcome['outputRefs']} */
+    const cleanupRefs = [];
     let acceptingActivity = true;
     let contextOpen = false;
     const toolStop = new AbortController();
@@ -1927,13 +1931,17 @@ export function createOrchestrator(deps) {
           } else {
             const received = receiveProviderObservation(item, clock.now());
             if (received) {
+              // After successful result delivery only technical cleanup facts
+              // remain admissible, never a new model result or tool report.
+              if (cleanupObservationOnly && received.provenance?.kind !== 'host_transport' && received.provenance?.kind !== 'agent_exit') return;
               const providerRef = received.ref;
               const ref = providerEvidenceRef(state.operationId, attemptId, providerRef);
               const item = { ...received, ref, providerRef };
               const prior = providerReports.get(providerRef);
               if (!prior) {
                 providerReports.set(providerRef, item);
-                receive(item);
+                receive(item, outcomeReturned);
+                if (cleanupObservationOnly && !outcomeReturned && !signal.aborted) cleanupRefs.push({ref,source:item.source,kind:item.provenance?.kind==='agent_exit'?'agent_exit':'output'});
                 return ref;
               }
               if (sameRecord(reportContent(prior), reportContent(item))) return ref;
@@ -2000,7 +2008,8 @@ export function createOrchestrator(deps) {
       contextOpen = false;
       acceptingActivity = false;
       toolStop.abort();
-      acceptingObservations = signal.aborted && mayHaveSent;
+      cleanupObservationOnly = !signal.aborted && receivedReply?.outcome.terminal === 'completed';
+      acceptingObservations = mayHaveSent && (signal.aborted || cleanupObservationOnly);
       boundPermissions?.close();
       boundInteractions?.close();
       clear();
@@ -2024,6 +2033,7 @@ export function createOrchestrator(deps) {
           // Rejection cannot produce a later successful detach receipt. If
           // observations are already fenced there is no remaining write path.
           // An aborted dispatched invocation may still report until shutdown.
+          if(cleanupObservationOnly)acceptingObservations=false;
           if(!acceptingObservations)releaseDetached();
           trace(state, 'provider.cleanup', 'PROTOCOL_ERROR', attemptId);
         });
@@ -2046,6 +2056,8 @@ export function createOrchestrator(deps) {
         }
       }
     }
+    outcomeReturned = true;
+    if (cleanupRefs.length) outcome = {...outcome,outputRefs:[...outcome.outputRefs,...cleanupRefs]};
     return {
       outcome, certainty, output, contextCursor, recordLate, reportedFindings, decisionTextError, controllerDeclaration,
       reasoningFailure,featureFailure,contentFailure,publicationAttempted,
