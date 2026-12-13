@@ -966,12 +966,21 @@ export function createOrchestrator(deps) {
         const receivedAt = clock.now();
         lookups.set(attempt.attemptId, status);
         if (stop.aborted) break;
-        if(result)rememberConfirmedEffect(operationId,result.outcome);
+        // Earlier status receipts precede this recovery's acknowledged
+        // continuation. An identical partial report adds no new evidence.
+        // Distinct reports still enter the volatile fence before any await.
+        const partialOutcome = status==='unresolved' && result
+          ? bindOutcomeEvidence(operationId,result.outcome,attemptObservations(state.events,attempt.attemptId))
+          : undefined;
+        const repeated = partialOutcome && state.events.some(event=>event.kind==='attempt.outcome'&&event.statusLookup&&
+          event.outcome.attemptId===attempt.attemptId&&event.dispatchCertainty===result?.dispatchCertainty&&
+          sameRecord(event.outcome,partialOutcome));
+        if(result&&!repeated)rememberConfirmedEffect(operationId,result.outcome);
         await serialize(async () => {
           const current = await inspect(operationId);
           if (stop.aborted) return;
           trace(current, 'attempt.status_lookup', status.toUpperCase(), attempt.attemptId);
-          if (result) {
+          if (result&&!repeated) {
             const recorded = attemptObservations(current.events,attempt.attemptId);
             const outcome = bindOutcomeEvidence(current.operationId, result.outcome, recorded);
             await transition(current, {
