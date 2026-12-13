@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C34-R2.1 — Final Recovery Boundary Verification (candidate)
+
+- Baseline `e812cbe97399253474e5d9337f38b416c909fa7e`, branch `feature/knowledge-accessibility`. P1 actual unsafe retry RED at `323ed85175f9`; P1 fix and Controller preflight PASS at intermediate `8bc6d761cf9b`, [regression](https://github.com/apathoid/role-orchestrator/actions/runs/49089204182): 1030/1031 integration, sole failure new P2 real Store late ACK reproduction. Other four workflows SUCCESS at that SHA.
+- P2 late acknowledgement correction `5ec61dd55dd9`; expanded test candidate `c453963d75f5`. Existing same-revision Store acknowledgement and invocation-local buffer only; no new lifecycle or guidance. Waiting recovery remains management-only local settlement; authorized Worker execution remains separate. Confirmed-effect fence lifetime unchanged.
+- [R2.1 evidence and candidate dispositions](C34_KNOWLEDGE_ACCESSIBILITY.md#14-c34-r21--final-recovery-boundary-verification). Final CI required on exact documentation-inclusive HEAD; no claim of completed engineering closure. F06, C34R1-E07 and native obligations remain open. No PR, merge or release.
+
 ## C34-R2 — Recovery integrity and working-note affordance
 
 - Baseline `9b8e821920cd15eb2208155e4cd29638a9317218`, branch `feature/knowledge-accessibility`. Verified code checkpoint `61eb20e4a651bb681b41ee635aa7b3d445172b12`: all five workflows SUCCESS ([Static](https://github.com/apathoid/role-orchestrator/actions/runs/49030518774), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49030518728), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49030518778), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49030518736), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49030518731)); 1218 root (1028 integration), 16 Linux PTY. Evidence-only follow-up requires its own exact-SHA checks.
