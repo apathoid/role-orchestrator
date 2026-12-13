@@ -78,7 +78,7 @@ agent()
     if (scenario === 'init-exit') process.exit(1);
     if (scenario === 'c25-limit-before') return { protocolVersion: 1, _meta: { payload: c25OverLimit() } };
     return { protocolVersion: scenario === 'bad-version' ? 2 : 1,
-      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: ['c33r1-bridge-http','c33r1-correction-mcp'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
+      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: ['c33r1-bridge-http','c33r1-correction-mcp'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
   })
   .onRequest(a.session.new, async ({ params }) => {
     if (scenario === 'c20-silent-session-new') {
@@ -91,7 +91,7 @@ agent()
       mcpUrl=params.mcpServers[0]?.url;
     }
     if (scenario==='c18-text'||scenario==='c32-r1-worker') assert.deepEqual(params.mcpServers,[]);
-    if (scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
+    if (scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
       assert.equal(params.mcpServers[0]?.type, 'http');
       mcpUrl = params.mcpServers[0].url;
     }
@@ -132,6 +132,10 @@ agent()
     if (scenario === 'events') await client.notify(c.session.update, { sessionId, update: {
       sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'after terminal' },
     } });
+    if(scenario.startsWith('c34r3-held-close-')){
+      await writeFile('r3-close.ready','');
+      return new Promise(()=>{});
+    }
     await writeFile('closed', '');
     return scenario === 'c25-limit-cleanup' ? { _meta: { payload: c25OverLimit() } } : {};
   })
@@ -154,6 +158,27 @@ agent()
     const message = (messageId, text) => client.notify(c.session.update, { sessionId, update: {
       sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text },
     } });
+    if(scenario.startsWith('c34r3-held-close-')){
+      assert.equal(kind,'controller');
+      const finalAssessment={overall:'complete',answer:'R3 complete before native cleanup'};
+      const thought=text=>client.notify(c.session.update,{sessionId,update:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text}}});
+      await thought('R3 before submission');
+      if(scenario.endsWith('-mcp')){
+        assert.ok(mcpUrl);
+        const rpc=async(name,args,id)=>JSON.parse((await(await fetch(mcpUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params:{name,arguments:args}})})).json()).result.content[0].text);
+        const first=await rpc('submit_decision',{intent:{finalAssessment:{overall:'complete',answer:'pending only'}}},1);
+        assert.equal(first.kind,'proposal_pending');
+        await thought('R3 after submission');
+        await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call',toolCallId:'r3-after',title:'R3 continued tool',status:'in_progress'}});
+        const receipt=await rpc('publish_findings',{findings:[{findingId:'r3-note',subject:'fixture',claim:'Saved after submission'}]},2);
+        assert.deepEqual(receipt,{kind:'committed',refs:['finding:r3-note']});
+        const replacement=await rpc('submit_decision',{intent:{finalAssessment},replaces:first.proposalRef},3);
+        assert.equal(replacement.kind,'proposal_pending');
+        await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call_update',toolCallId:'r3-after',status:'completed'}});
+        await message('r3-ordinary','ordinary native message');
+      }else await message('r3-result',JSON.stringify({finalAssessment}));
+      return {stopReason:'end_turn'};
+    }
     if(scenario.startsWith('c33r1-bridge-')){
       let names=[];
       if(mcpUrl){
