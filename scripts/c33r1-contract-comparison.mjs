@@ -221,7 +221,8 @@ await withOwnedRun('C33R1-comparison',async directory=>{
  // C34 changes only the common note guidance and its Controller-specific
  // explanation. Measure the exact rendered delta on the same invocation;
  // preserve every other C33 cost assertion and log unnormalized bytes too.
- const priorGuidance=await at(builds.find(b=>b.label==='R3').source,'src/application/controller-context.js');
+ const priorBuild=builds.find(b=>b.label==='R3');
+ const priorGuidance=await at(priorBuild.source,'src/application/controller-context.js');
  const currentGuidance=await at(root,'src/application/controller-context.js');
  for(const build of builds){
    const {label,sha,fixture,core,operation,snapshot,handoff,preflight,renderer}=build;
@@ -261,7 +262,9 @@ await withOwnedRun('C33R1-comparison',async directory=>{
              assert.equal(i.instructions.filter(line=>line===currentGuidance.findingUseGuidance).length,1);
              instructions=i.instructions.map(line=>line===currentGuidance.findingUseGuidance?priorGuidance.findingUseGuidance:line);
            }
-           counts.promptGuidanceDelta+=actual-Buffer.byteLength(renderer.renderInvocationPrompt({...i,instructions},'matched fixture'));
+           // The prior Decision contract is recognized by the prior renderer;
+           // a mixed-version renderer would duplicate the old contract.
+           counts.promptGuidanceDelta+=actual-Buffer.byteLength(priorBuild.renderer.renderInvocationPrompt({...i,instructions},'matched fixture'));
          }
          return i.kind==='delegate'?{dispatchCertainty:'sent',outcome:core.outcome(i.attemptId)}:fixture.final(i);}});
      try{
