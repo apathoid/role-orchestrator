@@ -1933,7 +1933,7 @@ export function createOrchestrator(deps) {
             if (received) {
               // After successful result delivery only technical cleanup facts
               // remain admissible, never a new model result or tool report.
-              if (cleanupObservationOnly && received.provenance?.kind !== 'host_transport' && received.provenance?.kind !== 'agent_exit') return;
+              if (cleanupObservationOnly && received.provenance?.kind !== 'host_transport') return;
               const providerRef = received.ref;
               const ref = providerEvidenceRef(state.operationId, attemptId, providerRef);
               const item = { ...received, ref, providerRef };
@@ -1941,7 +1941,7 @@ export function createOrchestrator(deps) {
               if (!prior) {
                 providerReports.set(providerRef, item);
                 receive(item, outcomeReturned);
-                if (cleanupObservationOnly && !outcomeReturned && !signal.aborted) cleanupRefs.push({ref,source:item.source,kind:item.provenance?.kind==='agent_exit'?'agent_exit':'output'});
+                if (cleanupObservationOnly && !outcomeReturned && !signal.aborted) cleanupRefs.push({ref,source:item.source,kind:item.provenance?.exit?.kind==='agent_exit'?'agent_exit':'output'});
                 return ref;
               }
               if (sameRecord(reportContent(prior), reportContent(item))) return ref;
