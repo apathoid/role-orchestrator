@@ -1184,6 +1184,8 @@ export function createOrchestrator(deps) {
     let lateReply;
     let recordingLate = false;
     let flushScheduled = false;
+    // Visibility after a failed receipt write is not a durability ACK.
+    let latePersistenceUnconfirmed = false;
 
     /** @type {Map<string, Observation>} */
     const providerReports = new Map();
@@ -1227,7 +1229,14 @@ export function createOrchestrator(deps) {
       const observations=registration.observations;
       known.push(...observations);
       if(registration.conflicts.length)trace(current,'attempt.observation_invalid','IDENTITY_CONFLICT',attemptId);
-      if (!reply && !observations.length){lateObservations.splice(0,samples.length);return current;}
+      if (!reply && !observations.length){
+        if(latePersistenceUnconfirmed){
+          const failure=await commit(current,current.revision,attemptId);
+          if(failure)throw failure.error;
+          latePersistenceUnconfirmed=false;
+        }
+        lateObservations.splice(0,samples.length);return current;
+      }
       const receipt = {
         kind: /** @type {const} */ ('attempt.outcome'),
         outcome: reply ? bindOutcomeEvidence(current.operationId, reply.outcome, known) : attempt.outcome,
@@ -1236,9 +1245,18 @@ export function createOrchestrator(deps) {
           event.outcome.attemptId===attemptId && event.resultRef===resultRef) ? resultRef : undefined,
       };
       if (!validModelResult(current.events,receipt)) receipt.resultRef=undefined;
+      const previouslyUnconfirmed=latePersistenceUnconfirmed;
+      latePersistenceUnconfirmed=true;
       const next=await transition(current, {
         ...receipt, findings: handoff && receiveWorkerFindings(current, receipt, reply?.findings),
       });
+      // A duplicate transition performs no commit. An applied successor, by
+      // contrast, already acknowledges the exact preceding journal prefix.
+      if(previouslyUnconfirmed && next.revision===current.revision){
+        const failure=await commit(next,next.revision,attemptId);
+        if(failure)throw failure.error;
+      }
+      latePersistenceUnconfirmed=false;
       if(lateReply===reply)lateReply=undefined;
       lateObservations.splice(0,samples.length);
       return next;
