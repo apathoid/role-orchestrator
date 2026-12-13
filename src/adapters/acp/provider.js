@@ -99,9 +99,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       }
       const stop = new AbortController();
       const signal = AbortSignal.any([stop.signal, invocation.signal]);
-      /** @type {Call} */
       /** @type {PromiseWithResolvers<ProviderResult>} */
       const ready = Promise.withResolvers();
+      /** @type {Call} */
       const call = { attemptId: invocation.attemptId, stop, result: ready.promise };
       call.finished = Promise.resolve().then(() => run(invocation, signal, observe, activity,
         cleanup => { call.cleanup = cleanup; }, result => {
