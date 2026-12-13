@@ -24,8 +24,9 @@ export async function runActionRound(selected, newlyAdmitted, actions, state, di
   const accepted = new Set(state.events.flatMap(event => event.kind === 'controller.responded'
     ? event.decision.acceptedActionIds ?? [] : []));
 
-  /** @param {Action} action @param {Promise<boolean>} [observed] @returns {Promise<boolean>} */
-  function run(action, observed) {
+  /** @param {Action} action @param {Promise<boolean>} [observed] @param {AbortSignal} [consumer] @returns {Promise<boolean>} */
+  function run(action, observed, consumer) {
+    if (consumer?.aborted) return Promise.resolve(false);
     if (terminal.has(action.actionId)) return Promise.resolve(true);
     const current = pending.get(action.actionId);
     // A previous round may have removed the shared task while an earlier
@@ -33,7 +34,7 @@ export async function runActionRound(selected, newlyAdmitted, actions, state, di
     // False is not terminal; retain the existing fresh-dispatch check if
     // the observed task no longer exists.
     if (observed && current?.completion !== observed)
-      return observed.then(confirmed => confirmed ? true : run(action));
+      return observed.then(confirmed => confirmed ? true : run(action, undefined, consumer));
     if (current) return current.completion;
     const stop = new AbortController();
     // The admission graph is acyclic. Defer recursion to a microtask for long chains.
@@ -44,13 +45,14 @@ export async function runActionRound(selected, newlyAdmitted, actions, state, di
         edge, observed: pending.get(edge.actionId)?.completion,
       }));
       for (const {edge, observed} of edges) {
+        if (stop.signal.aborted) return false;
         const predecessor = actions.get(edge.actionId);
-        if (edge.kind === 'after_model_acceptance' || !predecessor || !await run(predecessor, observed)) {
+        if (edge.kind === 'after_model_acceptance' || !predecessor || !await run(predecessor, observed, stop.signal)) {
           return stop.signal.aborted ? false : defer(action, 'INVALID_PROPOSAL', edge.actionId);
         }
         terminal.add(edge.actionId);
       }
-      return dispatch(action, stop.signal);
+      return stop.signal.aborted ? false : dispatch(action, stop.signal);
     }).then(confirmed => {
       // Publish the acknowledged fact to this round before deleting the
       // runtime task. False and rejected promises never become terminal.
