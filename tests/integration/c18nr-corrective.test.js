@@ -204,7 +204,7 @@ test('C18N-R R2 parity: history, inherited findings, ambiguous aliases and late 
   assert.deepEqual(run(good).issues,[]);
   assert.deepEqual(run(good).issues,[],'temporary finding-index mutation must not leak between proposals');
   const duplicate=run({...good,findings:[{...good.findings[0],findingId:'prior'}]});
-  assert.deepEqual(duplicate.issues[0],{path:'$.findings[0].findingId',expected:'a new finding id in this operation'});
+  assert.deepEqual(duplicate.issues[0],{path:'$.findings[0].findingId',expected:'a findingId not already in use in this Operation or batch. Previously saved notes need not be resubmitted; refer to relevant saved notes by canonical refs, or revise with a new findingId and supersedes.'});
   const missing=run({finalAssessment:{overall:'complete',answer:'pending',
     observationRefs:['evidence:late-worker']}});
   assert.deepEqual(missing.issues[0],{path:'$.finalAssessment.observationRefs[0]',expected:'an available observation in this operation'});
@@ -337,8 +337,8 @@ test('C22-R2 preflight distinguishes explicit availability from general validati
     return result.issues;
   };
   const cases=[
-    [{findings:[finding,finding],finalAssessment:assessment},'$.findings[1].findingId','a new finding id in this operation'],
-    [{findings:[{...finding,findingId:'prior'}],finalAssessment:assessment},'$.findings[0].findingId','a new finding id in this operation'],
+    [{findings:[finding,finding],finalAssessment:assessment},'$.findings[1].findingId','a findingId not already in use in this Operation or batch. Previously saved notes need not be resubmitted; refer to relevant saved notes by canonical refs, or revise with a new findingId and supersedes.'],
+    [{findings:[{...finding,findingId:'prior'}],finalAssessment:assessment},'$.findings[0].findingId','a findingId not already in use in this Operation or batch. Previously saved notes need not be resubmitted; refer to relevant saved notes by canonical refs, or revise with a new findingId and supersedes.'],
     [{finalAssessment:{...assessment,requirements:[requirement,requirement]}},'$.finalAssessment.requirements[1].requirementId','a unique requirement id in this assessment'],
     [{finalAssessment:{...assessment,observationRefs:['document']}},'$.finalAssessment.observationRefs[0]','an available observation in this operation'],
     [{finalAssessment:{...assessment,findingRefs:['document']}},'$.finalAssessment.findingRefs[0]','an available finding in this operation'],
