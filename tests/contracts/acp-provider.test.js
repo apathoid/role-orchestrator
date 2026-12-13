@@ -1835,7 +1835,7 @@ for(const mode of ['legacy','text','mcp','fallback'])test('C33-R1 actual ACP cor
 for(const delivery of ['text','mcp'])test('C34R3 F07 ready native result survives deadline during session.close: '+delivery,{...linux,timeout:15000},()=>withOwnedRun('C34R3-held-close',async cwd=>{
   const directory=join(cwd,'state');await mkdir(directory);
   const store=createLocalStateStore(directory);await store.open();
-  const endpoint=provider(cwd,'c34r3-held-close-'+delivery,{controllerIntent:delivery,mcpBridge:delivery==='mcp'});
+  const endpoint=provider(cwd,'c34r3-held-close-'+delivery,{controllerIntent:delivery==='mcp'?'prefer_mcp':'text',mcpBridge:delivery==='mcp'});
   let deadline,dispatches=0,unsub;const activity=[];
   const fx=setup({store,profile,provider:endpoint,maxInvocations:3,invocationTimeoutMs:10000,
     schedule(ms,callback){
@@ -1860,7 +1860,7 @@ for(const delivery of ['text','mcp'])test('C34R3 F07 ready native result survive
     if(delivery==='mcp'){
       assert.ok(activity.some(e=>e.kind==='reasoning'&&e.payload.content.text==='R3 before submission'));
       assert.ok(activity.some(e=>e.kind==='reasoning'&&e.payload.content.text==='R3 after submission'));
-      assert.ok(activity.some(e=>e.kind==='tool_call'&&e.payload.toolCallId==='r3-after'));
+      assert.ok(activity.some(e=>e.kind==='tool'&&e.nativeKind==='tool_call'&&e.payload.toolCallId==='r3-after'));
       assert.equal(saved.events.filter(e=>e.kind==='findings.published').length,1);
     }
     assert.equal(decodeSnapshot(encodeSnapshot(saved)).kind,'accepted');
