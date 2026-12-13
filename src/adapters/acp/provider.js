@@ -100,6 +100,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       const stop = new AbortController();
       const signal = AbortSignal.any([stop.signal, invocation.signal]);
       /** @type {Call} */
+      /** @type {PromiseWithResolvers<ProviderResult>} */
       const ready = Promise.withResolvers();
       const call = { attemptId: invocation.attemptId, stop, result: ready.promise };
       call.finished = Promise.resolve().then(() => run(invocation, signal, observe, activity,
@@ -793,7 +794,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         // Native end_turn alone is insufficient while proposal finalization runs.
         if (result.outcome.terminal === 'completed' && !signal.aborted) {
           result.outcome.outputRefs = refs.slice();
-          complete(structuredClone(result));
+          complete({...result,outcome:{...result.outcome,diagnostics:result.outcome.diagnostics.map(item=>({...item}))}});
         }
         return result;
       } finally {
