@@ -484,7 +484,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
         // Preserve the pre-C18N front-page ordering for existing context and
         // external tools. Keep control discoverable near the front; new optional
         // evidence tools follow, without shadowing or hiding old tool IDs.
-        /** @type {{name:string|undefined,description:string,inputSchema:Record<string,unknown>,annotations?:{readOnlyHint:boolean}}[]} */
+        /** @type {{name:string|undefined,description:string,inputSchema:Record<string,unknown>,annotations?:{readOnlyHint:boolean,destructiveHint?:boolean,openWorldHint?:boolean}}[]} */
         const tools = [
           ...(contextAccess ? [{...listTool,name:contextListToolName},{...fetchTool,name:contextFetchToolName}] : []),
           ...(pendingDecision ? [{...decisionTool,name:decisionToolName}] : []),
@@ -496,7 +496,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
         const originalCount = tools.length;
         if (contextBatchToolName) tools.push({...contextBatchTool,name:contextBatchToolName});
         if (evidenceBatchToolName) tools.push({...evidenceBatchTool,name:evidenceBatchToolName});
-        if(publicationToolName)tools.push({...publicationTool,name:publicationToolName,annotations:{readOnlyHint:false}});
+        if(publicationToolName)tools.push({...publicationTool,name:publicationToolName,annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}});
         const cursor = params?.cursor === undefined ? 0 :
           typeof params.cursor === 'string' && /^[0-9]+$/.test(params.cursor) ? Number(params.cursor) : -1;
         if (cursor < 0 || cursor > tools.length) { error = { code: -32602, message: 'Invalid cursor' }; break; }
