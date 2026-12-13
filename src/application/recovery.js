@@ -39,6 +39,12 @@ export async function lookupAttempt(state, attempt, current, signal) {
   if (parsed.kind !== 'accepted' || parsed.value.attemptId !== attempt.attemptId ||
       !['not_sent', 'sent', 'unknown'].includes(reply.dispatchCertainty) ||
       (reply.dispatchCertainty === 'not_sent' && parsed.value.effect !== 'none')) return { status: 'unavailable' };
-  if (parsed.value.terminal === 'unknown') return { status: 'unresolved' };
+  if (parsed.value.terminal === 'unknown') {
+    // Terminal certainty and effect certainty are independent. Retain the
+    // established effect without presenting the lookup as resolved.
+    return parsed.value.effect === 'confirmed'
+      ? { status: 'unresolved', result: { outcome: parsed.value, dispatchCertainty: reply.dispatchCertainty } }
+      : { status: 'unresolved' };
+  }
   return { status: 'reported', result: { outcome: parsed.value, dispatchCertainty: reply.dispatchCertainty } };
 }
