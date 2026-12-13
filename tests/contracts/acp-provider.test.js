@@ -121,6 +121,7 @@ test('ACP selects the exact model and closes the negotiated native session', lin
     assert.equal((await rejected.completion).outcome.diagnostics[0].code, 'CAPABILITY_UNAVAILABLE');
     await using call = await invoke(endpoint, { profile: { ...profile, model: 'other' } });
     assert.equal((await call.completion).output, 'other');
+    await call.close();
     const fact = call.observations.find(item => item.ref === 'acp-process').value;
     assert.equal(fact.teardown, 'after_exchange');
     assert.equal(fact.errors.stdout, undefined);
@@ -1302,6 +1303,7 @@ test('C25 TR04 typed cleanup failure does not revoke a trusted result',{...linux
     const result=await call.completion;
     assert.equal(result.outcome.terminal,'completed');
     assert.equal(result.output,'native work completed');
+    await call.close();
     assert.ok(call.observations.some(o=>o.ref==='acp-receive-limit'&&o.value.phase==='cleanup'));
   }));
 
@@ -1414,6 +1416,7 @@ test('C25 TR04 process cleanup error is not loss of an already trusted terminal 
       const result=await call.completion;
       assert.equal(result.outcome.terminal,'completed');
       assert.equal(result.output,'native work completed');
+      await call.close();
       assert.equal(call.observations.find(o=>o.ref==='acp-cleanup-signal')?.value.code,'EPERM');
       assert.ok(injected);
       // The actual SIGKILL was sent before the injected error. At process
