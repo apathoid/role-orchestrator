@@ -52,3 +52,16 @@ for(const independentlySelected of [false,true])test('C34R3 F08 withdrawal durin
     assert.deepEqual(calls.sort(),independentlySelected?['B','C']:['B']);
   }finally{release.resolve();await running;}
 });
+
+test('C34R3 F08 cancelled consumer does not retry an earlier shared false predecessor after its task disappears',async()=>{
+  const a=action('A',['B']),b=action('B'),gate=Promise.withResolvers();
+  const calls=[],pending=new Map([['B',{stop:new AbortController(),completion:gate.promise}]]);
+  // Capture an existing predecessor, then let its old runtime task disappear.
+  const running=runActionRound([a],[],new Map([a,b].map(x=>[x.actionId,x])),target(),
+    async item=>{calls.push(item.actionId);return true;},async()=>false,pending,'all_requested',false);
+  await Promise.resolve();
+  pending.get('A').stop.abort();
+  pending.delete('B');gate.resolve(false);
+  await running;
+  assert.deepEqual(calls,[]);
+});
