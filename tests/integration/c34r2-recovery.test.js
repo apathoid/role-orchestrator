@@ -4,6 +4,8 @@ import {setup,final} from '../fixtures/application.js';
 import {request,outcome} from '../fixtures/core.js';
 import {applyEvent,createOperation,noEffectRetryAllowed,resolveOutcome} from '../../src/core/operation.js';
 import {createAuthorityGrant} from '../../src/main/index.js';
+import * as fs from 'node:fs/promises';
+import {createLocalStateStore} from '../../src/adapters/state/local-store.js';
 import {createOperationStateStore} from '../../src/adapters/state/operation-store.js';
 import {withOwnedRun} from '../../scripts/owned-run.mjs';
 import {decodeSnapshot,encodeSnapshot} from '../../src/core/snapshot.js';
@@ -455,3 +457,65 @@ test('C34R21 unknown-terminal confirmed lookup survives later contradiction and 
     assert.equal(decodeSnapshot(encodeSnapshot(saved)).kind,'accepted');
   }finally{await fx.api.close();}
 });
+
+test('C34R21 visible late observation prefix requires ACK even when next queued flush has no new body', {timeout:15000},()=>withOwnedRun('C34R21-late-ack',async directory=>{
+  const ready=Promise.withResolvers(),reply=Promise.withResolvers(),closing=Promise.withResolvers(),
+    grace=Promise.withResolvers(),detached=Promise.withResolvers(),failed=Promise.withResolvers();
+  let send,attemptId,hold=false,armRead=false,armSync=false,failures=0,acks=0;
+  const commits=[];
+  const local=createLocalStateStore(directory,{...fs,async open(path,...args){
+    const handle=await fs.open(path,...args);
+    if(path===directory){
+      const sync=handle.sync.bind(handle);
+      handle.sync=async()=>{
+        if(armSync&&failures<2){failures++;throw new Error('injected directory sync failure');}
+        await sync();
+        if(armSync)acks++;
+      };
+    }
+    return handle;
+  }});
+  await local.open();
+  const sample=id=>({ref:id,kind:'provider_tool',sourceId:'native',completeness:'complete',value:id});
+  const store={...local,async load(id){
+    const loaded=await local.load(id);
+    if(armRead){
+      armRead=false;
+      // The load resolves inspect(), whose finally clears flushScheduled.
+      // Queue a genuine native callback after that finally but before the
+      // awaiting flush borrows its prefix. Both bodies are in the first
+      // receipt, and the callback has queued a second existing flush.
+      queueMicrotask(()=>queueMicrotask(()=>queueMicrotask(()=>send(sample('second')))));
+    }
+    return loaded;
+  },async commit(id,revision,next,...rest){
+    if(armSync)commits.push({revision,next:next.revision});
+    return local.commit(id,revision,next,...rest);
+  }};
+  const fx=setup({store,maxInvocations:1,invocationTimeoutMs:null,
+    schedule(ms,callback){assert.equal(ms,2000);grace.resolve(callback);return()=>{};},
+    close(){if(hold){closing.resolve();return detached.promise;}},
+    emit(event){if(event.eventName==='attempt.late_outcome_commit_failed')failed.resolve();},
+    async respond(inv,_n,observe){
+      attemptId=inv.attemptId;send=observe;hold=true;ready.resolve();await reply.promise;
+      return {outcome:outcome(attemptId,{terminal:'unknown',effect:'unknown'}),dispatchCertainty:'unknown'};
+    }});
+  try{
+    const running=await fx.api.submit(request());await ready.promise;
+    await fx.api.cancel(running.operation.operationId);await closing.promise;(await grace.promise)();
+    const cancelled=await running.completion;assert.equal(cancelled.status,'cancelled');
+    armRead=true;armSync=true;send(sample('first'));
+    await failed.promise;
+    // The existing serialized resume read follows both queued late flushes.
+    const saved=await(await fx.api.resume(cancelled.operationId)).completion;
+    const receipts=saved.events.filter(e=>e.kind==='attempt.outcome'&&e.late&&e.observations?.some(o=>o.providerRef==='first'));
+    assert.equal(receipts.length,1);
+    assert.deepEqual(receipts[0].observations.map(o=>o.providerRef),['first','second'],'Both callbacks must be in the first borrowed prefix');
+    assert.equal(failures,2);
+    assert.equal(commits.length,3,'Visible equality must not bypass exact-prefix ACK');
+    assert.equal(commits[1].revision,commits[1].next);
+    assert.equal(commits[2].revision,commits[2].next);
+    assert.equal(acks,1);
+    assert.equal(decodeSnapshot(encodeSnapshot(saved)).kind,'accepted');
+  }finally{armSync=false;reply.resolve();detached.resolve();await fx.api.close();await local.close();}
+}));
