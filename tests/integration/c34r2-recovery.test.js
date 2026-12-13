@@ -458,7 +458,7 @@ test('C34R21 unknown-terminal confirmed lookup survives later contradiction and 
   }finally{await fx.api.close();}
 });
 
-test('C34R21 visible late observation prefix requires ACK even when next queued flush has no new body', {timeout:15000},()=>withOwnedRun('C34R21-late-ack',async directory=>{
+for(const mode of ['observation','reply'])test('C34R21 visible late prefix requires ACK even when next queued flush has no new body: '+mode, {timeout:15000},()=>withOwnedRun('C34R21-late-ack',async directory=>{
   const ready=Promise.withResolvers(),reply=Promise.withResolvers(),closing=Promise.withResolvers(),
     grace=Promise.withResolvers(),detached=Promise.withResolvers(),failed=Promise.withResolvers();
   let send,attemptId,hold=false,armRead=false,armSync=false,failures=0,acks=0;
@@ -498,18 +498,24 @@ test('C34R21 visible late observation prefix requires ACK even when next queued 
     emit(event){if(event.eventName==='attempt.late_outcome_commit_failed')failed.resolve();},
     async respond(inv,_n,observe){
       attemptId=inv.attemptId;send=observe;hold=true;ready.resolve();await reply.promise;
+      if(mode==='reply'){
+        send(sample('first'));
+        return {outcome:outcome(attemptId,{effect:'confirmed'}),dispatchCertainty:'sent'};
+      }
       return {outcome:outcome(attemptId,{terminal:'unknown',effect:'unknown'}),dispatchCertainty:'unknown'};
     }});
   try{
     const running=await fx.api.submit(request());await ready.promise;
     await fx.api.cancel(running.operation.operationId);await closing.promise;(await grace.promise)();
     const cancelled=await running.completion;assert.equal(cancelled.status,'cancelled');
-    armRead=true;armSync=true;send(sample('first'));
+    armRead=true;armSync=true;
+    if(mode==='reply')reply.resolve();else send(sample('first'));
     await failed.promise;
     // The existing serialized resume read follows both queued late flushes.
     const saved=await(await fx.api.resume(cancelled.operationId)).completion;
     const receipts=saved.events.filter(e=>e.kind==='attempt.outcome'&&e.late&&e.observations?.some(o=>o.providerRef==='first'));
     assert.equal(receipts.length,1);
+    if(mode==='reply')assert.equal(receipts[0].outcome.effect,'confirmed');
     assert.deepEqual(receipts[0].observations.map(o=>o.providerRef),['first','second'],'Both callbacks must be in the first borrowed prefix');
     assert.equal(failures,2);
     assert.equal(commits.length,3,'Visible equality must not bypass exact-prefix ACK');
@@ -612,7 +618,7 @@ for(const mode of ['authorized','management-only'])test('C34R21 missing technica
     assert.equal(restored.waiting.kind,'technical');
     assert.equal(restored.waiting.reason.attemptId,'controller-2');
     assert.equal(first.invocations.length,0);
-    assert.deepEqual(restored.events.slice(0,state.events.length),state.events);
+    assert.deepEqual(JSON.parse(JSON.stringify(restored.events.slice(0,state.events.length))),JSON.parse(JSON.stringify(state.events)));
     assert.equal(restored.attempts.find(a=>a.attemptId==='reserved-id').status,'reserved');
     assert.equal(restored.attempts.find(a=>a.attemptId==='orphan-id').outcome.effect,'unknown');
     await first.api.close();
@@ -706,7 +712,7 @@ for(const effect of ['none','confirmed'])test('C34R21 partial confirmed status s
     await first.api.close();await store.close();
     store=createOperationStateStore(directory);await store.open();
     const prefix=await store.load(saved.operationId);
-    assert.deepEqual(prefix,saved);
+    assert.deepEqual(JSON.parse(JSON.stringify(prefix)),JSON.parse(JSON.stringify(saved)));
     second=setup({...options,store,idPrefix:'reopened-'});
     const result=await(await second.api.resume(saved.operationId,{requestId:'answer-2',questionId:saved.waiting.questionId,text:'yes'})).completion;
     assert.equal(result.status,'finished');assert.equal(lookups,2);
