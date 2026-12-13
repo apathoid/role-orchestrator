@@ -373,3 +373,42 @@ Expanded tests `4e794a47e69c4cfe83dd541c5e028834e01c6bc5`, `c453963d75f50d097b60
 | E18 | Documented to this checkpoint; final evidence and remaining gaps must match actual CI, not inherited PASS. |
 
 A235–A254 and earlier R2 dispositions remain scoped to their recorded evidence. F06 same-Operation lookup barrier and C34R1-E07 reference existence limitation remain open. No new native runs; earlier reported N34 observations and prior native obligations unchanged. Local Git checkout was blocked by DNS and local Node was not the project's Node24; verification uses existing GitHub Actions. No PR, merge or release authorization.
+
+
+## 15. C34-R3 — Knowledge Usability & Native Presentation Integrity
+
+Baseline `fd2f982c654aa193e3f29778ec82b54d09fbd23e`, existing C34 branch. Scope R3.0–R3.8, A235–A254 and C34R3-E01–E30. Baseline five workflows SUCCESS, 1227 root tests and 16 Linux PTY. No merge, PR or release authorization.
+
+The supplied native reviews report independent publication in explicit controls, but no voluntary publication in natural cloud scenarios. The local-small run reported 9 Invocations, 8 rejected proposals (4 duplicate Finding identities), 5 successful publications, 57m33s and approximately 215605 generated tokens. These motivate usability changes, not a frequency KPI. Actual OpenCode version, tool representation and review-guard cause are not established by the available material. No approval policy is changed; see NATIVE_ACCEPTANCE.
+
+| Item | Disposition and evidence |
+| --- | --- |
+| R3.1–R3.2 | Implemented at guidance checkpoint `47c35b445205` and diagnostic checkpoint `e803c8d9b073`. Findings are reusable working knowledge; new notes can be preserved during work or with ordinary results. Saved notes survive independently of citation. Canonical example note-1 → finding:note-1. Duplicate ID diagnostics remain generic and retain authoritative rejection and exact retry. No automatic rewriting. |
+| R3.3 | Truthful publication mutation annotations: readOnlyHint false, destructiveHint false, openWorldHint false, no idempotentHint (exact retry is scoped). Actual review guard remains UNVERIFIED; no native permission bypass. |
+| R3.4 | Existing committedDiagnostic → scoped execution → ACP/CLI path retained. Added subprocess tests with Controller and Worker publication barriers, exact retry, rejected identity, inline/notices/unsupported negotiation, history and CLI modes. Candidate verification pending; no new event bus. |
+| R3.5 | Native thought/tool activity is separate from pending proposal and raw result text. Actual SDK fixture publishes and replaces after submission; no unconditional agent_message_chunk forwarding. The user's observed silent periods remain UNVERIFIED. |
+| R3.6 | No OpenCode-specific prompt/runtime changes. Exact model/provider wire discovery, JavaScript runtime and review-policy diagnostics require native environment. |
+| F07 | CONFIRMED: actual ACP text and MCP held session.close plus deterministic deadline reproduced waiting instead of finished at `d2f9dc17782c`, [provider RED](https://github.com/apathoid/role-orchestrator/actions/runs/49125650802/job/151116744342). Candidate fix `2acb832eeab6` delivers only fully materialized completed result before owned cleanup; existing close holds detachment; `e7f743dbdec8` retains technical cleanup evidence without reopening result admission. Full regression required. |
+| F08 | CONFIRMED at traversal seam, [RED](https://github.com/apathoid/role-orchestrator/actions/runs/49124840690/job/151114171845), `05d957a88ee2`. Fix `4535a2888779` checks the consumer stop signal across awaited predecessors and before dispatch, preserving independently authorized tasks. Expanded actual Coordinator historical predecessor/withdrawal test passes in intermediate integration (sole failure unrelated old diagnostic expectation). |
+| F09 | CONFIRMED in same RED run: rejected shared snapshot load returns missing even after authority revocation. Fix `aedfa784a805`: recheck scope on rejected snapshot and artifact read/presence/range; existing payload vs missing, denied/closed reasons. Expanded tests pass in intermediate integration; no new ACL or metadata disclosure. |
+| F10 | DESIGN LIMITATION / NO CHANGE: real LocalStateStore test interrupts eight distinct 1024-byte captures after blob write before observation registration; eight blobs / 8192 bytes remain after close/reopen and retention maintenance at zero maxBytes. Existing retention selects published attributable blobs, not every unbound blob. Do not remove live/late/uncertain capture solely by reference absence. No broad total-disk guarantee or GC introduced. |
+
+### Acceptance dispositions (candidate, not final PASS)
+
+| Criteria | Disposition |
+| --- | --- |
+| E01 | F07–F09 reproduced at their stated boundaries; F10 measured; real-client causes and native OpenCode metadata unavailable. |
+| E02–E06 | Guidance implemented; ordinary result and during-work affordances, no usage or citation requirement. |
+| E07–E10 | Generic diagnostic, example and correction tests; no new identity, persistence, preflight or admission semantics. |
+| E11 | UNVERIFIED native review-guard cause. |
+| E12–E13 | Truthful annotations, alias test, no permission-policy changes; native effect UNVERIFIED. |
+| E14–E18 | ACP/CLI live and replay candidate tests; previous ACK/uncertain controls retained. Attached CLI and subsequent uncertain live-presentation acknowledgement not independently covered by the new subprocess scenarios. |
+| E19–E20 | SDK post-proposal activity test; native text boundary unchanged; candidate verification pending. Full A01–A15 cross-product not established. |
+| E21–E22 | Exact OpenCode environment UNVERIFIED; no artificial native tool runtime. |
+| E23 | F07 reproduced, corrected candidate; exact-head regression required. |
+| E24–E25 | Intermediate representative GREEN for F08/F09; exact-head regression required. |
+| E26 | Measured F10, NO CHANGE to retention architecture. |
+| E27–E29 | OPEN pending exact final CI and comparative checks. Existing prior RED/GREEN controls not waived. |
+| E30 | User-reported evidence and retest procedure recorded; final native model/provider/client verification OPEN. |
+
+C34R1-E07 and F06 remain OPEN. Historical Assessment deduplication remains NO CHANGE. No separate knowledge lifecycle, scheduler, Store, permission or presentation system. The implementation uses GitHub API and existing Node24/Nix CI; local checkout unavailable due to DNS. No inference-quality or native overhead claim from synthetic fixtures.
