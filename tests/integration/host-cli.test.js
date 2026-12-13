@@ -3,6 +3,9 @@ import { mkdir, readdir, readFile, writeFile, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { spawn as spawnProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { withOwnedRun } from '../../scripts/owned-run.mjs';
 
 const entry = fileURLToPath(new URL('../../src/main/cli.js', import.meta.url));
@@ -270,4 +273,32 @@ test('C33-R2 actual CLI local resume publishes correlated settlement and exact f
     assert.deepEqual(await store.load(id),finished);
     await store.assertOperationIdle(id);
   }finally{await store.releaseOperation(id);await store.close();}
+}));
+
+for(const mode of ['compact','detailed','debug'])test('C34R3 CLI publication visible during Controller and Worker work: '+mode,{timeout:15000},()=>withOwnedRun('C34R3-cli-'+mode,async cwd=>{
+  const config=join(cwd,'config.json');
+  await writeFile(config,JSON.stringify({schemaVersion:1,controllerProfile:'primary',profiles:{primary:{provider:'test',model:'fixture'},worker:{provider:'test',model:'fixture'}},
+    providers:{test:{adapter:'host-fixture'}},storage:{directory:'state'},plugins:[{id:'host-fixture',module:fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url))}]}));
+  const child=spawnProcess(process.execPath,[entry,'run','r3-publish','--config',config,'--format','json','--presentation',mode],{cwd,stdio:['ignore','pipe','pipe']});
+  let stdout='',stderr='',ended=false;
+  child.stdout.on('data',data=>{stdout+=data;});child.stderr.on('data',data=>{stderr+=data;});
+  const done=once(child,'close').then(result=>{ended=true;return result;});
+  try{
+    for(const id of ['r3-controller','r3-worker']){
+      const deadline=Date.now()+5000;
+      while(!stderr.includes('R3 durable '+id)){
+        assert.ok(!ended,'native work ended before publication visibility: '+stderr);
+        assert.ok(Date.now()<deadline,'publication did not reach CLI: '+stderr);
+        await delay(10);
+      }
+      assert.equal(ended,false);
+      await writeFile(join(cwd,id+'.release'),'');
+    }
+    const [code]=await done;
+    assert.equal(code,0,stderr);
+    const result=JSON.parse(stdout);assert.equal(result.assessment.answer,'R3 final');
+    for(const id of ['r3-controller','r3-worker'])assert.equal(stderr.split('R3 durable '+id).length-1,1);
+    assert.ok(!stderr.includes('R3 rejected body'));
+    assert.ok(!stdout.includes('R3 durable'));
+  }finally{if(!ended)child.kill('SIGKILL');await done;}
 }));
