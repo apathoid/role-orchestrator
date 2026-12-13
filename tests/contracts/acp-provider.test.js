@@ -1831,3 +1831,38 @@ for(const mode of ['legacy','text','mcp','fallback'])test('C33-R1 actual ACP cor
     assert.equal(result.events.filter(event=>event.kind==='controller.invalid_proposal').length,1);
   }finally{await fx.api.close();await store.close();}
 }));
+
+for(const delivery of ['text','mcp'])test('C34R3 F07 ready native result survives deadline during session.close: '+delivery,{...linux,timeout:15000},()=>withOwnedRun('C34R3-held-close',async cwd=>{
+  const directory=join(cwd,'state');await mkdir(directory);
+  const store=createLocalStateStore(directory);await store.open();
+  const endpoint=provider(cwd,'c34r3-held-close-'+delivery,{controllerIntent:delivery,mcpBridge:delivery==='mcp'});
+  let deadline,dispatches=0,unsub;const activity=[];
+  const fx=setup({store,profile,provider:endpoint,maxInvocations:3,invocationTimeoutMs:10000,
+    schedule(ms,callback){
+      if(ms===2000){const timer=setTimeout(callback,ms);return()=>clearTimeout(timer);}
+      deadline=callback;return()=>{deadline=undefined;};
+    },emit(event){if(event.eventName==='controller.requested')dispatches++;}});
+  try{
+    const running=await fx.api.submit(request({workspaceContext:{cwd}}),id=>{
+      unsub=fx.api.subscribeActivity({operationId:id},event=>activity.push(event));
+    });
+    await ready(cwd,'r3-close.ready');
+    // Native close has received its request only after fully materialized
+    // output / proposal finalization. Fire the still-live execution timer.
+    deadline?.();
+    const saved=await running.completion;
+    await unsub?.finish?.();
+    assert.equal(saved.status,'finished');
+    assert.equal(saved.assessment.answer,'R3 complete before native cleanup');
+    assert.equal(dispatches,1);
+    assert.equal(saved.events.filter(e=>e.kind==='controller.responded').length,1);
+    assert.equal(saved.attempts[0].outcome.terminal,'completed');
+    if(delivery==='mcp'){
+      assert.ok(activity.some(e=>e.kind==='reasoning'&&e.payload.content.text==='R3 before submission'));
+      assert.ok(activity.some(e=>e.kind==='reasoning'&&e.payload.content.text==='R3 after submission'));
+      assert.ok(activity.some(e=>e.kind==='tool_call'&&e.payload.toolCallId==='r3-after'));
+      assert.equal(saved.events.filter(e=>e.kind==='findings.published').length,1);
+    }
+    assert.equal(decodeSnapshot(encodeSnapshot(saved)).kind,'accepted');
+  }finally{unsub?.();await fx.api.close();await store.close();}
+}));
