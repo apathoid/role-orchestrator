@@ -162,7 +162,19 @@ test('C34R4 recommended practice reaches actual Controller and Worker Invocation
       assert.match(detail,/reduce separate calls/);
       assert.match(detail,/while your investigation continues/);
       const input={...inv,...(role==='controller'&&{controllerDelivery:'intent_mcp',controllerDecisionToolName:bridge.decisionToolName})};
-      const prompts=[renderInvocationPrompt(input,detail),renderCodexPrompt(input,'fixture',true,undefined,bridge)];
+      const prompts=[renderInvocationPrompt(input,detail)];
+      if(role==='delegate')prompts.push(renderCodexPrompt(inv,'fixture',true,undefined,bridge));
+      else{
+        const knowledge=await startMcpBridge({...inv,externalTools});
+        try{
+          assert.equal(knowledge.decisionToolName,undefined);
+          assert.equal(knowledge.publicationToolName,bridge.publicationToolName);
+          for(const controllerDelivery of [undefined,'intent_text']){
+            const textInput={...inv,controllerDelivery};
+            prompts.push(renderInvocationPrompt(textInput,retrievalDetail(true,knowledge,role)),renderCodexPrompt(textInput,'fixture',true,undefined,knowledge));
+          }
+        }finally{knowledge.close();}
+      }
       for(const prompt of prompts){
         assert.ok(prompt.includes(JSON.stringify(findingUseGuidance)));
         assert.ok(names.every(name=>prompt.includes(name)));
