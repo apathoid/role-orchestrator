@@ -1941,7 +1941,7 @@ export function createOrchestrator(deps) {
               if (!prior) {
                 providerReports.set(providerRef, item);
                 receive(item, outcomeReturned);
-                if (cleanupObservationOnly && !outcomeReturned && !signal.aborted) cleanupRefs.push({ref,source:item.source,kind:item.provenance?.exit?.kind==='agent_exit'?'agent_exit':'output'});
+                if (cleanupObservationOnly && !outcomeReturned && !signal.aborted) cleanupRefs.push({ref,source:'host_observed',kind:item.provenance?.exit?.kind==='agent_exit'?'agent_exit':'output'});
                 return ref;
               }
               if (sameRecord(reportContent(prior), reportContent(item))) return ref;
