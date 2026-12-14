@@ -5002,6 +5002,15 @@ for(const mode of ['inline','notices','unsupported'])test('C34R3 publication is 
     assert.equal(updates.filter(x=>x.content?.text==='R3 final').length,1);
     assert.ok(!JSON.stringify(updates).includes('R3 rejected body'));
   }finally{for(const id of ['r3-controller','r3-worker'])await writeFile(join(cwd,id+'.release'),'');await host.close();}
+  // Unsupported live presentation is not permission to lose durable knowledge.
+  const reader=createOperationStateStore(join(cwd,'state'));await reader.open();
+  try{
+    const entries=await reader.list();
+    assert.equal(entries.length,1);
+    const state=entries[0];
+    assert.equal(state.status,'finished');
+    assert.deepEqual(state.events.filter(e=>e.kind==='findings.published').flatMap(e=>e.findings.map(f=>f.findingId)),['r3-controller','r3-worker']);
+  }finally{await reader.close();}
   const reopened=launch(cwd,config,app=>app,flags);
   try{
     await initialize(reopened);
