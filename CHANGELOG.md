@@ -4,6 +4,9 @@ Current operational status: [roadmap STATUS](https://github.com/apathoid/role-or
 
 ## Unreleased — C34 — Knowledge accessibility
 
+- Recommend preserving useful focused Findings throughout research, distinguishing recorded supporting observations from file citations, selectively retrieving saved records and revising notes with supersedes. Retain all ordinary-result and native-context paths, model choice and scope. Adopt the tested R4 B wording unchanged; reported native evidence supports adoption, not a universal efficiency claim.
+- Describe Controller proposal registration as a non-destructive closed-world mutation through the actual negotiated MCP alias, without asserting read-only/idempotency or bypassing native approvals. Fit optional hints without changing bounded discovery or existing hints. Deliver the missing committed presentation when an earlier uncertain own publication is explicitly acknowledged, preserving the original journal identity without duplicating Findings or requiring new calls.
+
 - Clarify Findings as reusable working knowledge and distinguish new IDs from canonical references. Preserve independently saved notes without resubmission or mandatory citation; improve generic duplicate-ID correction guidance. Advertise publication as a non-destructive closed-world mutation, not read-only; preserve native approval policy.
 - Preserve fully assembled ACP results before owned cleanup, prevent cancelled dependency traversals from starting additional work, and recheck shared access after failed reads while distinguishing missing sources from technical unavailability. Existing provider detachment, admission and Store boundaries remain authoritative. Add live ACP/CLI publication regression fixtures; native model and review-guard retest remains open.
 
