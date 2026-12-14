@@ -9,6 +9,9 @@ import {createLocalStateStore} from '../../src/adapters/state/local-store.js';
 import {createOperationStateStore} from '../../src/adapters/state/operation-store.js';
 import {withOwnedRun} from '../../scripts/owned-run.mjs';
 import {decodeSnapshot,encodeSnapshot} from '../../src/core/snapshot.js';
+import {createEventStream} from '../../src/application/events.js';
+import {cliPresentation} from '../../src/hosts/cli-presentation.js';
+import {acpExecutionInline,acpExecutionNotices} from '../../src/hosts/presentation.js';
 
 function interruptedStore(){
   const states=new Map();
@@ -314,8 +317,14 @@ test('C34R2 own uncertain publication can explicitly confirm a later prefix with
   const store=createOperationStateStore(directory);await store.open();
   const uncertain=Promise.withResolvers(),successor=Promise.withResolvers(),done=Promise.withResolvers();
   let lost=false,confirmations=0,ownRef,turn=0;
+  const stream=createEventStream(),published=[],inline=[],notices=[],cliText=[];
+  const cli=cliPresentation('compact',async value=>{cliText.push(typeof value==='string'?value:value.map(x=>x.text).join(''));});
+  let subscription;
   const note=(id,supports=[])=>({findings:[{findingId:id,subject:'fixture',claim:'Claim '+id,supports}]});
-  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+  const fx=setup({committedDiagnostic(event,findings,fact){
+    if(event.eventName==='findings.published')published.push({event,findings});
+    stream.emit(event,findings,fact);
+  },store:{...store,async commit(id,revision,next,...rest){
     const event=next.events.at(-1);
     if(revision===next.revision)confirmations++;
     const committed=await store.commit(id,revision,next,...rest);
@@ -331,16 +340,19 @@ test('C34R2 own uncertain publication can explicitly confirm a later prefix with
           const input=note('own',[ownRef]);
           assert.deepEqual(await inv.publishFindings(input),{kind:'uncertain',reason:'durability_unconfirmed'});
           assert.equal((await inv.contextAccess.fetch('finding:own')).reason,'denied');
+          assert.equal(published.length,0);
           const initial=inv.contextAccess.list();
           uncertain.resolve();await successor.promise;
           // Actual successor ACK alone is not delivered to this Invocation.
           // An explicit retry may confirm the exact existing prefix through
           // the existing Store boundary, never from revision comparison alone.
+          assert.deepEqual(published.flatMap(x=>x.findings.map(f=>f.findingId)),['foreign']);
           const before=confirmations;
           assert.deepEqual(await inv.publishFindings(input),{kind:'previously_committed',refs:['finding:own']});
           assert.equal(confirmations,before+1);
           assert.deepEqual(await inv.publishFindings(input),{kind:'previously_committed',refs:['finding:own']});
           assert.equal(confirmations,before+1);
+          assert.deepEqual(published.flatMap(x=>x.findings.map(f=>f.findingId)),['foreign','own']);
           assert.equal((await inv.contextAccess.fetch('finding:own')).kind,'available');
           assert.equal((await inv.contextAccess.fetch(ownRef)).item.value,'Own source');
           assert.equal((await inv.contextAccess.fetch('finding:foreign')).reason,'denied');
@@ -359,11 +371,28 @@ test('C34R2 own uncertain publication can explicitly confirm a later prefix with
     return final(inv,{contextCursor:cursor(inv)});
   }});
   try{
-    const saved=await(await fx.api.submit(request())).completion;
+    const saved=await(await fx.api.submit(request(),id=>{
+      cli.accepted(id);
+      subscription=stream.subscribe(async(event,findings,fact)=>{
+        inline.push(...acpExecutionInline(event,findings,'compact',fact));
+        notices.push(...acpExecutionNotices(event,findings,'compact',fact));
+        await cli.notice({channel:'execution',event,findings,fact});
+      },{operationId:id});
+    })).completion;
+    await subscription.finish();
     assert.equal(saved.status,'finished');assert.deepEqual(fx.respondErrors,[]);
     assert.equal(saved.events.filter(e=>e.kind==='findings.published').length,2);
     assert.equal(saved.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ownRef).length,1);
-  }finally{uncertain.resolve();successor.resolve();done.resolve();await fx.api.close();await store.close();}
+    const index=saved.events.findIndex(e=>e.kind==='findings.published'&&e.findings[0].findingId==='own');
+    const original=saved.events[index];
+    const report=published.find(x=>x.findings[0].findingId==='own').event;
+    assert.equal(report.eventId,original.eventId);assert.equal(report.sequence,index+1);
+    for(const updates of [inline,notices]){
+      const entries=updates.filter(x=>x._meta?.roleOrchestratorSource?.findingId==='own');
+      assert.equal(entries.length,1);assert.equal(entries[0]._meta.roleOrchestratorSource.eventId,original.eventId);
+    }
+    assert.equal(cliText.join('').split('Claim own').length-1,1);
+  }finally{uncertain.resolve();successor.resolve();done.resolve();subscription?.();cli.close();stream.close();await fx.api.close();await store.close();}
 }));
 
 test('C34R2 measured existing optional lookup barrier: independent Operation proceeds but admitted same-Operation work waits', {timeout:15000},async t=>{
