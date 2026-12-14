@@ -143,7 +143,7 @@ test('C34 prior published exact native result and rejected declaration retain re
 });
 
 test('C34 visible unacknowledged publication is not success; acknowledged successor confirms prefix',async()=>{
-  const memory=new Map();let lose=true,publicationCommits=0;
+  const memory=new Map(),presentation=[];let lose=true,publicationCommits=0;
   const store={async open(){},async close(){},async list(){return structuredClone([...memory.values()]);},
     async load(id){return structuredClone(memory.get(id));},
     async commit(id,revision,next){
@@ -155,22 +155,29 @@ test('C34 visible unacknowledged publication is not success; acknowledged succes
       }
       return {kind:'committed'};
     }};
-  const fx=setup({store,maxInvocations:1,async respond(inv){
+  const fx=setup({store,maxInvocations:1,committedDiagnostic(event,findings){
+    if(event.eventName==='findings.published')presentation.push({event,findings});
+  },async respond(inv){
     const first={findings:[note('first')]};
     assert.deepEqual(await inv.publishFindings(first),{kind:'uncertain',reason:'durability_unconfirmed'});
     assert.equal((await inv.contextAccess.fetch('finding:first')).reason,'missing');
     assert.deepEqual(await inv.publishFindings(first),{kind:'uncertain',reason:'durability_unconfirmed'});
-    assert.equal(publicationCommits,1);
+    assert.equal(publicationCommits,1);assert.deepEqual(presentation,[]);
     assert.deepEqual(await inv.publishFindings({findings:[note('second',['finding:first'])]}),
       {kind:'committed',refs:['finding:second']});
     assert.equal((await inv.contextAccess.fetch('finding:first')).kind,'available');
     assert.deepEqual(await inv.publishFindings(first),{kind:'previously_committed',refs:['finding:first']});
+    assert.deepEqual(presentation.flatMap(x=>x.findings.map(f=>f.findingId)),['second','first']);
     return final(inv,{contextCursor:cursor(inv)});
   }});
   try{
     const state=await(await fx.api.submit(request())).completion;
     assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');
     assert.equal(publicationCommits,2);assert.equal(published(state).length,2);
+    for(const notice of presentation){
+      const index=state.events.findIndex(e=>e.eventId===notice.event.eventId);
+      assert.equal(notice.event.sequence,index+1);assert.deepEqual(notice.findings,state.events[index].findings);
+    }
     assert.equal(decodeSnapshot(encodeSnapshot(state)).kind,'accepted');
   }finally{await fx.api.close();}
 });
