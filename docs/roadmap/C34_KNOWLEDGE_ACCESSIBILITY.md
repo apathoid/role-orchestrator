@@ -521,3 +521,54 @@ Two matched ordinary/publication workload rounds and actual admitted Controller/
 The common recommendation adds 262 bytes, and available-interface descriptions add 243 more in these actual rendered fixtures. Direct Controller increase 1.69%; short Worker MCP prompt increase 27.57%, fallback 20.76%. This is a material relative increase for a short Worker request, not a proven efficiency improvement. B is retained for the controlled experiment because the additional text explains evidence distinction, focused notes, revision and selective retrieval; acceptance depends on useful native behavior versus cost. No new required structural work, schema/annotation changes or selected context changes. Codex uses text result delivery with or without a knowledge bridge, not ACP Intent MCP. No isolated peak memory or native token-efficiency claim.
 
 E01–E13 and E15–E18/E21 have representative engineering evidence; E14 native discovery, E19 native utility, E20 actual short native control, E22 final selection remain open. E23 matched comparative PASS. E24 is not complete until all five workflows succeed on the exact candidate SHA; any later documentation-inclusive HEAD and final selected version require their own verification. E25 documented to this evidence checkpoint. No final selection or changelog claim of adopted practice before native results.
+
+
+### R4 final engineering verification and adoption
+
+Exact R4 candidate `fce55b25a95c919823a6f8a404e0df045cebe998` verified all five workflows SUCCESS: [Static](https://github.com/apathoid/role-orchestrator/actions/runs/49150142545), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49150142624), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49150142533), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49150142596), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49150142511). Root 1250/1250, Linux PTY 16/16. R5 adopts B based on the reported native observations below; R4 experimental selection is superseded, not the historical comparison evidence.
+
+## 17. C34-R5 — Final Consolidation & Control Tool Metadata
+
+Existing branch `feature/knowledge-accessibility`; exact R5 baseline `fce55b25a95c919823a6f8a404e0df045cebe998`, all five baseline workflows SUCCESS, 106 commits ahead of master at the baseline, 0 behind. Scope R5.0–R5.4, C34R5-E01–E26. No PR, merge or release authorization. No new cluster implementation.
+
+| Scope | Implementation |
+| --- | --- |
+| R5.0 | Verify baseline and classify remaining obligations against A235–A254 and R1–R4. |
+| R5.1 | Correct the optional metadata of the existing negotiated control alias. No proposal/admission/lifecycle or native policy change. |
+| R5.2 | Adopt R4 B unchanged; no C or additional model-facing guidance. |
+| R5.3 | Target attached CLI, uncertain/acknowledged publication, identity, late cleanup, continued native events and unsupported presentation using existing tests/fixtures. |
+| R5.4 | Consolidate documentation/acceptance, verify comparative/regression/resource/distribution and exact-SHA CI. |
+
+The approved control hints are readOnlyHint false, destructiveHint false, openWorldHint false, no idempotentHint. The immediate effect is registration in the Invocation's proposal registry, not execution of Actions. Add hints after the original page and existing read hints fit, and omit only new hints when insufficient room. Preserve external metadata and every alias, schema, page/cursor and availability boundary. Native policy, Guardian decisions and approval remain with the provider. See [Extensions](../EXTENSIONS.md#controller-control-tool-discovery-metadata-c34-r5).
+
+**Reported native evidence (review/acceptance, not new executor runs):** cloud models voluntarily published useful intermediate notes with supporting refs and continued research after publication; five recent Controller Invocations completed, zero additional correction Invocations, no forced delegation or unnecessary short-task Finding use observed. Adopt B unchanged. Prior +262 direct Controller and +505 short Worker MCP bytes remain measured cost; structural I/O unchanged. Neither universal benefit nor completed controlled A/B matrix, native token savings or equal local-model efficacy is established. Candidate C not justified. The [native record and N34R5-01](NATIVE_ACCEPTANCE.md#c34-r5-targeted-control-metadata-acceptance) preserve separate readiness.
+
+**Targeted verification:** existing actual R2 Store fault/retry test previously confirmed own historical visibility without a live committed notice for the earlier uncertain record. R5 uses existing invocation-local acknowledgedEvents and the original journal identity: emit the missing committed presentation on actual own ACK only, while excluding the new event already presented by transition. No new lifecycle, state store, record, retries, scope refresh or mandatory calls. Extended test drives real Store and actual execution stream through CLI and ACP inline/notice projections, verifies no false notice, no duplicate, same original identity/position. Matched R4 baseline reproduction and R5 verification use the existing comparative script. Attached CLI test uses real subprocesses and existing owner control socket; ACP unsupported presentation test inspects durable notes after close; real ACP native fixture checks control discovery, continuation after proposal and publication, replacement and end_turn. Existing blocked group signal case checks exact final Assessment and immutable journal prefix through late cleanup. Existing F07–F09 fixes unchanged. Results require CI; no claim of exhaustive delivery or all interleavings.
+
+**Remaining obligations:** F06 same-Operation optional provider lookup barrier OPEN/DEFERRED (independent Operations progress; existing reproducer retained). C34R1-E07 residual reference existence disclosure OPEN; no new access or protected payload path in R5. F10 unbound ordinary artifact retention DESIGN LIMITATION / NO CHANGE, no automatic garbage collection or total disk bound. A237 Assessment deduplication NO CHANGE; reported real prompt has 25 matching Decision/Assessment pairs, 106165 B of matching bodies (~30% of last prompt), not guaranteed net saving. A236 measures the issue, not permission to change A237. Real native OpenCode discovery, native silent intervals, all previously unexecuted N34/N34R4 and earlier acceptance remain UNVERIFIED. No new permission, isolation or scheduling mechanism.
+
+**Deferred work, no assigned cluster or implementation scope:** investigate provenance-safe historical Assessment deduplication; continuity after provider disconnect using existing durable context and native resume; local-model ControllerIntent usability/correction cost; easier supporting ref discovery through existing native correlation; long-running session context and attachment delivery efficiency. These are separate investigations, not R5 gates.
+
+### R5 verification traceability
+
+| ID | Criterion and current disposition |
+| --- | --- |
+| C34R5-E01 | Exact baseline and initial CI verified. |
+| E02–E04 | Exact control hints, not read-only, no idempotentHint; regression required. |
+| E05–E08 | Actual owned alias, unchanged external metadata, bounded pagination and original read hints; regression/comparison required. |
+| E09 | Controller-only existing capability boundaries; regression required. |
+| E10–E12 | Registration/replacement, native continuation/finality and admission/authority/permissions preserved; existing and expanded regressions required. |
+| E13 | No Guardian bypass or policy change. |
+| E14 | Exact allowed metadata delta in matched comparison; preserve other contracts. |
+| E15–E16 | B adopted unchanged; no C, new guidance, mandatory practice or runtime experiment. |
+| E17 | Targeted R3 verification extended; exact CI required. |
+| E18 | F06/F10/C34R1-E07 disposition retained. |
+| E19 | Presentation/durable knowledge representative checks; CI required, native gaps separate. |
+| E20 | Historical comparative and regression assertions retained. |
+| E21–E22 | A235–A254 semantics retained; documentation consolidated with evidence/readiness. |
+| E23 | Subsequent work recorded separately. |
+| E24 | Exact final SHA all five workflows required. |
+| E25 | N34R5-01 targeted native metadata procedure prepared; actual run UNVERIFIED. |
+| E26 | Assess confirmed new blockers using actual regression and review evidence, not assumed completion. |
+
+R5 comparative expectation: unchanged rendered Controller/Worker prompt bytes, schemas, external/builtin names and annotations except exact control alias metadata, exact page membership/cursors, context, invocation/Store/observation counts and bytes. Use exact R4 baseline and retain earlier historical comparisons. Native review and latency improvement remain unverified. Final CI required on documentation-inclusive HEAD. The executor does not merge or release.
