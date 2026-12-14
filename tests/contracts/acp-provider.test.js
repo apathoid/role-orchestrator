@@ -1583,7 +1583,8 @@ test('C25-R CL01–05 actual blocked group signal does not withhold trusted dura
       assert.ok(observations.some(o=>o.value?.status==='not_confirmed'&&o.value.slotRetained===true));
       assert.ok(!observations.some(o=>o.provenance?.kind==='agent_exit'));
       assert.ok(observations.some(o=>o.providerRef==='acp-cleanup-signal'&&o.value.code==='EPERM'));
-      assert.equal((await store.load(state.operationId)).assessment.answer,'trusted terminal answer');
+      const persisted=await store.load(state.operationId);
+      assert.equal(persisted.assessment.answer,'trusted terminal answer');
       const blocked=await(await api.submit(request({requestId:'blocked-by-owned-group',workspaceContext:{cwd}}))).completion;
       assert.equal(blocked.waiting.reason.resource,'provider_cleanup_pending');
       assert.equal(blocked.attempts.length,0);
@@ -1593,7 +1594,7 @@ test('C25-R CL01–05 actual blocked group signal does not withhold trusted dura
         const current=await api.inspect(state.operationId);
         if(current.events.flatMap(e=>e.observations??[]).some(o=>o.value?.status==='detached')){
           assert.deepEqual(current.assessment,state.assessment);
-          assert.deepEqual(current.events.slice(0,state.events.length),state.events);
+          assert.deepEqual(current.events.slice(0,persisted.events.length),persisted.events);
           const bodies=current.events.flatMap(e=>e.observations??[]);
           assert.equal(bodies.filter(o=>o.value?.status==='detached').length,1);
           assert.equal(bodies.filter(o=>o.providerRef==='acp-cleanup-signal'&&o.value.code==='EPERM').length,1);
