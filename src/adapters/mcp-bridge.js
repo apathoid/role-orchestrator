@@ -533,6 +533,15 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
           if (Buffer.byteLength(JSON.stringify({jsonrpc:'2.0',id:requestId,
             result:{...page,tools:annotated}})) <= maxResponseBytes) page.tools = annotated;
         }
+        // Proposal registration is a local, non-destructive mutation, not
+        // execution or admission of its proposed Actions. Keep existing read
+        // hints and page membership even when the new optional hints cannot fit.
+        if (decisionToolName && page.tools.some(tool => tool.name === decisionToolName)) {
+          const annotated = page.tools.map(tool => tool.name === decisionToolName
+            ? {...tool, annotations: {readOnlyHint:false,destructiveHint:false,openWorldHint:false}} : tool);
+          if (Buffer.byteLength(JSON.stringify({jsonrpc:'2.0',id:requestId,
+            result:{...page,tools:annotated}})) <= maxResponseBytes) page.tools = annotated;
+        }
         result = page;
         break;
       }
