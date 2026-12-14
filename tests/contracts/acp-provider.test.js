@@ -1592,6 +1592,13 @@ test('C25-R CL01–05 actual blocked group signal does not withhold trusted dura
       for(let i=0;i<200;i++){
         const current=await api.inspect(state.operationId);
         if(current.events.flatMap(e=>e.observations??[]).some(o=>o.value?.status==='detached')){
+          assert.deepEqual(current.assessment,state.assessment);
+          assert.deepEqual(current.events.slice(0,state.events.length),state.events);
+          const bodies=current.events.flatMap(e=>e.observations??[]);
+          assert.equal(bodies.filter(o=>o.value?.status==='detached').length,1);
+          assert.equal(bodies.filter(o=>o.providerRef==='acp-cleanup-signal'&&o.value.code==='EPERM').length,1);
+          assert.equal(new Set(bodies.map(o=>o.ref)).size,bodies.length);
+          assert.equal(current.attempts[0].outcome.terminal,'completed');
           const resumed=await(await api.resume(blocked.operationId,{requestId:'resume-after-detachment',text:'Continue'})).completion;
           assert.equal(resumed.status,'finished');
           assert.equal(resumed.assessment.answer,'trusted terminal answer');
@@ -1864,6 +1871,7 @@ for(const delivery of ['text','mcp'])test('C34R3 F07 ready native result survive
     if(delivery==='mcp'){
       assert.ok(activity.some(e=>e.kind==='reasoning'&&e.payload.content.text==='R3 before submission'));
       assert.ok(activity.some(e=>e.kind==='reasoning'&&e.payload.content.text==='R3 after submission'));
+      assert.ok(activity.some(e=>e.kind==='reasoning'&&e.payload.content.text==='R5 after publication'));
       assert.ok(activity.some(e=>e.kind==='tool'&&e.nativeKind==='tool_call'&&e.payload.toolCallId==='r3-after'));
       assert.equal(saved.events.filter(e=>e.kind==='findings.published').length,1);
     }
