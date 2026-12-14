@@ -165,6 +165,11 @@ agent()
       await thought('R3 before submission');
       if(scenario.endsWith('-mcp')){
         assert.ok(mcpUrl);
+        const discovery=await fetch(mcpUrl,{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({jsonrpc:'2.0',id:10,method:'tools/list',params:{}})});
+        assert.equal(discovery.status,200);
+        const control=(await discovery.json()).result.tools.find(tool=>tool.name==='submit_decision');
+        assert.deepEqual(control.annotations,{readOnlyHint:false,destructiveHint:false,openWorldHint:false});
         const rpc=async(name,args,id)=>JSON.parse((await(await fetch(mcpUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params:{name,arguments:args}})})).json()).result.content[0].text);
         const first=await rpc('submit_decision',{intent:{finalAssessment:{overall:'complete',answer:'pending only'}}},1);
         assert.equal(first.kind,'proposal_pending');
@@ -172,6 +177,7 @@ agent()
         await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call',toolCallId:'r3-after',title:'R3 continued tool',status:'in_progress'}});
         const receipt=await rpc('publish_findings',{findings:[{findingId:'r3-note',subject:'fixture',claim:'Saved after submission'}]},2);
         assert.deepEqual(receipt,{kind:'committed',refs:['finding:r3-note']});
+        await thought('R5 after publication');
         const replacement=await rpc('submit_decision',{intent:{finalAssessment},replaces:first.proposalRef},3);
         assert.equal(replacement.kind,'proposal_pending');
         await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call_update',toolCallId:'r3-after',status:'completed'}});
