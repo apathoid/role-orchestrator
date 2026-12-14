@@ -8,11 +8,26 @@ export const manifest = { id: 'host-fixture', version: '1', apiVersion: 1, expor
 
 export function createProvider({ providerId }) {
   const started=new Map();
+  async function publishWhileWorking(invocation, activity, id) {
+    const input={findings:[{findingId:id,subject:'fixture',claim:'R3 durable '+id}]};
+    const first=await invocation.publishFindings(input);
+    if(first.kind!=='committed')throw Error('Unexpected first publication: '+JSON.stringify(first));
+    const retry=await invocation.publishFindings(input);
+    if(retry.kind!=='previously_committed')throw Error('Unexpected retry: '+JSON.stringify(retry));
+    const conflict=await invocation.publishFindings({findings:[{...input.findings[0],claim:'R3 rejected body'}]});
+    if(conflict.kind!=='rejected')throw Error('Unexpected identity acceptance');
+    activity?.({kind:'reasoning',nativeKind:'agent_thought_chunk',payload:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'R3 continues '+id}}});
+    while(true){
+      try{await access(join(invocation.workspaceContext.cwd,id+'.release'));break;}
+      catch(error){if(error.code!=='ENOENT')throw error;await delay(10,undefined,{signal:invocation.signal});}
+    }
+  }
   return {
     async describe() { return { providerId, maxConcurrency: null, capabilities: {} }; },
     async open() { return { sessionId: crypto.randomUUID() }; },
     async invoke(_session, invocation, observe, activity) {
       if (invocation.kind === 'delegate') {
+        if(invocation.objective==='r3-publish-worker')await publishWhileWorking(invocation,activity,'r3-worker');
         if(invocation.objective==='c33r1-slow'){
           started.get(invocation.operationId).resolve();
           await new Promise(resolve=>{if(invocation.signal.aborted)resolve();else invocation.signal.addEventListener('abort',resolve,{once:true});});
@@ -43,6 +58,12 @@ export function createProvider({ providerId }) {
       }
       const latest = invocation.context.findLast(item => item.provenance?.kind === 'user')?.value ?? invocation.context[0].value;
       const original = invocation.context[0].value;
+      if(latest==='r3-publish'){
+        if(invocation.context.some(item=>item.value==='Worker completed'))
+          return final(invocation,{finalAssessment:assessment({author:invocation.profile.profileId,answer:'R3 final',overall:'complete'})});
+        await publishWhileWorking(invocation,activity,'r3-controller');
+        return final(invocation,{finalAssessment:undefined,additions:[{kind:'delegate',actionId:'r3-worker',profileId:'worker',objective:'r3-publish-worker',expectedResult:'Worker report',contextRefs:[],dependsOn:[]}],waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'r3-worker'}]}});
+      }
       const unsafe = '\x1b[2JПривет 🌍\nLine\x1b]52;c;SECRET\x07\x9b31m!';
       if (latest === 'tty-question') return final(invocation, {finalAssessment:undefined,clarification:{question:unsafe}});
       if (latest === 'tty-control') return final(invocation, {finalAssessment:assessment({author:invocation.profile.profileId,answer:unsafe,overall:'complete'})});

@@ -95,7 +95,7 @@ export function createCodexProvider({ providerId, configuration, environment = p
       /** @type {Awaited<ReturnType<typeof startMcpBridge>> | undefined} */
       let mcp;
       try {
-        if (bridgeEnabled && (request.contextAccess || request.externalTools)) {
+        if (bridgeEnabled && (request.contextAccess || request.evidenceAccess || request.publishFindings || request.externalTools)) {
           mcp = await (state.bridgeStartup = startMcpBridge(request));
         }
         if (request.signal.aborted) return unstartedCodexResult(request.attemptId, 'CANCELLED');

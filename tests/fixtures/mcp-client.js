@@ -35,6 +35,23 @@ export async function retrieveContext(url, invocation) {
   assert.ok(names.includes('context_fetch'));
   assert.ok(names.includes('evidence_list'));
   assert.ok(names.includes('evidence_fetch'));
+  if(invocation.kind==='delegate'){
+    assert.ok(names.includes('publish_findings')&&names.includes('evidence_fetch_many'));
+    assert.ok(!names.includes('submit_decision'));
+    assert.deepEqual((await call('evidence_list',{})).items,[]);
+    const receipt=await call('echo_text',{text:'Worker native support'});
+    assert.equal(receipt.status,'completed');
+    const live=await call('evidence_fetch',{ref:receipt.ref});
+    assert.equal(live.kind,'value');
+    const batch=await call('evidence_fetch_many',{requests:[{ref:receipt.ref},{ref:receipt.ref}]});
+    assert.deepEqual(batch.items,[live,live]);
+    const note={findingId:'worker-native',subject:'Worker note',claim:'Worker found evidence',supports:[receipt.ref]};
+    assert.deepEqual(await call('publish_findings',{findings:[note]}),{kind:'committed',refs:['finding:worker-native']});
+    const own=await call('context_fetch',{ref:'finding:worker-native'});
+    assert.equal(own.item.value.author,invocation.profileId);
+    await writeFile('mcp-url',url);
+    return 'Worker ordinary result';
+  }
   const items = [];
   let cursor;
   do {
@@ -62,13 +79,35 @@ export async function retrieveContext(url, invocation) {
     assert.equal(external.output, 'from live MCP');
     refs.push(external.ref);
   }
+  const findingRefs=[];
+  // Current C34 capability check, without changing historical fixture execution
+  // on archived versions that do not advertise these optional tools.
+  if (names.includes('publish_findings')) {
+    assert.ok(names.includes('context_fetch_many') && names.includes('evidence_fetch_many'));
+    const batch=await call('context_fetch_many',{requests:[{ref:seed.ref},{ref:artifact.ref}]});
+    assert.equal(batch.processed,2);
+    assert.deepEqual(batch.items[0],found);
+    assert.equal(batch.items[1].reason,'budget');
+    if(refs.length>1){
+      const live=await call('evidence_fetch',{ref:refs[1]});
+      assert.equal(live.kind,'value');
+      const many=await call('evidence_fetch_many',{requests:[{ref:refs[1]},{ref:refs[1]}]});
+      assert.equal(many.processed,2);assert.deepEqual(many.items,[live,live]);
+    }
+    const note={findingId:'mcp-published',subject:'MCP retrieval',claim:'Recovered earlier evidence',supports:refs};
+    assert.deepEqual(await call('publish_findings',{findings:[note]}),{kind:'committed',refs:['finding:mcp-published']});
+    assert.deepEqual(await call('publish_findings',{findings:[note]}),{kind:'previously_committed',refs:['finding:mcp-published']});
+    const own=await call('context_fetch',{ref:'finding:mcp-published'});
+    assert.equal(own.kind,'available');assert.equal(own.item.value.claim,note.claim);
+    findingRefs.push('finding:mcp-published');
+  }
   await writeFile('mcp-url', url);
   const { operationId, attemptId, profileId, context } = invocation;
   return {
     schemaVersion: 1, operationId, decisionId: attemptId + '-decision',
     contextCursor: context.find(item => item.ref === 'host:invocation-context').value.contextCursor,
     additions: [], cancellations: [], finalAssessment: { author: profileId, overall: 'complete',
-      requirements: [], observationRefs: refs, findingRefs: [],
+      requirements: [], observationRefs: refs, findingRefs,
       unresolvedQuestions: [], answer: found.item.value },
   };
 }

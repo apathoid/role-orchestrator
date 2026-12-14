@@ -2,6 +2,24 @@
 
 Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
 
+## Unreleased — C34 — Knowledge accessibility
+
+- Recommend preserving useful focused Findings throughout research, distinguishing recorded supporting observations from file citations, selectively retrieving saved records and revising notes with supersedes. Retain all ordinary-result and native-context paths, model choice and scope. Adopt the tested R4 B wording unchanged; reported native evidence supports adoption, not a universal efficiency claim.
+- Describe Controller proposal registration as a non-destructive closed-world mutation through the actual negotiated MCP alias, without asserting read-only/idempotency or bypassing native approvals. Fit optional hints without changing bounded discovery or existing hints. Deliver the missing committed presentation when an earlier uncertain own publication is explicitly acknowledged, preserving the original journal identity without duplicating Findings or requiring new calls.
+
+- Clarify Findings as reusable working knowledge and distinguish new IDs from canonical references. Preserve independently saved notes without resubmission or mandatory citation; improve generic duplicate-ID correction guidance. Advertise publication as a non-destructive closed-world mutation, not read-only; preserve native approval policy.
+- Preserve fully assembled ACP results before owned cleanup, prevent cancelled dependency traversals from starting additional work, and recheck shared access after failed reads while distinguishing missing sources from technical unavailability. Existing provider detachment, admission and Store boundaries remain authoritative. Add live ACP/CLI publication regression fixtures; native model and review-guard retest remains open.
+
+- Retain confirmed effects from valid unknown-terminal status reports without claiming terminal resolution. Require actual durability acknowledgement before consuming a late receipt prefix after a failed commit, including an otherwise duplicate flush. Ordinary duplicates and model-facing interfaces remain unchanged.
+
+- Restore applicable accepted clarification and marked ordinary technical waiting without additional inference or a live Controller profile. Preserve compatible status facts and fence conflicting no-effect retries, retain late receipt prefix until acknowledgement, and allow explicit own-publication retry to confirm a later prefix without new records. Clarify optional working-note publication; preserve native autonomy. Same-Operation lookup barrier and residual reference existence limitation remain documented.
+
+- Recheck explicit historical batch share authority at delivery; retain independent publication for still-authorized Workers across ordinary user continuations. Move bounded stable owned-artifact verification outside the shared mutation queue with writer-held admission revalidation; preserve published native setting provenance in technical trace. Record residual reference-existence and sizing-read limitations.
+
+- Expose the common invocation-local evidence port to authorized Workers and add optional ordered bounded historical/live batch retrieval to the existing negotiated MCP bridge.
+- Save model-authored Findings independently of final decisions/results through a trusted invocation callback and negotiated MCP alias. Atomically register required supporting observations once, preserve exact outcome membership and correlation, and expose acknowledged own publications without widening historical scope.
+- Retain canonical Assessment presentation where durable common provenance cannot be established; clarify shared working-note guidance. Historical readers remain supported by the new runtime; older runtimes cannot decode new publication events. Stop old writers before upgrading. Engineering/native evidence is tracked separately in roadmap STATUS.
+
 ## Unreleased — C33 / C33-R1 / C33-R2 — Reliability and contract consistency
 
 - Preserve accepted cancellation intent and exact final Assessment across interrupted settlement. Local authorized finalization no longer depends on a retired Controller or an optional provider lookup; retain actual unknown effects and model-owned continuation semantics.

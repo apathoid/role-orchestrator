@@ -509,7 +509,7 @@ test('C12R.8R.1 the full JSON-RPC envelope budget cannot turn a completed effect
   }
 });
 
-test('C31 scoped read hints follow actual aliases, never external writes or submit_decision', async () => {
+test('C31/R5 scoped read and control hints follow actual aliases, never external writes', async () => {
   const stop = new AbortController();
   const ids = ['context_list','context_fetch','evidence_list','evidence_fetch','submit_decision'];
   const bridge = await startMcpBridge({
@@ -530,11 +530,11 @@ test('C31 scoped read hints follow actual aliases, never external writes or subm
       for(const tool of result.tools) entries.set(tool.name,tool);
       cursor=result.nextCursor;
     } while(cursor!==undefined);
-    for(const id of ids) assert.equal(entries.get(id).annotations.readOnlyHint,false);
-    for(const name of [bridge.contextListToolName,bridge.contextFetchToolName,bridge.evidenceListToolName,bridge.evidenceFetchToolName])
+    for(const id of ids) assert.deepEqual(entries.get(id).annotations,{readOnlyHint:false});
+    for(const name of [bridge.contextListToolName,bridge.contextFetchToolName,bridge.evidenceListToolName,bridge.evidenceFetchToolName,bridge.contextBatchToolName,bridge.evidenceBatchToolName])
       assert.equal(entries.get(name).annotations.readOnlyHint,true);
-    assert.notEqual(entries.get(bridge.decisionToolName).annotations?.readOnlyHint,true);
-    assert.equal(entries.size,10);
+    assert.deepEqual(entries.get(bridge.decisionToolName).annotations,{readOnlyHint:false,destructiveHint:false,openWorldHint:false});
+    assert.equal(entries.size,12);
   } finally {stop.abort();bridge.close();}
 });
 
@@ -562,4 +562,119 @@ test('C31 optional read hints cannot make a formerly fitting MCP tools page unav
   expected.result.tools.find(tool=>tool.name==='external').description=description;
   assert.deepEqual(exact,expected);
   assert.equal(Buffer.byteLength(JSON.stringify(exact)),256*1024);
+});
+
+
+test('C34R5 control metadata follows availability and never consumes existing read hints or page membership',async()=>{
+  async function list(description,controllerDelivery='intent_mcp'){
+    const stop=new AbortController();
+    const bridge=await startMcpBridge({signal:stop.signal,attemptId:'fixture',controllerDelivery,isActive:()=>true,
+      contextAccess:{list:()=>({kind:'available',items:[]}),fetch:async()=>({kind:'unavailable',reason:'missing'})},
+      externalTools:{list:()=>[{id:'external',description,effect:'write',inputSchema:{type:'object'}}],
+        async call(){return {status:'completed',effect:'none'};}}});
+    try{
+      const response=await fetch(bridge.url,{method:'POST',headers:{'content-type':'application/json'},
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}})});
+      assert.equal(response.status,200);
+      return await response.json();
+    }finally{stop.abort();bridge.close();}
+  }
+  const small=await list('x');
+  const control=small.result.tools.find(t=>t.name==='submit_decision');
+  assert.deepEqual(control.annotations,{readOnlyHint:false,destructiveHint:false,openWorldHint:false});
+  const old=structuredClone(small);
+  delete old.result.tools.find(t=>t.name==='submit_decision').annotations;
+  const description='x'.repeat(256*1024-Buffer.byteLength(JSON.stringify(old))+1);
+  old.result.tools.find(t=>t.name==='external').description=description;
+  const exact=await list(description);
+  assert.deepEqual(exact,old);
+  assert.equal(Buffer.byteLength(JSON.stringify(exact)),256*1024);
+  // No control registry for text transport or ordinary Worker delivery.
+  for(const delivery of ['intent_text',null]){
+    const page=await list('x',delivery);
+    assert.ok(!page.result.tools.some(t=>t.name==='submit_decision'));
+    assert.deepEqual(page.result.tools.find(t=>t.name==='external').annotations,{readOnlyHint:false});
+  }
+});
+
+
+test('C34 batch retrieval preserves single result shapes, order, local duplicate reads and bounded continuation',async()=>{
+  const stop=new AbortController();
+  let active=true,historyReads=0,liveReads=0;
+  const item={ref:'one',source:'model_claim',completeness:'complete'};
+  const bridge=await startMcpBridge({signal:stop.signal,isActive:()=>active,
+    contextAccess:{list:()=>({kind:'available',cursor:{revision:0,index:0},items:[]}),
+      async fetch(ref,source,range){historyReads++;if(ref==='missing')return {kind:'unavailable',reason:'missing'};
+        if(ref==='close'){active=false;return {kind:'available',item:{...item,value:'private'}};}
+        if(range)return {kind:'chunk',item,format:'utf8',offset:range.offset,totalBytes:8,base64:'YQ==',nextOffset:range.offset+1};
+        return {kind:'available',item:{...item,ref,value:source??'界"'}};},
+      captureArtifact:async()=>undefined,recheckSharedRead:()=> 'allowed'},
+    evidenceAccess:{list:()=>({kind:'available',cursor:0,total:0,items:[],resumeCursor:0}),
+      fetch(ref){liveReads++;return {kind:'value',item:{...item,ref},value:ref==='huge'?'x'.repeat(160*1024):'small'};}},
+    externalTools:{list:()=>['context_fetch_many','evidence_fetch_many'].map(id=>({id,description:'external',inputSchema:{type:'object'},effect:'read'})),
+      async call(){return {status:'completed',effect:'none'};}}});
+  try{
+    const get=async(name,args)=>value(await invoke(bridge.url,1,name,args));
+    assert.notEqual(bridge.contextBatchToolName,'context_fetch_many');
+    assert.notEqual(bridge.evidenceBatchToolName,'evidence_fetch_many');
+    const requests=[{ref:'one'},{ref:'missing'},{ref:'one'},{ref:'one',offset:2},{ref:0}];
+    const page=await get(bridge.contextBatchToolName,{requests});
+    assert.equal(page.processed,5);assert.equal(page.nextIndex,undefined);assert.equal(historyReads,3);
+    assert.deepEqual(page.items[0],page.items[2]);
+    assert.equal(page.items[1].reason,'missing');assert.equal(page.items[3].nextOffset,3);
+    assert.equal(page.items[4].reason,'invalid_input');
+    const shared=await get(bridge.contextBatchToolName,{sourceOperationId:'other',requests:[{ref:'one'},{ref:'one'}]});
+    assert.equal(shared.processed,2);assert.equal(historyReads,5);
+    assert.equal((await get(bridge.contextBatchToolName,{requests:[]})).reason,'invalid_input');
+    assert.equal((await get(bridge.contextBatchToolName,{requests:Array(33).fill({ref:'one'})})).reason,'invalid_input');
+    const large=[{ref:'huge',representation:'value'},{ref:'huge',representation:'value'},{ref:'small'}];
+    const part=await get(bridge.evidenceBatchToolName,{requests:large});
+    assert.equal(part.processed,1);assert.equal(part.nextIndex,1);assert.equal(liveReads,1);
+    const rest=await get(bridge.evidenceBatchToolName,{requests:large.slice(part.nextIndex)});
+    assert.equal(rest.processed,2);assert.equal(rest.items[1].value,'small');
+    assert.deepEqual(await get(bridge.contextBatchToolName,{requests:[{ref:'one'},{ref:'close'},{ref:'one'}]}),{kind:'unavailable',reason:'closed'});
+  }finally{stop.abort();bridge.close();}
+});
+
+
+test('C34 matched twenty-record retrieval comparison preserves content and reads',async t=>{
+  const stop=new AbortController();let reads=0;
+  const requests=Array.from({length:20},(_,i)=>({ref:'record-'+i}));
+  const bridge=await startMcpBridge({signal:stop.signal,
+    contextAccess:{list:()=>({kind:'available',cursor:{revision:0,index:0},items:[]}),
+      async fetch(ref){reads++;return {kind:'available',item:{ref,source:'model_claim',completeness:'complete',value:'note '+ref}};},
+      captureArtifact:async()=>undefined}});
+  try{
+    const measure=async(fn)=>{const start=performance.now(),before=reads;const result=await fn();return {result,reads:reads-before,ms:performance.now()-start};};
+    const single=await measure(async()=>{const result=[];for(const req of requests)result.push(value(await invoke(bridge.url,1,bridge.contextFetchToolName,req)));return result;});
+    const many=await measure(async()=>value(await invoke(bridge.url,1,bridge.contextBatchToolName,{requests})));
+    assert.equal(many.result.processed,20);assert.deepEqual(many.result.items,single.result);
+    assert.equal(single.reads,20);assert.equal(many.reads,20);
+    t.diagnostic('C34_MATCHED '+JSON.stringify({single:{calls:20,reads:single.reads,ms:single.ms,payloadBytes:single.result.reduce((n,x)=>n+Buffer.byteLength(JSON.stringify(x)),0)},batch:{calls:1,reads:many.reads,ms:many.ms,payloadBytes:Buffer.byteLength(JSON.stringify(many.result))}}));
+  }finally{stop.abort();bridge.close();}
+});
+
+
+test('C34R1 R08-R10 bounded distinct record continuation exposes one sizing read',async t=>{
+  const stop=new AbortController(),reads=[];
+  const data={a:'界"\\'.repeat(18000),b:'🧪"\\'.repeat(18000)};
+  const bridge=await startMcpBridge({signal:stop.signal,contextAccess:{
+    list:()=>({kind:'available',cursor:{revision:0,index:0},items:[]}),
+    async fetch(ref){reads.push(ref);return {kind:'available',item:{ref,source:'model_claim',completeness:'complete',value:data[ref]}};},
+    captureArtifact:async()=>undefined}});
+  try{
+    const request=[{ref:'a'},{ref:'b'}];
+    const first=await invoke(bridge.url,1,bridge.contextBatchToolName,{requests:request});
+    const part=value(first);
+    assert.equal(part.processed,1);assert.equal(part.nextIndex,1);
+    assert.deepEqual(reads,['a','b']);
+    const second=await invoke(bridge.url,2,bridge.contextBatchToolName,{requests:request.slice(part.nextIndex)});
+    const rest=value(second);
+    assert.equal(rest.processed,1);assert.equal(rest.nextIndex,undefined);
+    assert.equal(part.items[0].item.value,data.a);assert.equal(rest.items[0].item.value,data.b);
+    assert.deepEqual(reads,['a','b','b']);
+    const bytes=[first,second].map(x=>Buffer.byteLength(JSON.stringify(x.body)));
+    assert.ok(bytes.every(n=>n<=256*1024));
+    t.diagnostic('C34R1_BATCH '+JSON.stringify({requests:2,reads:reads.length,deliveredWireBytes:bytes}));
+  }finally{stop.abort();bridge.close();}
 });

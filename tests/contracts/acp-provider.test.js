@@ -121,6 +121,7 @@ test('ACP selects the exact model and closes the negotiated native session', lin
     assert.equal((await rejected.completion).outcome.diagnostics[0].code, 'CAPABILITY_UNAVAILABLE');
     await using call = await invoke(endpoint, { profile: { ...profile, model: 'other' } });
     assert.equal((await call.completion).output, 'other');
+    await call.close();
     const fact = call.observations.find(item => item.ref === 'acp-process').value;
     assert.equal(fact.teardown, 'after_exchange');
     assert.equal(fact.errors.stdout, undefined);
@@ -802,6 +803,7 @@ test('C13 ACP native activity is delivered before terminal without changing resu
     assert.equal(observed.length, 4);
     await using baseline = await invoke(endpoint);
     const baselineResult = await baseline.completion;
+    await Promise.all([live.close(),baseline.close()]);
     assert.deepEqual(result, baselineResult);
     assert.deepEqual(live.observations, baseline.observations);
   }));
@@ -1302,6 +1304,7 @@ test('C25 TR04 typed cleanup failure does not revoke a trusted result',{...linux
     const result=await call.completion;
     assert.equal(result.outcome.terminal,'completed');
     assert.equal(result.output,'native work completed');
+    await call.close();
     assert.ok(call.observations.some(o=>o.ref==='acp-receive-limit'&&o.value.phase==='cleanup'));
   }));
 
@@ -1414,6 +1417,7 @@ test('C25 TR04 process cleanup error is not loss of an already trusted terminal 
       const result=await call.completion;
       assert.equal(result.outcome.terminal,'completed');
       assert.equal(result.output,'native work completed');
+      await call.close();
       assert.equal(call.observations.find(o=>o.ref==='acp-cleanup-signal')?.value.code,'EPERM');
       assert.ok(injected);
       // The actual SIGKILL was sent before the injected error. At process
@@ -1579,7 +1583,8 @@ test('C25-R CL01–05 actual blocked group signal does not withhold trusted dura
       assert.ok(observations.some(o=>o.value?.status==='not_confirmed'&&o.value.slotRetained===true));
       assert.ok(!observations.some(o=>o.provenance?.kind==='agent_exit'));
       assert.ok(observations.some(o=>o.providerRef==='acp-cleanup-signal'&&o.value.code==='EPERM'));
-      assert.equal((await store.load(state.operationId)).assessment.answer,'trusted terminal answer');
+      const persisted=await store.load(state.operationId);
+      assert.equal(persisted.assessment.answer,'trusted terminal answer');
       const blocked=await(await api.submit(request({requestId:'blocked-by-owned-group',workspaceContext:{cwd}}))).completion;
       assert.equal(blocked.waiting.reason.resource,'provider_cleanup_pending');
       assert.equal(blocked.attempts.length,0);
@@ -1588,6 +1593,13 @@ test('C25-R CL01–05 actual blocked group signal does not withhold trusted dura
       for(let i=0;i<200;i++){
         const current=await api.inspect(state.operationId);
         if(current.events.flatMap(e=>e.observations??[]).some(o=>o.value?.status==='detached')){
+          assert.deepEqual(current.assessment,state.assessment);
+          assert.deepEqual(current.events.slice(0,persisted.events.length),persisted.events);
+          const bodies=current.events.flatMap(e=>e.observations??[]);
+          assert.equal(bodies.filter(o=>o.value?.status==='detached').length,1);
+          assert.equal(bodies.filter(o=>o.providerRef==='acp-cleanup-signal'&&o.value.code==='EPERM').length,1);
+          assert.equal(new Set(bodies.map(o=>o.ref)).size,bodies.length);
+          assert.equal(current.attempts[0].outcome.terminal,'completed');
           const resumed=await(await api.resume(blocked.operationId,{requestId:'resume-after-detachment',text:'Continue'})).completion;
           assert.equal(resumed.status,'finished');
           assert.equal(resumed.assessment.answer,'trusted terminal answer');
@@ -1830,4 +1842,40 @@ for(const mode of ['legacy','text','mcp','fallback'])test('C33-R1 actual ACP cor
     for(let i=0;i<wire.length;i++)assert.equal(measured[i].prompt,wire[i].prompt);
     assert.equal(result.events.filter(event=>event.kind==='controller.invalid_proposal').length,1);
   }finally{await fx.api.close();await store.close();}
+}));
+
+for(const delivery of ['text','mcp'])test('C34R3 F07 ready native result survives deadline during session.close: '+delivery,{...linux,timeout:15000},()=>withOwnedRun('C34R3-held-close',async cwd=>{
+  const directory=join(cwd,'state');await mkdir(directory);
+  const store=createLocalStateStore(directory);await store.open();
+  const endpoint=provider(cwd,'c34r3-held-close-'+delivery,{controllerIntent:delivery==='mcp'?'prefer_mcp':'text',mcpBridge:delivery==='mcp'});
+  let deadline,dispatches=0,unsub;const activity=[];
+  const fx=setup({store,profile,provider:endpoint,maxInvocations:3,invocationTimeoutMs:10000,
+    schedule(ms,callback){
+      if(ms===2000){const timer=setTimeout(callback,ms);return()=>clearTimeout(timer);}
+      deadline=callback;return()=>{deadline=undefined;};
+    },emit(event){if(event.eventName==='controller.requested')dispatches++;}});
+  try{
+    const running=await fx.api.submit(request({workspaceContext:{cwd}}),id=>{
+      unsub=fx.api.subscribeActivity({operationId:id},event=>activity.push(event));
+    });
+    await ready(cwd,'r3-close.ready');
+    // Native close has received its request only after fully materialized
+    // output / proposal finalization. Fire the still-live execution timer.
+    deadline?.();
+    const saved=await running.completion;
+    await unsub?.finish?.();
+    assert.equal(saved.status,'finished');
+    assert.equal(saved.assessment.answer,'R3 complete before native cleanup');
+    assert.equal(dispatches,1);
+    assert.equal(saved.events.filter(e=>e.kind==='controller.responded').length,1);
+    assert.equal(saved.attempts[0].outcome.terminal,'completed');
+    if(delivery==='mcp'){
+      assert.ok(activity.some(e=>e.kind==='reasoning'&&e.payload.content.text==='R3 before submission'));
+      assert.ok(activity.some(e=>e.kind==='reasoning'&&e.payload.content.text==='R3 after submission'));
+      assert.ok(activity.some(e=>e.kind==='reasoning'&&e.payload.content.text==='R5 after publication'));
+      assert.ok(activity.some(e=>e.kind==='tool'&&e.nativeKind==='tool_call'&&e.payload.toolCallId==='r3-after'));
+      assert.equal(saved.events.filter(e=>e.kind==='findings.published').length,1);
+    }
+    assert.equal(decodeSnapshot(encodeSnapshot(saved)).kind,'accepted');
+  }finally{unsub?.();await fx.api.close();await store.close();}
 }));

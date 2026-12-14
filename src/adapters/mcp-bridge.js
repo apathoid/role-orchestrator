@@ -15,6 +15,7 @@ const maxDecisionRequestBytes = 2 * 1024 * 1024;
 const maxDecisionCalls = 128;
 const maxResponseBytes = 256 * 1024;
 const maxConcurrentCalls = 4;
+const maxBatchItems = 32;
 const toolStatuses = new Set(['completed', 'failed', 'truncated', 'invalid_input', 'denied', 'unavailable', 'closed', 'unknown', 'budget']);
 const toolEffects = new Set(['none', 'possible', 'unknown']);
 const versions = new Set(['2025-03-26', '2025-06-18', '2025-11-25']);
@@ -47,6 +48,12 @@ const evidenceFetchArgs = (input,path) => {
     invalid(path+'.representation','chunk or omitted representation with offset/maxBytes');
   return value;
 };
+/** @type {import('../core/decode.js').Decoder<unknown[]>} */
+const batchItems = (input,path) => Array.isArray(input) && input.length > 0 && input.length <= maxBatchItems
+  ? input : invalid(path, 'an array of 1–32 fetch requests');
+const contextBatchArgs = record({requests:batchItems,sourceOperationId:optional(id)});
+const evidenceBatchArgs = record({requests:batchItems});
+const contextBatchItem = record({ref:contextReference,offset:optional(count),maxBytes:optional(count)});
 const countSchema = { type: 'integer', minimum: 0 };
 const listTool = {
   name: 'context_list', description: 'Optionally list visible historical records by page. Copy nextCursor exactly to continue the same journal-prefix traversal; omit cursor or use 0 to start a fresh traversal. A directory page describes its traversal, not all later records. Capture completeness is independent of projection omissions.',
@@ -86,22 +93,47 @@ const evidenceFetchTool = {
   inputSchema:{type:'object',properties:{ref:{anyOf:[{type:'string',minLength:1},{type:'object',properties:{index:countSchema},required:['index'],additionalProperties:false}]},representation:{type:'string',enum:['value','chunk']},offset:countSchema,maxBytes:countSchema},required:['ref'],additionalProperties:false},
 };
 
+// Separate optional tools retain the exact single-fetch schemas and contracts.
+const batchDescription = 'Read 1–32 independently selected records in request order. Each item uses the single-fetch arguments and result shape. items is the represented prefix; processed is its length; nextIndex identifies the undelivered suffix (submit it separately); at most one undelivered record may already have been read for sizing. A first item too large for the batch is an explicit budget outcome. No implicit follow-up reads.';
+const contextBatchTool = {
+  name:'context_fetch_many', description:batchDescription + ' Historical scope: one optional sourceOperationId for the whole batch. Use ref and optional offset/maxBytes for each request.',
+  inputSchema:{type:'object',properties:{requests:{type:'array',minItems:1,maxItems:maxBatchItems,items:{
+    type:'object',properties:{ref:fetchTool.inputSchema.properties.ref,offset:countSchema,maxBytes:countSchema},
+    required:['ref'],additionalProperties:false}},sourceOperationId:fetchTool.inputSchema.properties.sourceOperationId},
+    required:['requests'],additionalProperties:false},
+};
+const evidenceBatchTool = {
+  name:'evidence_fetch_many', description:batchDescription + ' Current invocation only. Use ref, optional representation, offset and maxBytes as in evidence_fetch; explicit value never falls back to chunks.',
+  inputSchema:{type:'object',properties:{requests:{type:'array',minItems:1,maxItems:maxBatchItems,items:evidenceFetchTool.inputSchema}},
+    required:['requests'],additionalProperties:false},
+};
+
+const publicationTool={
+  name:'publish_findings',description:'Save useful working knowledge as it emerges. Use publication to retain intermediate discoveries, conclusions and hypotheses for further research, verification or authorized exchange. Committed notes survive interruption independently of later results and can be retrieved within scope; continue work in this Invocation. Model-authored claims, not verified facts; author is bound to this profile. New findingId "note-1" yields ref "finding:note-1". Use subject, claim, supports (recorded refs), uncertainties and supersedes. committed/previously_committed acknowledge notes and necessary accepted supports; uncertain is not an ACK. Exact retry reuses IDs and content; retrieval follows scope.',
+  inputSchema:{type:'object',properties:{findings:{type:'array',minItems:1,maxItems:32,items:{type:'object',properties:{
+    findingId:{type:'string'},subject:{type:'string'},claim:{type:'string'},supports:{type:'array',items:{type:'string'}},
+    uncertainties:{type:'array',items:{type:'string'}},supersedes:{type:'string'},author:{type:'string'}},
+    required:['findingId','subject','claim'],additionalProperties:false}}},required:['findings'],additionalProperties:false},
+};
+
 /** @param {boolean} enabled
- *  @param {{contextListToolName?:string,contextFetchToolName?:string,evidenceListToolName?:string,evidenceFetchToolName?:string}} [names]
+ *  @param {{contextListToolName?:string,contextFetchToolName?:string,evidenceListToolName?:string,evidenceFetchToolName?:string,contextBatchToolName?:string,evidenceBatchToolName?:string,publicationToolName?:string}} [names]
  *  @param {Invocation['kind']} [kind] */
 export function retrievalDetail(enabled, names = {}, kind = 'controller') {
   const list = names.contextListToolName ?? 'context_list';
   const fetch = names.contextFetchToolName ?? 'context_fetch';
   const context = enabled
-    ? 'Optional MCP ' + list + ' and ' + fetch + ' retrieve scoped historical records when useful.' +
+    ? 'Optional MCP ' + list + ' and ' + fetch + ' retrieve scoped historical records when useful: locate relevant saved refs and read selected records when their contents are needed.' +
       (kind === 'delegate' ? ' Report material unavailable evidence explicitly.' : '')
     : kind === 'controller'
       ? 'Context retrieval is unavailable in this transport via MCP. Optional nextController.contextRequest can still select saved refs, positions, byte offsets or journal-prefix cursors (copy nextCursor exactly; 0 starts a fresh traversal) for a subsequent Controller turn without MCP; report material missing evidence when relevant.'
       : 'Historical context retrieval via MCP is unavailable in this transport. Supplied context retains its original scope and completeness.';
   return context + (names.evidenceListToolName && names.evidenceFetchToolName
-    ? '\nOptional current-invocation MCP ' + names.evidenceListToolName + ' and ' + names.evidenceFetchToolName +
-      ' expose accepted observations and canonical refs. Live observations are not durable until committed.'
-    : '');
+    ? '\nCurrent-invocation MCP ' + names.evidenceListToolName + ' and ' + names.evidenceFetchToolName +
+      ' locate relevant accepted observations and canonical refs, and retrieve selected recorded results when needed. Use known refs directly. Live observations are not durable until committed.'
+    : '') + (names.contextBatchToolName ? '\n' + names.contextBatchToolName + ' retrieves several chosen historical records in one bounded call to reduce separate calls.' : '') +
+    (names.evidenceBatchToolName ? '\n' + names.evidenceBatchToolName + ' retrieves several chosen current observations in one bounded call to reduce separate calls.' : '') +
+    (names.publicationToolName ? '\n' + names.publicationToolName + ': preserve useful discoveries as working notes while your investigation continues, without ending this Invocation.' : '');
 }
 
 /** @param {unknown} value @returns {Record<string, unknown> | undefined} */
@@ -201,9 +233,9 @@ async function readRequest(request, limit) {
 /**
  * Stateless Streamable HTTP endpoint for one invocation. It binds only loopback,
  * uses an unguessable attempt URL and exposes only the supplied live ports.
- * @param {Pick<Invocation, 'contextAccess' | 'evidenceAccess' | 'preflightIntent' | 'externalTools' | 'signal' | 'controllerDelivery' | 'isActive'> & {attemptId?: string,nativeToolCallIdsScoped?:true}} invocation
+ * @param {Pick<Invocation, 'contextAccess' | 'evidenceAccess' | 'publishFindings' | 'preflightIntent' | 'externalTools' | 'signal' | 'controllerDelivery' | 'isActive'> & {attemptId?: string,nativeToolCallIdsScoped?:true}} invocation
  */
-export async function startMcpBridge({ contextAccess, evidenceAccess, preflightIntent, externalTools, signal, attemptId, controllerDelivery, isActive, nativeToolCallIdsScoped }) {
+export async function startMcpBridge({ contextAccess, evidenceAccess, publishFindings, preflightIntent, externalTools, signal, attemptId, controllerDelivery, isActive, nativeToolCallIdsScoped }) {
   signal.throwIfAborted();
   const path = '/' + randomUUID();
   let closed = false;
@@ -235,6 +267,9 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
   const contextFetchToolName = contextAccess ? builtinName(fetchTool.name) : undefined;
   const evidenceListToolName = evidenceAccess ? builtinName(evidenceListTool.name) : undefined;
   const evidenceFetchToolName = evidenceAccess ? builtinName(evidenceFetchTool.name) : undefined;
+  const contextBatchToolName = contextAccess ? builtinName(contextBatchTool.name) : undefined;
+  const evidenceBatchToolName = evidenceAccess ? builtinName(evidenceBatchTool.name) : undefined;
+  const publicationToolName=publishFindings?builtinName(publicationTool.name):undefined;
   let decisionCalls = 0;
   // Ordinary correlation exists only while a call is in flight. A completed
   // request id may be delivered again and run anew: no transport exactly-once.
@@ -251,8 +286,112 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
     return {kind:'unavailable', reason:'invalid_input', diagnostic:boundedFieldError(reason)};
   }
 
-  /** @param {string} name @param {unknown} args */
-  async function callTool(name, args) {
+  /** @param {ReturnType<typeof fetchArgs>} value */
+  async function fetchContext(value) {
+    if (!contextAccess) return {kind:'unavailable',reason:'missing'};
+    const {ref,sourceOperationId,offset,maxBytes} = value;
+    const transportLimit = Math.floor(maxResponseBytes / 2);
+    const result = await contextAccess.fetch(ref, sourceOperationId,
+      offset === undefined ? undefined : {offset,maxBytes:Math.min(transportLimit,maxBytes ?? transportLimit)});
+    if (result.kind !== 'available' || !result.bytes) return result;
+    if (result.bytes.byteLength > transportLimit) return {kind:'unavailable',reason:'budget'};
+    const {bytes,...details} = result;
+    return {...details,base64:Buffer.from(bytes).toString('base64')};
+  }
+
+  /** @param {ReturnType<typeof evidenceFetchArgs>} value */
+  function fetchEvidence(value) {
+    if (!evidenceAccess) return {kind:'unavailable',reason:'missing'};
+    const {ref,representation,offset,maxBytes} = value;
+    return evidenceAccess.fetch(ref,representation === 'chunk' || offset !== undefined || maxBytes !== undefined
+      ? {offset:offset ?? 0,maxBytes} : undefined);
+  }
+
+  /** Sequential reads, at most one not-yet-represented record. Only reuse
+   * identical successful local reads; shared authority is checked per read.
+   * @param {boolean} live @param {unknown} args @param {string|number} requestId
+   */
+  async function fetchMany(live,args,requestId) {
+    const parsed = live ? decode(evidenceBatchArgs,args) : decode(contextBatchArgs,args);
+    if (parsed.kind === 'rejected') return invalidInput(parsed.reason);
+    const {requests} = parsed.value;
+    const sourceOperationId = 'sourceOperationId' in parsed.value && typeof parsed.value.sourceOperationId === 'string'
+      ? parsed.value.sourceOperationId : undefined;
+    const open = () => !closed && !signal.aborted && (isActive?.() ?? true);
+    /** @type {unknown[]} */
+    const items = [];
+    /** @type {Map<string,unknown>} */
+    const cache = new Map();
+    const page = (/** @type {unknown[]} */ values) => ({kind:'available',items:values,processed:values.length,
+      ...(values.length < requests.length && {nextIndex:values.length})});
+    for (const request of requests) {
+      if (!open()) return {kind:'unavailable',reason:'closed'};
+      const key = JSON.stringify(request);
+      let value = cache.get(key);
+      if (value === undefined) {
+        if (live) {
+          const item = decode(evidenceFetchArgs,request);
+          value = item.kind === 'rejected' ? invalidInput(item.reason) :
+            JSON.parse(evidenceFetchReply(fetchEvidence(item.value),requestId,request).content[0].text);
+        } else {
+          const item = decode(contextBatchItem,request);
+          value = item.kind === 'rejected' ? invalidInput(item.reason) :
+            sourceOperationId!==undefined&&!contextAccess?.recheckSharedRead ? {kind:'unavailable',reason:'denied'} :
+            JSON.parse(toolReply(await fetchContext({...item.value,sourceOperationId}),requestId).content[0].text);
+        }
+      }
+      if (!open()||(object(value)?.kind==='unavailable'&&object(value)?.reason==='closed')) return {kind:'unavailable',reason:'closed'};
+      if (!fittingToolReply(page([...items,value]),requestId)) {
+        if (items.length) break;
+        // A single fetch may fit without the batch wrapper. Do not silently
+        // change its representation or loop on a zero-progress continuation.
+        value = {kind:'unavailable',reason:'budget'};
+        if (!fittingToolReply(page([value]),requestId)) return value;
+      }
+      items.push(value);
+      if (sourceOperationId === undefined && object(value)?.kind !== 'unavailable') cache.set(key,value);
+    }
+    return page(items);
+  }
+
+  /** Recheck buffered explicit-source results at the synchronous wire boundary,
+   * including redelivery of an in-flight call. Never reread payloads or cache grants.
+   * @param {unknown} reply @param {unknown} args @param {string|number} requestId */
+  function guardHistoricalBatch(reply,args,requestId){
+    const parsed=decode(contextBatchArgs,args);
+    if(parsed.kind!=='accepted'||parsed.value.sourceOperationId===undefined)return reply;
+    const source=parsed.value.sourceOperationId;
+    const content=object(reply)?.content;
+    if(!Array.isArray(content)||typeof content[0]?.text!=='string')return reply;
+    const page=object(JSON.parse(content[0].text));
+    if(page?.kind!=='available'||!Array.isArray(page.items))return reply;
+    const items=page.items.slice();
+    let changed=false;
+    for(let i=0;i<items.length;i++){
+      const item=decode(contextBatchItem,parsed.value.requests[i]);
+      if(item.kind!=='accepted')continue;
+      let access;
+      try{access=contextAccess?.recheckSharedRead?.(item.value.ref,source)??'denied';}
+      catch{access='denied';}
+      if(access==='closed')return toolReply({kind:'unavailable',reason:'closed'},requestId);
+      if(access!=='allowed'&&object(items[i])?.reason!=='denied'){
+        items[i]={kind:'unavailable',reason:'denied'};changed=true;
+      }
+    }
+    if(!changed)return reply;
+    // A replacement may be a few bytes larger than an unavailable result.
+    // Preserve the represented prefix and the exact aggregate envelope limit.
+    while(items.length){
+      const bounded=fittingToolReply({kind:'available',items,processed:items.length,
+        ...(items.length<parsed.value.requests.length&&{nextIndex:items.length})},requestId);
+      if(bounded)return bounded;
+      items.pop();
+    }
+    return toolReply({kind:'unavailable',reason:'budget'},requestId);
+  }
+
+  /** @param {string} name @param {unknown} args @param {string|number} [requestId] */
+  async function callTool(name, args, requestId = 0) {
     if (closed || signal.aborted) return { kind: 'unavailable', reason: 'closed' };
     // Controller submission is a separate bounded control plane, never one
     // of the ordinary concurrent native tool slots.
@@ -266,19 +405,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
       if (name === contextFetchToolName && contextAccess) {
         const parsed = decode(fetchArgs, args);
         if (parsed.kind === 'rejected') return invalidInput(parsed.reason);
-        const { ref, sourceOperationId, offset, maxBytes } = parsed.value;
-        // MCP JSON-RPC wraps the result as JSON-encoded text. Clamp the
-        // requested ContextPort reply *independently* of fetchMaxBytes so a
-        // large configured fetch ceiling cannot create an undeliverable reply.
-        const transportLimit = Math.floor(maxResponseBytes / 2);
-        const result = await contextAccess.fetch(ref, sourceOperationId,
-          offset === undefined ? undefined : {
-            offset, maxBytes: Math.min(transportLimit, maxBytes ?? transportLimit),
-          });
-        if (result.kind !== 'available' || !result.bytes) return result;
-        if (result.bytes.byteLength > (maxResponseBytes / 2)) return { kind: 'unavailable', reason: 'budget' };
-        const { bytes, ...details } = result;
-        return { ...details, base64: Buffer.from(bytes).toString('base64') };
+        return await fetchContext(parsed.value);
       }
       if (name === evidenceListToolName && evidenceAccess) {
         const parsed = decode(evidenceListArgs, args);
@@ -291,10 +418,11 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
       if (name === evidenceFetchToolName && evidenceAccess) {
         const parsed = decode(evidenceFetchArgs, args);
         if (parsed.kind === 'rejected') return invalidInput(parsed.reason);
-        const {ref,representation,offset,maxBytes} = parsed.value;
-        return evidenceAccess.fetch(ref,representation === 'chunk' || offset !== undefined || maxBytes !== undefined
-          ? {offset:offset ?? 0,maxBytes} : undefined);
+        return fetchEvidence(parsed.value);
       }
+      if (name === contextBatchToolName && contextAccess) return await fetchMany(false,args,requestId);
+      if (name === evidenceBatchToolName && evidenceAccess) return await fetchMany(true,args,requestId);
+      if(name===publicationToolName&&publishFindings)return await publishFindings(args);
       return externalTools ? await externalTools.call(name, args) : { kind: 'unavailable', reason: 'missing' };
     } finally {
       active--;
@@ -356,6 +484,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
         // Preserve the pre-C18N front-page ordering for existing context and
         // external tools. Keep control discoverable near the front; new optional
         // evidence tools follow, without shadowing or hiding old tool IDs.
+        /** @type {{name:string|undefined,description:string,inputSchema:Record<string,unknown>,annotations?:{readOnlyHint:boolean,destructiveHint?:boolean,openWorldHint?:boolean}}[]} */
         const tools = [
           ...(contextAccess ? [{...listTool,name:contextListToolName},{...fetchTool,name:contextFetchToolName}] : []),
           ...(pendingDecision ? [{...decisionTool,name:decisionToolName}] : []),
@@ -364,10 +493,16 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
           ...(evidenceAccess ? [{...evidenceListTool,name:evidenceListToolName},
             {...evidenceFetchTool,name:evidenceFetchToolName}] : []),
         ];
+        const originalCount = tools.length;
+        if (contextBatchToolName) tools.push({...contextBatchTool,name:contextBatchToolName});
+        if (evidenceBatchToolName) tools.push({...evidenceBatchTool,name:evidenceBatchToolName});
+        if(publicationToolName)tools.push({...publicationTool,name:publicationToolName,annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}});
         const cursor = params?.cursor === undefined ? 0 :
           typeof params.cursor === 'string' && /^[0-9]+$/.test(params.cursor) ? Number(params.cursor) : -1;
         if (cursor < 0 || cursor > tools.length) { error = { code: -32602, message: 'Invalid cursor' }; break; }
-        const end = cursor + 4;
+        // Append optional discovery on a separate page so existing tool
+        // order and page composition are preserved.
+        const end = Math.min(cursor + 4,cursor < originalCount ? originalCount : tools.length);
         const page = { tools: tools.slice(cursor, end), ...(end < tools.length && { nextCursor: String(end) }) };
         // Do not turn a formerly deliverable page into 413 because optional
         // C22 descriptions share its envelope with arbitrary external tools.
@@ -382,12 +517,28 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
         }
         // Optional discovery hints must never reduce baseline tool-description
         // availability, including a page sharing the budget with external tools.
+        // A newly required continuation cursor must not hide a previously
+        // deliverable tool. Shorten the page, never the external schema.
+        while (page.tools.length > 1 && Buffer.byteLength(JSON.stringify({jsonrpc:'2.0',id:requestId,result:page})) > maxResponseBytes) {
+          page.tools.pop();
+          page.nextCursor = String(cursor + page.tools.length);
+        }
         const isScopedRead = (/** @type {string | undefined} */ name) =>
           name === contextListToolName || name === contextFetchToolName ||
-          name === evidenceListToolName || name === evidenceFetchToolName;
+          name === evidenceListToolName || name === evidenceFetchToolName ||
+          name === contextBatchToolName || name === evidenceBatchToolName;
         if (page.tools.some(tool => isScopedRead(tool.name))) {
           const annotated = page.tools.map(tool => isScopedRead(tool.name)
             ? {...tool, annotations: {readOnlyHint:true}} : tool);
+          if (Buffer.byteLength(JSON.stringify({jsonrpc:'2.0',id:requestId,
+            result:{...page,tools:annotated}})) <= maxResponseBytes) page.tools = annotated;
+        }
+        // Proposal registration is a local, non-destructive mutation, not
+        // execution or admission of its proposed Actions. Keep existing read
+        // hints and page membership even when the new optional hints cannot fit.
+        if (decisionToolName && page.tools.some(tool => tool.name === decisionToolName)) {
+          const annotated = page.tools.map(tool => tool.name === decisionToolName
+            ? {...tool, annotations: {readOnlyHint:false,destructiveHint:false,openWorldHint:false}} : tool);
           if (Buffer.byteLength(JSON.stringify({jsonrpc:'2.0',id:requestId,
             result:{...page,tools:annotated}})) <= maxResponseBytes) page.tools = annotated;
         }
@@ -440,7 +591,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
             // Removal on settlement also covers failed calls and cancellation.
             const entry = {fingerprint,response:Promise.resolve(/** @type {unknown} */ (undefined))};
             const liveFetch = params.name === evidenceFetchToolName;
-            entry.response = callTool(params.name,args).then(value=>liveFetch
+            entry.response = callTool(params.name,args,requestId).then(value=>liveFetch
               ? evidenceFetchReply(value,requestId,args) : toolReply(value,requestId)).finally(()=>{
               if (calls.get(requestId) === entry) calls.delete(requestId);
             });
@@ -449,6 +600,13 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
           }
           result = call ? await call.response :
             toolReply({kind:'unavailable',reason:'budget'},requestId);
+          if(call&&(params.name===contextBatchToolName||params.name===evidenceBatchToolName)){
+            if(closed||signal.aborted||!(isActive?.()??true))result=toolReply({kind:'unavailable',reason:'closed'},requestId);
+            else if(params.name===contextBatchToolName){
+              result=guardHistoricalBatch(result,args,requestId);
+              if(closed||signal.aborted||!(isActive?.()??true))result=toolReply({kind:'unavailable',reason:'closed'},requestId);
+            }
+          }
         }
         break;
       }
@@ -482,7 +640,7 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, preflightI
   return {
     url: 'http://127.0.0.1:' + port + path,
     hasExternalTools: externalNames.size > 0,
-    decisionToolName,contextListToolName,contextFetchToolName,evidenceListToolName,evidenceFetchToolName,
+    decisionToolName,contextListToolName,contextFetchToolName,evidenceListToolName,evidenceFetchToolName,contextBatchToolName,evidenceBatchToolName,publicationToolName,
     finalizeDecision: pendingDecision ? () => pendingDecision.finalize() : undefined,
     close() {
       if (closed) return;

@@ -4966,3 +4966,57 @@ for(const [display,enabled] of [['inline',false],['notices',true],['notices',fal
     assert.ok(!replay.some(u=>u.sessionUpdate==='notice'&&u._meta?.roleOrchestratorSource?.actionId==='slow'));
   }finally{await reader.close();await host.close();}
 }));
+
+for(const mode of ['inline','notices','unsupported'])test('C34R3 publication is visible before native completion and replays once: '+mode,{timeout:15000},()=>withOwnedRun('C34R3-acp-'+mode,async cwd=>{
+  const config=await fixture(cwd,{profiles:{primary:{provider:'test',model:'fixture'},worker:{provider:'test',model:'fixture'}}});
+  const flags=mode==='inline'?[]:['--progress-display','notices'];
+  const initialize=host=>host.agent.request(a.initialize,{protocolVersion:PROTOCOL_VERSION,clientCapabilities:mode==='notices'?{session:{notices:{}}}:{}});
+  const host=launch(cwd,config,app=>app,flags);
+  const notes=updates=>updates.filter(x=>['r3-controller','r3-worker'].includes(x._meta?.roleOrchestratorSource?.findingId));
+  let sessionId,ended=false;
+  try{
+    await initialize(host);
+    ({sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]}));
+    const pending=prompt(host.agent,sessionId,'r3-publish').finally(()=>{ended=true;});
+    for(const id of ['r3-controller','r3-worker']){
+      const deadline=Date.now()+5000;
+      while(!host.messages.some(({update})=>mode==='unsupported'
+        ?update.content?.text?.includes('R3 continues '+id)
+        :update._meta?.roleOrchestratorSource?.findingId===id)){
+        assert.ok(!ended,'native turn ended before publication visibility');
+        assert.ok(Date.now()<deadline,'publication/activity did not reach ACP');
+        await delay(10);
+      }
+      assert.equal(ended,false);
+      await writeFile(join(cwd,id+'.release'),'');
+    }
+    assert.equal((await pending).stopReason,'end_turn');
+    const updates=host.messages.map(x=>x.update);
+    const published=notes(updates);
+    assert.deepEqual(published.map(x=>x._meta.roleOrchestratorSource.findingId),mode==='unsupported'?[]:['r3-controller','r3-worker']);
+    for(const entry of published){
+      const id=entry._meta.roleOrchestratorSource.findingId;
+      assert.match(entry.content?.text??entry.description,id==='r3-controller'?/primary/:/worker/);
+      assert.match(entry.content?.text??entry.description,new RegExp('R3 durable '+id));
+    }
+    assert.equal(updates.filter(x=>x.content?.text==='R3 final').length,1);
+    assert.ok(!JSON.stringify(updates).includes('R3 rejected body'));
+  }finally{for(const id of ['r3-controller','r3-worker'])await writeFile(join(cwd,id+'.release'),'');await host.close();}
+  // Unsupported live presentation is not permission to lose durable knowledge.
+  const reader=createOperationStateStore(join(cwd,'state'));await reader.open();
+  try{
+    const entries=await reader.list();
+    assert.equal(entries.length,1);
+    const state=entries[0];
+    assert.equal(state.status,'finished');
+    assert.deepEqual(state.events.filter(e=>e.kind==='findings.published').flatMap(e=>e.findings.map(f=>f.findingId)),['r3-controller','r3-worker']);
+  }finally{await reader.close();}
+  const reopened=launch(cwd,config,app=>app,flags);
+  try{
+    await initialize(reopened);
+    await reopened.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+    const updates=reopened.messages.map(x=>x.update);
+    assert.deepEqual(notes(updates).map(x=>x._meta.roleOrchestratorSource.findingId),mode==='inline'?['r3-controller','r3-worker']:[]);
+    assert.equal(updates.filter(x=>x.content?.text==='R3 final').length,1);
+  }finally{await reopened.close();}
+}));

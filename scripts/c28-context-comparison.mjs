@@ -426,7 +426,7 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   await symlink(resolve(root,'node_modules'),join(c32r1dir,'node_modules'),'dir');
   const c32candidate=await load(c32r1dir);
   for(const boundary of ['reserve','open']){
-    const red=await lateFindingFixture(c32candidate,boundary),green=await lateFindingFixture(after,boundary);
+    const red=await lateFindingFixture(c32candidate,boundary,65536,false),green=await lateFindingFixture(after,boundary);
     assert.ok(!red.instructions.includes(c32candidate.findingUseGuidance));
     assert.ok(green.instructions.includes(after.findingUseGuidance));
     assert.deepEqual(green.context,red.context);

@@ -9,7 +9,8 @@ rather than merely reporting that it has been prepared. When the request is for 
 provide the appropriate outcome, artifact references and material limitations.`;
 
 export const decisionCoordinationRules = `Decision fields describe transport, not an obligatory workflow: a direct finalAssessment, optional delegation,
-wait for accepted Actions, clarification, cancellation or explicit nextController.continue are all valid. Optional findings may accompany a decision.
+wait for accepted Actions, clarification, cancellation or explicit nextController.continue are all valid.
+Decision.findings saves new working notes with the Decision. Previously saved notes need not be resubmitted. Assessment.findingRefs can cite relevant saved notes; preservation does not depend on later citation.
 Include at least one effective action: finalAssessment, clarification, waitPolicy, additions with waitPolicy/continue,
 cancellations or nextController.continue:true. No clarification with waitPolicy.
 Do not combine finalAssessment with additions, clarification or nextController. No nextController with clarification.

@@ -30,34 +30,49 @@ function directoryEntry(item, includeNative = true) {
  * operation identifies which bytes this invocation can actually retrieve.
  * @param {{
  *   state: Operation, store: StateStore, maxBytes: number, captureMaxBytes?: number, profileId: string, attemptId: string,
- *   selected?: ReadonlySet<string>, allowShare?: ContextShare, isActive: () => boolean,
+ *   selected?: ReadonlySet<string>, publishedItems?: readonly ContextItem[], allowShare?: ContextShare, isActive: () => boolean,
  *   newId: () => string, now: () => number, receive: (item: Observation) => void
  * }} scope
  * @returns {ContextPort}
  */
 export function bindContextAccess(scope) {
-  const { state, store, maxBytes, captureMaxBytes = maxBytes, profileId, attemptId, selected, isActive } = scope;
+  const { state, store, maxBytes, captureMaxBytes = maxBytes, profileId, attemptId, selected, publishedItems=[], isActive } = scope;
   /** @param {Extract<ContextFetch, {kind: 'unavailable'}>['reason']} reason @returns {ContextFetch} */
   const unavailable = reason => ({ kind: 'unavailable', reason });
+  /** Recheck a previously requested explicit source without loading any record.
+   * Local selection remains enforced by fetch itself; this does not grant access.
+   * @param {string|import('../core/ports.js').ContextPosition} ref @param {string} sourceOperationId
+   * @returns {'allowed'|'denied'|'closed'} */
+  function recheckSharedRead(ref,sourceOperationId){
+    if(!isActive())return 'closed';
+    if(sourceOperationId===state.operationId)return 'allowed';
+    try{
+      return typeof ref==='string'&&(!selected||selected.has(ref))&&
+        scope.allowShare?.({sourceOperationId,targetOperationId:state.operationId,ref,profileId})===true?'allowed':'denied';
+    }catch{return 'denied';}
+  }
   /** @type {ContextItem[] | undefined} */
   let history;
   const localHistory = () => history ??= operationHistory(state);
+  const latestRevision=()=>publishedItems.at(-1)?.receivedSequence?.revision??state.events.length;
   // Only invocation-local derived views; the cursor itself carries the
   // journal boundary and needs no persisted pagination state.
   /** @type {{revision: number, items: ContextItem[]} | undefined} */
   let directory;
   return {
+    recheckSharedRead,
     list(cursor = 0) {
       if (!isActive()) return { kind: 'unavailable', reason: 'closed' };
       const parsed = decode(historyCursor, cursor);
       if (parsed.kind !== 'accepted') return { kind: 'unavailable', reason: 'invalid_cursor' };
       const value = parsed.value;
       if (typeof value === 'number' && value !== 0) return { kind: 'unavailable', reason: 'invalid_cursor' };
-      const start = value === 0 ? {revision: state.events.length, index: 0} : value;
-      if (start.revision > state.events.length) return { kind: 'unavailable', reason: 'invalid_cursor' };
+      const start = value === 0 ? {revision: latestRevision(), index: 0} : value;
+      if (start.revision > latestRevision()) return { kind: 'unavailable', reason: 'invalid_cursor' };
       if (directory?.revision !== start.revision) {
-        const source = start.revision === state.events.length ? localHistory() : operationHistory(state, start.revision);
-        directory = {revision: start.revision, items: source.filter(item => !selected || selected.has(item.ref)).reverse()};
+        const source = start.revision >= state.events.length ? localHistory() : operationHistory(state, start.revision);
+        directory = {revision: start.revision, items: [...source.filter(item => !selected || selected.has(item.ref)),
+          ...publishedItems.filter(item=>(item.receivedSequence?.revision??0)<=start.revision)].reverse()};
       }
       const rows = directory.items;
       if (start.index > rows.length) return { kind: 'unavailable', reason: 'invalid_cursor' };
@@ -99,6 +114,8 @@ export function bindContextAccess(scope) {
       const sharedRequest = sourceOperationId !== state.operationId;
       if (typeof ref === 'string' ? !ref.trim() : sharedRequest || !ref || typeof ref !== 'object' ||
           !Number.isSafeInteger(ref.revision) || !Number.isSafeInteger(ref.index)) return unavailable('denied');
+      const own = sharedRequest ? undefined : publishedItems.find(item=>typeof ref==='string'?item.ref===ref:
+        item.receivedSequence?.revision===ref.revision&&item.receivedSequence.index===ref.index);
       /** @type {ContextItem | undefined} */
       let historical;
       if (typeof ref !== 'string' && ref.revision >= 0 && ref.revision <= state.events.length && ref.index >= 0) {
@@ -124,9 +141,8 @@ export function bindContextAccess(scope) {
           } else historical = original;
         }
       }
-      if (selected && !selected.has(historical?.ref ?? (typeof ref === 'string' ? ref : ''))) return unavailable('denied');
-      const allowed = () => !sharedRequest || (typeof ref === 'string' &&
-        scope.allowShare?.({ sourceOperationId, targetOperationId: state.operationId, ref, profileId }) === true);
+      if (selected && !own && !selected.has(historical?.ref ?? (typeof ref === 'string' ? ref : ''))) return unavailable('denied');
+      const allowed = () => recheckSharedRead(ref,sourceOperationId)==='allowed';
       let source = state;
       if (sharedRequest) {
         try {
@@ -134,14 +150,18 @@ export function bindContextAccess(scope) {
           const shared = await store.load(sourceOperationId);
           if (!isActive()) return unavailable('closed');
           if (!allowed()) return unavailable('denied');
-          if (!shared || shared.operationId !== sourceOperationId) return unavailable('missing');
+          if (!shared) return unavailable('missing');
+          if (shared.operationId !== sourceOperationId) return unavailable('payload');
           source = shared;
         } catch {
-          return unavailable(isActive() ? 'missing' : 'closed');
+          // Rejected I/O is not proof of absence. Recheck the same scope
+          // as for a fulfilled read, without exposing Store error details.
+          const permission = recheckSharedRead(ref, sourceOperationId);
+          return unavailable(permission === 'allowed' ? 'payload' : permission);
         }
       }
       const items = source === state ? localHistory() : operationHistory(source);
-      const item = historical ?? items.find(item => item.ref === ref);
+      const item = own ?? historical ?? items.find(item => item.ref === ref);
       if (!item) return unavailable('missing');
       if (range) {
         if (item.completeness === 'unavailable') {
@@ -196,7 +216,8 @@ export function bindContextAccess(scope) {
               chunk = read.bytes.subarray(range.offset, range.offset + wanted);
             }
           } catch {
-            return unavailable(isActive() ? 'payload' : 'closed');
+            const permission = recheckSharedRead(ref, sourceOperationId);
+            return unavailable(permission === 'allowed' ? 'payload' : permission);
           }
         } else {
           chunk = /** @type {Buffer} */ (inline).subarray(range.offset, range.offset + wanted);
@@ -227,7 +248,8 @@ export function bindContextAccess(scope) {
           if (result.bytes.byteLength !== item.artifact.size) return unavailable('integrity_error');
           return { kind: 'available', item: structuredClone(item), bytes: result.bytes };
         } catch {
-          return unavailable(isActive() ? 'payload' : 'closed');
+          const permission = recheckSharedRead(ref, sourceOperationId);
+          return unavailable(permission === 'allowed' ? 'payload' : permission);
         }
       }
       if (item.completeness === 'unavailable') return unavailable(item.unavailableReason === 'duplicate_inline' ? 'payload' : item.unavailableReason ?? 'payload');

@@ -4,7 +4,7 @@ import { decisionRecovery } from './decision-recovery.js';
 import { compactContext, defaultContextMaxBytes, isLiteralUserMessage } from './context-bundle.js';
 /** @import {Catalog, CatalogEntry} from '../core/ports.js' */
 /** @import {ContextItem} from '../core/observation.js' */
-import { eventFindings, findingRef } from '../core/finding.js';
+import { eventFindings, findingRef, observationOwner } from '../core/finding.js';
 import { observation } from '../core/observation.js';
 /** @import {FieldError} from '../core/decode.js' */
 /** @import {LookupStatus} from './recovery.js' */
@@ -13,7 +13,7 @@ import { pendingControllerDecision, pendingControllerReasoning, acceptedSettings
 
 // Shared meaning of received knowledge; publication and transport rules belong
 // to their actual delivery contracts, not to this read/use guidance.
-export const findingUseGuidance = 'Findings preserve model-selected, reusable claims (model_claim, not Host-confirmed facts) with authors, supporting refs and uncertainties, addressed as finding:<id>. Within an Operation they can carry knowledge across Invocations, profiles and user continuations when native history is unavailable, avoiding needless repeat investigation. You decide applicability, reuse and verification. They complement ordinary results, summaries and native context. Retention does not guarantee access or completeness; delivery and optional retrieval depend on scope, budgets and available interfaces.';
+export const findingUseGuidance = 'Findings are your working notes (model_claim, not Host-confirmed facts). Use them throughout your task: preserve useful discoveries, conclusions and hypotheses as they emerge, build on earlier notes during further investigation and share across Invocations, profiles and continuations even without native history. Keep distinct discoveries in focused notes for independent reuse. Link supports to relevant recorded observations when available: unlike a file or line citation, a canonical observation ref identifies the recorded result of research. Record caveats and open questions in uncertainties; revise conclusions with a new findingId and supersedes, retaining both notes. A new findingId "note-1" yields "finding:note-1"; use returned refs for saved notes. New notes can also accompany ordinary results where supported. Findings complement native context and summaries; delivery and retrieval depend on scope, budgets and available interfaces. You decide what to preserve, when to save it, and what to retrieve, revise and verify.';
 
 export const controllerInstructions = [
   'You own the task approach, coordination, and assessment. A direct answer is valid.',
@@ -29,8 +29,8 @@ export const controllerInstructions = [
   'An explicit retry uses a new action ID, retryOf with the original attempt ID and a supported retryBasis. Unknown effects remain relevant to your decisions about independent actions.',
   'Workspace files and branches may change during the operation. You determine whether earlier findings still apply. Reported locations, versions and times describe individual observations.',
   findingUseGuidance,
-  'Consider preserving findings when they may improve subsequent reasoning or knowledge exchange. You choose what to preserve or revise: use a new findingId and supersedes with an earlier finding:<id> ref for revisions; both records remain. Optional findings may accompany an intermediate or final Decision without another Invocation.',
-  'Model summaries are separate claims citing covered observation references. Standard context carries recorded Decisions, findings, summaries and correlated ordinary results, not detailed native observation history. historyBudget.excludedByDefault counts records outside that automatic selection; original scoped records remain addressable. Findings, summaries and retrieval are optional; no report is required for continuation. technicalReceipts exposes bounded Host tool unknown-effect and recorded cleanup facts; original receipts remain addressable. runtimeSlotRetained describes only the current runtime, not external process state after restart.',
+  'New working notes can be saved with an intermediate or final Decision without another Invocation. Notes already saved remain part of your knowledge history independently of later results.',
+  'Model summaries are separate claims citing covered observation references. Standard context carries recorded Decisions, findings, summaries and correlated ordinary results, not detailed native observation history. historyBudget.excludedByDefault counts records outside that automatic selection; original scoped records remain addressable. No report is required for continuation. technicalReceipts exposes bounded Host tool unknown-effect and recorded cleanup facts; original receipts remain addressable. runtimeSlotRetained describes only the current runtime, not external process state after restart.',
   'Context excerpts are partial. Missing references and byte-budget omissions may be marked explicitly; absence of a marker is not proof of full coverage.',
   'Assess each material user requirement, including explicit checks, using fulfilled, partial, unverified or unavailable. Evidence references may be empty; when citing evidence, use actual scoped observation or finding references. Explain material gaps, including any unmet user evidence requirements.',
   'If a requested check must run after a change, distinguish evidence from before the change from evidence that covers the new state. Use unverified when a required check lacks matching confirmation and explain what remains open.',
@@ -67,6 +67,18 @@ export function coordinationFacts(state, lookups) {
   };
 }
 
+/** The same first-registration projection is used for history and the
+ * invocation-local acknowledged own-publication view.
+ * @param {Extract<import('../core/operation.js').Event,{kind:'findings.published'}>} event
+ * @param {number} revision @returns {ContextItem[]} */
+export function publicationContextItems(event,revision){
+  const bodies=event.observations??[];
+  return [...bodies.map((item,index)=>({...item,attemptId:event.attemptId,receivedSequence:{revision,index}})),
+    ...event.findings.map((item,index)=>({...observation({ref:findingRef(item),completeness:'complete',value:item},
+      {kind:'model',sourceId:item.author,receivedAt:event.receivedAt}),
+      kind:/** @type {const} */('finding'),attemptId:event.attemptId,receivedSequence:{revision,index:bodies.length+index}}))];
+}
+
 /** @param {Operation} state @param {number} [throughRevision] @param {boolean} [projectText] @returns {ContextItem[]} */
 export function operationHistory(state, throughRevision = state.events.length,projectText=false) {
   const events = throughRevision === state.events.length ? state.events : state.events.slice(0, throughRevision);
@@ -77,18 +89,25 @@ export function operationHistory(state, throughRevision = state.events.length,pr
     receivedSequence: { revision: 0, index: 0 } },
   ];
   appendUserContent(state.request,0,state.acceptedAt);
-  const observedOwners = new Map(events.flatMap(event => event.kind === 'attempt.outcome'
-    ? (event.observations ?? []).map(item => [item.ref, event.outcome.attemptId])
+  const observedOwners = new Map(events.flatMap(event => event.kind === 'attempt.outcome'||event.kind==='findings.published'
+    ? (event.observations ?? []).map(item => [item.ref, observationOwner(event)])
     : []));
   /** @type {Map<string, string>} */
   const owners = new Map();
   for (const [index, event] of events.entries()) {
     const revision = index + 1;
     let offset = 0;
+    if(event.kind==='findings.published'){
+      const published=publicationContextItems(event,revision);
+      items.push(...published);
+      for(const item of event.observations??[])owners.set(item.ref,event.attemptId);
+      continue;
+    }
     if (event.kind === 'attempt.outcome') {
+      const attemptId=event.outcome.attemptId;
       for (const [index, item] of (event.observations ?? []).entries()) {
-        items.push({ ...item, attemptId: event.outcome.attemptId, receivedSequence: { revision, index } });
-        owners.set(item.ref, event.outcome.attemptId);
+        items.push({ ...item, attemptId, receivedSequence: { revision, index } });
+        owners.set(item.ref, attemptId);
       }
       offset = event.observations?.length ?? 0;
     } else if (event.kind === 'controller.responded') {

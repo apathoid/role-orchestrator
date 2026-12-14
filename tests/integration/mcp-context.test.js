@@ -67,6 +67,14 @@ for (const adapter of ['codex-cli', 'acp']) {
         assert.equal(evidence.filter(item => item.provenance?.sourceId === 'echo_text').length, 1);
         assert.equal(tool.value.attemptId, resumed.attempts[1].attemptId);
         assert.equal(tool.value.output, 'from live MCP');
+        const publication=resumed.events.find(event=>event.kind==='findings.published');
+        assert.ok(publication);
+        assert.equal(resumed.events.filter(event=>event.kind==='findings.published').length,1);
+        assert.equal(publication.attemptId,resumed.attempts[1].attemptId);
+        assert.deepEqual(resumed.assessment.findingRefs,['finding:mcp-published']);
+        assert.deepEqual(publication.observations.map(item=>item.ref),[tool.ref]);
+        assert.ok(resumed.events.find(event=>event.kind==='attempt.outcome'&&event.outcome.attemptId===publication.attemptId).registeredObservationRefs.includes(tool.ref));
+        assert.equal(publication.findings[0].author,'primary');
         const url = await readFile(join(cwd, 'mcp-url'), 'utf8');
         await assert.rejects(fetch(url), TypeError);
       } finally {
@@ -74,4 +82,41 @@ for (const adapter of ['codex-cli', 'acp']) {
         await store.close();
       }
     }));
+}
+
+
+for(const adapter of ['codex-cli','acp']){
+  test('C34 '+adapter+' Worker independently publishes its own live support through negotiated MCP',options,()=>withOwnedRun('C34-worker-'+adapter,async cwd=>{
+    const config={schemaVersion:1,controllerProfile:'primary',
+      profiles:{primary:{provider:'fixture',model:'fixture'},specialist:{provider:'fixture',model:'fixture'}},
+      providers:{fixture:{adapter,mcpBridge:true,launch:{command:process.execPath,args:adapter==='acp'?[fixture('acp-contract-agent.js'),'mcp']:[fixture('codex-mcp-child.js')]}}},
+      plugins:[{id:'fixture-tools',module:fixture('tools-plugin.js')}],tools:[{id:'echo_text'}]};
+    const extensions=await loadExtensions(config,{clock:{now:Date.now},ids:{newId:randomUUID}});
+    const authority=createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary','specialist']});
+    const permissions=createPermissionBroker({authority,ids:{newId:randomUUID},
+      standing:[{profileId:'specialist',resource:'fixture:echo',optionId:'allow',kind:'allow'}]});
+    let controllers=0;
+    const fx=setup({catalog:extensions.catalog,providerFor:p=>extensions.providerFor(p),authority,permissions,tools:extensions.tools,
+      maxInvocations:3,async respond(inv){
+        const contextCursor=inv.context.find(i=>i.ref==='host:invocation-context').value.contextCursor;
+        if(++controllers===1)return final(inv,{contextCursor,finalAssessment:undefined,
+          additions:[{kind:'delegate',actionId:'worker',profileId:'specialist',objective:'Inspect fixture',expectedResult:'report',dependsOn:[],contextRefs:[]}],
+          waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'worker'}]}});
+        assert.ok(inv.context.some(i=>i.ref==='finding:worker-native'));
+        assert.ok(inv.context.some(i=>i.value==='Worker ordinary result'));
+        return final(inv,{contextCursor});
+      }});
+    try{
+      const state=await(await fx.api.submit(request({workspaceContext:{cwd}}))).completion;
+      assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');assert.equal(controllers,2);assert.equal(state.attempts.length,3);
+      const worker=state.attempts.find(a=>a.actionId==='worker');assert.equal(worker.outcome.terminal,'completed',JSON.stringify(worker));
+      const pub=state.events.find(e=>e.kind==='findings.published');
+      assert.equal(pub.attemptId,worker.attemptId);assert.equal(pub.findings[0].author,'specialist');
+      const ref=pub.findings[0].supports[0];assert.equal(pub.observations[0].ref,ref);
+      assert.equal(state.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ref).length,1);
+      const outcome=state.events.find(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===worker.attemptId);
+      assert.deepEqual(outcome.registeredObservationRefs,[ref]);
+      await assert.rejects(fetch(await readFile(join(cwd,'mcp-url'),'utf8')),TypeError);
+    }finally{await fx.api.close();await extensions.close();}
+  }));
 }

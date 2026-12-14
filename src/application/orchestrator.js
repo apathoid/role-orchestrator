@@ -1,13 +1,13 @@
 import { prepareUserContent, userAttachments, orderedTurns, userTextProjection, projectOrderedTurns, defaultUserContentMaxBytes, maximumUserContentMaxBytes } from './user-content.js';
 import { executionFact } from './execution-facts.js';
-import { admitFindings, checkAssessment, evidenceRefs, eventFindings, findings, recordObservationRefs } from '../core/finding.js';
+import { admitFindings, attemptObservations, checkAssessment, decodeFindingPublication, evidenceRefs, eventFindings, findingIdentityExpectation, findingRef, findings, recordObservationRefs } from '../core/finding.js';
 import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/contracts.js';
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
-import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory } from './controller-context.js';
+import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory, publicationContextItems } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
 import { handoffContext, materializeSkillInstructions, prepareHandoff } from './handoff.js';
 import { workerRequestHash } from './worker-request-identity.js';
@@ -58,6 +58,8 @@ import { decodeSummaryReport, observation, receiveProviderObservation } from '..
 function isAvailable(item) {
   return !('kind' in item);
 }
+
+class PublicationPreparationError extends Error {}
 
 export class OrchestrationError extends Error {
   /** @param {ReasonCode|'STALE_CANCELLATION'} code @param {string} message @param {string} [path] */
@@ -131,6 +133,16 @@ export function createOrchestrator(deps) {
   const undetached = new Set();
   /** @type {Set<string>} */
   const liveAttempts = new Set();
+  // Only actual received, not-yet-acknowledged confirmed effects. This volatile
+  // dispatch fence closes the gap while the existing journal mutation waits;
+  // it is not a durable registry, payload queue or additional writer lifetime.
+  /** @type {Map<string,Set<string>>} */ const unacknowledgedEffects=new Map();
+  /** @param {string} operationId @param {Outcome} report */
+  function rememberConfirmedEffect(operationId,report){
+    if(report.effect!=='confirmed')return;
+    const pending=unacknowledgedEffects.get(operationId)??new Set();
+    pending.add(report.attemptId);unacknowledgedEffects.set(operationId,pending);
+  }
   /** @type {{operationId: string, actionId?: string, stop: AbortSignal}[]} */
   const reservationQueue = [];
   /** @type {ResolveExecution} */
@@ -232,6 +244,13 @@ export function createOrchestrator(deps) {
         ? 'store.unconfirmed_revision_visible' : 'store.commit_unconfirmed', code, attemptId);
       return { error: new OrchestrationError(code, 'Unable to persist operation state'), observed };
     }
+    const pending=unacknowledgedEffects.get(next.operationId);
+    if(pending){
+      // A real commit ACK proves this exact prefix, never merely a loaded
+      // revision. Durable reports now protect no-effect retry independently.
+      for(const event of next.events)if(event.kind==='attempt.outcome'&&event.outcome.effect==='confirmed')pending.delete(event.outcome.attemptId);
+      if(!pending.size)unacknowledgedEffects.delete(next.operationId);
+    }
   }
 
   /** @param {Operation} state @param {EventData<Event>} data @param {readonly import('../core/ports.js').UserPayload[]} [payloads] */
@@ -256,13 +275,19 @@ export function createOrchestrator(deps) {
 
     // Only the authoritative reducer can admit a mutation. Retain the old
     // snapshot for retention eligibility until its validated successor commits.
-    await store.prepareOperation?.(state.operationId);
+    try { await store.prepareOperation?.(state.operationId); }
+    catch (error) {
+      // Preparation failed before the publication commit was attempted.
+      if(event.kind==='findings.published')throw new PublicationPreparationError('Unable to prepare publication',{cause:error});
+      throw error;
+    }
     const attemptId = event.kind === 'attempt.outcome' ? event.outcome.attemptId
       : 'attemptId' in event ? event.attemptId : undefined;
     const failure = await commit(result.state, state.revision, attemptId,payloads);
     if (failure) {
       const { observed, error } = failure;
-      if (!observed || (event.kind !== 'attempt.outcome' && event.kind !== 'operation.finished')) throw error;
+      if (!observed || (event.kind !== 'attempt.outcome' && event.kind !== 'operation.finished' &&
+          !(event.kind==='operation.waiting'&&sameRecord(observed,result.state)))) throw error;
       // Retry only the local record, using the original event identity.
       // An already visible record still needs a durability acknowledgement.
       if (event.kind === 'attempt.outcome' && event.findings?.length &&
@@ -354,6 +379,10 @@ export function createOrchestrator(deps) {
   // receipt. This is not a second execution state machine.
   /** @type {Map<string,number>} */
   const lateWriters=new Map();
+  // Only actual bounded owned artifact reads moved out of the mutation queue.
+  // Shutdown still drains these I/O obligations before the Store can close.
+  /** @type {Set<Promise<unknown>>} */
+  const publicationPreparations=new Set();
   /** @param {string} operationId */
   function hasLocalExecutionObligations(operationId){
     return running.has(operationId)||Boolean(workers.get(operationId)?.size)||lateWriters.has(operationId);
@@ -555,10 +584,25 @@ export function createOrchestrator(deps) {
         return withOperation(operationId,async()=>{
           const state=await inspect(operationId);
           if(readOnly(state))return activeSubmission(state);
+          const boundary=controllerBoundary(state);
+          const waiting=missingWaiting(state,boundary);
+          if(waiting){
+            // A missing local transition is not a request for fresh execution.
+            authorizeOperationManagement(state);
+            requireAdmission(admission);
+            requireAdmission(attachmentAdmission);
+            const settled=await settleOrphans(state,true);
+            authorizeOperationManagement(settled);
+            requireAdmission(admission);
+            requireAdmission(attachmentAdmission);
+            const restored=await restoreWaiting(settled,waiting);
+            notifyAccepted(accepted,operationId);
+            return {operation:restored,completion:Promise.resolve(restored)};
+          }
           // An already accepted final needs local settlement, not a fresh
           // execution grant or a provider configuration. Use the same scoped
           // management boundary as addressed orphan settlement.
-          if (acceptedFinalAssessment(state) &&
+          if (acceptedFinalAssessment(state,boundary) &&
               state.attempts.every(attempt=>attempt.status==='terminal' ||
                 (attempt.actionId!==attempt.attemptId && !acceptedWorkerAllowed(state,attempt.actionId)))) {
             authorizeOperationManagement(state);
@@ -737,13 +781,49 @@ export function createOrchestrator(deps) {
     }
   }
 
-  /** @param {Operation} state @returns {import('../core/contracts.js').Assessment | undefined} */
-  function acceptedFinalAssessment(state) {
+  /** Shared reverse applicability boundary for locally accepted decisions and
+   * the marked ordinary Controller stop. Do not rescan the history for each.
+   * @param {Operation} state */
+  function controllerBoundary(state){
+    const index=state.status==='active'?state.events.findLastIndex(event=>event.kind==='controller.responded'||
+      event.kind==='controller.invalid_proposal'||event.kind==='operation.continued'||
+      event.kind==='operation.waiting'||event.kind==='operation.finished'||event.kind==='operation.cancelled'||
+      (event.kind==='attempt.reserved'&&event.actionId===event.attemptId)||
+      (event.kind==='attempt.outcome'&&event.controllerStop)):-1;
+    return {index,last:index<0?undefined:state.events[index]};
+  }
+
+  /** Derive only an applicable missing waiting transition. An old orphan
+   * receipt is not evidence that an ordinary Controller failed. The new
+   * receipt marker is set at the actual ordinary Controller stop boundary.
+   * @param {Operation} state @param {ReturnType<typeof controllerBoundary>} boundary
+   * @returns {{kind:'question',question:string}|{kind:'technical',reason:Reason}|undefined} */
+  function missingWaiting(state,{last}){
+    if(state.status!=='active')return;
+    if(last?.kind==='controller.responded'&&last.decision.clarification)
+      return {kind:'question',question:last.decision.clarification.question};
+    if(last?.kind==='attempt.outcome'&&last.controllerStop){
+      const attempt=state.attempts.find(item=>item.attemptId===last.outcome.attemptId);
+      if(attempt?.status==='terminal')return {kind:'technical',reason:{
+        code:last.outcome.diagnostics[0]?.code??'PROTOCOL_ERROR',operationId:state.operationId,
+        attemptId:attempt.attemptId,actionId:attempt.actionId,dispatchCertainty:attempt.dispatchCertainty,effect:attempt.outcome.effect}};
+    }
+    if(last?.kind==='controller.invalid_proposal'){
+      const threshold=decisionRecovery(state).thresholdRejection;
+      if(threshold)return {kind:'technical',reason:decisionRecoveryReason(state,threshold)};
+    }
+  }
+
+  /** @param {Operation} state @param {NonNullable<ReturnType<typeof missingWaiting>>} missing */
+  function restoreWaiting(state,missing){
+    return missing.kind==='question'?transition(state,{kind:'operation.waiting',waiting:{
+      kind:'question',questionId:'question:'+ids.newId(),question:missing.question}}):technicalWait(state,missing.reason);
+  }
+
+  /** @param {Operation} state @param {ReturnType<typeof controllerBoundary>} [boundary] @returns {import('../core/contracts.js').Assessment | undefined} */
+  function acceptedFinalAssessment(state,boundary=controllerBoundary(state)) {
     if (state.status !== 'active') return;
-    const index = state.events.findLastIndex(event => event.kind === 'controller.responded' ||
-      event.kind === 'controller.invalid_proposal' || event.kind === 'operation.continued' || event.kind === 'operation.finished' ||
-      (event.kind === 'attempt.reserved' && event.actionId === event.attemptId));
-    const last=state.events[index];
+    const {index,last}=boundary;
     if (last?.kind !== 'controller.responded' || !last.decision.finalAssessment) return;
     if (!last.decision.waitPolicy) return last.decision.finalAssessment;
     // The existing immediate-final branch admits a wait policy when no work
@@ -886,16 +966,25 @@ export function createOrchestrator(deps) {
         const receivedAt = clock.now();
         lookups.set(attempt.attemptId, status);
         if (stop.aborted) break;
+        // Earlier status receipts precede this recovery's acknowledged
+        // continuation. An identical partial report adds no new evidence.
+        // Distinct reports still enter the volatile fence before any await.
+        const partialOutcome = status==='unresolved' && result
+          ? bindOutcomeEvidence(operationId,result.outcome,attemptObservations(state.events,attempt.attemptId))
+          : undefined;
+        const repeated = partialOutcome && state.events.some(event=>event.kind==='attempt.outcome'&&event.statusLookup&&
+          event.outcome.attemptId===attempt.attemptId&&event.dispatchCertainty===result?.dispatchCertainty&&
+          sameRecord(event.outcome,partialOutcome));
+        if(result&&!repeated)rememberConfirmedEffect(operationId,result.outcome);
         await serialize(async () => {
           const current = await inspect(operationId);
           if (stop.aborted) return;
           trace(current, 'attempt.status_lookup', status.toUpperCase(), attempt.attemptId);
-          if (result) {
-            const recorded = current.events.flatMap(event => event.kind === 'attempt.outcome' &&
-              event.outcome.attemptId === attempt.attemptId ? event.observations ?? [] : []);
+          if (result&&!repeated) {
+            const recorded = attemptObservations(current.events,attempt.attemptId);
             const outcome = bindOutcomeEvidence(current.operationId, result.outcome, recorded);
             await transition(current, {
-              kind: 'attempt.outcome', outcome, dispatchCertainty: result.dispatchCertainty,
+              kind: 'attempt.outcome', outcome, dispatchCertainty: result.dispatchCertainty, statusLookup:true,
               observations: [observation({
                 ref: 'attempt-status:' + ids.newId(), completeness: 'complete', value: { ...result, outcome },
               }, { kind: 'provider_report', sourceId: attempt.route?.providerId ?? attempt.attemptId, receivedAt })],
@@ -1050,7 +1139,9 @@ export function createOrchestrator(deps) {
       // Fence detached paths before the final queue drain and Store close.
       // Unknown external effects remain unknown; no wait for external process death.
       lateWritesClosed=true;
+      if(publicationPreparations.size)await Promise.allSettled([...publicationPreparations]);
       await writes;
+      unacknowledgedEffects.clear();
       const failure = cancelled.find(result => result.status === 'rejected');
       if (failure) throw failure.reason;
     })();
@@ -1080,7 +1171,12 @@ export function createOrchestrator(deps) {
     let denied;
     /** @type {Observation[]} */
     const observations = [];
+    let publicationAttempted=false;
     let acceptingObservations = true;
+    let cleanupObservationOnly = false;
+    let outcomeReturned = false;
+    /** @type {Outcome['outputRefs']} */
+    const cleanupRefs = [];
     let acceptingActivity = true;
     let contextOpen = false;
     const toolStop = new AbortController();
@@ -1092,6 +1188,8 @@ export function createOrchestrator(deps) {
     let lateReply;
     let recordingLate = false;
     let flushScheduled = false;
+    // Visibility after a failed receipt write is not a durability ACK.
+    let latePersistenceUnconfirmed = false;
 
     /** @type {Map<string, Observation>} */
     const providerReports = new Map();
@@ -1122,32 +1220,50 @@ export function createOrchestrator(deps) {
     async function recordLate(current) {
       recordingLate = true;
       const reply = lateReply;
-      lateReply = undefined;
-      const samples = lateObservations.splice(0);
+      // Borrow this exact prefix until the corresponding receipt succeeds.
+      // A later existing flush can retry it after failure; appended callbacks
+      // are not consumed by an in-flight write. No automatic retry loop.
+      const samples = lateObservations.slice();
       if (!reply && !samples.length) return current;
       const attempt = current.attempts.find(item => item.attemptId === attemptId);
       if (attempt?.status !== 'terminal') return current;
 
-      const known = current.events.flatMap(event => event.kind === 'attempt.outcome' &&
-        event.outcome.attemptId === attemptId ? event.observations ?? [] : []);
-      const observations = [];
-      for (const sample of samples) {
-        if (known.some(item => item.ref === sample.ref)) continue;
-        observations.push(sample);
-        known.push(sample);
+      const known=attemptObservations(current.events,attemptId);
+      const registration=registerObservations(known,samples);
+      const observations=registration.observations;
+      known.push(...observations);
+      if(registration.conflicts.length)trace(current,'attempt.observation_invalid','IDENTITY_CONFLICT',attemptId);
+      if (!reply && !observations.length){
+        if(latePersistenceUnconfirmed){
+          const failure=await commit(current,current.revision,attemptId);
+          if(failure)throw failure.error;
+          latePersistenceUnconfirmed=false;
+        }
+        lateObservations.splice(0,samples.length);return current;
       }
-      if (!reply && !observations.length) return current;
       const receipt = {
         kind: /** @type {const} */ ('attempt.outcome'),
         outcome: reply ? bindOutcomeEvidence(current.operationId, reply.outcome, known) : attempt.outcome,
         dispatchCertainty: reply?.dispatchCertainty ?? attempt.dispatchCertainty, observations, late: /** @type {const} */ (true),
-        resultRef: reply && resultRef && !current.events.some(event=>event.kind==='attempt.outcome' &&
+        resultRef: reply && resultRef && !registration.conflicts.includes(resultRef) && !current.events.some(event=>event.kind==='attempt.outcome' &&
           event.outcome.attemptId===attemptId && event.resultRef===resultRef) ? resultRef : undefined,
       };
       if (!validModelResult(current.events,receipt)) receipt.resultRef=undefined;
-      return transition(current, {
+      const previouslyUnconfirmed=latePersistenceUnconfirmed;
+      latePersistenceUnconfirmed=true;
+      const next=await transition(current, {
         ...receipt, findings: handoff && receiveWorkerFindings(current, receipt, reply?.findings),
       });
+      // A duplicate transition performs no commit. An applied successor, by
+      // contrast, already acknowledges the exact preceding journal prefix.
+      if(previouslyUnconfirmed && next.revision===current.revision){
+        const failure=await commit(next,next.revision,attemptId);
+        if(failure)throw failure.error;
+      }
+      latePersistenceUnconfirmed=false;
+      if(lateReply===reply)lateReply=undefined;
+      lateObservations.splice(0,samples.length);
+      return next;
     }
 
     function scheduleLateCommit() {
@@ -1270,6 +1386,7 @@ export function createOrchestrator(deps) {
         }
         if (signal.aborted) {
           lateReply = result;
+          rememberConfirmedEffect(state.operationId,result.outcome);
           scheduleLateCommit();
         }
       }
@@ -1393,8 +1510,8 @@ export function createOrchestrator(deps) {
         if (!action?.retryOf) return executor.supportsIdempotency ? attemptId : undefined;
         const prior = current.attempts.find(item => item.attemptId === action.retryOf);
         if (prior?.status === 'terminal') {
-          if (action.retryBasis === 'no_effect' && prior.outcome.effect === 'none' &&
-              prior.outcome.terminal !== 'unknown') return executor.supportsIdempotency ? attemptId : undefined;
+          if (action.retryBasis === 'no_effect' && noEffectRetryAllowed(current,prior.attemptId)&&
+              !unacknowledgedEffects.get(current.operationId)?.has(prior.attemptId)) return executor.supportsIdempotency ? attemptId : undefined;
           if (action.retryBasis === 'user_approval' && approveRetry?.({
             operationId: current.operationId, attemptId: prior.attemptId,
             actionId: action.actionId, profileId: selectedProfile.profileId,
@@ -1536,19 +1653,195 @@ export function createOrchestrator(deps) {
           signal, isActive, deadline, clock, report: (event, reason) => trace(dispatched, event, reason, attemptId) });
         const reportActivity = activity.bind({ operationId: state.operationId, attemptId,
           profileId: selectedProfile.profileId, providerId: selectedProfile.providerId, actionId:context.actionId, invocationKind:context.kind }, () => acceptingActivity && isActive());
+        /** @type {ContextItem[]} */ const publishedItems=[];
+        /** @type {Set<string>} */ const ownFindingRefs=new Set();
+        /** @type {Set<string>} */ const acknowledgedEvents=new Set();
+        let publicationCalls=0,acknowledgedRevision=dispatched.revision;
+        /** @param {Operation} current @param {string} [presentedEventId] */
+        function rememberAcknowledged(current,presentedEventId){
+          for(let index=acknowledgedRevision;index<current.events.length;index++){
+            const event=current.events[index];
+            if(event.kind!=='findings.published'||event.attemptId!==attemptId||acknowledgedEvents.has(event.eventId))continue;
+            acknowledgedEvents.add(event.eventId);
+            publishedItems.push(...publicationContextItems(event,index+1));
+            for(const finding of event.findings)ownFindingRefs.add(findingRef(finding));
+            // An earlier unacknowledged publication did not emit a committed
+            // notice. This ACK confirms its existing identity, not a new event.
+            // transition already presented the newly committed event, if any.
+            if(event.eventId!==presentedEventId&&deps.committedDiagnostic){
+              try{
+                deps.committedDiagnostic({schemaVersion:1,eventId:event.eventId,receivedAt:event.receivedAt,
+                  sequence:index+1,level:'info',component:'core',eventName:event.kind,
+                  reasonCode:journalReasonCode(event),operationId:current.operationId,attemptId,
+                  actionId:context.actionId},event.findings,()=>executionFact(current,event));
+              }catch{ /* Presentation cannot change acknowledgement. */ }
+            }
+          }
+          acknowledgedRevision=current.revision;
+        }
+        const publicationOpen=()=>isActive()&&acceptingActivity&&mayHaveSent&&!lateWritesClosed&&liveAttempts.has(attemptId);
+        /** @type {import('../core/ports.js').FindingPublicationPort} */
+        const publishFindings=async input=>{
+          if(!publicationOpen())return {kind:'rejected',reason:'closed'};
+          if(publicationCalls>=4)return {kind:'rejected',reason:'budget'};
+          let parsed;
+          try{
+            if(Buffer.byteLength(JSON.stringify(input)??'')>32*1024)return {kind:'rejected',reason:'budget'};
+            parsed=decodeFindingPublication(input,selectedProfile.profileId);
+          }catch{return {kind:'rejected',reason:'invalid_input'};}
+          if(parsed.kind==='rejected')return {kind:'rejected',reason:'invalid_input',diagnostic:boundedFieldError(parsed.reason)};
+          const requestedFindings=parsed.value;
+          publicationCalls++;
+          const release=retainWrite(dispatched.operationId);
+          // Only a Store with explicit owned-artifact stability may prepare
+          // immutable payloads outside the mutation queue. Custom Stores
+          // retain the original in-queue verification contract.
+          const canPrepare=store.stableOwnedArtifacts===true&&store.releaseOperation!==undefined&&
+            store.ownsOperation?.(dispatched.operationId)===true;
+          let samples=observations;
+          /** @param {ReadonlyMap<string,Observation>} [verified]
+           * @returns {Promise<import('../core/ports.js').FindingPublicationReceipt|{kind:'prepare',bodies:readonly Observation[]}>} */
+          async function admit(verified){
+              if(!publicationOpen())return {kind:'rejected',reason:'closed'};
+              assertOwner(dispatched.operationId,true);
+              const current=await inspect(dispatched.operationId);
+              const authorized=()=>publicationOpen()&&
+                authority.authorize(current.authorityRef,selectedProfile.profileId)==='ALLOWED'&&canPublishFindings(current,attemptId);
+              if(!authorized())return {kind:'rejected',reason:'closed'};
+              const refs=evidenceRefs(current.request.requestId,current.events);
+              const scope=scopedEvidenceAliases(samples,[],refs);
+              const bound=bindFindingEvidence(requestedFindings,scope.resolve);
+              if(scope.ambiguous)return {kind:'rejected',reason:'ambiguous'};
+              const requestedRefs=bound.map(findingRef);
+              const duplicateIndex=requestedRefs.findIndex((ref,index)=>requestedRefs.indexOf(ref)!==index);
+              /** @param {number} index @returns {import('../core/ports.js').FindingPublicationReceipt} */
+              const identityConflict=index=>({kind:'rejected',reason:'identity_conflict',diagnostic:{
+                code:'INVALID_PROPOSAL',path:'$.findings['+index+'].findingId',expected:findingIdentityExpectation}});
+              if(duplicateIndex>=0)return identityConflict(duplicateIndex);
+              const existing=new Map(current.events.flatMap((event,index)=>(eventFindings(event)??[]).map(item=>[findingRef(item),{event,item,revision:index+1}])));
+              /** @type {import('../core/finding.js').Finding[]} */ const fresh=[];
+              let unconfirmedRevision=0;
+              for(const [index,finding] of bound.entries()){
+                const prior=existing.get(findingRef(finding));
+                if(!prior){fresh.push(finding);continue;}
+                if(prior.event.kind!=='findings.published'||prior.event.attemptId!==attemptId||!sameRecord(prior.item,finding))
+                  return identityConflict(index);
+                if(!acknowledgedEvents.has(prior.event.eventId))unconfirmedRevision=Math.max(unconfirmedRevision,prior.revision);
+              }
+              if(!fresh.length){
+                if(unconfirmedRevision){
+                  // The same visible publication is still uncertain. If a
+                  // successor exists, an explicit exact retry can request
+                  // acknowledgement of that *exact* prefix using the existing
+                  // same-revision Store contract. A higher revision alone
+                  // proves nothing. No new event, polling or shared ACK state.
+                  if(current.revision<=unconfirmedRevision)return {kind:'uncertain',reason:'durability_unconfirmed'};
+                  try{
+                    const failure=await commit(current,current.revision,attemptId);
+                    if(failure)return {kind:'uncertain',reason:'durability_unconfirmed'};
+                  }catch{return {kind:'uncertain',reason:'durability_unconfirmed'};}
+                  if(!authorized())return {kind:'rejected',reason:'closed'};
+                  rememberAcknowledged(current);
+                }
+                return {kind:'previously_committed',refs:requestedRefs};
+              }
+              // Only explicit supports and their structural raw-summary closure
+              // can move from the accepted live array to the journal.
+              const live=new Map(samples.map(item=>[item.ref,item]));
+              const needed=new Set(fresh.flatMap(item=>item.supports));
+              for(const ref of needed){
+                if(needed.size>512)return {kind:'rejected',reason:'budget'};
+                const body=live.get(ref);
+                if(body?.summary&&!refs.observations.has(ref))
+                  for(const covered of body.summary.coveredObservationRefs)needed.add(covered);
+              }
+              const selectedBodies=samples.filter(item=>needed.has(item.ref));
+              const registration=registerObservations(attemptObservations(current.events,attemptId),selectedBodies);
+              if(registration.conflicts.length)return {kind:'rejected',reason:'identity_conflict'};
+              const bodies=registration.observations;
+              let bytes=0;
+              for(const body of bodies){
+                bytes+=Buffer.byteLength(JSON.stringify(body))+(body.artifact?.size??0);
+                if(bytes>16*1024*1024)return {kind:'rejected',reason:'budget'};
+              }
+              const artifacts=bodies.filter(body=>body.artifact!==undefined);
+              if(canPrepare&&!verified&&artifacts.length){
+                // Freeze the accepted capture prefix for this request, not the
+                // authoritative journal. No later provider-local alias can
+                // silently change which immutable payload was prepared.
+                samples=samples.slice();
+                return {kind:'prepare',bodies:artifacts};
+              }
+              for(const body of artifacts){
+                if(!body.artifact)continue;
+                if(verified){
+                  // Recompute closure and first-registration membership from
+                  // current state. Already registered bodies need no reread.
+                  if(!sameRecord(verified.get(body.ref),body))return {kind:'rejected',reason:'payload'};
+                }else{
+                  const read=await store.readArtifact?.(body.artifact,body.artifact.size,current.operationId);
+                  if(!authorized())return {kind:'rejected',reason:'closed'};
+                  if(read?.kind!=='available'||read.bytes.byteLength!==body.artifact.size)
+                    return {kind:'rejected',reason:'payload'};
+                }
+              }
+              if(!authorized())return {kind:'rejected',reason:'closed'};
+              publicationAttempted=true;
+              try{
+                const next=await transition(current,{kind:'findings.published',attemptId,findings:fresh,observations:bodies});
+                rememberAcknowledged(next,next.events.at(-1)?.eventId);
+                return {kind:'committed',refs:requestedRefs};
+              }catch(error){
+                if(error instanceof PublicationPreparationError)return {kind:'rejected',reason:'unavailable'};
+                if(error instanceof OrchestrationError&&error.code==='INVALID_PROPOSAL')return {kind:'rejected',reason:'invalid_proposal'};
+                if(error instanceof OrchestrationError&&error.code==='CANCELLED')return {kind:'rejected',reason:'closed'};
+                if(error instanceof OrchestrationError&&error.code==='STORE_CONFLICT')return {kind:'rejected',reason:'store_conflict'};
+                // A failed ACK may follow a visible rename. No load-visible
+                // equality is promoted to acknowledged durability.
+                return {kind:'uncertain',reason:'durability_unconfirmed'};
+              }
+          }
+          try{
+            const first=await serialize(()=>admit());
+            if(first.kind!=='prepare')return first;
+            if(!publicationOpen())return {kind:'rejected',reason:'closed'};
+            /** @type {Map<string,Observation>} */ const verified=new Map();
+            /** @returns {Promise<import('../core/ports.js').FindingPublicationReceipt|undefined>} */
+            async function prepareArtifacts(){
+              for(const body of first.kind==='prepare'?first.bodies:[]){
+                if(!publicationOpen())return {kind:'rejected',reason:'closed'};
+                assertOwner(dispatched.operationId,true);
+                if(!body.artifact)return {kind:'rejected',reason:'payload'};
+                const read=await store.readArtifact?.(body.artifact,body.artifact.size,dispatched.operationId);
+                if(!publicationOpen())return {kind:'rejected',reason:'closed'};
+                if(read?.kind!=='available'||read.bytes.byteLength!==body.artifact.size)return {kind:'rejected',reason:'payload'};
+                verified.set(body.ref,body);
+              }
+            }
+            const preparation=prepareArtifacts();
+            publicationPreparations.add(preparation);
+            let failure;
+            try{failure=await preparation;}finally{publicationPreparations.delete(preparation);}
+            if(failure)return failure;
+            // Actual admission linearizes here, not at preparation. The held
+            // writer protects the verified bytes across this recheck and commit.
+            const result=await serialize(()=>admit(verified));
+            return result.kind==='prepare'?{kind:'rejected',reason:'payload'}:result;
+          }catch{return {kind:'rejected',reason:'unavailable'};}
+          finally{publicationCalls--;release();}
+        };
         const contextAccess = bindContextAccess({
           state: dispatched, store, maxBytes: fetchMaxBytes, captureMaxBytes, profileId: selectedProfile.profileId, attemptId,
-          selected, allowShare: allowContextShare, newId: () => ids.newId(), now: () => clock.now(), receive,
+          selected, publishedItems, allowShare: allowContextShare, newId: () => ids.newId(), now: () => clock.now(), receive,
           isActive,
         });
         // Both views borrow the existing accepted observation array. Neither
         // discovers native capabilities or writes a second evidence journal.
-        const evidenceAccess = !handoff
-          ? bindLiveEvidenceAccess({observations, isActive}) : undefined;
+        const evidenceAccess = bindLiveEvidenceAccess({observations, isActive});
         const preflightIntent = !handoff
           ? bindControllerPreflight({
             requestId: dispatched.request.requestId, attachments: userAttachments(dispatched), events: dispatched.events,
-            observations, profileId: selectedProfile.profileId, isActive,
+            observations, profileId: selectedProfile.profileId, isActive,ownFindingRefs,
           }) : undefined;
         const externalTools = tools?.bind({
           attemptId, operationId: dispatched.operationId, isActive, signal: AbortSignal.any([signal, toolStop.signal]),
@@ -1622,7 +1915,7 @@ export function createOrchestrator(deps) {
             if(!item||!('payload' in item)||!item.payload)return;
             const read=await store.readArtifact?.(item.payload,item.payload.size,state.operationId);
             return isActive()&&read?.kind==='available'?read.bytes:undefined;
-          }}), isActive, contextAccess, evidenceAccess, preflightIntent, externalTools, idempotencyKey, attachments:invocationAttachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
+          }}), isActive, contextAccess, evidenceAccess, publishFindings, preflightIntent, externalTools, idempotencyKey, attachments:invocationAttachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
           permissions: boundPermissions ? { request: boundPermissions.request } : undefined,
           interactions: boundInteractions ? { request: boundInteractions.request, supports: boundInteractions.supports } : undefined,
         }, item => {
@@ -1649,13 +1942,17 @@ export function createOrchestrator(deps) {
           } else {
             const received = receiveProviderObservation(item, clock.now());
             if (received) {
+              // After successful result delivery only technical cleanup facts
+              // remain admissible, never a new model result or tool report.
+              if (cleanupObservationOnly && received.provenance?.kind !== 'host_transport') return;
               const providerRef = received.ref;
               const ref = providerEvidenceRef(state.operationId, attemptId, providerRef);
               const item = { ...received, ref, providerRef };
               const prior = providerReports.get(providerRef);
               if (!prior) {
                 providerReports.set(providerRef, item);
-                receive(item);
+                receive(item, outcomeReturned);
+                if (cleanupObservationOnly && !outcomeReturned && !signal.aborted) cleanupRefs.push({ref,providerRef:undefined,source:'host_observed',kind:item.provenance?.exit?.kind==='agent_exit'?'agent_exit':'output'});
                 return ref;
               }
               if (sameRecord(reportContent(prior), reportContent(item))) return ref;
@@ -1712,14 +2009,18 @@ export function createOrchestrator(deps) {
         : mayHaveSent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED');
       certainty = mayHaveSent ? 'unknown' : 'not_sent';
       outcome = failedOutcome(attemptId, code, mayHaveSent);
-      if (signal.aborted) lateReply ??= receivedReply;
+      if(signal.aborted){
+        lateReply??=receivedReply;
+        if(lateReply)rememberConfirmedEffect(state.operationId,lateReply.outcome);
+      }
     } finally {
       // Decisions stop at abort. Facts remain attributable until the adapter
       // acknowledges detachment of this invocation's owned session.
       contextOpen = false;
       acceptingActivity = false;
       toolStop.abort();
-      acceptingObservations = signal.aborted && mayHaveSent;
+      cleanupObservationOnly = !signal.aborted && receivedReply?.outcome.terminal === 'completed';
+      acceptingObservations = mayHaveSent && (signal.aborted || cleanupObservationOnly);
       boundPermissions?.close();
       boundInteractions?.close();
       clear();
@@ -1743,6 +2044,7 @@ export function createOrchestrator(deps) {
           // Rejection cannot produce a later successful detach receipt. If
           // observations are already fenced there is no remaining write path.
           // An aborted dispatched invocation may still report until shutdown.
+          if(cleanupObservationOnly)acceptingObservations=false;
           if(!acceptingObservations)releaseDetached();
           trace(state, 'provider.cleanup', 'PROTOCOL_ERROR', attemptId);
         });
@@ -1765,9 +2067,11 @@ export function createOrchestrator(deps) {
         }
       }
     }
+    outcomeReturned = true;
+    if (cleanupRefs.length) outcome = {...outcome,outputRefs:[...outcome.outputRefs,...cleanupRefs]};
     return {
       outcome, certainty, output, contextCursor, recordLate, reportedFindings, decisionTextError, controllerDeclaration,
-      reasoningFailure,featureFailure,contentFailure,
+      reasoningFailure,featureFailure,contentFailure,publicationAttempted,
       resultRef: validModelResult(state.events,{outcome,observations,dispatchCertainty:certainty,resultRef}) ? resultRef : undefined,
       declaredResult: outcome.terminal === 'completed' ? declaredResult : undefined,
       observations: certainty === 'not_sent' ? observations.filter(item => !item.summary) : observations,
@@ -1927,10 +2231,7 @@ export function createOrchestrator(deps) {
       const response = await invoke(reserved.state, attemptId, stop, execution, undefined, invocation, executor, lookups, action);
       await serialize(async () => {
         const current = await inspect(state.operationId);
-        const receipt = {
-          kind: /** @type {const} */ ('attempt.outcome'),
-          outcome: response.outcome, dispatchCertainty: response.certainty, observations: response.observations, resultRef: response.resultRef,
-        };
+        const receipt=ordinaryReceipt(current,response);
         return response.recordLate(await transition(current, {
           ...receipt, findings: receiveWorkerFindings(current, receipt, response.reportedFindings),
         }));
@@ -1939,6 +2240,20 @@ export function createOrchestrator(deps) {
     } finally {
       releaseAttempt(attemptId);
     }
+  }
+
+  /** Construct the ordinary receipt from all accepted bodies, without writing
+   * a second copy of independently registered observations.
+   * @param {Operation} state @param {{outcome:Outcome,certainty:import('../core/operation.js').DispatchCertainty,observations:readonly Observation[],resultRef?:string,publicationAttempted?:boolean}} response */
+  function ordinaryReceipt(state,response){
+    const known=response.publicationAttempted?state.events.flatMap(event=>event.kind==='findings.published'&&
+      event.attemptId===response.outcome.attemptId?event.observations??[]:[]):[];
+    const registration=registerObservations(known,response.observations);
+    if(registration.conflicts.length)throw new OrchestrationError('IDENTITY_CONFLICT','Conflicting accepted observation identity');
+    const reused=registration.registeredObservationRefs;
+    return {kind:/** @type {const} */('attempt.outcome'),outcome:response.outcome,dispatchCertainty:response.certainty,
+      observations:registration.observations,resultRef:response.resultRef,
+      ...(reused.length&&response.certainty!=='not_sent'&&{registeredObservationRefs:reused})};
   }
 
   /**
@@ -1954,8 +2269,7 @@ export function createOrchestrator(deps) {
     if (parsed.kind === 'accepted' && author && receipt.dispatchCertainty !== 'not_sent') {
       const refs = evidenceRefs(state.request.requestId, state.events);
       recordObservationRefs(refs, receipt);
-      const known = state.events.flatMap(event => event.kind === 'attempt.outcome' && event.outcome.attemptId === attemptId
-        ? event.observations ?? [] : []);
+      const known=attemptObservations(state.events,attemptId);
       const scope = scopedEvidenceAliases([...known, ...(receipt.observations ?? [])], receipt.outcome.outputRefs, refs);
       const bound = bindFindingEvidence(parsed.value, scope.resolve);
       if (!scope.ambiguous && !admitFindings(refs, bound, '$.findings', author)) return bound;
@@ -2045,9 +2359,9 @@ export function createOrchestrator(deps) {
           throw error;
         });
       const next = await serialize(async () => {
-        let state = await transition(await inspect(operationId), {
-          kind: 'attempt.outcome', outcome: response.outcome, dispatchCertainty: response.certainty, observations: response.observations, resultRef: response.resultRef,
-        });
+        const current=await inspect(operationId);
+        const stopController=current.status==='active'&&response.outcome.terminal!=='completed';
+        let state=await transition(current,{...ordinaryReceipt(current,response),...(stopController&&{controllerStop:/** @type {const} */(true)})});
         if (state.status === 'active' && response.outcome.terminal !== 'completed') {
           state = await technicalWait(state, {
             code: response.outcome.diagnostics[0]?.code ?? 'PROTOCOL_ERROR',

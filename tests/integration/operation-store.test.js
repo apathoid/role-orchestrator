@@ -533,3 +533,285 @@ test('C30-R2 T36-T37 cancellation during actual artifact rename drains writer be
     await Promise.allSettled([first.api.close(),second.api.close()]);await Promise.all([a.close(),b.close()]);
   }
 }));
+
+
+test('C34 admitted publication retains scoped writer through cancellation; acknowledged notes survive',{timeout:10000},()=>withOwnedRun('C34-publish-cancel',async directory=>{
+  const a=createOperationStateStore(directory),b=createOperationStateStore(directory);
+  await Promise.all([a.open(),b.open()]);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),nativeRelease=Promise.withResolvers(),receipt=Promise.withResolvers();
+  let port,ref;
+  const first=setup({store:{...a,async commit(id,revision,next,...rest){
+    if(next.events.at(-1)?.kind==='findings.published'){entered.resolve();await release.promise;}
+    return a.commit(id,revision,next,...rest);
+  }},idPrefix:'publication-a-',async respond(inv,_count,observe){
+    port=inv.publishFindings;
+    ref=observe({ref:'support',kind:'provider_tool',sourceId:'fixture',completeness:'complete',value:'Captured before cancellation'});
+    receipt.resolve(await port({findings:[{findingId:'saved',subject:'fixture',claim:'Saved note',supports:[ref]}]}));
+    await nativeRelease.promise;return final(inv);
+  }});
+  const peer=setup({store:b,idPrefix:'publication-b-'});
+  try{
+    const work=await first.api.submit(request({requestId:'publication'}));const id=work.operation.operationId;
+    await entered.promise;
+    const cancel=first.api.cancel(id);cancel.catch(()=>{});
+    await assert.rejects(b.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
+    assert.equal((await(await peer.api.submit(request({requestId:'neighbor'}))).completion).status,'finished');
+    release.resolve();
+    assert.deepEqual(await receipt.promise,{kind:'committed',refs:['finding:saved']});
+    await cancel;
+    assert.deepEqual(await port({findings:[{findingId:'closed',subject:'fixture',claim:'Too late'}]}),{kind:'rejected',reason:'closed'});
+    nativeRelease.resolve();
+    const saved=await work.completion;assert.equal(saved.status,'cancelled');
+    const events=saved.events.filter(e=>e.kind==='findings.published');
+    assert.equal(events.length,1);assert.equal(events[0].findings[0].findingId,'saved');
+    assert.ok(saved.events.indexOf(events[0])<saved.events.findIndex(e=>e.kind==='operation.cancelled'));
+    assert.equal(saved.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ref).length,1);
+    await first.api.close();
+    await b.acquireOperation(id);await b.releaseOperation(id);
+    assert.ok((await b.load(id)).events.some(e=>e.kind==='findings.published'));
+  }finally{release.resolve();nativeRelease.resolve();await Promise.allSettled([first.api.close(),peer.api.close()]);await Promise.all([a.close(),b.close()]);}
+}));
+
+
+test('C34R1 R01/R02 same Coordinator cancellation progresses while owned artifact verification waits',{timeout:15000},t=>withOwnedRun('C34R1-queue',async directory=>{
+  const a=createOperationStateStore(directory),peer=createOperationStateStore(directory);
+  await Promise.all([a.open({maxBytes:0}),peer.open()]);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),bReady=Promise.withResolvers(),nativeRelease=Promise.withResolvers(),receipt=Promise.withResolvers();
+  let artifactOperation,artifactRef,reads=0;
+  const fx=setup({maxInvocations:1,maxConcurrentInvocations:2,context:{captureMaxBytes:1024*1024},store:{...a,
+    async readArtifact(ref,max,id){
+      if(id===artifactOperation){reads++;entered.resolve();await release.promise;}
+      return a.readArtifact(ref,max,id);
+    }},idPrefix:'queue-',async respond(inv){
+      if(inv.objective==='neighbor'){bReady.resolve();await nativeRelease.promise;return final(inv);}
+      artifactOperation=inv.operationId;
+      artifactRef=await inv.contextAccess.captureArtifact(Buffer.alloc(1024*1024,113));
+      assert.ok(artifactRef);
+      receipt.resolve(await inv.publishFindings({findings:[{findingId:'large',subject:'fixture',claim:'Large support',supports:[artifactRef]}]}));
+      await nativeRelease.promise;return final(inv);
+    }});
+  let timer;
+  try{
+    const b=await fx.api.submit(request({requestId:'neighbor',text:'neighbor'}));await bReady.promise;
+    const one=await fx.api.submit(request({requestId:'artifact',text:'artifact'}));await entered.promise;
+    const started=performance.now();
+    const cancel=fx.api.cancel(b.operation.operationId);
+    const progress=await Promise.race([cancel.then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),1500);})]);
+    clearTimeout(timer);
+    const delay=performance.now()-started;
+    t.diagnostic('C34R1_QUEUE '+JSON.stringify({neighborCancellationMs:delay,completedWhileReadHeld:progress}));
+    assert.ok(progress,'Neighbor cancellation blocked by artifact verification for '+delay.toFixed(1)+'ms');
+    assert.equal((await a.load(b.operation.operationId)).status,'cancelled');
+    const cancelled=await fx.api.cancel(one.operation.operationId);
+    assert.equal(cancelled.status,'cancelled');
+    assert.equal(a.ownsOperation(one.operation.operationId),true);
+    await assert.rejects(peer.acquireOperation(one.operation.operationId),{code:'STATE_STORE_IN_USE'});
+    release.resolve();
+    assert.deepEqual(await receipt.promise,{kind:'rejected',reason:'closed'});
+    nativeRelease.resolve();
+    await Promise.all([one.completion,b.completion]);
+    assert.equal(reads,1);
+    const state=await a.load(one.operation.operationId);
+    assert.ok(!state.events.some(e=>e.kind==='findings.published'));
+    assert.equal(state.status,'cancelled');
+    await fx.api.close();
+    await peer.acquireOperation(state.operationId);await peer.releaseOperation(state.operationId);
+  }finally{clearTimeout(timer);release.resolve();nativeRelease.resolve();await fx.api.close();await Promise.all([a.close(),peer.close()]);}
+}));
+
+
+test('C34R1 L02-L08/L10 late Worker result reuses published native observation after cancelled unknown receipt',{timeout:15000},()=>withOwnedRun('C34R1-late-result',async directory=>{
+  const store=createOperationStateStore(directory);await store.open();
+  const ready=Promise.withResolvers(),reply=Promise.withResolvers(),closing=Promise.withResolvers(),detached=Promise.withResolvers(),grace=Promise.withResolvers(),late=Promise.withResolvers();
+  let workerId,modelRef,secondaryRef,newRef,holding=false;
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    const committed=await store.commit(id,revision,next,...rest);
+    const event=next.events.at(-1);
+    if(committed.kind==='committed'&&event?.kind==='attempt.outcome'&&event.late&&event.outcome.attemptId===workerId&&event.resultRef===modelRef)late.resolve(event);
+    return committed;
+  }},maxInvocations:3,maxConcurrentInvocations:2,invocationTimeoutMs:null,
+    schedule(ms,callback){assert.equal(ms,2000);if(holding)grace.resolve(callback);return()=>{};},
+    close(){if(holding){closing.resolve();return detached.promise;}},
+    async respond(inv,_count,observe){
+      if(inv.kind==='controller')return final(inv,{finalAssessment:undefined,
+        additions:[{kind:'delegate',actionId:'slow',profileId:'primary',objective:'Slow work',expectedResult:'report',contextRefs:[],dependsOn:[]}],
+        waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'slow'}]}});
+      workerId=inv.attemptId;
+      const model={ref:'native-output',kind:'model',sourceId:'native-worker',completeness:'complete',value:'Exact native report'};
+      const support={ref:'support',kind:'provider_tool',sourceId:'native-worker',completeness:'complete',value:'Original evidence'};
+      modelRef=observe(model);secondaryRef=observe(support);
+      assert.deepEqual(await inv.publishFindings({findings:[{findingId:'saved',subject:'task',claim:'Saved before stop',supports:[modelRef,secondaryRef]}]}),
+        {kind:'committed',refs:['finding:saved']});
+      holding=true;ready.resolve();await reply.promise;
+      assert.equal(observe(model),modelRef);
+      assert.equal(observe({...support,value:'Conflicting evidence'}),undefined);
+      newRef=observe({ref:'late-support',kind:'provider_tool',sourceId:'native-worker',completeness:'complete',value:'Late evidence'});
+      return {dispatchCertainty:'sent',outcome:outcome(workerId,{outputRefs:[{ref:modelRef,kind:'output',source:'model_claim'}]}),
+        output:model.value,outputObservationRef:modelRef,findings:[{findingId:'late-note',author:'primary',claim:'Late finding',subject:'task',supports:[modelRef,newRef],uncertainties:[]}]};
+    }});
+  try{
+    const running=await fx.api.submit(request());const id=running.operation.operationId;await ready.promise;
+    await fx.api.cancel(id);await closing.promise;(await grace.promise)();
+    const cancelled=await running.completion;assert.equal(cancelled.status,'cancelled');
+    const before=await store.load(id);
+    const initial=before.events.find(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===workerId);
+    assert.equal(initial.outcome.effect,'unknown');
+    assert.equal(initial.resultRef,undefined);
+    assert.ok(before.events.some(e=>e.kind==='findings.published'&&e.attemptId===workerId));
+    reply.resolve();const receipt=await late.promise;
+    assert.equal(receipt.resultRef,modelRef);
+    assert.ok(receipt.findings.some(f=>f.findingId==='late-note'&&f.supports.includes(modelRef)));
+    assert.ok(receipt.observations.some(o=>o.ref===newRef));
+    const saved=await store.load(id);assert.equal(saved.status,'cancelled');
+    assert.deepEqual(saved.events.find(e=>e.eventId===initial.eventId),initial);
+    for(const ref of [modelRef,secondaryRef,newRef])assert.equal(saved.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ref).length,1);
+    assert.equal(saved.events.flatMap(e=>e.observations??[]).find(o=>o.ref===secondaryRef).value,'Original evidence');
+    detached.resolve();await fx.api.close();await store.close();await store.open();
+    const reopened=await store.load(id);
+    assert.ok(reopened.events.some(e=>e.eventId===receipt.eventId&&e.resultRef===modelRef));
+    assert.deepEqual(fx.respondErrors,[]);
+  }finally{reply.resolve();detached.resolve();await fx.api.close();await store.close();}
+}));
+
+test('C34R1 A01/A08 queued publications behind cancellation cannot commit',{timeout:10000},()=>withOwnedRun('C34R1-queued-stop',async directory=>{
+  const store=createOperationStateStore(directory);await store.open();
+  const ready=Promise.withResolvers(),entered=Promise.withResolvers(),release=Promise.withResolvers(),nativeRelease=Promise.withResolvers();
+  let port,ref;
+  const fx=setup({store:{...store,async commit(id,revision,next,...rest){
+    if(next.events.at(-1)?.kind==='operation.cancelled'){entered.resolve();await release.promise;}
+    return store.commit(id,revision,next,...rest);
+  }},maxInvocations:1,async respond(inv,_count,observe){
+    port=inv.publishFindings;ref=observe({ref:'queued',kind:'provider_tool',sourceId:'fixture',completeness:'complete',value:'Queued'});
+    ready.resolve();await nativeRelease.promise;return final(inv);
+  }});
+  try{
+    const running=await fx.api.submit(request());await ready.promise;
+    const cancel=fx.api.cancel(running.operation.operationId);cancel.catch(()=>{});await entered.promise;
+    const pending=['a','b'].map(findingId=>port({findings:[{findingId,subject:'task',claim:'Not admitted',supports:[ref]}]}));
+    release.resolve();await cancel;
+    assert.deepEqual(await Promise.all(pending),[{kind:'rejected',reason:'closed'},{kind:'rejected',reason:'closed'}]);
+    nativeRelease.resolve();const saved=await running.completion;
+    assert.equal(saved.status,'cancelled');assert.equal(saved.events.filter(e=>e.kind==='findings.published').length,0);
+    await fx.api.close();
+    assert.equal(store.ownsOperation(saved.operationId),false);
+  }finally{release.resolve();nativeRelease.resolve();await fx.api.close();await store.close();}
+}));
+
+test('C34R1 AR01/AR04/AR06/AR07 owned artifact publication and finished retention preserve notes and identity',{timeout:10000},()=>withOwnedRun('C34R1-retention',async directory=>{
+  const store=createOperationStateStore(directory);await store.open({maxBytes:0});
+  let ref,artifact;
+  const fx=setup({store,maxInvocations:3,async respond(inv,count){
+    if(count===1){
+      ref=await inv.contextAccess.captureArtifact(Buffer.from('Retained until terminal'));
+      assert.ok(ref);
+      const findings=['first','second'].map(findingId=>({findingId,subject:'task',claim:'Saved',supports:[ref]}));
+      assert.equal((await inv.publishFindings({findings})).kind,'committed');
+      assert.equal((await inv.publishFindings({findings})).kind,'previously_committed');
+      const current=await store.load(inv.operationId);
+      artifact=current.events.flatMap(e=>e.observations??[]).find(o=>o.ref===ref).artifact;
+      assert.equal(await store.artifactPresence(artifact,inv.operationId),'present');
+      return final(inv);
+    }
+    assert.equal((await inv.contextAccess.fetch('finding:first')).kind,'available');
+    const missing=await inv.contextAccess.fetch(ref);
+    assert.equal(missing.kind,'unavailable');
+    assert.equal(missing.reason,'retention');
+    return final(inv);
+  }});
+  try{
+    const saved=await(await fx.api.submit(request())).completion;
+    assert.equal(saved.status,'finished');
+    const bodies=saved.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ref);
+    assert.equal(bodies.length,1);assert.equal(await store.artifactPresence(artifact,saved.operationId),'present');
+    await store.acquireOperation(saved.operationId);
+    assert.equal(await store.artifactPresence(artifact,saved.operationId),'retention');
+    await store.releaseOperation(saved.operationId);
+    const reopened=await store.load(saved.operationId);
+    assert.deepEqual(JSON.parse(JSON.stringify(reopened.events)),JSON.parse(JSON.stringify(saved.events)));
+    const continued=await(await fx.api.resume(saved.operationId,{requestId:'next',text:'Continue'})).completion;
+    assert.equal(continued.status,'finished');assert.deepEqual(fx.respondErrors,[]);
+    assert.equal(continued.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ref).length,1);
+    assert.equal(continued.events.filter(e=>e.kind==='findings.published').length,1);
+  }finally{await fx.api.close();await store.close();}
+}));
+
+
+test('C34R1 R04-R06 concurrent large supporting artifact preparation keeps owned bytes and registers once',{timeout:20000},t=>withOwnedRun('C34R1-large-publication',async directory=>{
+  const store=createOperationStateStore(directory),peer=createOperationStateStore(directory);
+  await Promise.all([store.open({maxBytes:0}),peer.open({maxBytes:0})]);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  let reads=0,readBytes=0,readMs=0,refs;
+  const fx=setup({maxInvocations:1,context:{captureMaxBytes:8*1024*1024},
+    store:{...store,async readArtifact(ref,max,id){
+      if(++reads===2)entered.resolve();
+      await release.promise;
+      const start=performance.now();
+      const result=await store.readArtifact(ref,max,id);
+      readMs+=performance.now()-start;
+      if(result.kind==='available')readBytes+=result.bytes.byteLength;
+      return result;
+    }},
+    async respond(inv){
+      refs=[];
+      for(const [mib,byte] of [[7,41],[8,42],[2,43]])refs.push(await inv.contextAccess.captureArtifact(Buffer.alloc(mib*1024*1024,byte)));
+      assert.ok(refs.every(Boolean));
+      const note=(id,supports)=>({findingId:id,subject:'fixture',claim:id,supports});
+      assert.deepEqual(await inv.publishFindings({findings:[note('over-budget',refs)]}),{kind:'rejected',reason:'budget'});
+      assert.equal(reads,0);
+      const supports=refs.slice(0,2);
+      const requests=['a','b'].map(id=>({findings:[note(id,supports)]}));
+      const receipts=await Promise.all(requests.map(input=>inv.publishFindings(input)));
+      assert.deepEqual(receipts.map(r=>r.kind),['committed','committed']);
+      const before=reads;
+      assert.deepEqual(await inv.publishFindings(requests[0]),{kind:'previously_committed',refs:['finding:a']});
+      assert.equal(reads,before);
+      return final(inv);
+    }});
+  try{
+    const work=await fx.api.submit(request());const id=work.operation.operationId;
+    await entered.promise;
+    assert.equal(store.ownsOperation(id),true);
+    await assert.rejects(peer.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
+    release.resolve();
+    const saved=await work.completion;assert.equal(saved.status,'finished');assert.deepEqual(fx.respondErrors,[]);
+    const publications=saved.events.filter(e=>e.kind==='findings.published');
+    assert.equal(publications.length,2);
+    assert.deepEqual(publications.flatMap(e=>e.observations??[]).map(o=>o.ref),refs.slice(0,2));
+    assert.deepEqual(publications.map(e=>(e.observations??[]).length).sort(),[0,2]);
+    for(const ref of refs)assert.equal(saved.events.flatMap(e=>e.observations??[]).filter(o=>o.ref===ref).length,1);
+    assert.equal(reads,4);assert.equal(readBytes,30*1024*1024);
+    t.diagnostic('C34R1_ARTIFACT '+JSON.stringify({supportBytes:15*1024*1024,concurrentCalls:2,reads,readBytes,readMs}));
+    await fx.api.close();await peer.acquireOperation(id);await peer.releaseOperation(id);
+  }finally{release.resolve();await fx.api.close();await Promise.all([store.close(),peer.close()]);}
+}));
+
+test('C34R1 A06 shutdown drains owned artifact preparation without admitting a late publication',{timeout:15000},()=>withOwnedRun('C34R1-shutdown-publication',async directory=>{
+  const store=createOperationStateStore(directory),peer=createOperationStateStore(directory);
+  await Promise.all([store.open(),peer.open()]);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),cancelled=Promise.withResolvers(),receipt=Promise.withResolvers();
+  const fx=setup({maxInvocations:1,store:{...store,
+    async readArtifact(ref,max,id){entered.resolve();await release.promise;return store.readArtifact(ref,max,id);},
+    async commit(id,revision,next,...rest){
+      const result=await store.commit(id,revision,next,...rest);
+      if(result.kind==='committed'&&next.events.at(-1)?.kind==='operation.cancelled')cancelled.resolve();
+      return result;
+    }},async respond(inv){
+      const ref=await inv.contextAccess.captureArtifact(Buffer.from('Shutdown support'));
+      receipt.resolve(await inv.publishFindings({findings:[{findingId:'closed',subject:'fixture',claim:'Not admitted',supports:[ref]}]}));
+      return final(inv);
+    }});
+  try{
+    const work=await fx.api.submit(request());const id=work.operation.operationId;await entered.promise;
+    let closed=false;
+    const shutdown=fx.api.close().then(()=>{closed=true;});
+    await cancelled.promise;
+    await assert.rejects(peer.acquireOperation(id),{code:'STATE_STORE_IN_USE'});
+    assert.equal(closed,false);
+    release.resolve();
+    assert.deepEqual(await receipt.promise,{kind:'rejected',reason:'closed'});
+    await shutdown;await work.completion;
+    const saved=await store.load(id);assert.equal(saved.status,'cancelled');
+    assert.ok(!saved.events.some(e=>e.kind==='findings.published'));
+    await peer.acquireOperation(id);await peer.releaseOperation(id);
+  }finally{release.resolve();await fx.api.close();await Promise.all([store.close(),peer.close()]);}
+}));

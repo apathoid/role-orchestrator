@@ -25,7 +25,7 @@
  *   objective: string, expectedResult?: string, continuationReference?: string, instructions: readonly string[], profile: Profile, workspaceContext?: Request['workspaceContext'],
  *   attachments?: readonly UserAttachment[], orderedTurns?:readonly OrderedTurn[], userContentMaxBytes?:number, readUserPayload?:(ref:string)=>Promise<Uint8Array|undefined>, requiredCapabilities?: readonly string[], reasoning?: ReasoningSelection, collaborationMode?: NativeSetting, approvalMode?: NativeSetting,
  *   userConstraints: readonly string[], skillInstructions?: readonly SkillInstructions[], context: readonly ContextItem[], authorityRef: string, timeoutMs: number | null,
- *   signal: AbortSignal, isActive?: () => boolean, contextAccess?: ContextPort, evidenceAccess?: LiveEvidencePort, preflightIntent?: ControllerPreflight, externalTools?: AttemptTools, idempotencyKey?: string, permissions?: Pick<AttemptPermissions, 'request'>, interactions?: Pick<AttemptInteractions, 'request' | 'supports'>,
+ *   signal: AbortSignal, isActive?: () => boolean, contextAccess?: ContextPort, evidenceAccess?: LiveEvidencePort, publishFindings?: FindingPublicationPort, preflightIntent?: ControllerPreflight, externalTools?: AttemptTools, idempotencyKey?: string, permissions?: Pick<AttemptPermissions, 'request'>, interactions?: Pick<AttemptInteractions, 'request' | 'supports'>,
  *   controllerDelivery?: 'intent_text' | 'intent_mcp', controllerDecisionToolName?: string}} Invocation
  * @typedef {{kind: 'reasoning' | 'user_message' | 'tool' | 'plan' | 'finding', payload: unknown,
  *   nativeId?: string, nativeKind?: string}} ProviderActivity
@@ -87,6 +87,7 @@
  *   open: (retention?: ArtifactRetention) => Promise<void>,
  *   load: (operationId: string) => Promise<Operation | undefined>,
  *   supportsUserPayloadCommit?:true,
+ *   stableOwnedArtifacts?:true,
  *   acquireOperation?: (operationId: string, create?: boolean, prepare?: boolean) => Promise<void>,
  *   prepareOperation?: (operationId: string, publishControl?: boolean) => Promise<void>,
  *   releaseOperation?: (operationId: string) => Promise<void>,
@@ -153,13 +154,16 @@
  * for the whole invocation. A live position is never a historical or citation ref.
  * @typedef {{list:(cursor?:number|'tail',filter?:{nativeToolCallId:string,invocationScoped?:true})=>LiveEvidenceList,
  *   fetch:(ref:string|{index:number},range?:{offset:number,maxBytes?:number})=>LiveEvidenceFetch}} LiveEvidencePort
+ * @typedef {{kind:'committed'|'previously_committed',refs:string[]} | {kind:'rejected'|'uncertain',reason:string,diagnostic?:import('./decode.js').FieldError}} FindingPublicationReceipt
+ * @typedef {(input:unknown)=>Promise<FindingPublicationReceipt>} FindingPublicationPort
  * @typedef {{kind:'checked',issues:{path:string,expected:string,availability?:'not_in_snapshot'|'ambiguous'}[],
  *   omittedCount:number,advisory:true} | {kind:'unchecked',reason:'budget'|'closed'|'unavailable',advisory:true}} PreflightResult
  * @typedef {(intent:unknown)=>PreflightResult} ControllerPreflight
  * @typedef {{
  *   list: (cursor?: HistoryCursor) => ContextList,
  *   fetch: (ref: string | ContextPosition, sourceOperationId?: string, range?: {offset: number, maxBytes?: number}) => Promise<ContextFetch>,
- *   captureArtifact: (bytes: Uint8Array) => Promise<string | undefined>
+ *   captureArtifact: (bytes: Uint8Array) => Promise<string | undefined>,
+ *   recheckSharedRead?: (ref:string|ContextPosition,sourceOperationId:string)=>'allowed'|'denied'|'closed'
  * }} ContextPort
  * @typedef {{kind: 'available', item: ContextItem, bytes?: Uint8Array} |
  *   {kind: 'chunk', item: ContextDirectoryItem & {provenance?: ContextItem['provenance'], artifact?: ContextItem['artifact']},

@@ -218,6 +218,12 @@ await withOwnedRun('C33R1-comparison',async directory=>{
  const reselectedHistory=history.filter(row=>row.rounds!==16).map(row=>({rounds:row.rounds,serialized:reselected(row.serialized,row.rounds)}));
  const predecessorHistory=history.filter(row=>row.rounds!==16).map(row=>({rounds:row.rounds,serialized:reselected(row.serialized,row.rounds,true)}));
  const results=[];
+ // C34 changes only the common note guidance and its Controller-specific
+ // explanation. Measure the exact rendered delta on the same invocation;
+ // preserve every other C33 cost assertion and log unnormalized bytes too.
+ const priorBuild=builds.find(b=>b.label==='R3');
+ const priorGuidance=await at(priorBuild.source,'src/application/controller-context.js');
+ const currentGuidance=await at(root,'src/application/controller-context.js');
  for(const build of builds){
    const {label,sha,fixture,core,operation,snapshot,handoff,preflight,renderer}=build;
    const decode=serialized=>{const decoded=snapshot.decodeSnapshot(serialized);assert.equal(decoded.kind,'accepted',JSON.stringify(decoded));return decoded.value??decoded.state??decoded.snapshot;};
@@ -228,7 +234,7 @@ await withOwnedRun('C33R1-comparison',async directory=>{
      ...(['R2.2','R2.3','R3','R3.1'].includes(label)?predecessorHistory.map(row=>({mode:'reserved-predecessor',rounds:row.rounds,initial:decode(row.serialized)})):[])]){
      const {mode,initial,rounds}=scenario;
      const memory=new Map(initial?[[initial.operationId,initial]]:[]);
-     const counts={loads:0,commits:0,open:0,invoke:0,cancel:0,close:0,lookup:0,promptBytes:0,loadedEventReads:0};
+     const counts={loads:0,commits:0,open:0,invoke:0,cancel:0,close:0,lookup:0,promptBytes:0,promptGuidanceDelta:0,loadedEventReads:0};
      const store={async open(){},async close(){},async list(){return structuredClone([...memory.values()]);},
        async load(id){
          counts.loads++;
@@ -244,7 +250,22 @@ await withOwnedRun('C33R1-comparison',async directory=>{
      const fx=fixture.setup({store,maxInvocations:initial?.limits.maxInvocations??20,maxConcurrentInvocations:4,idPrefix:'comparison-',
        capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
        async lookupStatus(){counts.lookup++;},open(){counts.open++;},cancel(){counts.cancel++;},close(){counts.close++;},
-       respond(i){counts.invoke++;counts.promptBytes+=Buffer.byteLength(renderer.renderInvocationPrompt(i,'matched fixture'));
+       respond(i){counts.invoke++;
+         const actual=Buffer.byteLength(renderer.renderInvocationPrompt(i,'matched fixture'));
+         counts.promptBytes+=actual;
+         if(label==='R3.1'){
+           let instructions;
+           if(i.kind==='controller'){
+             assert.deepEqual(i.instructions,currentGuidance.controllerInstructions);
+             instructions=priorGuidance.controllerInstructions;
+           }else{
+             assert.equal(i.instructions.filter(line=>line===currentGuidance.findingUseGuidance).length,1);
+             instructions=i.instructions.map(line=>line===currentGuidance.findingUseGuidance?priorGuidance.findingUseGuidance:line);
+           }
+           // The prior Decision contract is recognized by the prior renderer;
+           // a mixed-version renderer would duplicate the old contract.
+           counts.promptGuidanceDelta+=actual-Buffer.byteLength(priorBuild.renderer.renderInvocationPrompt({...i,instructions},'matched fixture'));
+         }
          return i.kind==='delegate'?{dispatchCertainty:'sent',outcome:core.outcome(i.attemptId)}:fixture.final(i);}});
      try{
        const start=performance.now();
@@ -377,12 +398,14 @@ await withOwnedRun('C33R1-comparison',async directory=>{
    for(const metric of ['loads','commits','open','invoke','cancel','close','lookup','promptBytes','loadedEventReads'])
      assert.equal(current[metric],prior[metric],current.mode+' '+metric);
  }
- // R3.1 must retain the exact R3 costs on unaffected paths.
+ // R3.1/C34 must retain the exact R3 costs on unaffected paths, except
+ // the measured presentation-only guidance delta explicitly authorized by C34.
  for(const current of results.filter(row=>row.label==='R3.1'&&['direct','historical-recovery','final-wait-closed','historical-reselection','reserved-predecessor'].includes(row.mode))){
    const prior=results.find(row=>row.label==='R3'&&row.mode===current.mode&&row.rounds===current.rounds);
    assert.ok(prior);
-   for(const metric of ['loads','commits','open','invoke','cancel','close','lookup','promptBytes','loadedEventReads'])
+   for(const metric of ['loads','commits','open','invoke','cancel','close','lookup','loadedEventReads'])
      assert.equal(current[metric],prior[metric],current.mode+' '+metric);
+   assert.equal(current.promptBytes-current.promptGuidanceDelta,prior.promptBytes,current.mode+' prompt bytes excluding measured guidance delta');
  }
  console.log('C33R31_COMPARISON '+JSON.stringify({node:process.version,scope:'matched reducer prefixes, actual resume and provider port, admitted withdrawal and actual reducer boundary probes; event reads include reducer copy, not full runtime scans',results}));
 });

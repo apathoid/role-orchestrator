@@ -3,6 +3,9 @@ import { mkdir, readdir, readFile, writeFile, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { spawn as spawnProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { withOwnedRun } from '../../scripts/owned-run.mjs';
 
 const entry = fileURLToPath(new URL('../../src/main/cli.js', import.meta.url));
@@ -270,4 +273,89 @@ test('C33-R2 actual CLI local resume publishes correlated settlement and exact f
     assert.deepEqual(await store.load(id),finished);
     await store.assertOperationIdle(id);
   }finally{await store.releaseOperation(id);await store.close();}
+}));
+
+for(const mode of ['compact','detailed','debug'])test('C34R3 CLI publication visible during Controller and Worker work: '+mode,{timeout:15000},()=>withOwnedRun('C34R3-cli-'+mode,async cwd=>{
+  const config=join(cwd,'config.json');
+  await writeFile(config,JSON.stringify({schemaVersion:1,controllerProfile:'primary',profiles:{primary:{provider:'test',model:'fixture'},worker:{provider:'test',model:'fixture'}},
+    providers:{test:{adapter:'host-fixture'}},storage:{directory:'state'},plugins:[{id:'host-fixture',module:fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url))}]}));
+  const child=spawnProcess(process.execPath,[entry,'run','r3-publish','--config',config,'--format','json','--presentation',mode],{cwd,stdio:['ignore','pipe','pipe']});
+  let stdout='',stderr='',ended=false;
+  child.stdout.on('data',data=>{stdout+=data;});child.stderr.on('data',data=>{stderr+=data;});
+  const done=once(child,'close').then(result=>{ended=true;return result;});
+  try{
+    for(const id of ['r3-controller','r3-worker']){
+      const deadline=Date.now()+5000;
+      while(!stderr.includes('R3 durable '+id)){
+        assert.ok(!ended,'native work ended before publication visibility: '+stderr);
+        assert.ok(Date.now()<deadline,'publication did not reach CLI: '+stderr);
+        await delay(10);
+      }
+      assert.equal(ended,false);
+      await writeFile(join(cwd,id+'.release'),'');
+    }
+    const [code]=await done;
+    assert.equal(code,0,stderr);
+    const result=JSON.parse(stdout);assert.equal(result.assessment.answer,'R3 final');
+    for(const id of ['r3-controller','r3-worker'])assert.equal(stderr.split('R3 durable '+id).length-1,1);
+    assert.ok(!stderr.includes('R3 rejected body'));
+    assert.ok(!stdout.includes('R3 durable'));
+  }finally{if(!ended)child.kill('SIGKILL');await done;}
+}));
+
+
+test('C34R5 attached CLI receives live publication once on the existing owner without replay', {timeout:20000},()=>withOwnedRun('C34R5-cli-attached',async cwd=>{
+  const config=join(cwd,'config.json');
+  await writeFile(config,JSON.stringify({schemaVersion:1,controllerProfile:'primary',
+    profiles:{primary:{provider:'test',model:'fixture'},worker:{provider:'test',model:'fixture'}},
+    providers:{test:{adapter:'host-fixture'}},storage:{directory:'state'},
+    plugins:[{id:'host-fixture',module:fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url))}]}));
+  const args=[entry,'run','r3-publish','--request-id','r5-attached-publication','--config',config,'--format','json','--presentation','compact'];
+  const {readInitialOperationId,operationDirectory,createOperationStateStore}=await import('../../src/adapters/state/operation-store.js');
+  const {readDescriptor}=await import('../../src/hosts/local-control.js');
+  const directory=join(cwd,'state');
+  function launch(){
+    const child=spawnProcess(process.execPath,args,{cwd,stdio:['ignore','pipe','pipe']});
+    const result={child,stdout:'',stderr:'',ended:false};
+    child.stdout.on('data',data=>{result.stdout+=data;});
+    child.stderr.on('data',data=>{result.stderr+=data;});
+    result.done=once(child,'close').then(value=>{result.ended=true;return value;});
+    return result;
+  }
+  async function seen(view,text){
+    const deadline=Date.now()+5000;
+    while(!view.stderr.includes(text)){
+      assert.ok(!view.ended,'CLI closed before '+text+': '+view.stderr);
+      assert.ok(Date.now()<deadline,'Missing '+text+': '+view.stderr);
+      await delay(10);
+    }
+  }
+  const owner=launch();let attached;
+  try{
+    await seen(owner,'R3 durable r3-controller');
+    const id=await readInitialOperationId(directory,'r5-attached-publication');
+    assert.ok(id);assert.ok(await readDescriptor(operationDirectory(directory,id)));
+    attached=launch();
+    await seen(attached,'Role Orchestrator · compact · '+id.slice(0,8));
+    assert.equal(owner.ended,false);assert.equal(attached.ended,false);
+    await writeFile(join(cwd,'r3-controller.release'),'');
+    await Promise.all([seen(owner,'R3 durable r3-worker'),seen(attached,'R3 durable r3-worker')]);
+    assert.equal(owner.ended,false);assert.equal(attached.ended,false);
+    await writeFile(join(cwd,'r3-worker.release'),'');
+    const [[firstCode],[secondCode]]=await Promise.all([owner.done,attached.done]);
+    assert.equal(firstCode,0,owner.stderr);assert.equal(secondCode,0,attached.stderr);
+    const first=JSON.parse(owner.stdout),second=JSON.parse(attached.stdout);
+    assert.deepEqual(second,first);assert.equal(first.operationId,id);assert.equal(first.assessment.answer,'R3 final');
+    assert.equal(attached.stderr.split('R3 durable r3-worker').length-1,1);
+    assert.doesNotMatch(attached.stderr,/R3 durable r3-controller|R3 rejected body/);
+    const store=createOperationStateStore(directory);await store.open();
+    try{
+      const state=await store.load(id);
+      assert.equal(state.attempts.length,3);
+      assert.deepEqual(state.events.filter(e=>e.kind==='findings.published').flatMap(e=>e.findings.map(f=>f.findingId)),['r3-controller','r3-worker']);
+    }finally{await store.close();}
+  }finally{
+    for(const view of [owner,attached].filter(Boolean))if(!view.ended)view.child.kill('SIGKILL');
+    await Promise.all([owner.done,attached?.done]);
+  }
 }));

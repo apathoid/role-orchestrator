@@ -19,7 +19,7 @@ The engineering scripts are not part of the installed product. They use actual s
 |---|---|
 | Static | check-specification.mjs (includes check-ci-suites.mjs), check-javascript.mjs, check-boundaries.mjs |
 | Regression | run-suite.mjs core/contracts/integration/acceptance/native; npm test also runs foundation; Linux PTY: node --test tests/pty/cli.test.js (requires script) |
-| Controller comparison | c17-prompt-comparison.mjs, c17r-preparation-benchmark.mjs, c21-model-facing-comparison.mjs, c28-context-comparison.mjs (with --expose-gc) |
+| Controller comparison | c17-prompt-comparison.mjs, c17r-preparation-benchmark.mjs, c21-model-facing-comparison.mjs, c28-context-comparison.mjs, c34r1-knowledge-comparison.mjs (both with --expose-gc) |
 | Historical C27 | c27-context-comparison.mjs; retain the historical experiment and pinned contract. Executed indirectly by the C21 comparison using the pinned C27 revision; do not duplicate or reinterpret that historical assertion. |
 | Presentation | c15-presentation-benchmark.mjs (also --c15r), c15r-transcript-probe.mjs |
 | Transport | c15r-gui-r1-transport-benchmark.mjs (also --r2), c24-text-only-probe.mjs (also explicit baseline 25ec07792bedf182df3bc46966d013da1b90aa81) |

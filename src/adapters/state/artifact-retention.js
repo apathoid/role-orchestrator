@@ -39,8 +39,8 @@ export function expiredArtifacts(operations, files, policy, now) {
       const entry=hash&&usage.get(hash);if(entry)entry.protected=true;
     }
     for (const event of operation.events) {
-      if (event.kind !== 'attempt.outcome') continue;
-      for (const output of event.outcome.outputRefs) {
+      if (event.kind !== 'attempt.outcome'&&event.kind!=='findings.published') continue;
+      for (const output of event.kind==='attempt.outcome'?event.outcome.outputRefs:[]) {
         track(output.ref);
         track(output.providerRef);
       }

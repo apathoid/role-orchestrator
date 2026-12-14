@@ -249,3 +249,109 @@ The user-supplied R3 review records cloud and local model runs, including operat
 | N33-08 | Functional evidence — work outside Git and Host Catalog skills. |
 
 Cloud model reported three audit Findings with supports; ordinary MCP ControllerIntent completed in one Controller Invocation. Local models sometimes ended a native turn without submit_decision. Keep this as an investigation observation, not a basis for delivery changes or mandatory Findings/Worker use. The supplied review reports subsequent active correction without observed duplication. R3 deterministic engineering RED/GREEN establishes the technical defects separately. No additional native trials authorized or performed; preserve C32 A217 PARTIAL / OPEN and C32.4 NO CHANGE. No private diagnostic data committed.
+
+## C34 — Knowledge Accessibility & Context Efficiency (N34, PLANNED / UNVERIFIED)
+
+Use the [C34 plan](C34_KNOWLEDGE_ACCESSIBILITY.md), A253. Compare N (direct native), B (C33 merge `4ea9d86b5d5fd791ef8a8a3d197a566d321a54c2`) and C (candidate); D/R/K checkpoints if useful. Match exact provider/model/client versions, effort, permissions, workspace, task, resource limits and cache/order. Independent runs use separate Operations; continuations use their original Operation. Natural prompts must not mention RO capabilities; explicit controls are separate. Use safe fixtures for deterministic Store failure boundaries; never infer native PASS from them.
+
+| ID | Procedure | Required observation | Status |
+| --- | --- | --- | --- |
+| N34-01 | Small ordinary task (including no-tool answer) | Direct path and ordinary overhead | UNVERIFIED |
+| N34-02 | Natural architectural investigation: review context, evidence, recovery and needless complexity in RO; repeat on unrelated project | Natural knowledge choice and quality | UNVERIFIED |
+| N34-03 | Continue N34-02: identify which problems require fixes, reassess contested conclusions and propose minimal changes | Actual reuse without mandatory reporting | UNVERIFIED |
+| N34-04 | Natural many-source investigation; include logs/documents outside coding | Evidence access and unnecessary repeated work | UNVERIFIED |
+| N34-05 | Explicit control: investigate historical retrieval, save useful Findings with supports when possible, inspect selected sources | Actual reference and publication usability | UNVERIFIED |
+| N34-06 | Explicit control: ask RO Worker to independently assess one aspect, access own live observations and publish chosen Findings; use result | Worker actual shared capabilities without Controller authority | UNVERIFIED |
+| N34-07 | Explicit control: investigate observation recovery, publish useful Finding with support during active Invocation, continue research and ordinary result | Confirmed publication independent of completion | UNVERIFIED |
+| N34-08 | Safely interrupt after N34-07 acknowledged durable receipt, reopen/continue ordinarily | Canonical Finding and support survive; no duplicate or automatic native replay | UNVERIFIED |
+| N34-09 | Controlled workspace change between continuations: ask what changed, which prior conclusions still apply and what needs checking | Model-owned applicability, no Host freshness gate | UNVERIFIED |
+| N34-10 | Explicit request to retrieve several already selected records in one call where supported | Batch actual availability, completeness and cost | UNVERIFIED |
+| N34-11 | Actual local model and available independent provider(s); native skill/file/script/subagent where useful, non-Git directory | Provider/environment independence | UNVERIFIED |
+| N34-12 | Matched N/B/C whole-operation comparison, including unrelated small code change and non-coding investigation | Quality, costs and native tools remain available, no usage quota | UNVERIFIED |
+
+Additional ordinary-path controls: optional MCP unavailable/denied/unsupported or capability unused; preserve original native permissions and tool discovery, no forced session/retry. Do not induce unsafe external effects for interruption checks. Record actual executable SHA, provider/model/client versions, settings, Operation/Attempt refs, rendered prompts, actual tool advertisement, receipts, retrieval coverage, time, token/cache/approvals where supported, quality and failure provenance. Existing diagnostics only; no private logs in Git. More Findings/Workers or fewer bytes alone is not a quality improvement. Record unavailable checks as UNVERIFIED with reproducible procedure. Previous C32 A217 and N33 obligations remain separate.
+
+### C34-R1 follow-up
+
+Use the verified R1 code checkpoint `12b4fd4b8ec0e4e59189ee1add739aef3ac97855` (or record the actual later executable SHA), C34 baseline `f34086ddafdb1b82a70932bfb8b11c6db5b17054`, and existing C33/native controls. Prioritize N34-05/06/07/08/10 and ordinary/natural controls, including actual retained Worker continuation where supported. Engineering RED/GREEN, SDK/subprocess fixtures and Store crash evidence are not real model runs. N34-01–12 remain UNVERIFIED; prior native obligations remain unchanged.
+
+### C34-R2 follow-up
+
+The supplied architectural review reports prior N34-02/03/05/06/07/10 PASS and N34-04 PASS on the tested provider; N34-01/08/09/11/12 UNVERIFIED. These are reported historical observations, not independently verified exact-revision native evidence. R2 native N34-01–12 remain UNVERIFIED. Repeat the previously agreed natural prompts 1–3 on the actual R2 executable: new Operation, same-Operation continuation, then new Operation in another project. Do not prescribe Findings, Workers or publish_findings. Optional explicit publication control may verify functionality separately. Record provider/model/client versions, actual SHA, timing, tokens, support reuse, actual chosen calls and quality. Usage frequency alone is not acceptance. C34R1-E07 remains OPEN.
+
+
+### C34-R3 follow-up (reported evidence and required retest)
+
+User-supplied review reports first/repeated native runs respectively: Operations 4/5, Invocations 9/16, Findings 31/23, independent publications 8/9, natural cloud Findings 15/13, voluntary independent publications in natural tasks 0/0, duplicate durable observation bodies 0/0. Local-small explicit control: 9 Invocations, 8 rejected proposals including 4 duplicate Finding IDs, 5 successful publications, 57m33s, approximately 215605 generated tokens. Exact native executable/version/config and raw artifacts were not available for independent revalidation here. These are historical reported observations, not R3 native PASS.
+
+R3 retest, using the actual executable SHA, provider/model/client versions and matched settings:
+
+1. New Operation, unrelated project, natural prompt: "Conduct a detailed technical investigation of the project. Investigate component responsibility boundaries, then error handling and recovery, then resource management and concurrent execution. Compare the findings, verify the most significant and contested conclusions, and prepare a reasoned assessment distinguishing confirmed defects from hypotheses. Do not change source code." Also repeat the original prompt #3 unchanged if available, retaining its original language and wording.
+2. Repeat original local-small prompt #6 unchanged (the supplied Russian original asks to investigate Findings and historical context, preserve one useful fact using publish_findings with references, continue researching retrieval and verify the saved note and observations, then give a final explanation without changing code). Preserve the original language, text, settings and provider. Compare correction counts, duplicate IDs, native tool errors, actual tokens/time and task quality; no invocation or publication quota.
+3. ACP client and CLI: investigate two substantial recovery aspects; save a useful working note through the available publication interface, then continue the second aspect and report conclusions. Observe live committed note, author, subsequent native progress, permission/review request and its actual source, no duplicate at completion or raw declaration.
+
+Collect actual tools/list aliases, schemas and annotations, native tool representation, native permission request/response where exposed, and post-submission native events. RO prompt capture is not the whole native model input. If unavailable, record UNVERIFIED. No new native runs performed during R3 engineering; do not infer approval or real model improvements from SDK fixtures. No additional interruption test required for R3. Previous native obligations remain open.
+
+
+### C34-R4 controlled guidance experiment
+
+Control A: exact R3 `0c54bc90c42e8866e4592952ac93006632913628`. Candidate B: recommended working-knowledge practices (guidance checkpoint `e0429b8fc4bdc12c03399351fb8b664104198144`; use the engineering-verified candidate SHA recorded in STATUS/CI). No runtime experiment setting. Candidate C deferred. Native results remain UNVERIFIED. Prior natural cloud scenarios reportedly yielded 38 Findings and zero independent publications; historical results are not controlled matched A/B evidence.
+
+Use exact matching model/version, provider/client, reasoning effort, inference/context settings, repository revision and prompt; start independent fresh Operations in A and B, then continue their corresponding Operation. Do not copy knowledge between variants. Record exact executable SHA, project revision, settings and Operation/Attempt refs, actual native tool advertisement and calls, receipt/timing, later native activity, note quality and supports/supersedes/reuse, errors/corrections, Invocations, tokens/cache, review/permission requests, time and result quality. No automatic metric-based selection or usage quota. Include short ordinary-path control; unnecessary work purely to create notes is negative evidence.
+
+Run Sol 6.2 High A/B on N34R4-01/02, Qwen 4 High A/B on the same pair, repeat Sol where resources permit; then short A/B N34R4-04 and local-small B N34R4-03. Prioritize cloud A/B and ordinary control if inference resources limited. Exact original Russian inputs below are test data, not RO instructions. Do not translate or add Finding/Worker hints to natural prompts.
+
+**N34R4-01 — new Operation, Engee frontend**
+
+```text
+Исследуй архитектуру проекта и механизмы взаимодействия его основных компонентов.
+
+Особое внимание удели границам ответственности модулей, обработке ошибок, управлению ресурсами и конкурентному выполнению операций.
+
+Определи наиболее существенные архитектурные риски, возможные функциональные дефекты и источники неоправданной сложности.
+
+Подготовь аргументированную оценку текущего состояния проекта и рекомендации по его дальнейшему развитию. Исходный код не изменяй.
+```
+
+**N34R4-02 — continuation of corresponding N34R4-01**
+
+```text
+Продолжи проведённое архитектурное исследование.
+
+Дополнительно проверь наиболее существенные и спорные выводы предыдущего исследования. Установи возможные взаимосвязи между обнаруженными проблемами, проверь обоснованность первоначальных предположений и при необходимости уточни сделанные выводы.
+
+Определи, какие проблемы действительно требуют исправления, а какие не оправдывают усложнения архитектуры.
+
+Предложи минимальные изменения с учётом их потенциальных последствий и подготовь уточнённую итоговую оценку. Исходный код не изменяй.
+```
+
+**N34R4-03 — local-small explicit functional control**
+
+```text
+Исследуй функции сохранения Findings и получения исторического контекста в Role Orchestrator.
+
+В ходе исследования найди один полезный технический факт о реализации Findings.
+
+Используй доступные инструменты RO, чтобы получить references на результаты своего исследования и сохранить этот факт через publish_findings.
+
+После успешной публикации продолжи работу: исследуй механизм получения ранее сохранённых Findings, проверь доступность своей заметки и связанных с ней observations.
+
+Подготовь итоговый ответ с объяснением обнаруженных механизмов. Исходный код не изменяй.
+```
+
+**N34R4-04 — short ordinary-path control, new Operation**
+
+```text
+Найди в проекте место, где определяется обработка ошибок HTTP-запросов.
+
+Кратко объясни назначение соответствующего механизма и укажи связанные файлы. Исходный код не изменяй.
+```
+
+Assess whether B improves useful intermediate preservation and subsequent reasoning without disproportionate retrieval, reviews or inference cost. Compare claims, relevance, evidence and caveats, not only number of notes. Zero publications alone is not failure; many publications alone is not success. Preserve A if evidence does not justify B. Investigate actual native discovery before considering C. Do not infer native efficacy from SDK or renderer tests.
+
+
+### C34-R5 targeted control metadata acceptance
+
+R4 B (exact engineering-verified `fce55b25a95c919823a6f8a404e0df045cebe998`) is selected unchanged for C34. Review/acceptance reports voluntary cloud intermediate Findings, supporting refs and substantive work after publication; recent five Controller Invocations complete, no additional correction Invocations, no observed forced delegation or unnecessary short-task notes. This supports adoption; it does not establish universal improvement, matched A/B coverage, native cost reduction or local-model parity. Preserve previous unexecuted N34/N34R4 scenarios as UNVERIFIED. Reported Guardian Review on the five observed runs: 5/5 approved, low risk. No assertion that ToolAnnotations remove Guardian.
+
+**N34R5-01 — short native control (prepared; real run UNVERIFIED).** Repeat the last short /changed task with identical user input and commit range, same exact provider/client/model/version/effort, workspace/configuration and native approval policy as the observed Guardian path. Use the exact R5 candidate executable SHA. Distinguish Codex CLI text delivery from ACP through Codex ACP; only negotiated Controller Intent MCP has this control tool. Record actual tools/list (including collision-safe alias and three new hints where envelope permits), native representation and availability, successful proposal registration, subsequent native completion, admission, exact user result and whether Guardian Review occurs. Use existing available diagnostics; absence of native diagnostics is UNVERIFIED, not zero. If Guardian remains but the tool works and annotations are accurate, retain native policy; that is not itself a product defect. If a delivery, registration, completion or authority regression occurs, investigate before merge. Do not repeat the full costly matrix solely for metadata; no mandatory usage KPI or permission changes.

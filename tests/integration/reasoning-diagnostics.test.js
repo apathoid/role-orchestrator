@@ -84,3 +84,31 @@ test('C11R review P2: late outcome cannot erase durable ACP reasoning ACK in tra
   assert.equal(operationTrace(state).attempts[0].reasoning.nativeConfigAcknowledgment,'adapter_confirmed');
   assert.equal(operationTrace(state).attempts[0].reasoning.effective.level,'high');
 });
+
+
+test('C34R1 audit: published native settings retain exact technical trace attribution after ordinary outcome',async()=>{
+  let ackRef,settingRef;
+  const fx=setup({maxInvocations:1,async respond(inv,_count,observe){
+    ackRef=observe({ref:'acp-reasoning-ack',kind:'host_transport',sourceId:'native-acp',completeness:'complete',
+      value:{status:'config_option_confirmed',level:'high',profileId:'primary'}});
+    settingRef=observe({ref:'acp-setting-approval',kind:'host_transport',sourceId:'native-acp',completeness:'complete',
+      value:{status:'config_option_confirmed',feature:'approvalMode',option:'native'}});
+    assert.ok(ackRef);assert.ok(settingRef);
+    assert.deepEqual(await inv.publishFindings({findings:[{findingId:'settings',claim:'Settings confirmed',subject:'native',supports:[ackRef,settingRef]}]}),
+      {kind:'committed',refs:['finding:settings']});
+    return final(inv);
+  }});
+  try{
+    const state=await(await fx.api.submit(request())).completion;
+    assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');
+    const receipt=state.events.find(e=>e.kind==='attempt.outcome');
+    assert.ok(receipt.registeredObservationRefs.includes(ackRef));
+    assert.ok(receipt.registeredObservationRefs.includes(settingRef));
+    assert.ok(!receipt.observations.some(o=>o.ref===ackRef||o.ref===settingRef));
+    const decoded=decodeSnapshot(encodeSnapshot(state));assert.equal(decoded.kind,'accepted');
+    const trace=operationTrace(decoded.value);
+    assert.equal(trace.attempts[0].reasoning.nativeConfigAcknowledgment,'adapter_confirmed');
+    assert.deepEqual(trace.attempts[0].settingFacts,[{status:'config_option_confirmed',feature:'approvalMode',option:'native'}]);
+    assert.ok(!JSON.stringify(trace).includes('Settings confirmed'));
+  }finally{await fx.api.close();}
+});
