@@ -352,7 +352,7 @@ test('C34R2 own uncertain publication can explicitly confirm a later prefix with
           assert.equal(confirmations,before+1);
           assert.deepEqual(await inv.publishFindings(input),{kind:'previously_committed',refs:['finding:own']});
           assert.equal(confirmations,before+1);
-          assert.deepEqual(published.flatMap(x=>x.findings.map(f=>f.findingId)),['foreign','own']);
+          assert.deepEqual(published.flatMap(x=>x.findings.map(f=>f.findingId)),['foreign','own'],'Acknowledged publication missing or duplicated in committed presentation');
           assert.equal((await inv.contextAccess.fetch('finding:own')).kind,'available');
           assert.equal((await inv.contextAccess.fetch(ownRef)).item.value,'Own source');
           assert.equal((await inv.contextAccess.fetch('finding:foreign')).reason,'denied');
