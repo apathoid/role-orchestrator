@@ -13,7 +13,8 @@ const versions=[['B','4ea9d86b5d5fd791ef8a8a3d197a566d321a54c2'],
   ['R','9b8e821920cd15eb2208155e4cd29638a9317218'],
   ['R2','fd2f982c654aa193e3f29778ec82b54d09fbd23e'],
   ['R3','0c54bc90c42e8866e4592952ac93006632913628'],
-  ['R4',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
+  ['R4','fce55b25a95c919823a6f8a404e0df045cebe998'],
+  ['R5',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const size=value=>Buffer.byteLength(JSON.stringify(value));
 const note=(id,ref)=>({findingId:id,subject:'fixture',claim:'Saved source '+id,supports:[ref]});
@@ -21,8 +22,8 @@ const rounds=12;
 await withOwnedRun('C34R1-comparison',async directory=>{
   const builds=[];
   for(const [label,sha] of versions){
-    const dir=label==='R4'?root:join(directory,label);
-    if(label!=='R4'){
+    const dir=label==='R5'?root:join(directory,label);
+    if(label!=='R5'){
       await fs.mkdir(dir);
       execFileSync('tar',['-xf','-','-C',dir],{input:execFileSync('git',['archive',sha],{maxBuffer:32*1024*1024})});
       await fs.symlink(resolve(root,'node_modules'),join(dir,'node_modules'),'dir');
@@ -195,12 +196,14 @@ await withOwnedRun('C34R1-comparison',async directory=>{
         for(const controllerDelivery of role==='controller'?[undefined,'intent_mcp']:[undefined]){
           const server=await bridge.startMcpBridge({...inv,externalTools,controllerDelivery});
           try{
-            let cursor,pages=0,wireBytes=0,tools=[];
+            let cursor,pages=0,wireBytes=0,tools=[],pageMembership=[];
             do{
               const response=await fetch(server.url,{method:'POST',headers:{'content-type':'application/json'},
                 body:JSON.stringify({jsonrpc:'2.0',id:++pages,method:'tools/list',params:cursor===undefined?{}:{cursor}})});
               assert.equal(response.status,200);const raw=await response.text();wireBytes+=Buffer.byteLength(raw);
               const page=JSON.parse(raw).result;tools.push(...page.tools);cursor=page.nextCursor;
+              pageMembership.push({names:page.tools.map(t=>t.name),cursor});
+              assert.ok(Buffer.byteLength(raw)<=256*1024);
             }while(cursor!==undefined);
             assert.ok(server.publicationToolName);assert.notEqual(server.publicationToolName,'publish_findings');
             assert.equal(Boolean(server.decisionToolName),controllerDelivery==='intent_mcp');
@@ -219,7 +222,8 @@ await withOwnedRun('C34R1-comparison',async directory=>{
             const publication=tools.find(t=>t.name===server.publicationToolName);
             const mode=controllerDelivery??'knowledge_only';
             discovery.push({mode,pages,wireBytes,schemaBytes:size(tools),publicationDescriptionBytes:Buffer.byteLength(publication.description)});
-            contracts.push({kind:role,mode,tools:tools.map(({description,...contract})=>contract),context:inv.context});
+            contracts.push({kind:role,mode,decisionToolName:server.decisionToolName,pageMembership,
+              tools:tools.map(({description,...contract})=>contract),context:inv.context});
           }finally{server.close();}
         }
         measures.push({kind:role,prompts,discovery});
@@ -242,6 +246,19 @@ await withOwnedRun('C34R1-comparison',async directory=>{
   const bDelivery=await guidanceDelivery(builds.find(b=>b.label==='R4'));
   assert.deepEqual(bDelivery.contracts,aDelivery.contracts,'same bridge schemas, names, annotations and selected context');
   assert.deepEqual(bDelivery.measures.map(m=>m.discovery.map(d=>d.pages)),aDelivery.measures.map(m=>m.discovery.map(d=>d.pages)));
+  const r5Delivery=await guidanceDelivery(builds.find(b=>b.label==='R5'));
+  const expected=structuredClone(bDelivery.contracts);
+  const control=expected.find(c=>c.kind==='controller'&&c.mode==='intent_mcp');
+  const registered=control.tools.find(t=>t.name===control.decisionToolName);
+  assert.ok(registered);assert.equal(registered.annotations,undefined);
+  registered.annotations={readOnlyHint:false,destructiveHint:false,openWorldHint:false};
+  assert.deepEqual(r5Delivery.contracts,expected,'only negotiated control alias may gain metadata');
+  const delta=size({annotations:registered.annotations})-1; // leading comma instead of object braces
+  const expectedMeasures=structuredClone(bDelivery.measures);
+  const controlMeasure=expectedMeasures.find(m=>m.kind==='controller').discovery.find(d=>d.mode==='intent_mcp');
+  controlMeasure.wireBytes+=delta;controlMeasure.schemaBytes+=delta;
+  assert.deepEqual(r5Delivery.measures,expectedMeasures,'unchanged rendered prompts, page membership and only control metadata bytes');
+  console.log('C34R5_METADATA_DELTA '+JSON.stringify({bytes:delta,baseline:bDelivery.measures,candidate:r5Delivery.measures}));
   // Alternate order; comparisons use identical user/provider work and locks.
   const metrics=[],retrievalMetrics=[];
   for(let round=0;round<2;round++){
@@ -269,6 +286,9 @@ await withOwnedRun('C34R1-comparison',async directory=>{
       for(const field of ['invocations','opens','closes','commits','snapshotWrites','snapshotReads','snapshotWriteBytes','snapshotReadBytes','loads','loadedEventAccesses','events','observations'])assert.equal(r4[field],r3[field],field+' R3/R4');
       assert.deepEqual(r4.contextBytes,r3.contextBytes);
       console.log('C34R4_PROMPT_DELTA '+JSON.stringify({round,turns,baseline:r3.promptBytes,candidate:r4.promptBytes}));
+      const r5=group.find(m=>m.label==='R5');
+      for(const field of ['invocations','opens','closes','commits','snapshotWrites','snapshotReads','snapshotWriteBytes','snapshotReadBytes','loads','loadedEventAccesses','artifactReads','publicationCommits','events','observations','finalSnapshotBytes'])assert.equal(r5[field],r4[field],field+' R4/R5');
+      assert.deepEqual(r5.promptBytes,r4.promptBytes);assert.deepEqual(r5.contextBytes,r4.contextBytes);
     }
     const r2=metrics.find(m=>m.round===round&&m.label==='R2'&&m.publish),r3=metrics.find(m=>m.round===round&&m.label==='R3'&&m.publish);
     for(const field of ['invocations','opens','closes','commits','snapshotWrites','snapshotReads','snapshotWriteBytes','snapshotReadBytes','loads','loadedEventAccesses','publicationCommits','events','observations'])assert.equal(r3[field],r2[field],field+' publication R2.1/R3');
@@ -276,9 +296,15 @@ await withOwnedRun('C34R1-comparison',async directory=>{
     const r4=metrics.find(m=>m.round===round&&m.label==='R4'&&m.publish);
     for(const field of ['invocations','opens','closes','commits','snapshotWrites','snapshotReads','snapshotWriteBytes','snapshotReadBytes','loads','loadedEventAccesses','publicationCommits','events','observations'])assert.equal(r4[field],r3[field],field+' publication R3/R4');
     assert.deepEqual(r4.contextBytes,r3.contextBytes);
+    const r5=metrics.find(m=>m.round===round&&m.label==='R5'&&m.publish);
+    for(const field of ['invocations','opens','closes','commits','snapshotWrites','snapshotReads','snapshotWriteBytes','snapshotReadBytes','loads','loadedEventAccesses','artifactReads','publicationCommits','events','observations','finalSnapshotBytes'])assert.equal(r5[field],r4[field],field+' publication R4/R5');
+    assert.deepEqual(r5.promptBytes,r4.promptBytes);assert.deepEqual(r5.contextBytes,r4.contextBytes);
     const [a,b]=['R3','R4'].map(label=>retrievalMetrics.find(m=>m.round===round&&m.label===label));
     assert.equal(b.discovery.pages,a.discovery.pages);assert.deepEqual(b.discovery.names,a.discovery.names);
     for(const mode of ['single','batch','budget'])for(const field of ['reads','calls','wireBytes'])assert.equal(b[mode][field],a[mode][field],mode+' '+field+' R3/R4');
+    const candidate=retrievalMetrics.find(m=>m.round===round&&m.label==='R5');
+    assert.deepEqual(candidate.discovery,b.discovery);
+    for(const mode of ['single','batch','budget'])for(const field of ['reads','calls','wireBytes'])assert.equal(candidate[mode][field],b[mode][field],mode+' '+field+' R4/R5');
   }
   // Repeat the exact queue reproducer on C and R, not a timing-only proxy.
   const baseline=builds.find(b=>b.label==='C').dir;
