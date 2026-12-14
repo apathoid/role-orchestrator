@@ -509,7 +509,7 @@ test('C12R.8R.1 the full JSON-RPC envelope budget cannot turn a completed effect
   }
 });
 
-test('C31 scoped read hints follow actual aliases, never external writes or submit_decision', async () => {
+test('C31/R5 scoped read and control hints follow actual aliases, never external writes', async () => {
   const stop = new AbortController();
   const ids = ['context_list','context_fetch','evidence_list','evidence_fetch','submit_decision'];
   const bridge = await startMcpBridge({
@@ -530,10 +530,10 @@ test('C31 scoped read hints follow actual aliases, never external writes or subm
       for(const tool of result.tools) entries.set(tool.name,tool);
       cursor=result.nextCursor;
     } while(cursor!==undefined);
-    for(const id of ids) assert.equal(entries.get(id).annotations.readOnlyHint,false);
+    for(const id of ids) assert.deepEqual(entries.get(id).annotations,{readOnlyHint:false});
     for(const name of [bridge.contextListToolName,bridge.contextFetchToolName,bridge.evidenceListToolName,bridge.evidenceFetchToolName,bridge.contextBatchToolName,bridge.evidenceBatchToolName])
       assert.equal(entries.get(name).annotations.readOnlyHint,true);
-    assert.notEqual(entries.get(bridge.decisionToolName).annotations?.readOnlyHint,true);
+    assert.deepEqual(entries.get(bridge.decisionToolName).annotations,{readOnlyHint:false,destructiveHint:false,openWorldHint:false});
     assert.equal(entries.size,12);
   } finally {stop.abort();bridge.close();}
 });
@@ -562,6 +562,39 @@ test('C31 optional read hints cannot make a formerly fitting MCP tools page unav
   expected.result.tools.find(tool=>tool.name==='external').description=description;
   assert.deepEqual(exact,expected);
   assert.equal(Buffer.byteLength(JSON.stringify(exact)),256*1024);
+});
+
+
+test('C34R5 control metadata follows availability and never consumes existing read hints or page membership',async()=>{
+  async function list(description,controllerDelivery='intent_mcp'){
+    const stop=new AbortController();
+    const bridge=await startMcpBridge({signal:stop.signal,attemptId:'fixture',controllerDelivery,isActive:()=>true,
+      contextAccess:{list:()=>({kind:'available',items:[]}),fetch:async()=>({kind:'unavailable',reason:'missing'})},
+      externalTools:{list:()=>[{id:'external',description,effect:'write',inputSchema:{type:'object'}}],
+        async call(){return {status:'completed',effect:'none'};}}});
+    try{
+      const response=await fetch(bridge.url,{method:'POST',headers:{'content-type':'application/json'},
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list',params:{}})});
+      assert.equal(response.status,200);
+      return await response.json();
+    }finally{stop.abort();bridge.close();}
+  }
+  const small=await list('x');
+  const control=small.result.tools.find(t=>t.name==='submit_decision');
+  assert.deepEqual(control.annotations,{readOnlyHint:false,destructiveHint:false,openWorldHint:false});
+  const old=structuredClone(small);
+  delete old.result.tools.find(t=>t.name==='submit_decision').annotations;
+  const description='x'.repeat(256*1024-Buffer.byteLength(JSON.stringify(old))+1);
+  old.result.tools.find(t=>t.name==='external').description=description;
+  const exact=await list(description);
+  assert.deepEqual(exact,old);
+  assert.equal(Buffer.byteLength(JSON.stringify(exact)),256*1024);
+  // No control registry for text transport or ordinary Worker delivery.
+  for(const delivery of ['intent_text',null]){
+    const page=await list('x',delivery);
+    assert.ok(!page.result.tools.some(t=>t.name==='submit_decision'));
+    assert.deepEqual(page.result.tools.find(t=>t.name==='external').annotations,{readOnlyHint:false});
+  }
 });
 
 
