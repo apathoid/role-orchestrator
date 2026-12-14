@@ -5,7 +5,7 @@ import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
 import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory, publicationContextItems } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
@@ -1657,14 +1657,25 @@ export function createOrchestrator(deps) {
         /** @type {Set<string>} */ const ownFindingRefs=new Set();
         /** @type {Set<string>} */ const acknowledgedEvents=new Set();
         let publicationCalls=0,acknowledgedRevision=dispatched.revision;
-        /** @param {Operation} current */
-        function rememberAcknowledged(current){
+        /** @param {Operation} current @param {string} [presentedEventId] */
+        function rememberAcknowledged(current,presentedEventId){
           for(let index=acknowledgedRevision;index<current.events.length;index++){
             const event=current.events[index];
             if(event.kind!=='findings.published'||event.attemptId!==attemptId||acknowledgedEvents.has(event.eventId))continue;
             acknowledgedEvents.add(event.eventId);
             publishedItems.push(...publicationContextItems(event,index+1));
             for(const finding of event.findings)ownFindingRefs.add(findingRef(finding));
+            // An earlier unacknowledged publication did not emit a committed
+            // notice. This ACK confirms its existing identity, not a new event.
+            // transition already presented the newly committed event, if any.
+            if(event.eventId!==presentedEventId&&deps.committedDiagnostic){
+              try{
+                deps.committedDiagnostic({schemaVersion:1,eventId:event.eventId,receivedAt:event.receivedAt,
+                  sequence:index+1,level:'info',component:'core',eventName:event.kind,
+                  reasonCode:journalReasonCode(event),operationId:current.operationId,attemptId,
+                  actionId:context.actionId},event.findings,()=>executionFact(current,event));
+              }catch{ /* Presentation cannot change acknowledgement. */ }
+            }
           }
           acknowledgedRevision=current.revision;
         }
@@ -1778,7 +1789,7 @@ export function createOrchestrator(deps) {
               publicationAttempted=true;
               try{
                 const next=await transition(current,{kind:'findings.published',attemptId,findings:fresh,observations:bodies});
-                rememberAcknowledged(next);
+                rememberAcknowledged(next,next.events.at(-1)?.eventId);
                 return {kind:'committed',refs:requestedRefs};
               }catch(error){
                 if(error instanceof PublicationPreparationError)return {kind:'rejected',reason:'unavailable'};
