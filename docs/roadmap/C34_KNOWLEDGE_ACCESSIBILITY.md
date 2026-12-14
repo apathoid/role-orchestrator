@@ -572,3 +572,35 @@ The approved control hints are readOnlyHint false, destructiveHint false, openWo
 | E26 | Assess confirmed new blockers using actual regression and review evidence, not assumed completion. |
 
 R5 comparative expectation: unchanged rendered Controller/Worker prompt bytes, schemas, external/builtin names and annotations except exact control alias metadata, exact page membership/cursors, context, invocation/Store/observation counts and bytes. Use exact R4 baseline and retain earlier historical comparisons. Native review and latency improvement remain unverified. Final CI required on documentation-inclusive HEAD. The executor does not merge or release.
+
+
+### R5 measured engineering evidence
+
+Checkpoint `e5212f9b6969d07a4bb4ce719f81eae0f202cf12`: [controller-context comparison](https://github.com/apathoid/role-orchestrator/actions/runs/49358779514/job/151899889991) SUCCESS, [integration](https://github.com/apathoid/role-orchestrator/actions/runs/49358779505/job/151899908717) 1060/1060 PASS (no skipped, failed or cancelled), Static, Resource and Distribution SUCCESS. Provider contracts failed the newly extended late cleanup prefix assertion: memory versus decoded durable optional-field representation, not a lost record; corrected at `e91340fbc074` to compare two actually loaded durable prefixes. Fresh same-Invocation successor ACK notice assertions extended at `b438f703633d`. Exact final verification remains required.
+
+Matched exact R4/R5 controller-context fixture (two rounds), historical comparisons retained:
+
+| Metric | R4 | R5 |
+| --- | ---: | ---: |
+| Direct Controller prompt bytes | 15803 | 15803 |
+| Last of 12 ordinary prompts | 35499 | 35499 |
+| ACP ControllerIntent MCP prompt | 17058 | 17058 |
+| ACP Worker MCP prompt | 2337 | 2337 |
+| ACP Worker text fallback prompt | 1524 | 1524 |
+| Codex ControllerIntent text with knowledge MCP | 16164 | 16164 |
+| Codex Worker MCP prompt | 2354 | 2354 |
+| Publication description bytes | 691 | 691 |
+| Collision fixture ACP Intent MCP discovery pages | 5 | 5 |
+| Collision fixture ACP Intent MCP wire/schema bytes | 12751 / 12457 | 12834 / 12540 |
+| Collision fixture knowledge-only pages/wire/schema | 4 / 9535 / 9304 | 4 / 9535 / 9304 |
+| Original knowledge discovery pages/wire/schema | 2 / 184606 / 184500 | 2 / 184606 / 184500 |
+| Ordinary Invocations/commits/writes/reads | 12 / 72 / 72 / 174 | 12 / 72 / 72 / 174 |
+| Ordinary snapshot written/read bytes | 2354366 / 5545699 | 2354366 / 5545699 |
+| Publication Invocations/commits/writes/reads | 12 / 96 / 96 / 234 | 12 / 96 / 96 / 234 |
+| Publication snapshot written/read bytes | 3631407 / 8682122 | 3631407 / 8682122 |
+| Durable observations, both workloads | 24 | 24 |
+| Single/batch calls, reads and wire bytes | 20/1, 20/20, 4253/2927 | 20/1, 20/20, 4253/2927 |
+
+Exactly +83 bytes for control hints when present; no change in other tool contracts, page membership/cursors, context, prompt bytes or structural I/O. Logs `C34R5_METADATA_DELTA`, `C34R5_ACK_RED`, `C34R5_ACK_GREEN` prove the permitted metadata difference and targeted presentation RED on actual R4 source, GREEN on R5. The tested ACK path is explicit own acknowledgement, not automatic broadcast or recovery of all missed notices. No native Guardian efficacy, latency or peak heap claim.
+
+All previous engineering/native limitations remain as stated. After final documentation-inclusive CI, report exact SHA and actual five workflow results separately; do not infer them from this checkpoint.
