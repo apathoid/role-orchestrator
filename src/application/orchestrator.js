@@ -971,7 +971,7 @@ export function createOrchestrator(deps) {
     if(boundary<0)return -1;
     let generation=state.generation;
     for(let index=boundary+1;index<state.events.length;index++)
-      if(state.events[index].kind==='operation.continued')generation--;
+      if(state.events[index].kind==='operation.continued'||state.events[index].kind==='operation.recovered')generation--;
     return generation;
   }
 

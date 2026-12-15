@@ -80,3 +80,96 @@ test('C35: stale pending cancelled generation cannot admit another input', {time
     assert.equal((await replay.completion).operationId,stopped.operationId);assert.equal(env.invocations.length,2);
   }finally{await env.api.close();}
 });
+
+test('C35-R1 new input is independent of closed-generation lookup, uncertainty remains exact',{timeout:15000},async()=>{
+  const starts=[Promise.withResolvers(),Promise.withResolvers()];
+  const lookupEntered=Promise.withResolvers(),lookupRelease=Promise.withResolvers();
+  let lookups=0;
+  const env=setup({maxInvocations:10,invocationTimeoutMs:null,
+    capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
+    async lookupStatus(){lookups++;lookupEntered.resolve();await lookupRelease.promise;},
+    async respond(inv,count){
+      if(count<=2){
+        starts[count-1].resolve();
+        await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
+        return {dispatchCertainty:'unknown',outcome:outcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
+      }
+      const facts=inv.context.find(i=>i.ref==='host:invocation-context').value;
+      assert.equal(facts.unresolvedAttempts.length,2);
+      assert.ok(facts.unresolvedAttempts.every(a=>a.effect==='unknown'&&a.statusLookup==='not_checked'));
+      return final(inv);
+    }});
+  try{
+    const first=await env.api.submit(request());await starts[0].promise;
+    const id=first.operation.operationId;
+    await env.api.cancel(id,'client');assert.equal((await first.completion).status,'cancelled');
+    const second=await env.api.resume(id,{requestId:'second',text:'New unrelated task'});
+    assert.equal(await Promise.race([starts[1].promise.then(()=> 'invoked'),lookupEntered.promise.then(()=> 'lookup')]),'invoked');
+    await env.api.cancel(id,'shutdown');assert.equal((await second.completion).status,'cancelled');
+    const third=await env.api.resume(id,{requestId:'third',text:'Continue'});
+    assert.equal(await Promise.race([third.completion.then(()=> 'finished'),lookupEntered.promise.then(()=> 'lookup')]),'finished');
+    assert.equal((await third.completion).status,'finished');
+    const fourth=await(await env.api.resume(id,{requestId:'fourth',text:'Next'})).completion;
+    assert.equal(fourth.status,'finished');assert.equal(lookups,0);
+    assert.equal(env.invocations.length,4);assert.deepEqual(env.respondErrors,[]);
+  }finally{lookupRelease.resolve();await env.api.close();}
+});
+
+for(const effect of ['none','confirmed'])test('C35-R1 explicit no-effect retry checks only its named predecessor: '+effect,{timeout:15000},async()=>{
+  const held=Promise.withResolvers();
+  const lookups=[];let firstAttempt;
+  const env=setup({maxInvocations:8,maxConcurrentInvocations:2,
+    capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
+    async lookupStatus(q){lookups.push(q.attemptId);return {dispatchCertainty:'sent',outcome:outcome(q.attemptId,{effect})};},
+    async respond(inv,count){
+      if(count===1){
+        firstAttempt=inv.attemptId;held.resolve();
+        await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
+        return {dispatchCertainty:'unknown',outcome:outcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
+      }
+      if(inv.kind==='delegate')return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId)};
+      if(count===2){
+        assert.deepEqual(lookups,[]);
+        return final(inv,{contextCursor:inv.context[1].value.contextCursor,finalAssessment:undefined,
+          additions:[{...action,actionId:'retry',retryOf:firstAttempt,retryBasis:'no_effect'}],
+          waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'retry'}]}});
+      }
+      return final(inv);
+    }});
+  try{
+    const first=await env.api.submit(request());await held.promise;
+    const id=first.operation.operationId;await env.api.cancel(id,'client');await first.completion;
+    const finished=await(await env.api.resume(id,{requestId:'new',text:'Continue'})).completion;
+    assert.equal(finished.status,'finished');assert.deepEqual(lookups,[firstAttempt]);
+    assert.equal(finished.attempts.find(a=>a.attemptId===firstAttempt).outcome.effect,effect);
+    assert.equal(env.invocations.filter(i=>i.actionId==='retry').length,effect==='none'?1:0);
+    if(effect==='confirmed')assert.equal(finished.attempts.find(a=>a.actionId==='retry').outcome.diagnostics[0].code,'RETRY_NOT_AUTHORIZED');
+    assert.deepEqual(env.respondErrors,[]);
+  }finally{await env.api.close();}
+});
+
+test('C35-R1 first cancellation provenance is stable across generations, rejection and reopen',()=>{
+  let state=createOperation('op-1',request(),'fixture-authority',{maxInvocations:20,maxConcurrentInvocations:4});
+  let n=0;
+  function apply(data){const r=applyEvent(state,{...data,operationId:'op-1',eventId:'e-'+ ++n,receivedAt:n});assert.equal(r.kind,'applied',JSON.stringify(r.reason));state=r.state;}
+  function admit(id,actions){
+    apply({kind:'attempt.reserved',attemptId:id,actionId:id});
+    apply({kind:'attempt.dispatched',attemptId:id,route});
+    apply({kind:'attempt.outcome',dispatchCertainty:'sent',outcome:outcome(id)});
+    apply({kind:'controller.responded',attemptId:id,decision:decision({decisionId:'d-'+id,finalAssessment:undefined,additions:actions,nextController:{continue:true}}),admissions:actions.map(action=>({kind:'accepted',action}))});
+  }
+  const actions=['old','rejected','explicit'].map(actionId=>({...action,actionId}));
+  admit('first',actions);
+  apply({kind:'action.rejected',actionId:'rejected',code:'CAPABILITY_UNAVAILABLE'});
+  apply({kind:'action.cancelled',actionId:'explicit',source:'superseded'});
+  apply({kind:'operation.cancelled',source:'client'});
+  apply({kind:'operation.continued',input:{requestId:'new',text:'New'},trusted:{authorityRef:'fixture-authority',configurationRef:'test-config',limits:state.limits}});
+  admit('second',[{...action,actionId:'later'}]);
+  apply({kind:'operation.cancelled',source:'shutdown'});
+  const restored=decodeSnapshot(encodeSnapshot(state));assert.equal(restored.kind,'accepted');
+  const rows=operationWorkMap(restored.value,operationHistory(restored.value));
+  assert.equal(rows.find(r=>r.actionId==='old').cancellation,'client');
+  assert.equal(rows.find(r=>r.actionId==='later').cancellation,'shutdown');
+  assert.equal(rows.find(r=>r.actionId==='explicit').cancellation,'superseded');
+  assert.equal(rows.find(r=>r.actionId==='rejected').status,'rejected');
+});

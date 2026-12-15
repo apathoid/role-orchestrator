@@ -5045,3 +5045,35 @@ for(const mode of ['inline','notices','unsupported'])test('C34R3 publication is 
     assert.equal(updates.filter(x=>x.content?.text==='R3 final').length,1);
   }finally{await reopened.close();}
 }));
+
+test('C35-R1 pending ACP continuation cannot cross a newer cancellation event in the same generation',{timeout:15000},async()=>{
+  const held=Promise.withResolvers(),released=Promise.withResolvers();
+  let armed=false;
+  await sessionCloseCase('C35R1-pending-cancellation',async({store,fx,send,create,journal})=>{
+    const id=await create();
+    assert.equal((await send(id,'clarify','initial')).stopReason,'end_turn');
+    const op=(await journal(id)).operations[0],before=await store.load(op);
+    assert.equal(before.status,'waiting');
+    armed=true;
+    const pending=send(id,'answer','pending');pending.catch(()=>{});
+    await held.promise;
+    const saved=(await journal(id)).requests.at(-1);
+    assert.equal(saved.targetGeneration,before.generation);assert.equal(saved.targetCancellationId,null);
+    await fx.api.cancel(op,'user');
+    const stopped=await store.load(op);
+    assert.equal(stopped.generation,before.generation);assert.equal(stopped.status,'cancelled');
+    released.resolve();
+    await assert.rejects(pending,e=>e.data?.code==='STORE_CONFLICT');
+    assert.equal(fx.invocations.length,1);
+    await assert.rejects(send(id,'answer','pending'),e=>e.data?.code==='STORE_CONFLICT');
+    assert.equal((await send(id,'new task','fresh')).stopReason,'end_turn');
+    const after=await store.load(op);assert.equal(after.status,'finished');
+    assert.equal(after.events.filter(e=>e.kind==='operation.continued').length,1);
+    assert.equal((await send(id,'new task','fresh')).stopReason,'end_turn');
+    assert.equal(fx.invocations.length,2);
+  },{
+    cleanup:()=>released.resolve(),
+    wrapApi:api=>({async resume(...args){if(armed){armed=false;held.resolve();await released.promise;}return api.resume(...args);}}),
+    respond:(inv,count)=>import('../fixtures/application.js').then(({final})=>count===1?final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}}):final(inv)),
+  });
+});

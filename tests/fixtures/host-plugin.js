@@ -46,17 +46,20 @@ export function createProvider({ providerId }) {
           outputRefs: [{ ref, source: 'model_claim', kind: 'output' }],
         }), output: 'Worker completed', ...(invocation.objective==='notice-worker' && {findings:[{findingId:'notice-finding',author:invocation.profile.profileId,claim:'Model-authored notice',subject:'fixture',supports:[ref],uncertainties:['fixture uncertainty']} ]}) };
       }
-      if (typeof invocation.context[0].value === 'string' && invocation.context[0].value.startsWith('hold')) {
+      // Original Request remains the objective even after Stop. The fixture
+      // simulates the model choosing the latest literal accepted input.
+      const latestRef=invocation.context.find(item=>item.ref==='host:invocation-context')?.value?.userTurns?.latest?.ref;
+      const latest=invocation.context.find(item=>item.ref===latestRef)?.value ?? invocation.context[0].value;
+      if (typeof latest === 'string' && latest.startsWith('hold')) {
         activity?.({kind:'reasoning',nativeKind:'agent_thought_chunk',payload:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Fixture native hold'}}});
         await new Promise(resolve => {
           if (invocation.signal.aborted) resolve();
           else invocation.signal.addEventListener('abort', resolve, { once: true });
         });
-        if(invocation.context[0].value==='hold unknown effect'){
+        if(latest==='hold unknown effect'){
           return {dispatchCertainty:'unknown',outcome:outcome(invocation.attemptId,{terminal:'unknown',effect:'unknown'})};
         }
       }
-      const latest = invocation.context.findLast(item => item.provenance?.kind === 'user')?.value ?? invocation.context[0].value;
       const original = invocation.context[0].value;
       if(latest==='r3-publish'){
         if(invocation.context.some(item=>item.value==='Worker completed'))

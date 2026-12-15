@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {bindLiveEvidenceAccess} from '../../src/application/live-evidence.js';
+import {boundContextItem} from '../../src/application/context-bundle.js';
+import {setup,final} from '../fixtures/application.js';
 import {bindContextAccess} from '../../src/application/context-access.js';
 import {createOperation} from '../../src/core/operation.js';
 import {request,outcome} from '../fixtures/core.js';
@@ -81,4 +83,32 @@ test('C35-R1 positional anchors preserve scope and prefix; no cross-address rein
   assert.deepEqual(port.list(0,query).items.map(i=>i.ref),['a','b']);
   assert.equal(make(new Set(['b'])).list(0,query).reason,'unknown_correlation');
   assert.equal(port.list(0,{relatedTo:{index:0}}).reason,'invalid_cursor');
+});
+
+test('C35-R1 non-MCP Controller contextRequest accepts query, preserves sparse cursor after packing',{timeout:15000},async()=>{
+  const query={titleContains:'wanted',direction:'oldest',limit:8,previewBytes:64};
+  let returned;
+  const env=setup({maxInvocations:4,respond(inv,count,observe){
+    if(count===1){
+      for(let i=0;i<16;i++)observe({ref:'row-'+i,kind:'provider_tool',sourceId:'native-'+i,completeness:'complete',value:'record-'+i,
+        native:{title:i%3===0?'wanted':'other',namespace:'native-session',nativeToolCallId:'call-'+i}});
+      return final(inv,{contextCursor:inv.context[1].value.contextCursor,finalAssessment:undefined,nextController:{continue:true,contextRequest:{query}}});
+    }
+    returned=inv.context.find(item=>item.ref.startsWith('host:history-page:'));
+    assert.equal(returned.value.kind,'available');assert.equal(returned.value.items.length,6);
+    assert.ok(returned.value.items.every(i=>i.native.title==='wanted'));
+    const original=returned.value;
+    const short=boundContextItem(returned,Math.floor(Buffer.byteLength(JSON.stringify(returned))*.7));
+    assert.ok(short&&short.value.kind==='available'&&short.value.items.length<original.items.length);
+    const last=short.value.items.at(-1);
+    assert.equal(short.value.nextCursor.index,last.scanIndex);
+    assert.equal(short.value.nextCursor.queryKey,original.cursor.queryKey);
+    assert.equal(short.value.scanned,last.scanIndex-original.cursor.index);
+    return final(inv);
+  }});
+  try{
+    const result=await(await env.api.submit(request())).completion;
+    assert.equal(result.status,'finished',JSON.stringify(env.respondErrors.map(String)));
+    assert.equal(env.invocations.length,2);assert.deepEqual(env.respondErrors,[]);
+  }finally{await env.api.close();}
 });

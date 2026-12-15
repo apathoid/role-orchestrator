@@ -352,7 +352,7 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
   const firstAttemptByAction = new Map();
   /** @type {Map<string, Extract<import('../core/operation.js').Event, {kind: 'action.cancelled' | 'action.rejected' | 'action.deferred'}>>} */
   const dispositions = new Map();
-  /** @type {Map<string, Extract<import('../core/operation.js').Event,{kind:'operation.cancelled'}>>} */
+  /** @type {Map<string, import('../core/operation.js').CancellationSource>} */
   const operationCancellations=new Map();
   /** @type {Set<string>} */
   const awaitingCancellation=new Set();
@@ -376,9 +376,13 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
           });
         }
       }
+      // The accepted Decision itself withdraws authority before any
+      // materialized action.cancelled receipt (including a crash gap).
+      for(const id of event.decision.cancellations)if(awaitingCancellation.delete(id))
+        operationCancellations.set(id,'superseded');
     }
     if(event.kind==='operation.cancelled'){
-      for(const id of awaitingCancellation)operationCancellations.set(id,event);
+      for(const id of awaitingCancellation)operationCancellations.set(id,event.source);
       awaitingCancellation.clear();
     }
     // Reservation identity/order is immutable after admission; completion
@@ -439,7 +443,7 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
       event?.kind === 'action.rejected' ? 'rejected' :
         event?.kind === 'action.deferred' ? 'deferred' : 'accepted';
     return [{ order: item.order, admissionIndex: item.admissionIndex, row: { actionId, objectiveRef: item.decisionRef, status,
-      ...(cancellation?{cancellation:cancellation.source}:event?.kind === 'action.cancelled' ? { cancellation: event.source } :
+      ...(cancellation?{cancellation}:event?.kind === 'action.cancelled' ? { cancellation: event.source } :
         event ? { code: event.code, resource: event.resource, category: event.category } : {}),
       outputRefs: [], observationRefs: [] } }];
   });
