@@ -25,7 +25,7 @@ test('C35: cancellation closes historical admitted work while continuation prese
   const restored=decodeSnapshot(encodeSnapshot(state));assert.equal(restored.kind,'accepted');state=restored.value;
   apply(follow);
   assert.equal(state.status,'active');assert.equal(state.generation,1);assert.equal(state.cancellation,undefined);
-  assert.deepEqual(state.events.slice(0,stopped.events.length),stopped.events);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.events.slice(0,stopped.events.length))),JSON.parse(JSON.stringify(stopped.events)));
   assert.equal(resourceSnapshot(state).charged,1);
   assert.equal(acceptedWorkerAllowed(state,action.actionId),false);
   assert.equal(canPublishFindings(state,'c'),false);
@@ -41,12 +41,12 @@ test('C35: cancellation closes historical admitted work while continuation prese
   assert.equal(state.attempts.at(-1).generation,1);
   assert.equal(decodeSnapshot(encodeSnapshot(state)).kind,'accepted');
 });
-test('C35: explicit new input after Stop uses the same Operation, with no replay on duplicate',async()=>{
+test('C35: explicit new input after Stop uses the same Operation, with no replay on duplicate',{timeout:15000},async()=>{
   const ready=Promise.withResolvers();
   const env=setup({maxInvocations:8,async respond(inv,count){
     if(count===1){
       ready.resolve();
-      await new Promise(resolve=>inv.signal.addEventListener('abort',resolve,{once:true}));
+      await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
     }
     return final(inv);
   }});

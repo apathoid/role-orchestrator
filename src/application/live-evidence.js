@@ -101,7 +101,7 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
         if(parsed.kind!=='accepted')return unavailable('invalid_cursor');
         const selection=parsed.value,scoped=filter?.invocationScoped===true;
         if(selection.nativeToolCallId!==undefined&&!scoped)return unavailable('native_identity_scope');
-        const scope=scopeId??=randomUUID();
+        const scope=JSON.stringify([scopeId??=randomUUID(),scoped]);
         /** @param {number} start @param {number} end @param {number} index */
         const bound=(start,end,index)=>({start,total:end,index,queryKey:directoryQueryKey(scope,selection,[start,end])});
         let position=bound(0,total,0);
@@ -125,8 +125,8 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
         const cap=Math.min(pageRecords,selection.limit??pageRecords);
         /** @param {number} next */
         const page=next=>({kind:/** @type {const} */('available'),cursor:position,total:position.total,items,
-          scanned:next-position.index,resumeCursor:bound(position.start,position.total,next),
-          ...(next<length&&{nextCursor:bound(position.start,position.total,next)})});
+          scanned:next-position.index,resumeCursor:{...position,index:next},
+          ...(next<length&&{nextCursor:{...position,index:next}})});
         while(index<length&&index-position.index<directoryScanLimit&&items.length<cap){
           const absolute=selection.direction==='newest'?position.total-1-index:position.start+index;
           const original=observations[absolute];

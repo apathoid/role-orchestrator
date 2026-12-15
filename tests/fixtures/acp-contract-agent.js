@@ -600,20 +600,26 @@ agent()
       assert.deepEqual(JSON.parse(positional.value.json),statusless);
       assert.deepEqual((await call(25,'evidence_list',{nativeToolCallId:'unknown-native'})).items,
         directory.items.filter(item=>item.native?.nativeToolCallId==='unknown-native'));
-      assert.deepEqual(records[0].native,{eventKind:'tool_call',nativeToolCallId:nativeName,
+      assert.deepEqual(records[0].native,{eventKind:'tool_call',nativeToolCallId:nativeName,namespace:sessionId,
         title:'Native inspection',kind:'read',status:'in_progress'});
-      assert.deepEqual(records[1].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,
-        title:'Native inspection',kind:'read',status:'completed',inheritedFields:['kind']});
-      assert.deepEqual(records[2].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,
-        title:'Native inspection',kind:'read',inheritedFields:['title','kind']});
-      assert.deepEqual(records[3].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,
+      assert.deepEqual(records[1].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,
+        title:'Native inspection',kind:'read',status:'completed',contentKinds:['content'],inheritedFields:['kind']});
+      assert.deepEqual(records[2].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,
+        title:'Native inspection',kind:'read',contentKinds:['content'],inheritedFields:['title','kind']});
+      assert.deepEqual(records[3].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,
         title:'Changed title',kind:'read',inheritedFields:['kind']});
-      assert.deepEqual(records[4].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,
+      assert.deepEqual(records[4].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,
         title:'Changed title',kind:'read',status:'in_progress',inheritedFields:['title','kind']});
       assert.deepEqual(directory.items.find(item=>item.native?.nativeToolCallId==='unknown-native').native,
-        {eventKind:'tool_call_update',nativeToolCallId:'unknown-native',status:'completed'});
-      assert.deepEqual(records[5].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName});
-      assert.deepEqual(records[6].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,status:'failed'});
+        {eventKind:'tool_call_update',nativeToolCallId:'unknown-native',namespace:sessionId,status:'completed'});
+      assert.deepEqual(records[5].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId});
+      assert.deepEqual(records[6].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,status:'failed'});
+      const filtered=await call(26,'evidence_list',{query:{relatedTo:records[1].ref,status:'completed',previewBytes:80}});
+      assert.equal(filtered.kind,'available');
+      assert.deepEqual(filtered.items.map(item=>item.ref),[records[1].ref]);
+      assert.equal(filtered.items[0].preview.kind,'prefix');
+      assert.deepEqual((await call(27,'evidence_list',{})).items,directory.items);
+      assert.deepEqual((await call(28,'evidence_fetch',{ref:records[2].ref,representation:'value'})),canonical);
       const sparse=await call(21,'evidence_fetch',{ref:records[2].ref,offset:0});
       assert.deepEqual(sparse.item.native,records[2].native);
       const originalSparse=JSON.parse(JSON.parse(Buffer.from(sparse.base64,'base64').toString('utf8')).json);

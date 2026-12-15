@@ -82,10 +82,12 @@ jobs:
         run: nix develop --no-update-lock-file --command node --version
       - name: Root locked npm installation
         run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
+      - name: C35 targeted deterministic regression
+        run: nix develop --no-update-lock-file --command node --test --test-timeout=30000 tests/integration/c35-*.test.js
       - name: Integration regression
         run: |
           set +e
-          nix develop --no-update-lock-file --command npm run test:integration > "$RUNNER_TEMP/orchestrator-integration.log" 2>&1
+          timeout 12m nix develop --no-update-lock-file --command npm run test:integration > "$RUNNER_TEMP/orchestrator-integration.log" 2>&1
           status=$?
           set -e
           if [ "$status" -ne 0 ]; then
