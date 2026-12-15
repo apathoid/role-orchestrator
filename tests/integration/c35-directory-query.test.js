@@ -150,7 +150,7 @@ test('C35-R2 historical placeholder position resolves only against the requested
   const updated=withEvents([initial,event(2,[row('late'),row('sibling')])]);
   const port=localScope(updated),position={revision:1,index:0},q={relatedTo:position,direction:'oldest'};
   assert.equal(localScope(base).list(0,q).reason,'unknown_correlation');
-  assert.deepEqual(port.list(0,q).items.map(i=>i.ref),['late','sibling']);
+  const fresh=port.list(0,q);assert.equal(fresh.kind,'available',JSON.stringify(fresh));assert.deepEqual(fresh.items.map(i=>i.ref),['late','sibling']);
   assert.equal((await port.fetch(position)).item.ref,'late');
   assert.equal(localScope(updated,[],'worker',new Set(['sibling'])).list(0,q).reason,'unknown_correlation');
   const old=localScope(base).list(0,{nativeKind:'read',limit:1});

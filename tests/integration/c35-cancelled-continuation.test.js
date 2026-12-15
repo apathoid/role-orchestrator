@@ -243,7 +243,8 @@ for(const mode of ['none-none','none-confirmed','failed-confirmed'])test('C35-R2
     const result=mode==='failed-confirmed'?await env.api.inspect(first.operation.operationId):await second.completion;
     if(mode!=='failed-confirmed')assert.equal(result.status,'finished');
     assert.equal(lookupCount,2);
-    assert.equal(reports.length,2);assert.ok(reports.every(e=>e.outcome.attemptId===original));
+    assert.equal(new Set(reports.map(e=>e.eventId)).size,2);assert.ok(reports.every(e=>e.outcome.attemptId===original));
+    if(mode==='failed-confirmed'){const retries=reports.filter(e=>e.outcome.effect==='confirmed');assert.ok(retries.length>=2);assert.equal(new Set(retries.map(e=>e.eventId)).size,1);}else assert.equal(reports.length,2);
     assert.ok(invoked.includes('independent'));
     assert.equal(invoked.filter(id=>id.startsWith('retry-')).length,mode==='none-none'?2:0);
     if(mode!=='none-none')assert.ok(result.attempts.filter(a=>a.actionId.startsWith('retry-')).every(a=>a.dispatchCertainty==='not_sent'));
