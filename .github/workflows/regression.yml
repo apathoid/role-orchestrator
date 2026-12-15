@@ -85,7 +85,7 @@ jobs:
       - name: C35 targeted deterministic regression
         run: nix develop --no-update-lock-file --command node --test --test-timeout=30000 tests/integration/c35-*.test.js
       - name: C35 ACP lifecycle focused regression
-        run: nix develop --no-update-lock-file --command node --test --test-timeout=30000 --test-name-pattern='C35-R1|C30-R7|C30-R8|C30-R9' tests/integration/host-acp.test.js
+        run: nix develop --no-update-lock-file --command node --test --test-timeout=30000 --test-name-pattern='C35-R1|C35-R2|C30-R7|C30-R8|C30-R9' tests/integration/host-acp.test.js
       - name: Integration regression
         run: |
           set +e

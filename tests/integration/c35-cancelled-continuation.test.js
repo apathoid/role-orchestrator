@@ -239,8 +239,10 @@ for(const mode of ['none-none','none-confirmed','failed-confirmed'])test('C35-R2
     releaseOther.resolve();
     await new Promise(resolve=>setImmediate(resolve));assert.ok(otherReturned);
     commitRelease.resolve();
-    const result=await second.completion;
-    assert.equal(result.status,'finished');assert.equal(lookupCount,2);
+    if(mode==='failed-confirmed')await assert.rejects(second.completion,{code:'STORE_UNAVAILABLE'});
+    const result=mode==='failed-confirmed'?await env.api.inspect(first.operation.operationId):await second.completion;
+    if(mode!=='failed-confirmed')assert.equal(result.status,'finished');
+    assert.equal(lookupCount,2);
     assert.equal(reports.length,2);assert.ok(reports.every(e=>e.outcome.attemptId===original));
     assert.ok(invoked.includes('independent'));
     assert.equal(invoked.filter(id=>id.startsWith('retry-')).length,mode==='none-none'?2:0);
@@ -249,4 +251,68 @@ for(const mode of ['none-none','none-confirmed','failed-confirmed'])test('C35-R2
     else assert.equal(result.events.filter(e=>e.kind==='attempt.outcome'&&e.statusLookup).length,2);
     assert.deepEqual(env.respondErrors,[]);
   }finally{releaseNone.resolve();releaseOther.resolve();commitRelease.resolve();await env.api.close();}
+});
+
+for(const mode of ['stop-held','deadline-held','stop-commit','revoked'])test('C35-R2 scoped lookup abort/authority boundary: '+mode,{timeout:15000},async()=>{
+  const ready=Promise.withResolvers(),entered=Promise.withResolvers(),release=Promise.withResolvers(),
+    commitEntered=Promise.withResolvers(),commitRelease=Promise.withResolvers();
+  let original,lookupSignal,deadline,turn=0,lookups=0,revoked=false;
+  const records=new Map();
+  const store={async open(){},async close(){},async list(){return structuredClone([...records.values()]);},async load(id){return structuredClone(records.get(id));},
+    async commit(id,revision,next){
+      if((records.get(id)?.revision??null)!==revision)return {kind:'conflict'};
+      if(mode==='stop-commit'&&next.events.at(-1)?.statusLookup){commitEntered.resolve();await commitRelease.promise;}
+      records.set(id,structuredClone(next));return {kind:'committed'};
+    }};
+  const env=setup({store,maxInvocations:10,maxConcurrentInvocations:2,invocationTimeoutMs:10000,
+    schedule(ms,callback){if(ms===10000)deadline=callback;else if(ms===2000)queueMicrotask(callback);return()=>{};},
+    authority:{reference:'fixture-authority',authorize(_ref,profile){return revoked&&profile==='worker'?'REVOKED':'ALLOWED';},authorizeOperationManagement(){return 'ALLOWED';}},
+    extraCatalog:[{kind:'profile',value:{profileId:'worker',providerId:'fixture',model:'fake'}}],
+    capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
+    async lookupStatus({attemptId,signal}){
+      assert.equal(attemptId,original);lookups++;lookupSignal=signal;entered.resolve();
+      await release.promise; // deliberately ignores the abort
+      return {dispatchCertainty:'sent',outcome:outcome(attemptId,{effect:'none'})};
+    },
+    async respond(inv){
+      if(inv.kind==='delegate')assert.fail('stale scoped lookup must not dispatch');
+      if(++turn===1){
+        original=inv.attemptId;ready.resolve();
+        await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
+        return {dispatchCertainty:'unknown',outcome:outcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
+      }
+      if(turn===2){
+        const retry={...action,profileId:'worker',actionId:'retry',retryOf:original,retryBasis:'no_effect'};
+        return final(inv,{finalAssessment:undefined,additions:[retry],waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'retry'}]}});
+      }
+      return final(inv);
+    }});
+  try{
+    const first=await env.api.submit(request());await ready.promise;
+    const id=first.operation.operationId;await env.api.cancel(id,'client');await first.completion;
+    const second=await env.api.resume(id,{requestId:'retry-turn',text:'Retry explicitly'});
+    await entered.promise;
+    if(mode==='stop-held')await env.api.cancel(id,'client');
+    if(mode==='deadline-held')deadline();
+    if(mode==='revoked'){revoked=true;release.resolve();}
+    if(mode==='stop-commit'){
+      release.resolve();await commitEntered.promise;
+      const cancelling=env.api.cancel(id,'client');
+      commitRelease.resolve();await cancelling;
+    }
+    const result=await second.completion;
+    assert.equal(result.status,mode.startsWith('stop')?'cancelled':'finished');
+    assert.equal(lookups,1);
+    assert.equal(env.invocations.filter(i=>i.kind==='delegate').length,0);
+    assert.equal(result.attempts.find(a=>a.actionId==='retry').dispatchCertainty,'not_sent');
+    if(mode.endsWith('held')){
+      assert.ok(lookupSignal.aborted);
+      assert.ok(!result.events.some(e=>e.kind==='attempt.outcome'&&e.statusLookup));
+      assert.equal(result.attempts.find(a=>a.attemptId===original).outcome.effect,'unknown');
+    }
+    release.resolve();revoked=false;
+    const third=await(await env.api.resume(id,{requestId:'next-turn',text:'Independent task'})).completion;
+    assert.equal(third.status,'finished');assert.equal(lookups,1);
+    assert.deepEqual(env.respondErrors,[]);
+  }finally{release.resolve();commitRelease.resolve();await env.api.close();}
 });

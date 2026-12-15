@@ -5077,3 +5077,102 @@ for(const technical of [false,true])test('C35-R1 pending ACP continuation cannot
     respond:(inv,count)=>import('../fixtures/application.js').then(({final})=>count===1?(technical?{dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})}:final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}})):final(inv)),
   });
 });
+
+for(const mode of ['legacy-valid','legacy-cancelled','missing','unavailable'])test('C35-R2 pending ACP identity: '+mode,{timeout:15000},async()=>{
+  let fail=false,unavailable=false,operationId;
+  await sessionCloseCase('C35R2-pending-'+mode,async({directory,store,fx,send,create,journal})=>{
+    const id=await create(),path=join(directory,'sessions-v2',id,'journal.json');
+    assert.equal((await send(id,'clarify','initial')).stopReason,'end_turn');
+    operationId=(await journal(id)).operations[0];const waiting=await store.load(operationId);
+    assert.equal(waiting.waiting.kind,'question');
+    fail=true;await assert.rejects(send(id,'answer','pending'));
+    const record=await journal(id),pending=record.requests.find(r=>r.requestId==='pending');
+    assert.equal(pending.targetOperationId,operationId);
+    if(mode.startsWith('legacy')){
+      delete pending.targetGeneration;delete pending.targetCancellationId;
+      await writeFile(path,JSON.stringify(record));
+    }
+    if(mode==='legacy-valid'){
+      assert.equal((await send(id,'answer','pending')).stopReason,'end_turn');
+      const accepted=await store.load(operationId);
+      assert.equal(accepted.status,'finished');
+      assert.equal(accepted.events.filter(e=>e.kind==='operation.continued').length,1);
+      assert.equal((await send(id,'answer','pending')).stopReason,'end_turn');
+      assert.deepEqual(await store.load(operationId),accepted);assert.equal(fx.invocations.length,2);
+    }else{
+      if(mode==='legacy-cancelled')await fx.api.cancel(operationId,'user');
+      else unavailable=true;
+      const before=await store.load(operationId),journalBefore=await journal(id);
+      if(mode==='legacy-cancelled')await assert.rejects(send(id,'answer','pending'),e=>e.data?.code==='STORE_CONFLICT');
+      else if(mode==='missing')await assert.rejects(send(id,'answer','pending'),/Pending continuation target is unavailable/);
+      else await assert.rejects(send(id,'answer','pending'));
+      unavailable=false;
+      assert.deepEqual(await store.load(operationId),before);
+      assert.deepEqual((await journal(id)).operations,journalBefore.operations);
+      assert.equal(fx.invocations.length,1);
+      assert.equal((await journal(id)).requests.find(r=>r.requestId==='pending').operationId,undefined);
+    }
+  },{
+    wrapApi:api=>({
+      async resume(...args){if(fail){fail=false;throw Error('fixture admission failure');}return api.resume(...args);},
+      async inspect(id){if(unavailable&&id===operationId){if(mode==='missing')return undefined;throw Error('fixture unavailable target');}return api.inspect(id);},
+    }),
+    respond:(inv,count)=>import('../fixtures/application.js').then(({final})=>count===1?final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}}):final(inv)),
+  });
+});
+
+test('C35-R2 pending ACP question survives independent Worker publication and terminal observations',{timeout:15000},async()=>{
+  const background=Promise.withResolvers(),workerStarted=Promise.withResolvers(),pendingEntered=Promise.withResolvers(),pendingRelease=Promise.withResolvers(),workerCommitted=Promise.withResolvers();
+  let armed=false,turn=0,workerAttempt;
+  await sessionCloseCase('C35R2-pending-independent',async({store,fx,send,create,journal})=>{
+    const id=await create();
+    assert.equal((await send(id,'initial','initial')).stopReason,'end_turn');
+    const op=(await journal(id)).operations[0],before=await store.load(op);
+    assert.equal(before.waiting.kind,'question');
+    armed=true;
+    const answer=send(id,'answer','pending');answer.catch(()=>{});
+    await pendingEntered.promise;
+    const identity=(await journal(id)).requests.at(-1);
+    assert.equal(identity.targetGeneration,before.generation);assert.equal(identity.targetCancellationId,null);
+    background.resolve();await workerCommitted.promise;
+    const after=await store.load(op);
+    assert.ok(after.revision>before.revision);assert.equal(after.generation,before.generation);
+    assert.ok(after.events.some(e=>e.kind==='findings.published'&&e.attemptId===workerAttempt));
+    assert.ok(after.events.some(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===workerAttempt&&e.observations?.length));
+    pendingRelease.resolve();
+    assert.equal((await answer).stopReason,'end_turn');
+    const completed=await store.load(op);assert.equal(completed.status,'finished');
+    assert.equal(completed.events.filter(e=>e.kind==='operation.continued').length,1);
+    assert.equal((await send(id,'answer','pending')).stopReason,'end_turn');
+    assert.deepEqual(await store.load(op),completed);
+    assert.equal(fx.invocations.length,5);assert.deepEqual(fx.respondErrors,[]);
+  },{
+    maxInvocations:8,maxConcurrentInvocations:3,
+    cleanup(){background.resolve();workerStarted.resolve();pendingRelease.resolve();workerCommitted.resolve();},
+    wrapApi:api=>({async resume(...args){if(armed){armed=false;pendingEntered.resolve();await pendingRelease.promise;}return api.resume(...args);}}),
+    wrapStore:store=>({...store,async commit(id,revision,next,...rest){
+      const result=await store.commit(id,revision,next,...rest);
+      const event=next.events.at(-1);
+      if(result.kind==='committed'&&event?.kind==='attempt.outcome'&&event.outcome.attemptId===workerAttempt)workerCommitted.resolve();
+      return result;
+    }}),
+    async respond(inv,_count,observe){
+      const {final}=await import('../fixtures/application.js');
+      if(inv.kind==='delegate'){
+        if(inv.actionId==='fast')await workerStarted.promise;
+        else{
+          workerAttempt=inv.attemptId;workerStarted.resolve();await background.promise;
+          const ref=observe({ref:'worker-evidence',kind:'provider_tool',sourceId:'native',completeness:'complete',value:'Observed'});
+          assert.equal((await inv.publishFindings({findings:[{findingId:'independent',subject:'fixture',claim:'Worker found evidence',supports:[ref]}]})).kind,'committed');
+          observe({ref:'worker-terminal',kind:'provider_tool',sourceId:'native',completeness:'complete',value:'Terminal evidence'});
+        }
+        return {dispatchCertainty:'sent',outcome:coreOutcome(inv.attemptId),output:'worker'};
+      }
+      if(++turn===1)return final(inv,{finalAssessment:undefined,
+        additions:['fast','background'].map(actionId=>({actionId,kind:'delegate',profileId:'primary',objective:actionId,expectedResult:'report',contextRefs:[],dependsOn:[]})),
+        waitPolicy:{kind:'next_completion',targets:['fast','background'].map(id=>({kind:'action',id}))}});
+      if(turn===2)return final(inv,{finalAssessment:undefined,clarification:{question:'Proceed?'}});
+      return final(inv);
+    },
+  });
+});
