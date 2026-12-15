@@ -5051,7 +5051,7 @@ for(const technical of [false,true])test('C35-R1 pending ACP continuation cannot
   let armed=false;
   await sessionCloseCase('C35R1-pending-cancellation',async({store,fx,send,create,journal})=>{
     const id=await create();
-    assert.equal((await send(id,'clarify','initial')).stopReason,'end_turn');
+    assert.equal((await send(id,'clarify','initial')).stopReason,technical?'refusal':'end_turn');
     const op=(await journal(id)).operations[0],before=await store.load(op);
     assert.equal(before.status,'waiting');
     armed=true;
