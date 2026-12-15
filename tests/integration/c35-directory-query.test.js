@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import {bindLiveEvidenceAccess} from '../../src/application/live-evidence.js';
 import {boundContextItem} from '../../src/application/context-bundle.js';
 import {setup,final} from '../fixtures/application.js';
+import {publicationTraversal} from '../fixtures/c35r2-traversal.js';
 import {bindContextAccess} from '../../src/application/context-access.js';
 import {createOperation} from '../../src/core/operation.js';
 import {request,outcome} from '../fixtures/core.js';
@@ -177,4 +178,57 @@ test('C35-R2 row budget includes scanIndex and optional previews at exact UTF-8 
     assert.deepEqual(result.receivedSequence,{revision:1,index:0});
   }
   assert.ok(exact>0,'fixture reaches actual old row boundary');
+});
+
+test('C35-R2 actual independent Worker publication ACKs cannot change or transfer an invocation-local directory',{timeout:15000},async()=>{
+  await publicationTraversal();
+});
+
+test('C35-R2 actual non-MCP sparse and partially packed pages traverse a frozen prefix over multiple Controller invocations',{timeout:20000},async()=>{
+  const query={titleContains:'wanted',direction:'oldest',limit:32,previewBytes:64};
+  let turns=0,pages=0,firstRevision,partial=false,empty=0,done=false;
+  const expected=[],actual=[];
+  const env=setup({maxInvocations:20,context:{controllerMaxBytes:8192},async respond(inv,_count,observe){
+    turns++;
+    const host=inv.context.find(i=>i.ref==='host:invocation-context').value;
+    if(turns===1){
+      for(let i=0;i<1120;i++){
+        const match=i>=530&&i<566;
+        const ref=observe({ref:'row-'+i,kind:'provider_tool',sourceId:'native-'+i,completeness:'complete',value:'payload '+i,
+          native:{title:(match?'wanted ':'other ')+(match?'x'.repeat(160):''),namespace:'native-session',nativeToolCallId:'call-'+i}});
+        if(match)expected.push(ref);
+      }
+      return final(inv,{contextCursor:host.contextCursor,finalAssessment:undefined,nextController:{continue:true,contextRequest:{query}}});
+    }
+    if(done){
+      assert.ok(!inv.context.some(i=>i.ref.startsWith('host:history-page:')));
+      return final(inv);
+    }
+    const delivered=inv.context.find(i=>i.ref.startsWith('host:history-page:'));
+    assert.ok(delivered,'requested page must be in actual final context');
+    const page=delivered.value;
+    assert.equal(page.kind,'available',JSON.stringify(page));
+    firstRevision??=page.cursor.revision;assert.equal(page.cursor.revision,firstRevision);
+    const original=inv.contextAccess.list(page.cursor,query);
+    assert.equal(original.kind,'available');
+    if(original.items.length>page.items.length)partial=true;
+    if(page.items.length===0){assert.ok(page.scanned>0);empty++;}
+    actual.push(...page.items.map(i=>i.ref));
+    assert.deepEqual(actual,expected.slice(0,actual.length));
+    pages++;
+    observe({ref:'new-'+turns,kind:'provider_tool',sourceId:'new',completeness:'complete',value:'later',native:{title:'wanted new'}});
+    if(page.nextCursor){
+      assert.ok(page.nextCursor.index>page.cursor.index);
+      return final(inv,{contextCursor:host.contextCursor,finalAssessment:undefined,nextController:{continue:true,contextRequest:{query,cursor:page.nextCursor}}});
+    }
+    assert.deepEqual(actual,expected);
+    assert.ok(pages>=3);assert.ok(partial,'fixture must exercise actual final packing, not just port page limit');assert.ok(empty>=2);
+    done=true;return final(inv);
+  }});
+  try{
+    const first=await(await env.api.submit(request())).completion;
+    assert.equal(first.status,'finished',env.respondErrors.map(x=>x.stack??String(x)).join('\n'));assert.ok(done);
+    assert.equal((await(await env.api.resume(first.operationId,{requestId:'new-user-turn',text:'Unrelated task'})).completion).status,'finished');
+    assert.deepEqual(env.respondErrors,[]);
+  }finally{await env.api.close();}
 });

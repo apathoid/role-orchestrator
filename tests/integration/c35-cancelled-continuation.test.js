@@ -186,3 +186,67 @@ test('C35-R1 permanently withdrawn prerequisites reject their dependents but pre
   assert.equal(actual[3].action.actionId,'independent');
   assert.equal(admitActions([action],[child('historical-result',action.actionId)])[0].kind,'accepted');
 });
+
+for(const mode of ['none-none','none-confirmed','failed-confirmed'])test('C35-R2 concurrent explicit scoped lookups: '+mode,{timeout:15000},async()=>{
+  const start=Promise.withResolvers(),both=Promise.withResolvers(),releaseNone=Promise.withResolvers(),releaseOther=Promise.withResolvers(),
+    noneCommit=Promise.withResolvers(),commitRelease=Promise.withResolvers(),independent=Promise.withResolvers();
+  const records=new Map(),reports=[],invoked=[];
+  let original,lookupCount=0,controller=0,otherReturned=false;
+  const store={async open(){},async close(){},async list(){return structuredClone([...records.values()]);},async load(id){return structuredClone(records.get(id));},
+    async commit(id,revision,next){
+      if((records.get(id)?.revision??null)!==revision)return {kind:'conflict'};
+      const e=next.events.at(-1);
+      if(e?.kind==='attempt.outcome'&&e.statusLookup){
+        reports.push(e);
+        if(e.outcome.effect==='none'&&reports.length===1){noneCommit.resolve();await commitRelease.promise;}
+        if(mode==='failed-confirmed'&&e.outcome.effect==='confirmed')return {kind:'unavailable'};
+      }
+      records.set(id,structuredClone(next));return {kind:'committed'};
+    }};
+  const env=setup({store,maxInvocations:10,maxConcurrentInvocations:4,invocationTimeoutMs:null,
+    capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
+    async lookupStatus({attemptId}){
+      assert.equal(attemptId,original);
+      const n=++lookupCount;if(n===2)both.resolve();
+      if(n===1)await releaseNone.promise;else{await releaseOther.promise;otherReturned=true;}
+      return {dispatchCertainty:'sent',outcome:outcome(attemptId,{effect:n===1||mode==='none-none'?'none':'confirmed'})};
+    },
+    async respond(inv){
+      if(inv.kind==='delegate'){
+        invoked.push(inv.actionId);
+        if(inv.actionId==='independent')independent.resolve();
+        return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId)};
+      }
+      if(++controller===1){
+        original=inv.attemptId;start.resolve();
+        await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
+        return {dispatchCertainty:'unknown',outcome:outcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
+      }
+      if(controller===2){
+        assert.equal(lookupCount,0);
+        const additions=['retry-a','retry-b'].map(actionId=>({...action,actionId,retryOf:original,retryBasis:'no_effect'}));
+        additions.push({...action,actionId:'independent'});
+        return final(inv,{contextCursor:inv.context[1].value.contextCursor,finalAssessment:undefined,additions,waitPolicy:{kind:'all_requested',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
+      }
+      return final(inv);
+    }});
+  try{
+    const first=await env.api.submit(request());await start.promise;
+    await env.api.cancel(first.operation.operationId,'client');await first.completion;
+    const second=await env.api.resume(first.operation.operationId,{requestId:'retry-turn',text:'Continue'});
+    await both.promise;await independent.promise;
+    releaseNone.resolve();await noneCommit.promise;
+    releaseOther.resolve();
+    await new Promise(resolve=>setImmediate(resolve));assert.ok(otherReturned);
+    commitRelease.resolve();
+    const result=await second.completion;
+    assert.equal(result.status,'finished');assert.equal(lookupCount,2);
+    assert.equal(reports.length,2);assert.ok(reports.every(e=>e.outcome.attemptId===original));
+    assert.ok(invoked.includes('independent'));
+    assert.equal(invoked.filter(id=>id.startsWith('retry-')).length,mode==='none-none'?2:0);
+    if(mode!=='none-none')assert.ok(result.attempts.filter(a=>a.actionId.startsWith('retry-')).every(a=>a.dispatchCertainty==='not_sent'));
+    if(mode==='failed-confirmed')assert.ok(!result.events.some(e=>e.kind==='attempt.outcome'&&e.statusLookup&&e.outcome.effect==='confirmed'));
+    else assert.equal(result.events.filter(e=>e.kind==='attempt.outcome'&&e.statusLookup).length,2);
+    assert.deepEqual(env.respondErrors,[]);
+  }finally{releaseNone.resolve();releaseOther.resolve();commitRelease.resolve();await env.api.close();}
+});
