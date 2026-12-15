@@ -505,8 +505,8 @@ export function validModelResult(events, receipt, throughRevision = events.lengt
   return pointers.length===1 && pointers[0].source==='model_claim' && pointers[0].kind==='output';
 }
 
-/** @param {Operation} state @param {Event} event @returns {Transition} */
-export function applyEvent(state, event) {
+/** @param {Operation} state @param {Event} event @param {string} [finalSourceCandidate] Host-owned finalization candidate, not an accepted relation. @returns {Transition} */
+export function applyEvent(state, event, finalSourceCandidate) {
   const attemptId = event.kind === 'attempt.outcome' ? event.outcome.attemptId
     : event.kind === 'action.cancelled'
       ? state.attempts.find(item => item.actionId === event.actionId && item.status !== 'terminal')?.attemptId
@@ -531,8 +531,19 @@ export function applyEvent(state, event) {
    * @param {string} [eventName] @returns {Transition} */
   function apply(patch, reasonCode, intents = [], eventName = event.kind) {
     const revision = state.revision + 1;
+    const events = [...state.events, event];
+    // Validate against the already required journal copy. Do not reread loaded
+    // event getters or turn absent provenance into a finalization gate.
+    if (event.kind === 'operation.finished') {
+      const candidate = event.sourceDecisionId ?? finalSourceCandidate;
+      if (candidate !== undefined) {
+        const source = acceptedAssessmentSource(events, event.assessment, candidate, events.length - 1);
+        if (event.sourceDecisionId !== undefined && !source) return reject('INVALID_PROPOSAL');
+        if (source && event.sourceDecisionId === undefined) events[events.length - 1] = { ...event, sourceDecisionId: candidate };
+      }
+    }
     return {
-      kind: 'applied', state: { ...state, ...patch, revision, events: [...state.events, event] }, intents,
+      kind: 'applied', state: { ...state, ...patch, revision, events }, intents,
       diagnostic: {
         schemaVersion: 1, eventId: event.eventId, receivedAt: event.receivedAt, sequence: revision,
         level: eventName.endsWith('discrepancy') || eventName.endsWith('invalid_proposal') ? 'warn' : 'info', component: 'core', eventName,
@@ -678,8 +689,6 @@ export function applyEvent(state, event) {
     case 'operation.finished':
       if (state.status !== 'active') return reject('INVALID_PROPOSAL');
       if (state.attempts.some(item => item.status !== 'terminal')) return reject('INVALID_PROPOSAL');
-      if (event.sourceDecisionId !== undefined &&
-          !acceptedAssessmentSource(state.events,event.assessment,event.sourceDecisionId)) return reject('INVALID_PROPOSAL');
       return apply({ status: 'finished', assessment: event.assessment }, 'ASSESSMENT_RECORDED');
     case 'operation.cancelled': {
       if (state.status === 'cancelled') return duplicate;

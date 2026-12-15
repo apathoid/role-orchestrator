@@ -5,7 +5,7 @@ import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, acceptedAssessmentSource } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
 import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory, publicationContextItems } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
@@ -253,12 +253,12 @@ export function createOrchestrator(deps) {
     }
   }
 
-  /** @param {Operation} state @param {EventData<Event>} data @param {readonly import('../core/ports.js').UserPayload[]} [payloads] */
-  async function transition(state, data,payloads) {
-    const event = /** @type {Event} */ ({
+  /** @param {Operation} state @param {EventData<Event>} data @param {readonly import('../core/ports.js').UserPayload[]} [payloads] @param {string} [finalSourceCandidate] */
+  async function transition(state, data,payloads,finalSourceCandidate) {
+    let event = /** @type {Event} */ ({
       ...data, operationId: state.operationId, eventId: ids.newId(), receivedAt: clock.now(),
     });
-    let result = applyEvent(state, event);
+    let result = applyEvent(state, event, finalSourceCandidate);
     if (result.kind === 'rejected') throw new OrchestrationError(result.reason.code, 'Invalid transition: ' + data.kind);
     if (result.kind === 'duplicate') {
       // A visible cancellation can follow a failed commit acknowledgement.
@@ -271,6 +271,12 @@ export function createOrchestrator(deps) {
         if(failure)throw failure.error;
       }
       return result.state;
+    }
+
+    // Retry/diagnostics must use the exact enriched event admitted by the reducer.
+    if (event.kind === 'operation.finished') {
+      const admitted = result.state.events.at(-1);
+      if (admitted?.kind === 'operation.finished') event = admitted;
     }
 
     // Only the authoritative reducer can admit a mutation. Retain the old
@@ -874,9 +880,7 @@ export function createOrchestrator(deps) {
    * @param {string | undefined} sourceDecisionId
    */
   function finishAssessment(state, assessment, sourceDecisionId) {
-    const proven = sourceDecisionId !== undefined &&
-      acceptedAssessmentSource(state.events,assessment,sourceDecisionId);
-    return transition(state,{kind:'operation.finished',assessment,...(proven&&{sourceDecisionId})});
+    return transition(state,{kind:'operation.finished',assessment},undefined,sourceDecisionId);
   }
 
   /** @param {Operation} state */
