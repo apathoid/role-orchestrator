@@ -92,7 +92,10 @@ test('C18N.2/4 actual MCP list/fetch, nonblocking preflight and same-turn correc
     const tools=(await listTools(bridge.url,1)).result.tools;
     const list=tools.find(t=>t.name==='evidence_list');
     const fetch=tools.find(t=>t.name==='evidence_fetch');
-    assert.deepEqual(list.inputSchema,{type:'object',properties:{cursor:{anyOf:[{type:'integer',minimum:0},{type:'string',enum:['tail']}]},nativeToolCallId:{type:'string',minLength:1}},additionalProperties:false});
+    assert.deepEqual(list.inputSchema.properties.cursor.anyOf.slice(0,2),[{type:'integer',minimum:0},{type:'string',enum:['tail']}]);
+    assert.deepEqual(list.inputSchema.properties.nativeToolCallId,{type:'string',minLength:1});
+    assert.equal(list.inputSchema.properties.query.type,'object');
+    assert.equal(list.inputSchema.additionalProperties,false);
     assert.deepEqual(Object.keys(fetch.inputSchema.properties),['ref','representation','offset','maxBytes']);
     assert.match(list.description,/inheritedFields/);
     assert.match(list.description,/hasCapturedValue/);
@@ -446,7 +449,7 @@ test('C22 F2/F4 actual MCP argument errors and annotation-only Intent shape; no 
     const samples=[
       ['context_list',{cursor:false},'$.cursor','an object',undefined,/use 0.*\{revision, index\}.*legacy Decisions.*not valid retrieval cursors/],
       ['context_fetch',{},'$.ref','an object',undefined,/non-empty reference string or an object \{revision, index\}/],
-      ['evidence_list',{bogus:1},'$.bogus','a supported field',['cursor','nativeToolCallId']],
+      ['evidence_list',{bogus:1},'$.bogus','a supported field',['cursor','nativeToolCallId','query']],
       ['evidence_fetch',{ref:'x',offset:-1},'$.offset','a non-negative safe integer'],
       ['context_fetch',{ref:'x',bogus:1},'$.bogus','a supported field',['ref','sourceOperationId','offset','maxBytes']],
     ];
@@ -464,7 +467,7 @@ test('C22 F2/F4 actual MCP argument errors and annotation-only Intent shape; no 
     const large=value(await call(bridge.url,++n,'evidence_list',{[key]:1}));
     assert.equal(large.reason,'invalid_input');
     assert.equal(large.diagnostic.path.length,512);
-    assert.deepEqual(large.diagnostic.allowedFields,['cursor','nativeToolCallId']);
+    assert.deepEqual(large.diagnostic.allowedFields,['cursor','nativeToolCallId','query']);
     assert.equal(calls,0);
     assert.equal((await bridge.finalizeDecision()).kind,'missing');
   }finally{stop.abort();bridge.close();}

@@ -5,6 +5,8 @@ import { decode } from '../core/decode.js';
 import { historyCursor } from '../core/contracts.js';
 import { projectNativeMetadata } from './native-metadata.js';
 import { copyAcceptedJson } from './accepted-json.js';
+import {directoryQuery,historyQueryCursor} from '../core/directory-query.js';
+import {directoryQueryKey,directoryScanLimit,matchesDirectory,hasCallIdentity,addDirectoryPreviews} from './directory-projection.js';
 
 /** @import {Operation} from '../core/operation.js' */
 /** @import {ContextDirectoryItem, ContextFetch, ContextPort, ContextShare, StateStore, ContextList, HistoryCursor} from '../core/ports.js' */
@@ -61,14 +63,25 @@ export function bindContextAccess(scope) {
   let directory;
   return {
     recheckSharedRead,
-    list(cursor = 0) {
+    list(cursor = 0,query) {
       if (!isActive()) return { kind: 'unavailable', reason: 'closed' };
-      const parsed = decode(historyCursor, cursor);
+      const boundCursor=typeof cursor==='object'&&cursor!==null&&'queryKey' in cursor;
+      if(boundCursor&&query===undefined)return {kind:'unavailable',reason:'invalid_cursor'};
+      const parsed = boundCursor?decode(historyQueryCursor,cursor):decode(historyCursor, cursor);
       if (parsed.kind !== 'accepted') return { kind: 'unavailable', reason: 'invalid_cursor' };
       const value = parsed.value;
       if (typeof value === 'number' && value !== 0) return { kind: 'unavailable', reason: 'invalid_cursor' };
       const start = value === 0 ? {revision: latestRevision(), index: 0} : value;
       if (start.revision > latestRevision()) return { kind: 'unavailable', reason: 'invalid_cursor' };
+      const decodedQuery=query===undefined?undefined:decode(directoryQuery,query);
+      if(decodedQuery?.kind==='rejected'||(query!==undefined&&!boundCursor&&value!==0))
+        return {kind:'unavailable',reason:'invalid_cursor'};
+      const selection=decodedQuery?.kind==='accepted'?decodedQuery.value:undefined;
+      const queryKey=selection&&directoryQueryKey(JSON.stringify([state.operationId,selected?[...selected].sort():null]),selection,[start.revision]);
+      if(boundCursor&&(!('queryKey' in start)||start.queryKey!==queryKey))
+        return {kind:'unavailable',reason:'invalid_cursor'};
+      if(selection?.nativeToolCallId!==undefined&&!selection.attemptId&&selection.relatedTo===undefined)
+        return {kind:'unavailable',reason:'native_identity_scope'};
       if (directory?.revision !== start.revision) {
         const source = start.revision >= state.events.length ? localHistory() : operationHistory(state, start.revision);
         directory = {revision: start.revision, items: [...source.filter(item => !selected || selected.has(item.ref)),
@@ -76,6 +89,27 @@ export function bindContextAccess(scope) {
       }
       const rows = directory.items;
       if (start.index > rows.length) return { kind: 'unavailable', reason: 'invalid_cursor' };
+      if(selection&&queryKey){
+        const anchor=selection.relatedTo===undefined?undefined:rows.find(item=>item.ref===selection.relatedTo);
+        if(selection.relatedTo!==undefined&&!hasCallIdentity(anchor))return {kind:'unavailable',reason:'unknown_correlation'};
+        const items=/** @type {ContextDirectoryItem[]} */([]);
+        const originals=/** @type {ContextItem[]} */([]);
+        let index=start.index;
+        /** @param {number} next */
+        const bound=next=>({revision:start.revision,index:next,queryKey});
+        /** @param {number} next */
+        const page=next=>({kind:/** @type {const} */('available'),cursor:bound(start.index),items,
+          scanned:next-start.index,...(next<rows.length&&{nextCursor:bound(next)})});
+        while(index<rows.length&&index-start.index<directoryScanLimit&&items.length<Math.min(pageRecords,selection.limit??pageRecords)){
+          const original=rows[selection.direction==='oldest'?rows.length-1-index:index];
+          if(!matchesDirectory(original,selection,anchor)){index++;continue;}
+          const entry=directoryEntry(original);
+          if(Buffer.byteLength(JSON.stringify({...page(index+1),items:[...items,entry]}))>pageBytes)break;
+          items.push(entry);originals.push(original);index++;
+        }
+        if(index===start.index&&index<rows.length)return {kind:'unavailable',reason:'budget'};
+        return addDirectoryPreviews(page(index),originals,selection.previewBytes,pageBytes,1024);
+      }
       /** @type {ContextDirectoryItem[]} */
       const items = [];
       let index = start.index;

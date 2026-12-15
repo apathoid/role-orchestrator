@@ -141,10 +141,10 @@
  *   permissions?: Pick<AttemptPermissions, 'request'>, newId: () => string, maxBytes: number,
  *   retainWrite?: () => () => void,
  *   receive: (toolId: string, receipt: ToolReceipt) => string}) => AttemptTools}} ToolPort
- * @typedef {'closed' | 'invalid_cursor' | 'invalid_ref' | 'invalid_offset' | 'missing' | 'payload' | 'budget' | 'native_identity_scope'} LiveEvidenceUnavailableReason
- * @typedef {Pick<import('./observation.js').Observation, 'ref' | 'source' | 'completeness' | 'providerRef' | 'provenance' | 'reportedContext' | 'artifact' | 'summary' | 'native'> & {omittedMetadataFields?: string[], hasCapturedValue?: boolean}} LiveEvidenceItem
+ * @typedef {'closed' | 'invalid_cursor' | 'invalid_ref' | 'invalid_offset' | 'missing' | 'payload' | 'budget' | 'native_identity_scope' | 'unknown_correlation'} LiveEvidenceUnavailableReason
+ * @typedef {Pick<import('./observation.js').Observation, 'ref' | 'source' | 'completeness' | 'providerRef' | 'provenance' | 'reportedContext' | 'artifact' | 'summary' | 'native'> & {omittedMetadataFields?: string[], hasCapturedValue?: boolean, preview?:import('./directory-query.js').DirectoryPreview}} LiveEvidenceItem
  * @typedef {(LiveEvidenceItem & {index:number}) | {kind:'unavailable',reason:'budget',index:number}} LiveEvidenceListItem
- * @typedef {{kind:'available',cursor:number,total:number,items:LiveEvidenceListItem[],resumeCursor:number,nextCursor?:number} |
+ * @typedef {{kind:'available',cursor:number|import('./directory-query.js').LiveQueryCursor,total:number,items:LiveEvidenceListItem[],resumeCursor:number|import('./directory-query.js').LiveQueryCursor,nextCursor?:number|import('./directory-query.js').LiveQueryCursor,scanned?:number} |
  *   {kind:'unavailable',reason:LiveEvidenceUnavailableReason}} LiveEvidenceList
  * @typedef {{kind:'value',item:LiveEvidenceItem,value:unknown}} LiveEvidenceValue
  * @typedef {{kind:'chunk',item:LiveEvidenceItem,format:'utf8'|'json',offset:number,totalBytes:number,
@@ -152,7 +152,7 @@
  * @typedef {LiveEvidenceValue | LiveEvidenceChunk} LiveEvidenceFetch
  * Native correlation is opt-in by a trusted adapter that owns one native identity scope
  * for the whole invocation. A live position is never a historical or citation ref.
- * @typedef {{list:(cursor?:number|'tail',filter?:{nativeToolCallId:string,invocationScoped?:true})=>LiveEvidenceList,
+ * @typedef {{list:(cursor?:number|'tail'|import('./directory-query.js').LiveQueryCursor,filter?:{nativeToolCallId?:string,invocationScoped?:true},query?:import('./directory-query.js').DirectoryQuery)=>LiveEvidenceList,
  *   fetch:(ref:string|{index:number},range?:{offset:number,maxBytes?:number})=>LiveEvidenceFetch}} LiveEvidencePort
  * @typedef {{kind:'committed'|'previously_committed',refs:string[]} | {kind:'rejected'|'uncertain',reason:string,diagnostic?:import('./decode.js').FieldError}} FindingPublicationReceipt
  * @typedef {(input:unknown)=>Promise<FindingPublicationReceipt>} FindingPublicationPort
@@ -160,7 +160,7 @@
  *   omittedCount:number,advisory:true} | {kind:'unchecked',reason:'budget'|'closed'|'unavailable',advisory:true}} PreflightResult
  * @typedef {(intent:unknown)=>PreflightResult} ControllerPreflight
  * @typedef {{
- *   list: (cursor?: HistoryCursor) => ContextList,
+ *   list: (cursor?: HistoryCursor|import('./directory-query.js').HistoryQueryCursor, query?:import('./directory-query.js').DirectoryQuery) => ContextList,
  *   fetch: (ref: string | ContextPosition, sourceOperationId?: string, range?: {offset: number, maxBytes?: number}) => Promise<ContextFetch>,
  *   captureArtifact: (bytes: Uint8Array) => Promise<string | undefined>,
  *   recheckSharedRead?: (ref:string|ContextPosition,sourceOperationId:string)=>'allowed'|'denied'|'closed'
@@ -171,10 +171,10 @@
  *   {kind: 'unavailable', reason: 'denied' | 'missing' | 'payload' | 'ambiguous' | 'retention' | 'budget' | 'integrity_error' | 'closed' | 'invalid_offset'}} ContextFetch
  * @typedef {NonNullable<ContextItem['receivedSequence']>} ContextPosition
  * @typedef {Pick<ContextItem, 'source' | 'completeness' | 'attemptId' | 'receivedSequence' |
- *   'providerRef' | 'kind' | 'outputKind' | 'unavailableReason' | 'native' | 'omittedMetadataFields'> & {ref: string | ContextPosition, reportedLocation?: string}} ContextDirectoryItem
+ *   'providerRef' | 'kind' | 'outputKind' | 'unavailableReason' | 'native' | 'omittedMetadataFields'> & {ref: string | ContextPosition, reportedLocation?: string, preview?:import('./directory-query.js').DirectoryPreview}} ContextDirectoryItem
  * @typedef {number | {revision: number, index: number}} HistoryCursor
- * @typedef {{kind: 'available', cursor: {revision: number, index: number}, items: ContextDirectoryItem[], nextCursor?: {revision: number, index: number}} |
- *   {kind: 'unavailable', reason: 'closed' | 'invalid_cursor' | 'budget'}} ContextList
+ * @typedef {{kind: 'available', cursor: {revision: number, index: number, queryKey?:string}, items: ContextDirectoryItem[], nextCursor?: {revision: number, index: number,queryKey?:string},scanned?:number} |
+ *   {kind: 'unavailable', reason: 'closed' | 'invalid_cursor' | 'budget' | 'native_identity_scope' | 'unknown_correlation'}} ContextList
  * @typedef {(share: {sourceOperationId: string, targetOperationId: string, ref: string, profileId: string}) => boolean} ContextShare
  * @typedef {(retry: {operationId: string, attemptId: string, actionId: string, profileId: string}) => boolean} RetryApproval
  * @typedef {{reference: string, authorize: (reference: string, profileId: string) =>
