@@ -398,7 +398,10 @@ test('C30-R2 T01-T05 invalid and duplicate transitions preserve eligible artifac
       assert.equal(await store.artifactPresence(ref,state.operationId),'present');
       artifacts.push({state,path,ref});
     }
-    await assert.rejects(peer.api.resume(cancelled.operationId,{requestId:'invalid',text:'invalid'}),{code:'INVALID_PROPOSAL'});
+    // Fresh input after Stop is now legal; a stale question answer and an
+    // invalid pending boundary must still fail without retention preparation.
+    await assert.rejects(peer.api.resume(cancelled.operationId,{requestId:'invalid',text:'invalid',questionId:'closed-question'}),{code:'INVALID_PROPOSAL'});
+    await assert.rejects(peer.api.resume(cancelled.operationId,{requestId:'stale-pending',text:'invalid'},undefined,false,undefined,undefined,undefined,cancelled.generation,null),{code:'STORE_CONFLICT'});
     await assert.rejects(peer.api.cancel(finished.operationId),{code:'INVALID_PROPOSAL'});
     assert.equal((await peer.api.cancel(cancelled.operationId)).revision,cancelled.revision);
     assert.equal(publications,0);

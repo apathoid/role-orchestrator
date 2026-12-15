@@ -41,6 +41,24 @@ await withOwnedRun('C35R1-comparison',async directory=>{
       assert.equal(finished.status,'finished');assert.equal(finished.attempts[0].outcome.effect,'unknown');assert.equal(env.invocations.length,2);
     }finally{release.resolve();await env.api.close();}
 
+    const {admitActions}=await at(source,'src/core/action-graph.js');
+    const prerequisite={actionId:'withdrawn',kind:'delegate',objective:'old',profileId:'primary',contextRefs:[],dependsOn:[],expectedResult:'report'};
+    const dependent={...prerequisite,actionId:'dependent',dependsOn:[{actionId:prerequisite.actionId,kind:'after_terminal'}]};
+    const admission=admitActions([prerequisite],[dependent],new Set([prerequisite.actionId]))[0];
+    assert.equal(admission.kind,label==='baseline'?'accepted':'rejected');
+    if(label==='candidate')assert.equal(admission.reason,'unavailable_dependency');
+    console.log('C35R1_DEPENDENCY '+JSON.stringify({label,sha,kind:admission.kind,reason:admission.reason}));
+    const pending=fixture.setup({maxInvocations:4,respond(inv,n){return n===1?{dispatchCertainty:'unknown',outcome:core.outcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})}:fixture.final(inv);}});
+    try{
+      const first=await(await pending.api.submit(core.request())).completion;
+      assert.equal(first.status,'waiting');
+      const cancelled=await pending.api.cancel(first.operationId,'client');assert.equal(cancelled.generation,first.generation);
+      const resume=()=>pending.api.resume(first.operationId,{requestId:'stale',text:'Stale pending input'},undefined,false,undefined,undefined,undefined,first.generation,null);
+      if(label==='baseline')assert.equal((await(await resume()).completion).status,'finished');
+      else await assert.rejects(resume(),{code:'STORE_CONFLICT'});
+      assert.equal(pending.invocations.length,label==='baseline'?2:1);
+      console.log('C35R1_PENDING '+JSON.stringify({label,sha,invocations:pending.invocations.length}));
+    }finally{await pending.api.close();}
     const observations=Array.from({length:1031},(_,i)=>({ref:'record-'+i,source:'provider_reported',completeness:'complete',
       provenance:{kind:'provider_tool',sourceId:'native-'+i,receivedAt:1},native:{namespace:'scope',nativeToolCallId:i%515===0?'target':'other-'+i,kind:'read',title:'Read',status:'completed',contentKinds:['content']},
       value:'ab🚀漢字'.repeat(120)}));
