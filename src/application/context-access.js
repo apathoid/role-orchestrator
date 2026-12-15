@@ -5,7 +5,7 @@ import { decode } from '../core/decode.js';
 import { historyCursor } from '../core/contracts.js';
 import { projectNativeMetadata } from './native-metadata.js';
 import { copyAcceptedJson } from './accepted-json.js';
-import {directoryQuery,historyQueryCursor} from '../core/directory-query.js';
+import {historyDirectoryQuery,historyQueryCursor} from '../core/directory-query.js';
 import {directoryQueryKey,directoryScanLimit,matchesDirectory,hasCallIdentity,addDirectoryPreviews} from './directory-projection.js';
 
 /** @import {Operation} from '../core/operation.js' */
@@ -61,6 +61,10 @@ export function bindContextAccess(scope) {
   // journal boundary and needs no persisted pagination state.
   /** @type {{revision: number, items: ContextItem[]} | undefined} */
   let directory;
+  /** @type {string|undefined} */
+  let queryScope;
+  /** @type {{revision:number,address:string,item:ContextItem}|undefined} */
+  let lastAnchor;
   return {
     recheckSharedRead,
     list(cursor = 0,query) {
@@ -73,11 +77,11 @@ export function bindContextAccess(scope) {
       if (typeof value === 'number' && value !== 0) return { kind: 'unavailable', reason: 'invalid_cursor' };
       const start = value === 0 ? {revision: latestRevision(), index: 0} : value;
       if (start.revision > latestRevision()) return { kind: 'unavailable', reason: 'invalid_cursor' };
-      const decodedQuery=query===undefined?undefined:decode(directoryQuery,query);
+      const decodedQuery=query===undefined?undefined:decode(historyDirectoryQuery,query);
       if(decodedQuery?.kind==='rejected'||(query!==undefined&&!boundCursor&&value!==0))
         return {kind:'unavailable',reason:'invalid_cursor'};
       const selection=decodedQuery?.kind==='accepted'?decodedQuery.value:undefined;
-      const queryKey=selection&&directoryQueryKey(JSON.stringify([state.operationId,selected?[...selected].sort():null]),selection,[start.revision]);
+      const queryKey=selection&&directoryQueryKey(queryScope??=JSON.stringify([state.operationId,selected?[...selected].sort():null]),selection,[start.revision]);
       if(boundCursor&&(!('queryKey' in start)||start.queryKey!==queryKey))
         return {kind:'unavailable',reason:'invalid_cursor'};
       if(selection?.nativeToolCallId!==undefined&&!selection.attemptId&&selection.relatedTo===undefined)
@@ -90,7 +94,17 @@ export function bindContextAccess(scope) {
       const rows = directory.items;
       if (start.index > rows.length) return { kind: 'unavailable', reason: 'invalid_cursor' };
       if(selection&&queryKey){
-        const anchor=selection.relatedTo===undefined?undefined:rows.find(item=>item.ref===selection.relatedTo);
+        const address=selection.relatedTo;
+        let anchor;
+        if(address!==undefined){
+          const key=JSON.stringify(address);
+          if(lastAnchor?.revision===start.revision&&lastAnchor.address===key)anchor=lastAnchor.item;
+          else{
+            anchor=rows.find(item=>typeof address==='string'?item.ref===address:
+              item.receivedSequence?.revision===address.revision&&item.receivedSequence.index===address.index);
+            if(anchor&&hasCallIdentity(anchor))lastAnchor={revision:start.revision,address:key,item:anchor};
+          }
+        }
         if(selection.relatedTo!==undefined&&!hasCallIdentity(anchor))return {kind:'unavailable',reason:'unknown_correlation'};
         const items=/** @type {ContextDirectoryItem[]} */([]);
         const originals=/** @type {ContextItem[]} */([]);
@@ -103,7 +117,9 @@ export function bindContextAccess(scope) {
         while(index<rows.length&&index-start.index<directoryScanLimit&&items.length<Math.min(pageRecords,selection.limit??pageRecords)){
           const original=rows[selection.direction==='oldest'?rows.length-1-index:index];
           if(!matchesDirectory(original,selection,anchor)){index++;continue;}
-          const entry=directoryEntry(original);
+          // Offset after this matched row, including intervening nonmatches.
+          // A smaller enclosing Controller budget can safely shorten a page.
+          const entry={...directoryEntry(original),scanIndex:index+1};
           if(Buffer.byteLength(JSON.stringify({...page(index+1),items:[...items,entry]}))>pageBytes)break;
           items.push(entry);originals.push(original);index++;
         }
@@ -327,7 +343,7 @@ export function bindContextAccess(scope) {
  * extra store, automatic Worker dispatch, or semantic selection.
  * @param {ContextPort} port
  * @param {{refs?: readonly (string | import('../core/ports.js').ContextPosition |
- *     {ref: string | import('../core/ports.js').ContextPosition, offset: number})[], cursor?: HistoryCursor}} request
+ *     {ref: string | import('../core/ports.js').ContextPosition, offset: number})[], cursor?: HistoryCursor|import('../core/directory-query.js').HistoryQueryCursor,query?:import('../core/directory-query.js').DirectoryQuery}} request
  * @param {number} maxBytes
  * @returns {Promise<ContextItem[]>}
  */
@@ -400,10 +416,10 @@ export async function materializeControllerHistory(port, request, maxBytes) {
     delivered.push(item);
     represented++;
   }
-  if (request.cursor !== undefined) {
-    const page = port.list(request.cursor);
-    const key = typeof request.cursor === 'number' ? String(request.cursor) :
-      request.cursor.revision + ':' + request.cursor.index;
+  if (request.cursor !== undefined||request.query!==undefined) {
+    const cursor=request.cursor??0;
+    const page = port.list(cursor,request.query);
+    const key = typeof cursor === 'number' ? String(cursor) : cursor.revision + ':' + cursor.index;
     /** @type {ContextItem} */
     const item = {ref: 'host:history-page:' + key, source: 'host_observed',
       completeness: 'complete', value: page};

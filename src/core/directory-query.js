@@ -11,15 +11,26 @@ const kinds=(value,path)=>{
   if(!Array.isArray(value)||!value.length||value.length>8)invalid(path,'1–8 content kinds');
   return [...new Set(value.map((item,index)=>name(item,path+'['+index+']')))].sort();
 };
-export const directoryQuery=record({
-  nativeToolCallId:optional(name),relatedTo:optional(name),nativeKind:optional(name),
+export const contextPositionFields={revision:count,index:count};
+const livePosition=record({index:count});
+const historicalPosition=record(contextPositionFields);
+/** @param {unknown} input @param {string} path */
+export const evidenceReference=(input,path)=>typeof input==='string'?id(input,path):livePosition(input,path);
+const fields={
+  nativeToolCallId:optional(name),nativeKind:optional(name),
   eventKind:optional(name),titleContains:optional(name),contentKinds:optional(kinds),status:optional(name),
   completeness:optional(oneOf('complete','truncated','unavailable')),
   source:optional(oneOf('user','host_observed','provider_reported','model_claim')),
   attemptId:optional(name),recordKind:optional(oneOf('finding','output','record')),
   direction:optional(oneOf('newest','oldest')),limit:optional(positive(32)),previewBytes:optional(positive(1024)),
-});
-/** @typedef {Partial<ReturnType<typeof directoryQuery>>} DirectoryQuery */
+};
+/** @param {unknown} input @param {string} path */
+const liveAnchor=(input,path)=>typeof input==='string'?name(input,path):livePosition(input,path);
+/** @param {unknown} input @param {string} path */
+const historyAnchor=(input,path)=>typeof input==='string'?name(input,path):historicalPosition(input,path);
+export const liveDirectoryQuery=record({...fields,relatedTo:optional(liveAnchor)});
+export const historyDirectoryQuery=record({...fields,relatedTo:optional(historyAnchor)});
+/** @typedef {Partial<ReturnType<typeof liveDirectoryQuery>|ReturnType<typeof historyDirectoryQuery>>} DirectoryQuery */
 /** @param {unknown} value @param {string} path */
 const key=(value,path)=>typeof value==='string'&&/^[a-f0-9]{64}$/u.test(value)?value:invalid(path,'a returned query key');
 export const liveQueryCursor=record({start:count,total:count,index:count,queryKey:key});

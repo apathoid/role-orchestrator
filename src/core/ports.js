@@ -171,7 +171,7 @@
  *   {kind: 'unavailable', reason: 'denied' | 'missing' | 'payload' | 'ambiguous' | 'retention' | 'budget' | 'integrity_error' | 'closed' | 'invalid_offset'}} ContextFetch
  * @typedef {NonNullable<ContextItem['receivedSequence']>} ContextPosition
  * @typedef {Pick<ContextItem, 'source' | 'completeness' | 'attemptId' | 'receivedSequence' |
- *   'providerRef' | 'kind' | 'outputKind' | 'unavailableReason' | 'native' | 'omittedMetadataFields'> & {ref: string | ContextPosition, reportedLocation?: string, preview?:import('./directory-query.js').DirectoryPreview}} ContextDirectoryItem
+ *   'providerRef' | 'kind' | 'outputKind' | 'unavailableReason' | 'native' | 'omittedMetadataFields'> & {ref: string | ContextPosition, reportedLocation?: string, scanIndex?:number, preview?:import('./directory-query.js').DirectoryPreview}} ContextDirectoryItem
  * @typedef {number | {revision: number, index: number}} HistoryCursor
  * @typedef {{kind: 'available', cursor: {revision: number, index: number, queryKey?:string}, items: ContextDirectoryItem[], nextCursor?: {revision: number, index: number,queryKey?:string},scanned?:number} |
  *   {kind: 'unavailable', reason: 'closed' | 'invalid_cursor' | 'budget' | 'native_identity_scope' | 'unknown_correlation'}} ContextList

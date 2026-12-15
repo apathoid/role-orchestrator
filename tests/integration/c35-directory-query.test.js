@@ -64,3 +64,21 @@ test('C35 sparse directory scan advances, and oversized structured previews do n
   assert.equal(next.nextCursor,undefined);
   assert.equal(port.list(first.nextCursor,scope,{...query,direction:'newest'}).reason,'invalid_cursor');
 });
+
+test('C35-R1 positional anchors preserve scope and prefix; no cross-address reinterpretation',()=>{
+  const observations=[row('a'),row('b'),row('c','other')];
+  const live=bindLiveEvidenceAccess({observations,isActive:()=>true,attemptId:'attempt'});
+  assert.deepEqual(live.list(0,{invocationScoped:true},{relatedTo:{index:0}}).items.map(i=>i.ref),['a','b']);
+  assert.equal(live.list(0,{invocationScoped:true},{relatedTo:{revision:1,index:0}}).reason,'invalid_cursor');
+  assert.equal(live.list(0,{invocationScoped:true},{relatedTo:{index:100}}).reason,'unknown_correlation');
+  const state=createOperation('op',request(),'auth',{maxInvocations:20,maxConcurrentInvocations:2});
+  state.events=[{kind:'attempt.outcome',eventId:'e1',operationId:'op',receivedAt:1,outcome:outcome('attempt'),
+    dispatchCertainty:'sent',observations}];state.revision=1;
+  const make=selected=>bindContextAccess({state,store:{},maxBytes:65536,profileId:'primary',attemptId:'next',selected,
+    isActive:()=>true,newId:()=> 'new',now:()=>1,receive(){}});
+  const port=make(undefined);
+  const query={relatedTo:{revision:1,index:0},direction:'oldest'};
+  assert.deepEqual(port.list(0,query).items.map(i=>i.ref),['a','b']);
+  assert.equal(make(new Set(['b'])).list(0,query).reason,'unknown_correlation');
+  assert.equal(port.list(0,{relatedTo:{index:0}}).reason,'invalid_cursor');
+});

@@ -5,7 +5,7 @@ import { projectNativeMetadata } from './native-metadata.js';
 import { copyAcceptedJson } from './accepted-json.js';
 import {randomUUID} from 'node:crypto';
 import {decode} from '../core/decode.js';
-import {directoryQuery,liveQueryCursor} from '../core/directory-query.js';
+import {liveDirectoryQuery,liveQueryCursor} from '../core/directory-query.js';
 import {directoryQueryKey,directoryScanLimit,matchesDirectory,hasCallIdentity,addDirectoryPreviews} from './directory-projection.js';
 const pageRecords = 12;
 const pageBytes = 24 * 1024;
@@ -90,6 +90,8 @@ export function liveEvidenceChunk(result,range) {
 export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId}) {
   /** @param {LiveEvidenceUnavailableReason} reason */
   const unavailable = reason => ({kind: /** @type {const} */ ('unavailable'), reason});
+  /** @type {{ref:string,index:number}|undefined} */
+  let lastAnchor;
   return {
     list(cursor = 0, filter,query) {
       if (!isActive()) return unavailable('closed');
@@ -97,7 +99,7 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
       const total = observations.length;
       if(query!==undefined||typeof cursor==='object'){
         if(!query||filter?.nativeToolCallId||cursor==='tail')return unavailable('invalid_cursor');
-        const parsed=decode(directoryQuery,query);
+        const parsed=decode(liveDirectoryQuery,query);
         if(parsed.kind!=='accepted')return unavailable('invalid_cursor');
         const selection=parsed.value,scoped=filter?.invocationScoped===true;
         if(selection.nativeToolCallId!==undefined&&!scoped)return unavailable('native_identity_scope');
@@ -113,8 +115,16 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
              value.queryKey!==bound(value.start,value.total,value.index).queryKey)return unavailable('invalid_cursor');
           position=value.index===value.total-value.start&&total>value.total?bound(value.total,total,0):value;
         }else if(cursor!==0)return unavailable('invalid_cursor');
-        const anchor=selection.relatedTo===undefined?undefined:
-          observations.find((item,index)=>index<position.total&&item.ref===selection.relatedTo);
+        const address=selection.relatedTo;
+        let anchor;
+        if(typeof address==='object'){
+          if(address.index<position.total)anchor=observations[address.index];
+        }else if(typeof address==='string'){
+          if(lastAnchor?.ref===address&&lastAnchor.index<position.total)anchor=observations[lastAnchor.index];
+          else for(let i=0;i<position.total;i++){
+            if(observations[i].ref===address){anchor=observations[i];lastAnchor={ref:address,index:i};break;}
+          }
+        }
         if(selection.relatedTo!==undefined&&(!anchor||!hasCallIdentity({...anchor,attemptId},scoped)))
           return unavailable('unknown_correlation');
         const related=anchor&&{...anchor,attemptId};

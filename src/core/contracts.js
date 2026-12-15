@@ -1,4 +1,5 @@
 import { findings } from './finding.js';
+import {contextPositionFields,historyDirectoryQuery,historyQueryCursor} from './directory-query.js';
 import { arrayOf, count, decode, id, invalid, jsonValue, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 
 /**
@@ -90,7 +91,6 @@ const followupFields = record({ requestId: id, text, content:optional(arrayOf(co
 /** @type {import('./decode.js').Decoder<ReturnType<typeof followupFields>>} */
 export const followup=(input,path)=>{const value=followupFields(input,path);validateSegments(value,path);return value;};
 /** A Controller continuation is an instruction for the next invocation, not a new Action kind. */
-const contextPositionFields = { revision: count, index: count };
 // These are annotations of the existing object-branch error, not new
 // rejection conditions. The position fields and their checks remain shared.
 const referenceForm = 'a non-empty reference string or an object {revision, index} (non-negative safe integers)';
@@ -122,8 +122,13 @@ function contextSelectionKey(ref) {
 }
 /** @param {unknown} input @param {string} path */
 const contextRequest = (input, path) => {
-  const value = record({ refs: optional(contextReferences), cursor: optional(historyCursor), workCursor: optional(historyCursor) })(input, path);
-  if ((!value.refs || value.refs.length === 0) && value.cursor === undefined && value.workCursor === undefined) {
+  const directoryCursor=/** @type {import('./decode.js').Decoder<ReturnType<typeof historyCursor>|ReturnType<typeof historyQueryCursor>>} */((value,at)=>
+    value&&typeof value==='object'&&Object.hasOwn(value,'queryKey')?historyQueryCursor(value,at):historyCursor(value,at));
+  const value = record({ refs: optional(contextReferences), cursor: optional(directoryCursor), query:optional(historyDirectoryQuery),workCursor: optional(historyCursor) })(input, path);
+  const bound=typeof value.cursor==='object'&&'queryKey' in value.cursor;
+  if(bound&&!value.query)invalid(path+'.query','the original directory query for this cursor');
+  if(value.query&&value.cursor!==undefined&&value.cursor!==0&&!bound)invalid(path+'.cursor','0 or the returned query-bound cursor');
+  if ((!value.refs || value.refs.length === 0) && value.cursor === undefined && value.query===undefined && value.workCursor === undefined) {
     invalid(path, 'nonempty refs and/or cursor');
   }
   if (value.refs && new Set(value.refs.map(contextSelectionKey)).size !== value.refs.length) {

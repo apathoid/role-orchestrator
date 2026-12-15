@@ -9,7 +9,7 @@ export function directoryQueryKey(scope,query,prefix){
 }
 /** @param {ContextItem|undefined} item @param {boolean} [liveScoped] */
 export function hasCallIdentity(item,liveScoped=false){
-  return Boolean(item?.native?.nativeToolCallId&&(liveScoped||item.attemptId&&item.native.namespace));
+  return Boolean(item?.unavailableReason!=='ambiguous'&&item?.native?.nativeToolCallId&&(liveScoped||item.attemptId&&item.native.namespace));
 }
 /** @param {ContextItem} item @param {ContextItem} anchor @param {boolean} liveScoped */
 function sameCall(item,anchor,liveScoped){
