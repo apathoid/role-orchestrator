@@ -1,5 +1,5 @@
 import { findings } from './finding.js';
-import {contextPositionFields,historyDirectoryQuery,historyQueryCursor} from './directory-query.js';
+import {contextPositionFields,historyDirectoryQuery,historyListCursor} from './directory-query.js';
 import { arrayOf, count, decode, id, invalid, jsonValue, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 
 /**
@@ -122,9 +122,7 @@ function contextSelectionKey(ref) {
 }
 /** @param {unknown} input @param {string} path */
 const contextRequest = (input, path) => {
-  const directoryCursor=/** @type {import('./decode.js').Decoder<ReturnType<typeof historyCursor>|ReturnType<typeof historyQueryCursor>>} */((value,at)=>
-    value&&typeof value==='object'&&Object.hasOwn(value,'queryKey')?historyQueryCursor(value,at):historyCursor(value,at));
-  const value = record({ refs: optional(contextReferences), cursor: optional(directoryCursor), query:optional(historyDirectoryQuery),workCursor: optional(historyCursor) })(input, path);
+  const value = record({ refs: optional(contextReferences), cursor: optional(historyListCursor), query:optional(historyDirectoryQuery),workCursor: optional(historyCursor) })(input, path);
   const bound=typeof value.cursor==='object'&&'queryKey' in value.cursor;
   if(bound&&!value.query)invalid(path+'.query','the original directory query for this cursor');
   if(value.query&&value.cursor!==undefined&&value.cursor!==0&&!bound)invalid(path+'.cursor','0 or the returned query-bound cursor');

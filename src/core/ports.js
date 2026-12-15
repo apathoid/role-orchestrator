@@ -160,7 +160,7 @@
  *   omittedCount:number,advisory:true} | {kind:'unchecked',reason:'budget'|'closed'|'unavailable',advisory:true}} PreflightResult
  * @typedef {(intent:unknown)=>PreflightResult} ControllerPreflight
  * @typedef {{
- *   list: (cursor?: HistoryCursor|import('./directory-query.js').HistoryQueryCursor, query?:import('./directory-query.js').DirectoryQuery) => ContextList,
+ *   list: (cursor?: import('./directory-query.js').HistoryListCursor, query?:import('./directory-query.js').DirectoryQuery) => ContextList,
  *   fetch: (ref: string | ContextPosition, sourceOperationId?: string, range?: {offset: number, maxBytes?: number}) => Promise<ContextFetch>,
  *   captureArtifact: (bytes: Uint8Array) => Promise<string | undefined>,
  *   recheckSharedRead?: (ref:string|ContextPosition,sourceOperationId:string)=>'allowed'|'denied'|'closed'
@@ -173,7 +173,7 @@
  * @typedef {Pick<ContextItem, 'source' | 'completeness' | 'attemptId' | 'receivedSequence' |
  *   'providerRef' | 'kind' | 'outputKind' | 'unavailableReason' | 'native' | 'omittedMetadataFields'> & {ref: string | ContextPosition, reportedLocation?: string, scanIndex?:number, preview?:import('./directory-query.js').DirectoryPreview}} ContextDirectoryItem
  * @typedef {number | {revision: number, index: number}} HistoryCursor
- * @typedef {{kind: 'available', cursor: {revision: number, index: number, queryKey?:string}, items: ContextDirectoryItem[], nextCursor?: {revision: number, index: number,queryKey?:string},scanned?:number} |
+ * @typedef {{kind: 'available', cursor: {revision: number, index: number, queryKey?:string,viewKey?:string}, items: ContextDirectoryItem[], nextCursor?: {revision: number, index: number,queryKey?:string,viewKey?:string},scanned?:number} |
  *   {kind: 'unavailable', reason: 'closed' | 'invalid_cursor' | 'budget' | 'native_identity_scope' | 'unknown_correlation'}} ContextList
  * @typedef {(share: {sourceOperationId: string, targetOperationId: string, ref: string, profileId: string}) => boolean} ContextShare
  * @typedef {(retry: {operationId: string, attemptId: string, actionId: string, profileId: string}) => boolean} RetryApproval

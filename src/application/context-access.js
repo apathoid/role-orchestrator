@@ -2,29 +2,50 @@ import { boundContextItem } from './context-bundle.js';
 import { operationHistory } from './controller-context.js';
 import { observation } from '../core/observation.js';
 import { decode } from '../core/decode.js';
-import { historyCursor } from '../core/contracts.js';
 import { projectNativeMetadata } from './native-metadata.js';
 import { copyAcceptedJson } from './accepted-json.js';
-import {historyDirectoryQuery,historyQueryCursor} from '../core/directory-query.js';
+import {historyDirectoryQuery,historyListCursor} from '../core/directory-query.js';
 import {directoryQueryKey,directoryScanLimit,matchesDirectory,hasCallIdentity,addDirectoryPreviews} from './directory-projection.js';
 
 /** @import {Operation} from '../core/operation.js' */
-/** @import {ContextDirectoryItem, ContextFetch, ContextPort, ContextShare, StateStore, ContextList, HistoryCursor} from '../core/ports.js' */
+/** @import {ContextDirectoryItem, ContextFetch, ContextPort, ContextShare, StateStore, ContextList} from '../core/ports.js' */
 /** @import {ContextItem, Observation} from '../core/observation.js' */
 
 const pageRecords = 32;
 const pageBytes = 8192;
 
-/** @param {ContextItem} item @param {boolean} [includeNative] @returns {ContextDirectoryItem} */
-function directoryEntry(item, includeNative = true) {
+/** @param {ContextItem} item @param {boolean} [includeNative] @param {number} [scanIndex] @returns {ContextDirectoryItem} */
+function directoryEntry(item, includeNative = true,scanIndex) {
   const { ref, source, completeness, attemptId, receivedSequence, kind, outputKind } = item;
-  const entry = { ref, source, completeness, attemptId, receivedSequence, kind, outputKind,
+  const progress=scanIndex===undefined?{}:{scanIndex};
+  const entry = { ref, source, completeness, attemptId, receivedSequence, kind, outputKind,...progress,
     unavailableReason: item.unavailableReason,
     providerRef: item.providerRef?.slice(0, 96).toWellFormed(),
     reportedLocation: item.reportedContext?.location?.slice(0, 96).toWellFormed() };
   const base = Buffer.byteLength(JSON.stringify(entry)) <= 1024 || !receivedSequence ? entry :
-    { ref: { ...receivedSequence }, source, completeness, unavailableReason: item.unavailableReason, receivedSequence: { ...receivedSequence } };
+    { ref: { ...receivedSequence }, source, completeness, unavailableReason: item.unavailableReason, receivedSequence: { ...receivedSequence },...progress };
   return structuredClone(includeNative ? projectNativeMetadata(base, item.native, 1024) : base);
+}
+
+/** Resolve an address against a supplied historical representation, without
+ * loading a body or borrowing metadata from outside its frozen prefix.
+ * @param {Operation} state @param {import('../core/ports.js').ContextPosition} ref
+ * @param {readonly ContextItem[]} rows @param {number} throughRevision */
+function resolveHistoricalPosition(state,ref,rows,throughRevision){
+  if(ref.revision<0||ref.index<0||ref.revision>throughRevision)return undefined;
+  const samePosition=/** @param {ContextItem} item */ item=>item.receivedSequence?.revision===ref.revision&&item.receivedSequence.index===ref.index;
+  const direct=rows.find(samePosition);
+  if(direct||ref.revision>state.events.length)return direct;
+  // The original output-only position can identify its later body, but a
+  // legacy shifted output position is ambiguous. Use only visible rows of
+  // the supplied prefix to resolve the canonical identity.
+  const prefix=operationHistory(state,ref.revision);
+  const original=prefix.find(samePosition);
+  const current=original&&rows.find(item=>item.ref===original.ref);
+  if(current?.unavailableReason==='ambiguous')return current;
+  if(!original||!current||original.attemptId!==current.attemptId)return undefined;
+  const possibleLegacyCollision=original.outputKind&&prefix.some(item=>item.outputKind&&item.receivedSequence?.revision===ref.revision&&item.receivedSequence.index>ref.index);
+  return possibleLegacyCollision?{...original,completeness:/** @type {const} */('unavailable'),unavailableReason:/** @type {const} */('ambiguous')}:current;
 }
 
 /**
@@ -71,18 +92,31 @@ export function bindContextAccess(scope) {
       if (!isActive()) return { kind: 'unavailable', reason: 'closed' };
       const boundCursor=typeof cursor==='object'&&cursor!==null&&'queryKey' in cursor;
       if(boundCursor&&query===undefined)return {kind:'unavailable',reason:'invalid_cursor'};
-      const parsed = boundCursor?decode(historyQueryCursor,cursor):decode(historyCursor, cursor);
+      const parsed = decode(historyListCursor,cursor);
       if (parsed.kind !== 'accepted') return { kind: 'unavailable', reason: 'invalid_cursor' };
       const value = parsed.value;
       if (typeof value === 'number' && value !== 0) return { kind: 'unavailable', reason: 'invalid_cursor' };
-      const start = value === 0 ? {revision: latestRevision(), index: 0} : value;
-      if (start.revision > latestRevision()) return { kind: 'unavailable', reason: 'invalid_cursor' };
+      const raw = value === 0 ? {revision: latestRevision(), index: 0} : value;
+      if (raw.revision > latestRevision()) return { kind: 'unavailable', reason: 'invalid_cursor' };
+      const local=raw.revision>state.events.length;
+      const scopeIdentity=()=>queryScope??=JSON.stringify([state.operationId,selected?[...selected].sort():null]);
+      // A revision after dispatch contains only this invocation's ACKed
+      // publications, not all intervening journal events. Never reinterpret
+      // that representation as a full prefix, even with an identical query.
+      const viewKey=local?'local:'+directoryQueryKey(JSON.stringify([scopeIdentity(),attemptId]),{},[state.events.length,raw.revision]):
+        selected?'scope:'+directoryQueryKey(scopeIdentity(),{},[raw.revision]):undefined;
+      const supplied='viewKey' in raw?raw.viewKey:undefined;
+      if(value!==0&&((supplied!==undefined&&supplied!==viewKey)||(local&&supplied===undefined)))
+        return {kind:'unavailable',reason:'invalid_cursor'};
+      // Legacy complete-prefix cursors still decode. Newly issued scoped
+      // cursors bind their actual selection even without a filter.
+      const start={revision:raw.revision,index:raw.index,...(viewKey&&{viewKey})};
       const decodedQuery=query===undefined?undefined:decode(historyDirectoryQuery,query);
       if(decodedQuery?.kind==='rejected'||(query!==undefined&&!boundCursor&&value!==0))
         return {kind:'unavailable',reason:'invalid_cursor'};
       const selection=decodedQuery?.kind==='accepted'?decodedQuery.value:undefined;
-      const queryKey=selection&&directoryQueryKey(queryScope??=JSON.stringify([state.operationId,selected?[...selected].sort():null]),selection,[start.revision]);
-      if(boundCursor&&(!('queryKey' in start)||start.queryKey!==queryKey))
+      const queryKey=selection&&directoryQueryKey(scopeIdentity(),selection,[start.revision]);
+      if(boundCursor&&(!('queryKey' in raw)||raw.queryKey!==queryKey))
         return {kind:'unavailable',reason:'invalid_cursor'};
       if(selection?.nativeToolCallId!==undefined&&!selection.attemptId&&selection.relatedTo===undefined)
         return {kind:'unavailable',reason:'native_identity_scope'};
@@ -100,8 +134,8 @@ export function bindContextAccess(scope) {
           const key=JSON.stringify(address);
           if(lastAnchor?.revision===start.revision&&lastAnchor.address===key)anchor=lastAnchor.item;
           else{
-            anchor=rows.find(item=>typeof address==='string'?item.ref===address:
-              item.receivedSequence?.revision===address.revision&&item.receivedSequence.index===address.index);
+            anchor=typeof address==='string'?rows.find(item=>item.ref===address):
+              'revision' in address?resolveHistoricalPosition(state,address,rows,start.revision):undefined;
             if(anchor&&hasCallIdentity(anchor))lastAnchor={revision:start.revision,address:key,item:anchor};
           }
         }
@@ -110,7 +144,7 @@ export function bindContextAccess(scope) {
         const originals=/** @type {ContextItem[]} */([]);
         let index=start.index;
         /** @param {number} next */
-        const bound=next=>({revision:start.revision,index:next,queryKey});
+        const bound=next=>({...start,index:next,queryKey});
         /** @param {number} next */
         const page=next=>({kind:/** @type {const} */('available'),cursor:bound(start.index),items,
           scanned:next-start.index,...(next<rows.length&&{nextCursor:bound(next)})});
@@ -119,7 +153,7 @@ export function bindContextAccess(scope) {
           if(!matchesDirectory(original,selection,anchor)){index++;continue;}
           // Offset after this matched row, including intervening nonmatches.
           // A smaller enclosing Controller budget can safely shorten a page.
-          const entry={...directoryEntry(original),scanIndex:index+1};
+          const entry=directoryEntry(original,true,index+1);
           if(Buffer.byteLength(JSON.stringify({...page(index+1),items:[...items,entry]}))>pageBytes)break;
           items.push(entry);originals.push(original);index++;
         }
@@ -142,13 +176,13 @@ export function bindContextAccess(scope) {
           (current && current.attemptId === original.attemptId) ? current : original);
         const next = index + 1;
         const candidate = {...page, items: [...items, entry],
-          nextCursor: next < rows.length ? {revision: start.revision, index: next} : undefined};
+          nextCursor: next < rows.length ? {...start, index: next} : undefined};
         if (Buffer.byteLength(JSON.stringify(candidate)) > pageBytes) break;
         items.push(entry);
         index = next;
       }
       if (index === start.index && index < rows.length) return {kind: 'unavailable', reason: 'budget'};
-      return {...page, ...(index < rows.length && {nextCursor: {revision: start.revision, index}})};
+      return {...page, ...(index < rows.length && {nextCursor: {...start,index}})};
     },
 
     async fetch(ref, sourceOperationId = state.operationId, range) {
@@ -166,31 +200,8 @@ export function bindContextAccess(scope) {
           !Number.isSafeInteger(ref.revision) || !Number.isSafeInteger(ref.index)) return unavailable('denied');
       const own = sharedRequest ? undefined : publishedItems.find(item=>typeof ref==='string'?item.ref===ref:
         item.receivedSequence?.revision===ref.revision&&item.receivedSequence.index===ref.index);
-      /** @type {ContextItem | undefined} */
-      let historical;
-      if (typeof ref !== 'string' && ref.revision >= 0 && ref.revision <= state.events.length && ref.index >= 0) {
-        const samePosition = /** @param {ContextItem} item */ item =>
-          item.receivedSequence?.revision === ref.revision && item.receivedSequence?.index === ref.index;
-        historical = localHistory().find(samePosition);
-        if (!historical) {
-          // An output-only placeholder can be superseded by an observation
-          // in a later event. The original position must never select a
-          // different ref. Old snapshots could have used shifted output
-          // positions; where another output could have occupied this slot
-          // do not silently return a later body on ambiguous legacy input.
-          const prefix = operationHistory(state, ref.revision);
-          const original = prefix.find(samePosition);
-          const current = original && localHistory().find(item => item.ref === original.ref);
-          if (current?.unavailableReason === 'ambiguous') historical = current;
-          else if (original && current && original.attemptId === current.attemptId) {
-            const possibleLegacyCollision = original.outputKind && prefix.some(item =>
-              item.outputKind && item.receivedSequence?.revision === ref.revision &&
-              item.receivedSequence.index > ref.index);
-            historical = possibleLegacyCollision
-              ? {...original, completeness:'unavailable', unavailableReason:'ambiguous'} : current;
-          } else historical = original;
-        }
-      }
+      const historical=typeof ref!=='string'&&!own
+        ? resolveHistoricalPosition(state,ref,localHistory(),state.events.length):undefined;
       if (selected && !own && !selected.has(historical?.ref ?? (typeof ref === 'string' ? ref : ''))) return unavailable('denied');
       const allowed = () => recheckSharedRead(ref,sourceOperationId)==='allowed';
       let source = state;
@@ -343,7 +354,7 @@ export function bindContextAccess(scope) {
  * extra store, automatic Worker dispatch, or semantic selection.
  * @param {ContextPort} port
  * @param {{refs?: readonly (string | import('../core/ports.js').ContextPosition |
- *     {ref: string | import('../core/ports.js').ContextPosition, offset: number})[], cursor?: HistoryCursor|import('../core/directory-query.js').HistoryQueryCursor,query?:import('../core/directory-query.js').DirectoryQuery}} request
+ *     {ref: string | import('../core/ports.js').ContextPosition, offset: number})[], cursor?: import('../core/directory-query.js').HistoryListCursor,query?:import('../core/directory-query.js').DirectoryQuery}} request
  * @param {number} maxBytes
  * @returns {Promise<ContextItem[]>}
  */

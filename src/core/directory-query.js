@@ -34,7 +34,17 @@ export const historyDirectoryQuery=record({...fields,relatedTo:optional(historyA
 /** @param {unknown} value @param {string} path */
 const key=(value,path)=>typeof value==='string'&&/^[a-f0-9]{64}$/u.test(value)?value:invalid(path,'a returned query key');
 export const liveQueryCursor=record({start:count,total:count,index:count,queryKey:key});
-export const historyQueryCursor=record({revision:count,index:count,queryKey:key});
+/** A local view is not a complete journal prefix. The opaque binding is
+ * checked against the current invocation/selection, never used as authority.
+ * @param {unknown} value @param {string} path */
+const viewKey=(value,path)=>typeof value==='string'&&/^(local|scope):[a-f0-9]{64}$/u.test(value)?value:invalid(path,'a returned history view key');
+const historyPageFields={...contextPositionFields,viewKey:optional(viewKey)};
+export const historyQueryCursor=record({...historyPageFields,queryKey:key});
+const historyPagePosition=record(historyPageFields);
+/** @param {unknown} value @param {string} path */
+export const historyListCursor=(value,path)=>typeof value==='number'?count(value,path):
+  value&&typeof value==='object'&&Object.hasOwn(value,'queryKey')?historyQueryCursor(value,path):historyPagePosition(value,path);
+/** @typedef {ReturnType<typeof historyListCursor>} HistoryListCursor */
 /** @typedef {ReturnType<typeof liveQueryCursor>} LiveQueryCursor */
 /** @typedef {ReturnType<typeof historyQueryCursor>} HistoryQueryCursor */
 /** @typedef {{kind:'prefix',format:'text'|'json',text:string,truncated:boolean}|{kind:'unavailable',reason:'payload'|'budget'}} DirectoryPreview */

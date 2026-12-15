@@ -112,3 +112,69 @@ test('C35-R1 non-MCP Controller contextRequest accepts query, preserves sparse c
     assert.equal(env.invocations.length,2);assert.deepEqual(env.respondErrors,[]);
   }finally{await env.api.close();}
 });
+
+const localScope=(state,publishedItems=[],attemptId='local',selected)=>bindContextAccess({state,store:{},maxBytes:65536,profileId:'primary',attemptId,selected,publishedItems,isActive:()=>true,newId:()=> 'new',now:()=>1,receive(){}});
+const event=(revision,observations,attemptId='a')=>({kind:'attempt.outcome',eventId:'e'+revision,operationId:'op',receivedAt:revision,outcome:outcome(attemptId),dispatchCertainty:'sent',observations});
+const withEvents=events=>({...createOperation('op',request(),'auth',{maxInvocations:100,maxConcurrentInvocations:4}),events,revision:events.length});
+test('C35-R2 partial publication directory is invocation-local, full prefix remains transferable in either order',()=>{
+  const base=withEvents([event(1,[row('initial')])]);
+  const all=withEvents([...base.events,event(2,[row('foreign')],'b'),event(3,[row('own')],'a')]);
+  const published=[{...row('own'),attemptId:'a',receivedSequence:{revision:3,index:0}}];
+  const port=localScope(base,published,'a'),other=localScope(all,[],'other');
+  for(const direction of ['newest','oldest']){
+    const q={nativeKind:'read',direction,limit:1};
+    const first=port.list(0,q);
+    assert.equal(first.kind,'available');assert.match(first.cursor.viewKey,/^local:/);
+    assert.equal(other.list(first.nextCursor,q).reason,'invalid_cursor');
+    const before=port.list(first.nextCursor,q);
+    published.push({...row('later'),attemptId:'a',receivedSequence:{revision:5,index:0}});
+    assert.deepEqual(port.list(first.nextCursor,q),before);
+    const complete=other.list(0,q);assert.equal(complete.cursor.viewKey,undefined);
+    assert.deepEqual(localScope(all,[],'third').list(complete.nextCursor,q),other.list(complete.nextCursor,q));
+    published.pop();
+  }
+  const ordinary=port.list();assert.match(ordinary.cursor.viewKey,/^local:/);
+  assert.deepEqual(ordinary.items.map(i=>i.ref),['own','initial','request-1']);
+  assert.deepEqual(port.list(ordinary.cursor),ordinary);
+  assert.equal(other.list(ordinary.cursor).reason,'invalid_cursor');
+  assert.equal(port.list({revision:3,index:0}).reason,'invalid_cursor');
+  const scoped=localScope(all,[],'x',new Set(['initial','own'])).list();
+  assert.match(scoped.cursor.viewKey,/^scope:/);
+  assert.equal(localScope(all,[],'x',new Set(['foreign','own'])).list(scoped.cursor).reason,'invalid_cursor');
+  assert.deepEqual(localScope(all,[],'y',new Set(['own','initial'])).list(scoped.cursor),scoped);
+});
+test('C35-R2 historical placeholder position resolves only against the requested prefix and visible identity',async()=>{
+  const initial={...event(1,[]),outcome:outcome('a',{outputRefs:[{ref:'late',kind:'output',source:'provider_reported'}]})};
+  const base=withEvents([initial]);
+  const updated=withEvents([initial,event(2,[row('late'),row('sibling')])]);
+  const port=localScope(updated),position={revision:1,index:0},q={relatedTo:position,direction:'oldest'};
+  assert.equal(localScope(base).list(0,q).reason,'unknown_correlation');
+  assert.deepEqual(port.list(0,q).items.map(i=>i.ref),['late','sibling']);
+  assert.equal((await port.fetch(position)).item.ref,'late');
+  assert.equal(localScope(updated,[],'worker',new Set(['sibling'])).list(0,q).reason,'unknown_correlation');
+  const old=localScope(base).list(0,{nativeKind:'read',limit:1});
+  assert.equal(old.items.length,0);
+  // A second output could have occupied a shifted legacy slot.
+  const ambiguous={...initial,outcome:outcome('a',{outputRefs:[...initial.outcome.outputRefs,{ref:'another',kind:'output',source:'provider_reported'}]})};
+  const uncertain=localScope(withEvents([ambiguous,event(2,[row('late'),row('sibling')])]));
+  assert.equal(uncertain.list(0,q).reason,'unknown_correlation');
+  assert.equal((await uncertain.fetch(position)).reason,'ambiguous');
+});
+test('C35-R2 row budget includes scanIndex and optional previews at exact UTF-8 boundaries',()=>{
+  const lengths=Array.from({length:1100},(_,i)=>i+1);
+  let exact=0;
+  for(const length of lengths){
+    const ref='x'.repeat(length);
+    const state=withEvents([event(1,[row(ref,'id','漢字"\\')])]);
+    const port=localScope(state);
+    const unfiltered=port.list().items[0];
+    if(Buffer.byteLength(JSON.stringify(unfiltered))===1024)exact++;
+    const page=port.list(0,{nativeKind:'read',previewBytes:1024});
+    assert.equal(page.kind,'available');
+    const result=page.items[0];
+    assert.ok(Buffer.byteLength(JSON.stringify(result))<=1024,JSON.stringify({length,size:Buffer.byteLength(JSON.stringify(result))}));
+    assert.equal(result.scanIndex,1);
+    assert.deepEqual(result.receivedSequence,{revision:1,index:0});
+  }
+  assert.ok(exact>0,'fixture reaches actual old row boundary');
+});
