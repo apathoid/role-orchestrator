@@ -648,34 +648,34 @@ Synthetic regression source: `tests/integration/c16-controller-reliability.test.
 
 | A255 | R03,R11,R12,R16,R21,R24,R31 | C35: Baseline and reproducible matched measurements; RED confirmed defects; distinguish reported self-noise mentions from proven origin. | UNVERIFIED — B35 |
 | A256 | R03,R11,R12,R16,R24 | C35: Analyze eligible duplicates across entire authorized Operation, not fixed recent window; per-kind dispositions. | UNVERIFIED — D35 |
-| A257 | R11,R12,R15,R21,R24 | C35: Assessment provenance from actual accepted Decision or explicit validated relation, no inference from text alone. | PARTIAL — intermediate engineering evidence; final/native gaps retained (D35) |
-| A258 | R15,R21,R24,R28 | C35: Legacy snapshots/reopen without migration or invented provenance. | PARTIAL — intermediate engineering evidence; final/native gaps retained (D35) |
-| A259 | R04,R08,R11,R12,R24 | C35: Dedup preserves independent identity, provenance, journal positions and original fetch; no user-text changes. | PARTIAL — intermediate engineering evidence; final/native gaps retained (D35) |
-| A260 | R11,R12,R16,R24 | C35: Only exact full target in final delivery, no dangling/transitive/cyclic references or required extra fetch; comprehension separately tested. | PARTIAL — intermediate engineering evidence; final/native gaps retained (D35/N35) |
-| A261 | R04,R08,R11,R16,R20,R24 | C35: Existing packing priorities, scope, coverage, mandatory technical/user input, explicit selection and wire budgets preserved. | PARTIAL — intermediate engineering evidence; final/native gaps retained (D35) |
-| A262 | R03,R11,R16,R24,R31 | C35: Positive net serialized saving after marker/renderer overhead; A first, B only if warranted; fallback when unproven. | PARTIAL — intermediate engineering evidence; final/native gaps retained (D35) |
-| A263 | R14,R15,R23,R28 | C35: Ordinary ACP Stop and next input continue same Operation; new chat/newOperation remain independent. | PARTIAL — intermediate engineering evidence; final/native gaps retained (O35) |
-| A264 | R14,R15,R18,R23,R28 | C35: Disconnect/shutdown and new input permit safe continuation; read/load alone no execution. | PARTIAL — intermediate engineering evidence; final/native gaps retained (O35) |
-| A265 | R14,R15,R21,R23,R26,R28 | C35: Orphan settlement and ACK preserve Operation target, canonical request/membership and unknown effects. | PARTIAL — intermediate engineering evidence; final/native gaps retained (O35) |
-| A266 | R05,R08,R14,R15,R16,R23,R24 | C35: Cancelled Actions/Attempts cannot regain authority; ordinary question/technical continuation retains authorized Workers; old receipts stay attributable. | PARTIAL — intermediate engineering evidence; final/native gaps retained (O35) |
-| A267 | R05,R08,R14,R15,R16,R19,R21,R22,R23,R24,R26,R28 | C35: Ownership, exact request identity, late receipts, durability, stale Stop, resources and current trusted permission preserved; no external replay. | PARTIAL — intermediate engineering evidence; final/native gaps retained (O35) |
-| A268 | R11,R12,R18,R20,R24 | C35: Optional technical metadata only from actual structured events, bounded and attributable, no semantic classification or native gate. | PARTIAL — intermediate engineering evidence; final/native gaps retained (E35/R35) |
-| A269 | R04,R08,R11,R12,R18,R20,R24 | C35: Trusted native scope distinguishes one-to-many updates and repeated IDs across Attempts; no guessed relation. | PARTIAL — intermediate engineering evidence; final/native gaps retained (E35/R35) |
-| A270 | R04,R08,R11,R12,R16,R20,R24 | C35: Live list supports agreed optional metadata filters, original accepted metadata, legacy cursor and own scope. | PARTIAL — intermediate engineering evidence; final/native gaps retained (E35) |
-| A271 | R04,R08,R11,R12,R16,R20,R24 | C35: Historical list supports agreed filters through ContextPort; retain historical non-MCP fallback and no new forced continuation. | PARTIAL — intermediate engineering evidence; final/native gaps retained (E35) |
-| A272 | R04,R08,R11,R12,R20,R24 | C35: relatedTo resolves authorized anchor and trusted group; no foreign ref disclosure. | PARTIAL — intermediate engineering evidence; final/native gaps retained (E35) |
-| A273 | R04,R08,R11,R16,R20,R24 | C35: Stable positions/prefix, filter/order binding, sparse/empty progress, append/late data, limits and legacy cursor correctness. | PARTIAL — intermediate engineering evidence; final/native gaps retained (E35) |
-| A274 | R04,R11,R12,R16,R20,R24 | C35: Explicit optional bounded previews, metadata-only default, no costly extra materialization or reads, actual serialized limits. | PARTIAL — intermediate engineering evidence; final/native gaps retained (E35) |
-| A275 | R04,R11,R12,R16,R20,R24 | C35: Preview truncation vs capture distinction, original whole/range/batch fetch and page coverage preserved. | PARTIAL — intermediate engineering evidence; final/native gaps retained (E35) |
-| A276 | R04,R08,R11,R12,R18,R20,R24 | C35: No authority/disclosure expansion via filters, preview, counts or errors; closed scope and external tool collisions preserved. | PARTIAL — intermediate engineering evidence; final/native gaps retained (E35/R35) |
-| A277 | R02,R03,R07,R08,R09,R10,R13,R16,R18,R19,R20,R25,R31 | C35: Ordinary path no added inference/Store operations, no forced optional usage or native capabilities regression; provider and portability controls. | PARTIAL — intermediate engineering evidence; final/native gaps retained (B35/E35/N35) |
-| A278 | R03,R11,R15,R16,R21,R24,R31 | C35: Matched long-history and event-density resource measurements; conditional ControllerIntent investigation with no validation weakening. | PARTIAL — intermediate engineering evidence; final/native gaps retained (C35.6–7) |
-| A279 | R18,R19,R21,R24,R27,R31 | C35: Normative docs, roadmap and evidence traceability updated truthfully; prior obligations retained. | PARTIAL — intermediate engineering evidence; final/native gaps retained (C35.8) |
-| A280 | R25,R29,R30,R31 | C35: All five mandatory workflows SUCCESS on exact candidate SHA; native acceptance separate with observed/UNVERIFIED status. | UNVERIFIED — C35.8/N35 |
-| A281 | R04,R11,R12,R18,R20,R24 | C35: Audit actual model-visible refs; minimal supported native bridge only when proven, otherwise compact provider-independent scoped discovery; no synthetic native events/wrappers. | PARTIAL — intermediate engineering evidence; final/native gaps retained (R35/N35) |
-| A282 | R04,R08,R11,R12,R18,R20,R24 | C35: Correct identity and one-to-many correlation with no hook/metadata, aliases, legacy or repeated IDs; native work unaffected. | PARTIAL — intermediate engineering evidence; final/native gaps retained (R35) |
-| A283 | R04,R08,R11,R12,R16,R18,R20,R24 | C35: Reduce proven RO retrieval mirror self-noise in ordinary discovery/context without mandatory filters; no name/payload inference, preserve original records/ref/fetch/positions/diagnostics and explicit inclusion; ambiguous origin retained. | UNVERIFIED — R35 |
-| A284 | R02,R03,R07,R08,R11,R12,R16,R18,R19,R20,R24,R31 | C35: Self-noise reduction measured via repeated actual bridge calls; source records, external/native name collisions, errors, permissions and publication/decision receipts unaffected; no extra inference or ordinary I/O. | UNVERIFIED — R35/N35 |
+| A257 | R11,R12,R15,R21,R24 | C35: Assessment provenance from actual accepted Decision or explicit validated relation, no inference from text alone. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (D35) |
+| A258 | R15,R21,R24,R28 | C35: Legacy snapshots/reopen without migration or invented provenance. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (D35) |
+| A259 | R04,R08,R11,R12,R24 | C35: Dedup preserves independent identity, provenance, journal positions and original fetch; no user-text changes. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (D35) |
+| A260 | R11,R12,R16,R24 | C35: Only exact full target in final delivery, no dangling/transitive/cyclic references or required extra fetch; comprehension separately tested. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (D35/N35) |
+| A261 | R04,R08,R11,R16,R20,R24 | C35: Existing packing priorities, scope, coverage, mandatory technical/user input, explicit selection and wire budgets preserved. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (D35) |
+| A262 | R03,R11,R16,R24,R31 | C35: Positive net serialized saving after marker/renderer overhead; A first, B only if warranted; fallback when unproven. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (D35) |
+| A263 | R14,R15,R23,R28 | C35: Ordinary ACP Stop and next input continue same Operation; new chat/newOperation remain independent. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (O35) |
+| A264 | R14,R15,R18,R23,R28 | C35: Disconnect/shutdown and new input permit safe continuation; read/load alone no execution. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (O35) |
+| A265 | R14,R15,R21,R23,R26,R28 | C35: Orphan settlement and ACK preserve Operation target, canonical request/membership and unknown effects. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (O35) |
+| A266 | R05,R08,R14,R15,R16,R23,R24 | C35: Cancelled Actions/Attempts cannot regain authority; ordinary question/technical continuation retains authorized Workers; old receipts stay attributable. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (O35) |
+| A267 | R05,R08,R14,R15,R16,R19,R21,R22,R23,R24,R26,R28 | C35: Ownership, exact request identity, late receipts, durability, stale Stop, resources and current trusted permission preserved; no external replay. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (O35) |
+| A268 | R11,R12,R18,R20,R24 | C35: Optional technical metadata only from actual structured events, bounded and attributable, no semantic classification or native gate. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35/R35) |
+| A269 | R04,R08,R11,R12,R18,R20,R24 | C35: Trusted native scope distinguishes one-to-many updates and repeated IDs across Attempts; no guessed relation. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35/R35) |
+| A270 | R04,R08,R11,R12,R16,R20,R24 | C35: Live list supports agreed optional metadata filters, original accepted metadata, legacy cursor and own scope. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35) |
+| A271 | R04,R08,R11,R12,R16,R20,R24 | C35: Historical list supports agreed filters through ContextPort; retain historical non-MCP fallback and no new forced continuation. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35) |
+| A272 | R04,R08,R11,R12,R20,R24 | C35: relatedTo resolves authorized anchor and trusted group; no foreign ref disclosure. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35) |
+| A273 | R04,R08,R11,R16,R20,R24 | C35: Stable positions/prefix, filter/order binding, sparse/empty progress, append/late data, limits and legacy cursor correctness. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35) |
+| A274 | R04,R11,R12,R16,R20,R24 | C35: Explicit optional bounded previews, metadata-only default, no costly extra materialization or reads, actual serialized limits. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35) |
+| A275 | R04,R11,R12,R16,R20,R24 | C35: Preview truncation vs capture distinction, original whole/range/batch fetch and page coverage preserved. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35) |
+| A276 | R04,R08,R11,R12,R18,R20,R24 | C35: No authority/disclosure expansion via filters, preview, counts or errors; closed scope and external tool collisions preserved. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35/R35) |
+| A277 | R02,R03,R07,R08,R09,R10,R13,R16,R18,R19,R20,R25,R31 | C35: Ordinary path no added inference/Store operations, no forced optional usage or native capabilities regression; provider and portability controls. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (B35/E35/N35) |
+| A278 | R03,R11,R15,R16,R21,R24,R31 | C35: Matched long-history and event-density resource measurements; conditional ControllerIntent investigation with no validation weakening. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (C35.6–7) |
+| A279 | R18,R19,R21,R24,R27,R31 | C35: Normative docs, roadmap and evidence traceability updated truthfully; prior obligations retained. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (C35.8) |
+| A280 | R25,R29,R30,R31 | C35: All five mandatory workflows SUCCESS on exact candidate SHA; native acceptance separate with observed/UNVERIFIED status. | PASS — five workflows at ff3593ba; native UNVERIFIED; documentation follow-up separate |
+| A281 | R04,R11,R12,R18,R20,R24 | C35: Audit actual model-visible refs; minimal supported native bridge only when proven, otherwise compact provider-independent scoped discovery; no synthetic native events/wrappers. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (R35/N35) |
+| A282 | R04,R08,R11,R12,R18,R20,R24 | C35: Correct identity and one-to-many correlation with no hook/metadata, aliases, legacy or repeated IDs; native work unaffected. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (R35) |
+| A283 | R04,R08,R11,R12,R16,R18,R20,R24 | C35: Reduce proven RO retrieval mirror self-noise in ordinary discovery/context without mandatory filters; no name/payload inference, preserve original records/ref/fetch/positions/diagnostics and explicit inclusion; ambiguous origin retained. | OPEN — no proven mirror correlation; positive discovery verified, native UNVERIFIED |
+| A284 | R02,R03,R07,R08,R11,R12,R16,R18,R19,R20,R24,R31 | C35: Self-noise reduction measured via repeated actual bridge calls; source records, external/native name collisions, errors, permissions and publication/decision receipts unaffected; no extra inference or ordinary I/O. | OPEN — no proven mirror correlation; positive discovery verified, native UNVERIFIED |
 
 C35 approved scope: [detailed plan](../docs/roadmap/C35_CONTEXT_EFFICIENCY_CONTINUITY.md). A255–A284 extend existing R traceability. B35/D35/O35/E35/R35 and N35 are verification families, not prescribed test counts or runtime stages. All C35 criteria initially UNVERIFIED. Intermediate engineering evidence: the C35 targeted suite passed at 72f9c8ec and matched renderer/Store comparison succeeded on the same SHA; provider-contracts passed at 156ce301. Candidate claims remain provisional until exact final SHA and remaining cases are verified; see the plan's continuation implementation evidence. Record exact test path, exit, run and candidate SHA; native evidence separate. C34 and earlier dispositions retained.
 
@@ -1076,47 +1076,51 @@ Review baseline cc1dff931cbbb65065816a39d5f0ed86b2c809ad. A255–A284 and earlie
 
 | ID | Required observation | Current disposition |
 | --- | --- | --- |
-| C35R1-E01 | Review baseline, RED/GREEN and exact final evidence | PARTIAL |
-| C35R1-E02 | Fresh explicit input proceeds without historical cancelled status sweep | PARTIAL — targeted case PASS |
-| C35R1-E03 | Multiple historical unknown Attempts do not require a full recovery sweep | PARTIAL — targeted case PASS |
-| C35R1-E04 | Unknown effects remain unknown, no invented terminal or status receipt | PARTIAL — targeted case PASS |
-| C35R1-E05 | Closed generations never resume their withdrawn execution obligations | PARTIAL |
-| C35R1-E06 | Explicit no_effect retry may check only its named predecessor and retain authorization | PARTIAL — targeted case PASS |
-| C35R1-E07 | Question and technical continuations preserve authorized independent Workers | PARTIAL |
-| C35R1-E08 | Late reports and orphan settlement preserve exact provenance and ownership | PARTIAL |
-| C35R1-E09 | Pending continuation bound to target generation and cancellation event | PARTIAL — targeted case PASS |
-| C35R1-E10 | Exact accepted request redelivery does not launch a new invocation | PARTIAL — targeted case PASS |
-| C35R1-E11 | Session ownership, concurrent contenders and correlation retained | PARTIAL |
-| C35R1-E12 | Repeated Stop/continue and same-generation cancellation do not admit stale input | PARTIAL |
+| C35R1-E01 | Review baseline, RED/GREEN and exact final evidence | PASS — review baseline and matched RED/GREEN; implementation checkpoint ff3593ba |
+| C35R1-E02 | Fresh explicit input proceeds without historical cancelled status sweep | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E03 | Multiple historical unknown Attempts do not require a full recovery sweep | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E04 | Unknown effects remain unknown, no invented terminal or status receipt | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E05 | Closed generations never resume their withdrawn execution obligations | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E06 | Explicit no_effect retry may check only its named predecessor and retain authorization | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E07 | Question and technical continuations preserve authorized independent Workers | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E08 | Late reports and orphan settlement preserve exact provenance and ownership | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E09 | Pending continuation bound to target generation and cancellation event | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E10 | Exact accepted request redelivery does not launch a new invocation | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E11 | Session ownership, concurrent contenders and correlation retained | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E12 | Repeated Stop/continue and same-generation cancellation do not admit stale input | PASS — engineering fixtures/comparison at ff3593ba; native separate |
 | C35R1-E13 | Legacy pending identity and unavailable target fail closed without new operation | PARTIAL |
 | C35R1-E14 | Unrelated journal events do not invalidate a valid pending request | PARTIAL |
-| C35R1-E15 | WorkMap preserves first cancellation source | PARTIAL — targeted case PASS |
-| C35R1-E16 | Prior explicit rejection/cancellation dispositions are not overwritten | PARTIAL — targeted case PASS |
-| C35R1-E17 | Cancellation provenance survives snapshot reopen | PARTIAL — targeted case PASS |
-| C35R1-E18 | Withdrawn unstarted prerequisite is unavailable, not a terminal result | PARTIAL |
-| C35R1-E19 | Historical actual terminal predecessor remains eligible under normal dependency rules | PARTIAL |
-| C35R1-E20 | Dependent rejection does not block independent admission | PARTIAL |
+| C35R1-E15 | WorkMap preserves first cancellation source | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E16 | Prior explicit rejection/cancellation dispositions are not overwritten | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E17 | Cancellation provenance survives snapshot reopen | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E18 | Withdrawn unstarted prerequisite is unavailable, not a terminal result | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E19 | Historical actual terminal predecessor remains eligible under normal dependency rules | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E20 | Dependent rejection does not block independent admission | PASS — engineering fixtures/comparison at ff3593ba; native separate |
 | C35R1-E21 | Trace actual provider/client/model-visible ref and identity capabilities | PARTIAL |
 | C35R1-E22 | Investigate direct native model-visible delivery, no invented hook | PARTIAL |
-| C35R1-E23 | Retain scoped positive discovery and canonical fetch | PARTIAL — targeted case PASS |
-| C35R1-E24 | Reproduce actual bridge retrieval and ambiguous native echo | PARTIAL |
+| C35R1-E23 | Retain scoped positive discovery and canonical fetch | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E24 | Reproduce actual bridge retrieval and ambiguous native echo | PASS — engineering fixtures/comparison at ff3593ba; native separate |
 | C35R1-E25 | Reduce only proven retrieval mirrors; otherwise report unsupported correlation | OPEN / native UNVERIFIED |
-| C35R1-E26 | Preserve original bodies, canonical and positional access and journal facts | PARTIAL |
-| C35R1-E27 | External/native name collisions remain normal observations | PARTIAL |
-| C35R1-E28 | Preserve errors, permissions, publication and Decision receipts | PARTIAL |
-| C35R1-E29 | relatedTo supports canonical and positional live/historical anchors | PARTIAL — targeted case PASS |
-| C35R1-E30 | Anchor obeys visibility, invocation/Attempt scope and prefix | PARTIAL — targeted case PASS |
-| C35R1-E31 | Non-MCP history request supports granular query and previews | PARTIAL — targeted case PASS |
-| C35R1-E32 | Bound query cursor and partial-page scan progress are exact | PARTIAL — targeted case PASS |
-| C35R1-E33 | Measure and reduce repeated retrieval preparation overhead | PARTIAL — matched bridge comparison PASS on e6f51a2e, 6186 to 2067 live reads |
-| C35R1-E34 | Legacy fetch/list, native metadata and normal execution remain compatible | PARTIAL |
-| C35R1-E35 | Expand matched comparative workloads and report actual cost/coverage | PARTIAL |
-| C35R1-E36 | Preserve projection savings, measure fixed instruction and retrieval overhead | PARTIAL |
-| C35R1-E37 | Audit old regressions and execute complete suite | PARTIAL |
+| C35R1-E26 | Preserve original bodies, canonical and positional access and journal facts | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E27 | External/native name collisions remain normal observations | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E28 | Preserve errors, permissions, publication and Decision receipts | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E29 | relatedTo supports canonical and positional live/historical anchors | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E30 | Anchor obeys visibility, invocation/Attempt scope and prefix | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E31 | Non-MCP history request supports granular query and previews | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E32 | Bound query cursor and partial-page scan progress are exact | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E33 | Measure and reduce repeated retrieval preparation overhead | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E34 | Legacy fetch/list, native metadata and normal execution remain compatible | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E35 | Expand matched comparative workloads and report actual cost/coverage | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E36 | Preserve projection savings, measure fixed instruction and retrieval overhead | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E37 | Audit old regressions and execute complete suite | PASS — engineering fixtures/comparison at ff3593ba; native separate |
 | C35R1-E38 | Preserve native independence, legacy scope and ownership | PARTIAL |
-| C35R1-E39 | All five workflows SUCCESS at exact final HEAD | UNVERIFIED |
-| C35R1-E40 | Update contract/roadmap/status/matrix, native scenarios and limitations | PARTIAL |
+| C35R1-E39 | All five workflows SUCCESS at exact final HEAD | PASS — implementation checkpoint ff3593ba; documentation follow-up CI separate |
+| C35R1-E40 | Update contract/roadmap/status/matrix, native scenarios and limitations | PASS — engineering fixtures/comparison at ff3593ba; native separate |
 
 Exact intermediate `e6f51a2e95ff548330481513f6bcce6551aa52be`: Static, Resource, Distribution and [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49603772240) SUCCESS. Regression [49603772278](https://github.com/apathoid/role-orchestrator/actions/runs/49603772278) targeted C35 14/14 and focused ACP 83/83 PASS, full integration completed with four failures (Codex exact native thread metadata, stale recovered Controller response, earlier pending question conflict diagnostic, old blanket cancelled-resume prohibition). Fixtures corrected to retain original metadata/trace/identity/no-maintenance assertions and enforce new cancellation semantics. Full exact final regression still required.
 
 On `64ee9bc4e5f52dd706061d322425bde44133b6e2`, [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49604927441) reproduced review-baseline acceptance of the withdrawn prerequisite and stale pending technical turn; candidate rejects both (unavailable_dependency / STORE_CONFLICT, no second invocation). Static/Distribution/Resource SUCCESS; [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49604927326) focused 14/14 and 83/83, full 1075/1076 PASS. The remaining failure was the second earlier-question diagnostic in the same fault/reload fixture; updated its exact expected generation conflict without changing no-write or no-invocation assertions. Further matched WorkMap, short Worker, dense single-turn, mixed/reopen and repeated Stop/reopen workloads added; require exact candidate results.
+
+Implementation checkpoint `ff3593bae7106692134bc0b00632e7e52e234e2d`: [Static](https://github.com/apathoid/role-orchestrator/actions/runs/49605658203), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49605658253), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49605658280), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49605658332) and [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49605658311) all SUCCESS (push). Regression 1268/1268 root (14 Foundation, 31 Core, 143 provider contracts, 1076 integration, 4 acceptance) and 16/16 Linux PTY. Additional focused C35 14/14 and ACP 83/83 pass, not counted twice. This is exact implementation-checkpoint evidence; the documentation-only follow-up requires its own exact-HEAD CI. Independent review and native verification remain separate.
+
+See [R1 detailed verified comparison](../docs/roadmap/C35_CONTEXT_EFFICIENCY_CONTINUITY.md#verified-r1-implementation-checkpoint). E13/E14 remain PARTIAL where exact independent cases are not individually established; E21/E22 remain PARTIAL (real native capability); E25 OPEN. A283/A284 OPEN. No native scenario is closed by these results.

@@ -1,6 +1,10 @@
 # Current engineering status
 
-## C35-R1 — Review corrections (active; final verification pending)
+## C35-R1 — Review corrections (implementation checkpoint verified; review/native open)
+
+Implementation checkpoint `ff3593bae7106692134bc0b00632e7e52e234e2d`: [Static](https://github.com/apathoid/role-orchestrator/actions/runs/49605658203), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49605658253), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49605658280), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49605658332) and [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49605658311) all SUCCESS (push). Regression 1268/1268 root (14 Foundation, 31 Core, 143 provider contracts, 1076 integration, 4 acceptance) and 16/16 Linux PTY. Additional focused C35 14/14 and ACP 83/83 pass, not counted twice. This is exact implementation-checkpoint evidence; the documentation-only follow-up requires its own exact-HEAD CI. Independent review and native verification remain separate.
+
+Matched WorkMap, dependencies, pending continuation, held lookup, direct/Worker/dense/mixed/reopen/Stop-reopen and retrieval workloads PASS. Repeated Stop/reopen lookups 6→0, Store loads 37→31; ordinary Store/invocation counts unchanged. See detailed R1 evidence and acceptance matrix. F05 actual mirror suppression remains OPEN; native verification and independent review remain required.
 
 The review baseline is `cc1dff931cbbb65065816a39d5f0ed86b2c809ad` (four push workflows SUCCESS; Regression [49592043744](https://github.com/apathoid/role-orchestrator/actions/runs/49592043744) timed out during integration after 30 minutes). Implementation baseline `f2ea5894f4c2d1d7915f52df236afbc1d4026a19`; planning HEAD `002b68cba43ce10495983d15f1a42238fa92247f`. Targeted R1 suite 13/13 PASS on `7a49624f`; focused ACP 81/82 on the same SHA, with the only failure an early conflict diagnostic assertion; type import and precise conflict assertion corrected in `e7b0992b`. Intermediate `4a592d11` comparative checks preserved the C35 context-byte deltas. These are intermediate observations, not final acceptance.
 
