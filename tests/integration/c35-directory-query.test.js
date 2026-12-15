@@ -49,3 +49,18 @@ test('C35 history filtered directory: authorized anchor, distinct attempts and n
   assert.deepEqual(port.list(0,{nativeToolCallId:'same',attemptId:'attempt-two'}).items.map(x=>x.ref),['other-attempt']);
   assert.equal((await port.fetch('first')).item.value,first.value);assert.equal(reads,0);
 });
+
+test('C35 sparse directory scan advances, and oversized structured previews do not remove rows',()=>{
+  const observations=Array.from({length:520},(_,i)=>row('s-'+i,i===519?'target':'other','Read file',
+    {value:i===519?{large:'x'.repeat(100000)}:'short'}));
+  const port=bindLiveEvidenceAccess({observations,isActive:()=>true,scopeId:'sparse',attemptId:'a'});
+  const scope={invocationScoped:true},query={nativeToolCallId:'target',previewBytes:128};
+  const first=port.list(0,scope,query);
+  assert.equal(first.kind,'available');assert.equal(first.scanned,512);assert.deepEqual(first.items,[]);
+  const next=port.list(first.nextCursor,scope,query);
+  assert.equal(next.items[0].ref,'s-519');assert.equal(next.items[0].preview.kind,'unavailable');
+  assert.equal(next.items[0].completeness,'complete');
+  assert.equal(port.fetch('s-519').value.large.length,100000);
+  assert.equal(next.nextCursor,undefined);
+  assert.equal(port.list(first.nextCursor,scope,{...query,direction:'newest'}).reason,'invalid_cursor');
+});

@@ -44,6 +44,29 @@ await withOwnedRun('C35-comparison',async directory=>{
       console.log('C35_CONTEXT '+JSON.stringify(metrics));return {metrics,coverage};
     }finally{await env.api.close();}
   }
+  // Actual baseline Coordinator RED for the new cancelled continuation contract.
+  // The exact same input and trusted fixture are used in each implementation.
+  for(const build of builds){
+    let ready;const started=new Promise(resolve=>{ready=resolve;});
+    const env=build.fixture.setup({maxInvocations:4,async respond(inv,n){
+      if(n===1){ready();await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));}
+      return build.fixture.final(inv);
+    }});
+    try{
+      const first=await env.api.submit(build.core.request());await started;
+      await env.api.cancel(first.operation.operationId,'user');await first.completion;
+      const input={requestId:'after-stop',text:'Independent next task'};
+      if(build.label==='baseline'){
+        await assert.rejects(env.api.resume(first.operation.operationId,input));
+        assert.equal(env.invocations.length,1);
+      }else{
+        const next=await(await env.api.resume(first.operation.operationId,input)).completion;
+        assert.equal(next.operationId,first.operation.operationId);assert.equal(next.status,'finished');
+        assert.equal(env.invocations.length,2);
+      }
+      console.log('C35_STOP '+JSON.stringify({label:build.label,sha:build.sha,invocations:env.invocations.length,expected:build.label==='baseline'?'RED':'GREEN'}));
+    }finally{await env.api.close();}
+  }
   for(const turns of [1,10,25,50,100]){
     const a=await measure(builds[0],turns),b=await measure(builds[1],turns);
     for(const key of ['invocations','opens','closes','loads','commits','events'])assert.equal(b.metrics[key],a.metrics[key],key+' at '+turns);

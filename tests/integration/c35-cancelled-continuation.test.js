@@ -62,3 +62,21 @@ test('C35: explicit new input after Stop uses the same Operation, with no replay
   assert.equal((await(await env.api.resume(stopped.operationId,input)).completion).operationId,stopped.operationId);
   assert.equal(env.invocations.length,2);
 });
+
+test('C35: stale pending cancelled generation cannot admit another input', {timeout:15000},async()=>{
+  const ready=Promise.withResolvers();
+  const env=setup({maxInvocations:6,async respond(inv,count){
+    if(count===1){ready.resolve();await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));}
+    return final(inv);
+  }});
+  try{
+    const first=await env.api.submit(request());await ready.promise;
+    await env.api.cancel(first.operation.operationId,'user');const stopped=await first.completion;
+    const fresh={requestId:'fresh',text:'Fresh task'};
+    const next=await(await env.api.resume(stopped.operationId,fresh,undefined,false,undefined,undefined,undefined,stopped.generation)).completion;
+    assert.equal(next.status,'finished');
+    await assert.rejects(env.api.resume(stopped.operationId,{requestId:'stale',text:'Stale task'},undefined,false,undefined,undefined,undefined,stopped.generation),e=>e.code==='STORE_CONFLICT');
+    const replay=await env.api.resume(stopped.operationId,fresh,undefined,false,undefined,undefined,undefined,stopped.generation);
+    assert.equal((await replay.completion).operationId,stopped.operationId);assert.equal(env.invocations.length,2);
+  }finally{await env.api.close();}
+});

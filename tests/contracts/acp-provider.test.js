@@ -905,6 +905,10 @@ test('C18N.8 actual ACP SDK accepted native observation is discoverable in-turn 
       assert.equal(native.native.kind,'read');
       assert.deepEqual(native.native.inheritedFields,['kind']);
       assert.equal(state.assessment.requirements[0].observationRefs[0],native.ref);
+      assert.deepEqual(native.native.contentKinds,['content']);
+      assert.equal(native.native.namespace,'native-fixture');
+      const retained=state.events.flatMap(e=>e.kind==='attempt.outcome'?e.observations??[]:[]);
+      for(const id of ['c35-echo-29','c35-echo-30','c35-same-name-external'])assert.ok(retained.some(o=>o.native?.nativeToolCallId===id));
       assert.ok(state.events.flatMap(e=>e.kind==='attempt.outcome'?e.observations??[]:[])
         .some(o=>o.provenance?.sourceId==='after-warning'),
         'native tools remain available after preflight warning');

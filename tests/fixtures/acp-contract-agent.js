@@ -620,6 +620,28 @@ agent()
       assert.equal(filtered.items[0].preview.kind,'prefix');
       assert.deepEqual((await call(27,'evidence_list',{})).items,directory.items);
       assert.deepEqual((await call(28,'evidence_fetch',{ref:records[2].ref,representation:'value'})),canonical);
+      // The ACP notification exposes a native ID, not the bridge's trusted
+      // request identity. Even an exact reflected response cannot establish
+      // RO ownership; a same-name unrelated tool must also survive.
+      const mirrors=[];
+      for(const [id,method,args] of [[29,'evidence_list',{}],[30,'evidence_fetch',{ref:records[2].ref,representation:'value'}]]){
+        const result=await call(id,method,args);
+        const toolCallId='c35-echo-'+id;
+        await client.notify(c.session.update,{sessionId,update:{
+          sessionUpdate:'tool_call',toolCallId,title:method,kind:'read',status:'completed',rawOutput:result,
+        }});
+        mirrors.push(toolCallId);
+      }
+      await client.notify(c.session.update,{sessionId,update:{
+        sessionUpdate:'tool_call',toolCallId:'c35-same-name-external',title:'evidence_list',kind:'read',status:'completed',
+      }});
+      const echoed=await call(31,'evidence_list',{});
+      assert.equal(echoed.total,directory.total+3);
+      assert.deepEqual(echoed.items.slice(0,directory.items.length),directory.items);
+      assert.deepEqual(echoed.items.slice(-3).map(item=>item.native.nativeToolCallId),[...mirrors,'c35-same-name-external']);
+      const related=await call(32,'evidence_list',{query:{relatedTo:records[1].ref}});
+      assert.deepEqual(related.items.map(item=>item.ref),records.map(item=>item.ref));
+      assert.deepEqual(await call(33,'evidence_fetch',{ref:records[2].ref,representation:'value'}),canonical);
       const sparse=await call(21,'evidence_fetch',{ref:records[2].ref,offset:0});
       assert.deepEqual(sparse.item.native,records[2].native);
       const originalSparse=JSON.parse(JSON.parse(Buffer.from(sparse.base64,'base64').toString('utf8')).json);

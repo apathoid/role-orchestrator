@@ -2,9 +2,12 @@
 
 Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
 
-## Unreleased — C35 — Context efficiency and operational continuity (partial candidate)
+## Unreleased — C35 — Context efficiency and operational continuity (candidate; verification pending)
 
 - Record proven final Assessment source identity and project its repeated body only when the complete original Decision is present in automatic Controller context after packing and the actual serialized representation is smaller. Preserve separate Assessment identity, original retrieval and legacy history. Candidate engineering and native verification remain open.
+
+- Continue cancelled/settled Operations on explicit new input using the existing generation and cancellation authority fence; retain unknown effects and original journal. Add optional scoped directory predicates, relatedTo, bounded inline previews and query-bound cursors, without native wrapping, extra inference or implicit artifact fetch. Preserve ambiguous native retrieval echoes and exact fetch.
+- Pin historical C34 comparison and add matched C35 renderer/Store experiment (1/10/25/50/100 user turns); separate byte reduction from native token/cache claims.
 
 ## Unreleased — C34 — Knowledge accessibility
 
