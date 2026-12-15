@@ -576,8 +576,8 @@ export function createOrchestrator(deps) {
     });
   }
 
-  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @returns {Promise<Submission>} */
-  async function resume(operationId, input, accepted,ownedOnly=false,workRequestId,admission,attachmentAdmission) {
+  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @param {number} [targetGeneration] @returns {Promise<Submission>} */
+  async function resume(operationId, input, accepted,ownedOnly=false,workRequestId,admission,attachmentAdmission,targetGeneration) {
     if (input === undefined) {
       return serialize(async () => {
         requireRunning();
@@ -674,6 +674,8 @@ export function createOrchestrator(deps) {
       // continuation before acquisition. No maintenance until checked again.
       const {duplicate,prepared,follow}=store.acquireOperation?await checkInput(state):checked;
       if(duplicate)return activeSubmission(state);
+      if(targetGeneration!==undefined&&state.generation!==targetGeneration)
+        throw new OrchestrationError('STORE_CONFLICT','Operation generation changed; send a new request');
       const question = state.waiting?.kind === 'question' ? state.waiting : undefined;
       if (follow.questionId !== question?.questionId) {
         throw new OrchestrationError('INVALID_PROPOSAL', 'Question is missing, closed or belongs to another operation', '$.questionId');
@@ -1060,6 +1062,7 @@ export function createOrchestrator(deps) {
         const state=await inspect(operationId);
         authorizeOperationManagement(state);
         if(state.status==='cancelled'&&state.cancellation==='orphaned'){
+          if(state.generation!==generation)throw new OrchestrationError('STORE_CONFLICT','Operation generation changed; send a new request');
           // Visible rename is not a durable acknowledgement. Confirm the
           // exact current revision under the writer without preparation,
           // maintenance, new events or execution authority.
