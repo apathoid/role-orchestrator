@@ -1,5 +1,10 @@
 # Current engineering status
 
+## C35-R2.1 — Final contract corrections (candidate, verification pending)
+
+Review baseline `ad7cfe40ce5c3477c84f2eb60526deec5c3db447`; prior checkpoint: 1288/1288 root, 16/16 Linux PTY, focused C35 28/28 and ACP 89/89 (focused are not additional root tests). Earlier five push workflow runs: Static 49620717062, Regression 49620717018, Comparative 49620717292, Resource 49620716917, Distribution 49620717290. This evidence applies to the baseline, not to the R2.1 patch. R2.1 patch targets sparse page delivery accounting, same-Decision unattempted withdrawal dependencies and live query cursor guidance. Full exact-HEAD CI/comparative results are pending until the candidate commit runs. Original C35-F05 mirror suppression OPEN; direct native model-visible canonical ref delivery not proven; N35/N35R1 UNVERIFIED; C35R1-E21/E22 PARTIAL and E25 OPEN. No PR/merge/release.
+
+
 ## C35-R2 — Historical retrieval integrity and contract consolidation
 
 Active R2 review baseline `f2bdeb1e044d9ab1c471eb5eef8c9afdfd5b535b` (all five push workflows SUCCESS). Implemented local/scoped cursor binding, historical positional identity and row budget correction, contract guidance and deterministic concurrency/pending tests. No new native capability, Store operations or mandatory retrieval. Comparison at `b399a004` SUCCESS, focused C35 26/26 and ACP 88/88; full regression detected legacy cursor shape and wording mismatches corrected in `1a69ab51`. Full exact candidate verification pending. See [R2 plan](C35_CONTEXT_EFFICIENCY_CONTINUITY.md#c35-r2--historical-retrieval-integrity-and-contract-consolidation) and matrix. Legacy pre-R2 unmarked partial cursors cannot be retrospectively identified. Native N35/N35R1 and original C35-F05 mirror suppression remain open; no PR/merge/release.

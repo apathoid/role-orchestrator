@@ -1161,3 +1161,23 @@ Review baseline `f2bdeb1e044d9ab1c471eb5eef8c9afdfd5b535b`. Existing A255–A284
 | C35R2-E28 | Consolidate docs, dispositions and native gaps | Implemented; review/native separate |
 
 Focused C35/ACP tests at `b399a004` passed 26/26 and 88/88, comparison SUCCESS (49618449442); full suite caught legacy cursor shape and optional wording differences corrected in `1a69ab51`. R1-E13: legacy pending/missing target deterministic coverage added; R1-E14: actual independent publication and terminal observation during pending question verified; exact late historical receipt case remains separate. R1-E21/E22 PARTIAL, E25 OPEN, E38 native PARTIAL; A283/A284 OPEN. All N35/N35R1 UNVERIFIED.
+
+
+## C35-R2.1 — Final contract corrections (candidate)
+
+| Criterion | Engineering disposition before exact-HEAD CI |
+| --- | --- |
+| C35R21-E01 | Baseline verified; reproducible patch regression fixtures added; RED baseline run not yet evidenced |
+| C35R21-E02 | Implemented: undelivered nonterminal sparse page not reported available; exact regression pending |
+| C35R21-E03 | Implemented: terminal and partial page semantics preserved; verification pending |
+| C35R21-E04 | Implemented: presented/omitted coverage checked against final bounded context; verification pending |
+| C35R21-E05 | Same-Decision unstarted cancellation/dependency integration test added; exact regression pending |
+| C35R21-E06 | Implemented: existing unavailable_dependency diagnostic reused; verification pending |
+| C35R21-E07 | Independent admission, terminal receipt and dispatch-authority regression pending |
+| C35R21-E08 | MCP guidance corrected for numeric vs structured cursors; actual transport test pending |
+| C35R21-E09 | Comparative efficiency and resource checks pending final SHA |
+| C35R21-E10 | Full regression, compatibility and Linux PTY pending final SHA |
+| C35R21-E11 | All five exact-final-SHA workflows pending |
+| C35R21-E12 | Candidate documentation consolidated, native gaps retained; final evidence pending |
+
+Pre-patch R2 baseline: 1288/1288 root, 16/16 Linux PTY, C35 28/28 and ACP 89/89 focused (not double counted), all five push workflows SUCCESS at `ad7cfe40`. Historical engineering success is not native verification. C35R1-E13/E14 legacy pending and publication checks are represented by previous regression, E21/E22 stay PARTIAL and E25 OPEN; E38 separates engineering/native verification. R2-E20/E21/R2-E23–E28 require new exact-HEAD proof where applicable. All N35/N35R1 remain UNVERIFIED.

@@ -6,6 +6,7 @@ import {setup,final} from '../fixtures/application.js';
 import {publicationTraversal} from '../fixtures/c35r2-traversal.js';
 import {bindContextAccess} from '../../src/application/context-access.js';
 import {createOperation} from '../../src/core/operation.js';
+import {controllerContext} from '../../src/application/controller-context.js';
 import {request,outcome} from '../fixtures/core.js';
 const row=(ref,id='same',title='Read file',more={})=>({ref,source:'provider_reported',completeness:'complete',
   provenance:{kind:'provider_tool',sourceId:id,receivedAt:1},native:{nativeToolCallId:id,namespace:'one',kind:'read',
@@ -237,6 +238,37 @@ test('C35-R2 actual non-MCP sparse and partially packed pages traverse a frozen 
     assert.equal((await(await env.api.resume(first.operationId,{requestId:'new-user-turn',text:'Unrelated task'})).completion).status,'finished');
     assert.deepEqual(env.respondErrors,[]);
   }finally{await env.api.close();}
+});
+
+test('C35-R2.1 sparse pages report only delivered progress in model-facing coverage',()=>{
+  const state=withEvents([event(1,Array.from({length:520},(_,i)=>row('sparse-'+i,'call-'+i,'other')))]);
+  const q={titleContains:'never-matches',direction:'oldest',limit:1};
+  const page=localScope(state).list(0,q);
+  assert.equal(page.kind,'available');
+  assert.equal(page.items.length,0);
+  assert.ok(page.nextCursor,'nonterminal page must carry cursor');
+  const requested={ref:'host:history-page:sparse',source:'host_observed',completeness:'complete',value:page};
+  let foundDelivery=false,foundOmission=false;
+  for(let budget=750;budget<=8000;budget+=25){
+    const context=controllerContext(state,[],undefined,undefined,budget,undefined,[requested]);
+    const coverage=context[1].value.historyRequestCoverage;
+    const delivered=context.some(item=>item.ref===requested.ref&&item.value?.kind==='available');
+    if(delivered){
+      foundDelivery=true;
+      assert.equal(coverage.directory.kind,'available');
+      assert.equal(coverage.directory.end,false);
+      assert.equal(coverage.presentedRecords,1);
+    }else{
+      foundOmission=true;
+      assert.equal(coverage.directory.kind,'unavailable');
+      assert.equal(coverage.directory.end,false);
+      assert.equal(coverage.directory.reason,'budget');
+      assert.equal(coverage.presentedRecords,0);
+      assert.equal(coverage.omittedDuringPresentation,1);
+    }
+    if(foundDelivery&&foundOmission)break;
+  }
+  assert.ok(foundDelivery&&foundOmission,'must exercise both final-packing outcomes');
 });
 
 test('C35-R2 complete-prefix relatedTo excludes metadata acquired after its original revision',()=>{

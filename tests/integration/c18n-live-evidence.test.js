@@ -168,6 +168,26 @@ test('C18N.4 preflight uses a fresh finding index and cannot veto a registered p
   }finally{stop.abort();bridge.close();}
 });
 
+test('C35-R2.1 MCP cursor guidance distinguishes absolute positions from structured traversal',async()=>{
+  const stop=new AbortController();
+  const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:bindLiveEvidenceAccess({
+    observations:[],isActive:()=>true}),nativeToolCallIdsScoped:true});
+  try{
+    let cursor;
+    let tool;
+    do{
+      const response=(await listTools(bridge.url,301,cursor===undefined?{}:{cursor})).result;
+      tool=response.tools.find(item=>item.name===bridge.evidenceListToolName);
+      cursor=response.nextCursor;
+    }while(!tool&&cursor!==undefined);
+    assert.ok(tool);
+    assert.match(tool.description,/legacy numeric cursors are absolute observation positions/);
+    assert.match(tool.description,/Structured query cursor\.index is a traversal offset/);
+    assert.match(tool.description,/copy returned cursors unchanged with the same query/i);
+    assert.ok(tool.inputSchema.properties.cursor.anyOf.some(item=>item.type==='object'));
+  }finally{stop.abort();await bridge.close();}
+});
+
 test('C18N.2 built-ins never shadow colliding native external names',async()=>{
   const stop=new AbortController();
   const observations=[sample('evidence:one','body')];

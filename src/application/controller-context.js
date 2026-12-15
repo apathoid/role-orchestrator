@@ -1035,15 +1035,29 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     const directory = host.value.historyRequestCoverage.directory;
     if (directory && requestedPage) {
       const presentedPage = bounded.context.find(item => item.ref === requestedPage.ref)?.value;
-      const page = presentedPage ?? requestedPage.value;
+      // A sparse page may have no matches but still carry the only cursor
+      // proving progress. Never report that progress if packing omitted it.
+      // An empty terminal result needs no continuation cursor, so its
+      // materialized terminal fact can remain visible in compact coverage.
+      const originalPage = requestedPage.value;
+      const terminalEmpty = originalPage && typeof originalPage === 'object' &&
+        'kind' in originalPage && originalPage.kind === 'available' &&
+        'items' in originalPage && Array.isArray(originalPage.items) &&
+        originalPage.items.length === 0 && !('nextCursor' in originalPage && originalPage.nextCursor !== undefined);
+      const page = presentedPage ?? (terminalEmpty ? originalPage : undefined);
       if (page && typeof page === 'object' && 'kind' in page &&
-          page.kind === 'available' && 'items' in page && Array.isArray(page.items) &&
-          (presentedPage || page.items.length === 0)) {
+          page.kind === 'available' && 'items' in page && Array.isArray(page.items)) {
         directory.kind = 'available';
         directory.end = !('nextCursor' in page) || page.nextCursor === undefined;
         directory.reason = undefined;
-      } else directory.reason = page && typeof page === 'object' && 'kind' in page &&
-        page.kind === 'unavailable' && 'reason' in page ? String(page.reason) : 'budget';
+      } else {
+        directory.kind = 'unavailable';
+        directory.end = false;
+        directory.reason = page && typeof page === 'object' && 'kind' in page &&
+          page.kind === 'unavailable' && 'reason' in page ? String(page.reason) :
+          originalPage && typeof originalPage === 'object' && 'kind' in originalPage &&
+          originalPage.kind === 'unavailable' && 'reason' in originalPage ? String(originalPage.reason) : 'budget';
+      }
     }
   }
   if (resultDelivery) {

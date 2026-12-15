@@ -2372,7 +2372,8 @@ export function createOrchestrator(deps) {
     // Only dependencies actually proposed need a withdrawal proof; do not
     // rescan the journal for every historically admitted Action.
     const unattemptedDependencies=new Set(decision.additions.flatMap(action=>action.dependsOn.map(edge=>edge.actionId)).filter(id=>!attempted.has(id)));
-    for(const id of unattemptedDependencies)if(workerAuthorityWithdrawn(state.events,id))unavailable.add(id);
+    for(const id of unattemptedDependencies)
+      if(workerAuthorityWithdrawn(state.events,id) || decision.cancellations.includes(id))unavailable.add(id);
     const admissions = admitActions(known, decision.additions,unavailable);
     const newlyAdmitted = admissions.flatMap(item => item.kind === 'accepted' ? [item.action] : []);
     const actions = new Map([...known, ...newlyAdmitted].map(action => [action.actionId, action]));

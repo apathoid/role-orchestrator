@@ -187,6 +187,35 @@ test('C35-R1 permanently withdrawn prerequisites reject their dependents but pre
   assert.equal(admitActions([action],[child('historical-result',action.actionId)])[0].kind,'accepted');
 });
 
+test('C35-R2.1 same-Decision cancellation rejects dependents of an unstarted predecessor and admits independent work',{timeout:15000},async()=>{
+  const old={...action,actionId:'same-round-old'};
+  const children=['after_terminal','after_model_acceptance'].map((kind,i)=>({...action,
+    actionId:'same-round-child-'+i,dependsOn:[{actionId:old.actionId,kind}]}));
+  const independent={...action,actionId:'same-round-independent'};
+  let stage=0;
+  const env=setup({maxInvocations:8,maxConcurrentInvocations:1,respond(inv,count){
+    const host=inv.context.find(item=>item.ref==='host:invocation-context').value;
+    if(count===1)return final(inv,{finalAssessment:undefined,additions:[old],nextController:{continue:true}});
+    if(count===2)return final(inv,{finalAssessment:undefined,cancellations:[old.actionId],
+      additions:[...children,independent],nextController:{continue:true}});
+    if(count===3){assert.equal(host.contextCursor>0,true);stage++;}
+    return final(inv);
+  }});
+  try{
+    const state=await(await env.api.submit(request())).completion;
+    assert.equal(state.status,'finished',env.respondErrors.map(String).join('\n'));
+    const response=state.events.find(event=>event.kind==='controller.responded'&&event.decision.cancellations.includes(old.actionId));
+    assert.ok(response);
+    assert.deepEqual(response.admissions.map(item=>item.kind),['rejected','rejected','accepted']);
+    assert.ok(response.admissions.slice(0,2).every(item=>item.reason==='unavailable_dependency'));
+    assert.equal(response.admissions[2].action.actionId,independent.actionId);
+    assert.equal(state.attempts.filter(item=>item.actionId===old.actionId).length,0);
+    assert.equal(state.attempts.filter(item=>children.some(child=>child.actionId===item.actionId)).length,0);
+    assert.ok(state.attempts.some(item=>item.actionId===independent.actionId));
+    assert.equal(stage,1);
+  }finally{await env.api.close();}
+});
+
 for(const mode of ['none-none','none-confirmed','failed-confirmed'])test('C35-R2 concurrent explicit scoped lookups: '+mode,{timeout:15000},async()=>{
   const start=Promise.withResolvers(),both=Promise.withResolvers(),releaseNone=Promise.withResolvers(),releaseOther=Promise.withResolvers(),
     noneCommit=Promise.withResolvers(),commitRelease=Promise.withResolvers(),independent=Promise.withResolvers();

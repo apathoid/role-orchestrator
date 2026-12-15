@@ -213,3 +213,7 @@ Advertise scoped relatedTo with the corresponding canonical/positional address i
 ## C35-R2 — Historical retrieval integrity and contract consolidation
 
 `context_list` accepts the returned `viewKey` and `queryKey` in its historical cursor. Omit the cursor or use 0 for a fresh traversal. A local view is usable only in the issuing Invocation; a scope-bound portable view requires the same selection. Pass the whole cursor and the same query. The non-MCP `nextController.contextRequest` path has the same rules; a local cursor cannot transfer to a later turn. Record positions for fetch/relatedTo are not cursor offsets. See [context/recovery](CONTEXT_AND_RECOVERY.md#c35-r2--historical-retrieval-integrity-and-contract-consolidation). No new tool or required retrieval.
+
+### C35-R2.1 — Live evidence cursor positions
+
+For optional `evidence_list`, a legacy numeric cursor and each directory row's `index` are absolute accepted observation positions. Structured `query` cursor `index` is a traversal offset in its captured window (not the same coordinate system as a row's position). `nextCursor` continues the current window; `resumeCursor` follows the live retrieval contract, including later additions. Pass returned cursors unchanged with the identical query rather than computing offsets. The legacy top-level `nativeToolCallId` filter requires scoped native identity and a numeric cursor; structured `query.nativeToolCallId` is query-bound. No schema, access scope or native retrieval semantics change. Retrieval remains optional.

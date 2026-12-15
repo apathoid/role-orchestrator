@@ -1,5 +1,7 @@
 # Changelog
 
+- C35-R2.1 candidate: corrected sparse historical directory delivery accounting so an omitted nonterminal cursor cannot be reported delivered; same-Decision cancellation is considered for unattempted prerequisite admission, preserving terminal receipt and independent Actions; clarified absolute numeric vs query-bound live evidence cursor positions. Added focused regression coverage; exact-HEAD CI and native verification remain separate.
+
 Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
 
 ## Unreleased — C35 — Context efficiency and operational continuity (candidate; verification pending)
