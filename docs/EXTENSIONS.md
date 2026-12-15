@@ -209,3 +209,7 @@ The actual collision-free RO `submit_decision` alias advertises `readOnlyHint: f
 ### C35-R1 — Directory capabilities
 
 Advertise scoped relatedTo with the corresponding canonical/positional address in existing evidence_list/context_list schemas. Use historical directory query in optional nextController.contextRequest for non-MCP transport. Retain explicit source retrieval, query-bound cursors, original native tool results and collisions. No new tool, native hook or mandatory invocation is introduced. Model-facing descriptions must distinguish captured facts from missing metadata, previews from original payloads and exact pagination from a positional fetch ref.
+
+## C35-R2 — Historical retrieval integrity and contract consolidation
+
+`context_list` accepts the returned `viewKey` and `queryKey` in its historical cursor. Omit the cursor or use 0 for a fresh traversal. A local view is usable only in the issuing Invocation; a scope-bound portable view requires the same selection. Pass the whole cursor and the same query. The non-MCP `nextController.contextRequest` path has the same rules; a local cursor cannot transfer to a later turn. Record positions for fetch/relatedTo are not cursor offsets. See [context/recovery](CONTEXT_AND_RECOVERY.md#c35-r2--historical-retrieval-integrity-and-contract-consolidation). No new tool or required retrieval.

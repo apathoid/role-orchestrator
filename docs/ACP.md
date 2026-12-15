@@ -62,3 +62,7 @@ See [provider contracts](PROVIDERS_AND_CONFIGURATION.md), [architecture](ARCHITE
 ### C35-R1 — Pending continuation identity
 
 Persist each new pending continuation target's generation and last durable cancellation event ID (null when none). Under existing scoped ownership, exact already-accepted request redelivery takes precedence; a new admission requires the same generation and cancellation boundary. Independent new journal records do not invalidate the identity. A stale or unproven legacy pending continuation crossing cancellation, or an unavailable target, refuses with existing diagnostics rather than creating a new Operation. Explicit fresh input can continue the cancelled Operation under existing authority. No new session or execution owner is inferred.
+
+## C35-R2 — Historical retrieval integrity and contract consolidation
+
+R2 keeps the R1 generation/last-cancellation-event fence, legacy pending correlation rules and exact accepted redelivery. A valid pending request is not invalidated solely by independent Worker publication or terminal observation advancing journal revision. An unavailable/missing target does not create an Operation; a legacy pending request without the new cancellation metadata may not cross a subsequent cancellation. No additional ownership or session-store mechanism.

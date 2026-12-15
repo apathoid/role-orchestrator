@@ -1124,3 +1124,40 @@ On `64ee9bc4e5f52dd706061d322425bde44133b6e2`, [Comparative](https://github.com/
 Implementation checkpoint `ff3593bae7106692134bc0b00632e7e52e234e2d`: [Static](https://github.com/apathoid/role-orchestrator/actions/runs/49605658203), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49605658253), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49605658280), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49605658332) and [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49605658311) all SUCCESS (push). Regression 1268/1268 root (14 Foundation, 31 Core, 143 provider contracts, 1076 integration, 4 acceptance) and 16/16 Linux PTY. Additional focused C35 14/14 and ACP 83/83 pass, not counted twice. This is exact implementation-checkpoint evidence; the documentation-only follow-up requires its own exact-HEAD CI. Independent review and native verification remain separate.
 
 See [R1 detailed verified comparison](../docs/roadmap/C35_CONTEXT_EFFICIENCY_CONTINUITY.md#verified-r1-implementation-checkpoint). E13/E14 remain PARTIAL where exact independent cases are not individually established; E21/E22 remain PARTIAL (real native capability); E25 OPEN. A283/A284 OPEN. No native scenario is closed by these results.
+
+## C35-R2 — Historical retrieval integrity and contract consolidation
+
+Review baseline `f2bdeb1e044d9ab1c471eb5eef8c9afdfd5b535b`. Existing A255–A284 and C35R1-E01–E40 retain their historical evidence and unresolved native requirements. Current R2 engineering evidence is provisional until exact final verification.
+
+| ID | Criterion | Evidence / disposition |
+| --- | --- | --- |
+| C35R2-E01 | Record exact review baseline and reproducible RED/GREEN | Comparative PASS at b399a004; final pending |
+| C35R2-E02 | Unambiguous traversal representation | Implemented; legacy unmarked partial cursor limitation documented |
+| C35R2-E03 | Independent publication cannot change existing traversal | Focused PASS at b399a004 |
+| C35R2-E04 | Portable cursor preserves membership across Invocations | Focused PASS at b399a004; full legacy recovery rerun |
+| C35R2-E05 | Both sort directions preserve traversal integrity | Focused PASS at b399a004 |
+| C35R2-E06 | Own publication visibility and durable ACK | Focused PASS at b399a004 |
+| C35R2-E07 | Worker selection and existing authorization | Focused PASS at b399a004 |
+| C35R2-E08 | Unavailable or ambiguous view is not silently reinterpreted | Focused PASS at b399a004; legacy caveat |
+| C35R2-E09 | Concurrent scoped lookup receipt correlation | Focused PASS at b399a004 |
+| C35R2-E10 | Late confirmed effect fences older no-effect result | Focused PASS at b399a004; prior late-receipt regression retained |
+| C35R2-E11 | Cancellation and deadline forbid stale dispatch | Focused PASS at b399a004 |
+| C35R2-E12 | Store refusal does not establish retry authority | Focused PASS at b399a004 |
+| C35R2-E13 | No new mandatory historical sweep | Comparative PASS at b399a004 |
+| C35R2-E14 | Positional anchor agrees with historical identity | Comparative RED/GREEN at b399a004 |
+| C35R2-E15 | Later metadata cannot alter older filtered prefix | Focused prefix tests; final pending |
+| C35R2-E16 | Ambiguous/unauthorized anchors conceal protected records | Focused PASS at b399a004 |
+| C35R2-E17 | Correlation requires no artifact reads | Existing retrieval comparison/fixtures PASS at b399a004 |
+| C35R2-E18 | 1024-byte row including scanIndex and preview | Comparative RED/GREEN at b399a004 |
+| C35R2-E19 | Actual multi-Invocation filtered traversal | Focused PASS at b399a004 |
+| C35R2-E20 | Partial and sparse empty pages retain exact progress | Focused PASS at b399a004 |
+| C35R2-E21 | Query, explicit refs, workMap and correction contracts compose | PARTIAL — existing regressions, combined path verification pending |
+| C35R2-E22 | Legacy pending and missing target do not start implicit new work | Focused ACP PASS at b399a004 |
+| C35R2-E23 | Unrelated journal events do not invalidate lifecycle identity | Focused ACP PASS at b399a004; additional exact late-receipt case open |
+| C35R2-E24 | Actual model-facing cursor descriptions agree | Implemented; full regression rerun pending |
+| C35R2-E25 | Expanded comparison preserves efficiency | Comparative PASS at b399a004; final pending |
+| C35R2-E26 | Applicable regression and legacy compatibility | Pending full exact candidate regression |
+| C35R2-E27 | All five mandatory workflows SUCCESS at exact final SHA | Pending |
+| C35R2-E28 | Consolidate docs, dispositions and native gaps | Implemented; review/native separate |
+
+Focused C35/ACP tests at `b399a004` passed 26/26 and 88/88, comparison SUCCESS (49618449442); full suite caught legacy cursor shape and optional wording differences corrected in `1a69ab51`. R1-E13: legacy pending/missing target deterministic coverage added; R1-E14: actual independent publication and terminal observation during pending question verified; exact late historical receipt case remains separate. R1-E21/E22 PARTIAL, E25 OPEN, E38 native PARTIAL; A283/A284 OPEN. All N35/N35R1 UNVERIFIED.

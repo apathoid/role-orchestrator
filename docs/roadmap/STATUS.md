@@ -1,5 +1,9 @@
 # Current engineering status
 
+## C35-R2 — Historical retrieval integrity and contract consolidation
+
+Active R2 review baseline `f2bdeb1e044d9ab1c471eb5eef8c9afdfd5b535b` (all five push workflows SUCCESS). Implemented local/scoped cursor binding, historical positional identity and row budget correction, contract guidance and deterministic concurrency/pending tests. No new native capability, Store operations or mandatory retrieval. Comparison at `b399a004` SUCCESS, focused C35 26/26 and ACP 88/88; full regression detected legacy cursor shape and wording mismatches corrected in `1a69ab51`. Full exact candidate verification pending. See [R2 plan](C35_CONTEXT_EFFICIENCY_CONTINUITY.md#c35-r2--historical-retrieval-integrity-and-contract-consolidation) and matrix. Legacy pre-R2 unmarked partial cursors cannot be retrospectively identified. Native N35/N35R1 and original C35-F05 mirror suppression remain open; no PR/merge/release.
+
 ## C35-R1 — Review corrections (implementation checkpoint verified; review/native open)
 
 Implementation checkpoint `ff3593bae7106692134bc0b00632e7e52e234e2d`: [Static](https://github.com/apathoid/role-orchestrator/actions/runs/49605658203), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49605658253), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49605658280), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49605658332) and [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49605658311) all SUCCESS (push). Regression 1268/1268 root (14 Foundation, 31 Core, 143 provider contracts, 1076 integration, 4 acceptance) and 16/16 Linux PTY. Additional focused C35 14/14 and ACP 83/83 pass, not counted twice. This is exact implementation-checkpoint evidence; the documentation-only follow-up requires its own exact-HEAD CI. Independent review and native verification remain separate.

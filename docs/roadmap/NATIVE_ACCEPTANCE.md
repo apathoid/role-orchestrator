@@ -394,3 +394,22 @@ All UNVERIFIED. Compare review baseline and exact candidate on matching provider
 | N35R1-08 | Local-model optional live/history directory query, positional anchor, preview and non-MCP fallback controls. | UNVERIFIED |
 | N35R1-09 | Long Operation with unrelated tasks; measure actual prompt/tokens/cache if reported and task quality. | UNVERIFIED |
 | N35R1-10 | Short ordinary task without optional retrieval; compare guidance/usage/latency and native capability. | UNVERIFIED |
+
+### C35-R2 — Consolidated execution of existing native scenarios
+
+Reuse the existing IDs and record each applicable result separately; this is a crosswalk, not new acceptance IDs or closure. All remain UNVERIFIED. Compare real matched runs at the C34 baseline, R2 review baseline and exact candidate where applicable. Natural tasks must not prescribe tool use; explicit controls can check capability availability, positions and cursor contracts. Classify no use, misunderstood capability, unavailable capability, tool error, and correct use without measured benefit separately.
+
+| Workload | Existing scenarios | Specific observation |
+| --- | --- | --- |
+| Long task, Stop, unrelated input | N35-02, N35R1-01 | Same Operation; no old dispatch or sweep |
+| Interrupted runtime, reload | N35-03, N35R1-02 | Orphan settlement, ownership and uncertainty |
+| Repeated Stop/continue | N35R1-03 | Pending identity, redelivery and recovery cost |
+| Clarification with live Worker | N35-12, N35R1-04 | Independent execution obligations and publication |
+| Native research | N35-05, N35R1-05, N35R1-06 | Actual canonical ref availability and raw provenance |
+| Retrieval-heavy task | N35-11, N35R1-07 | Proven mirrors vs ambiguous reports, discovery/fetch calls |
+| Multiple Workers | N35-12, N35-06 | Own ACK visibility, independent publication, local cursor refusal, fresh complete prefix |
+| Long chat, mixed tasks/profiles | N35-01, N35-04, N35R1-09 | Context growth, knowledge accessibility and current permission |
+| Short ordinary task | N35-10, N35R1-10 | Ordinary path cost, no forced optional calls |
+| Explicit capability controls | N35-06, N35-07, N35-08, N35-09, N35-13, N35R1-08 | Historical/live queries, positional alias, previews, portable/selected/local cursors, non-MCP path and native independence |
+
+Do not infer model-visible native IDs or default echo suppression from fixtures. Record actual native evidence for C35-F05 before reconsidering suppression; no name/content/time heuristic.

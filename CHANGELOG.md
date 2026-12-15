@@ -4,6 +4,8 @@ Current operational status: [roadmap STATUS](https://github.com/apathoid/role-or
 
 ## Unreleased — C35 — Context efficiency and operational continuity (candidate; verification pending)
 
+- C35-R2: distinguish invocation-local history views from portable journal prefixes, bind selected Worker history cursors, resolve historical positional correlation without borrowing newer filter facts, and include scan progress in the exact row budget. Preserve legacy cursor shapes, own publication ACK visibility, optional non-MCP retrieval and existing execution authority; verify concurrent scoped lookup and pending ACP identity without new runtime mechanisms.
+
 - Record proven final Assessment source identity and project its repeated body only when the complete original Decision is present in automatic Controller context after packing and the actual serialized representation is smaller. Preserve separate Assessment identity, original retrieval and legacy history. Candidate engineering and native verification remain open.
 
 - Continue cancelled/settled Operations on explicit new input using the existing generation and cancellation authority fence; retain unknown effects and original journal. Add optional scoped directory predicates, relatedTo, bounded inline previews and query-bound cursors, without native wrapping, extra inference or implicit artifact fetch. Preserve ambiguous native retrieval echoes and exact fetch.
