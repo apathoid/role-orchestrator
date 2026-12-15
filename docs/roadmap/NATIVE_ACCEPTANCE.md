@@ -377,3 +377,20 @@ All N35 scenarios PLANNED / UNVERIFIED. Baseline `f2ea5894f4c2d1d7915f52df236afb
 | N35-13 | Direct provider vs RO where applicable: native skills/files/scripts/subagents, permissions, non-Git or non-coding/mutable environment, provider without optional metadata; no capability loss due to RO. No requirement for identical decisions. |
 
 Record exact SHA/config/versions, Operation/Attempt/ref correlation, raw available evidence, native tool advertisement and whether directly delivered refs actually reach model, number of discovery/fetch calls and noise records with proven attribution, correctness and quality of findings/final assessment, unnecessary repeated work, duration and actual input/cached/uncached tokens when available. Previews and dedup may increase work or reduce cache reuse; do not infer savings from bytes alone. Zero optional use may be success. Fixtures are engineering evidence only. No mandatory usage KPI, artificial OOM, policy changes or user diagnostic archives in repository. Prior native gaps remain as recorded.
+
+## C35-R1 — Review native verification
+
+All UNVERIFIED. Compare review baseline and exact candidate on matching provider/model/client/effort and real tasks; do not prescribe tool use in natural cases. Explicit controls separate. Preserve original N35 cases.
+
+| ID | Scenario | Status |
+| --- | --- | --- |
+| N35R1-01 | Start long task, Stop, submit unrelated new input on same Operation; no old status sweep or old work. | UNVERIFIED |
+| N35R1-02 | Reload after interrupted task and submit new input; verify journal, ownership and uncertainty. | UNVERIFIED |
+| N35R1-03 | Repeat Stop/continue, pending conflict and exact redelivery; verify no duplicate dispatch. | UNVERIFIED |
+| N35R1-04 | Ordinary clarification with live independent authorized Worker; preserve completion. | UNVERIFIED |
+| N35R1-05 | Long natural native research; inspect actual accepted typed observations and original results. | UNVERIFIED |
+| N35R1-06 | Locate canonical refs for known native results; compare actual model-visible identities and optional discovery calls. | UNVERIFIED |
+| N35R1-07 | Repeat actual retrieval; distinguish proven RO mirrors from ambiguous/native/external reports; record source and wire counts. | UNVERIFIED |
+| N35R1-08 | Local-model optional live/history directory query, positional anchor, preview and non-MCP fallback controls. | UNVERIFIED |
+| N35R1-09 | Long Operation with unrelated tasks; measure actual prompt/tokens/cache if reported and task quality. | UNVERIFIED |
+| N35R1-10 | Short ordinary task without optional retrieval; compare guidance/usage/latency and native capability. | UNVERIFIED |

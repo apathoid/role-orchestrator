@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C35-R1 — Review corrections (active; final verification pending)
+
+The review baseline is `cc1dff931cbbb65065816a39d5f0ed86b2c809ad` (four push workflows SUCCESS; Regression [49592043744](https://github.com/apathoid/role-orchestrator/actions/runs/49592043744) timed out during integration after 30 minutes). Implementation baseline `f2ea5894f4c2d1d7915f52df236afbc1d4026a19`; planning HEAD `002b68cba43ce10495983d15f1a42238fa92247f`. Targeted R1 suite 13/13 PASS on `7a49624f`; focused ACP 81/82 on the same SHA, with the only failure an early conflict diagnostic assertion; type import and precise conflict assertion corrected in `e7b0992b`. Intermediate `4a592d11` comparative checks preserved the C35 context-byte deltas. These are intermediate observations, not final acceptance.
+
+- Candidate code: `aaf10b63` recovery/authority/WorkMap/dependencies, `4a592d11` positional and historical query, `7a49624f` fixture and focused tests, `e7b0992b` type/diagnostic and dependency tests, `ada4ae0e` matched review comparison and legacy query guidance. [Scope and evidence](C35_CONTEXT_EFFICIENCY_CONTINUITY.md#c35-r1--review-correction-scope-active), [E01–E40](../../tests/ACCEPTANCE_MATRIX.md#c35-r1-review-corrections). No final PASS until exact SHA checks. N35/N35R1 native gaps remain UNVERIFIED; no safe mirror suppression proven, no original diagnostic corpus. No PR/merge/release.
+
 ## C35 — Context Efficiency & Operational Continuity (candidate; verification incomplete)
 
 - Baseline `f2ea5894f4c2d1d7915f52df236afbc1d4026a19`, planning HEAD `002b68cba43ce10495983d15f1a42238fa92247f`, branch `feature/context-efficiency-continuity`. Baseline five push workflows SUCCESS; [detailed plan and evidence](C35_CONTEXT_EFFICIENCY_CONTINUITY.md). All N35 cases UNVERIFIED.

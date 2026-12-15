@@ -1068,3 +1068,51 @@ Applicable A180–A194. RED `eae48b90aaff16a8ddb399b3b9f07f0af154d8b3` [integrat
 
 A194 remains native UNVERIFIED. No new blocked-renderer fixture or broader C30 changes.
 
+
+
+## C35-R1 review corrections
+
+Review baseline cc1dff931cbbb65065816a39d5f0ed86b2c809ad. A255–A284 and earlier obligations remain in force. Intermediate PASS refers only to covered cases from the targeted 13/13 suite on 7a49624f; it is not final acceptance. See [scope and recorded evidence](../docs/roadmap/C35_CONTEXT_EFFICIENCY_CONTINUITY.md#c35-r1--review-correction-scope-active). Native scenarios remain UNVERIFIED.
+
+| ID | Required observation | Current disposition |
+| --- | --- | --- |
+| C35R1-E01 | Review baseline, RED/GREEN and exact final evidence | PARTIAL |
+| C35R1-E02 | Fresh explicit input proceeds without historical cancelled status sweep | INTERMEDIATE PASS |
+| C35R1-E03 | Ordinary and repeated continuations preserve independent current work | PARTIAL |
+| C35R1-E04 | Unknown effects remain unknown, no invented terminal or status receipt | INTERMEDIATE PASS |
+| C35R1-E05 | Closed generations never resume their withdrawn execution obligations | PARTIAL |
+| C35R1-E06 | Explicit no_effect retry may check only its named predecessor and retain authorization | INTERMEDIATE PASS |
+| C35R1-E07 | Question and technical continuations preserve authorized independent Workers | PARTIAL |
+| C35R1-E08 | Late reports and orphan settlement preserve exact provenance and ownership | PARTIAL |
+| C35R1-E09 | Pending continuation bound to target generation and cancellation event | INTERMEDIATE PASS |
+| C35R1-E10 | Exact accepted request redelivery does not launch a new invocation | INTERMEDIATE PASS |
+| C35R1-E11 | Session ownership, concurrent contenders and correlation retained | PARTIAL |
+| C35R1-E12 | Repeated Stop/continue and same-generation cancellation do not admit stale input | PARTIAL |
+| C35R1-E13 | Legacy pending identity and unavailable target fail closed without new operation | PARTIAL |
+| C35R1-E14 | Unrelated journal events do not invalidate a valid pending request | PARTIAL |
+| C35R1-E15 | WorkMap preserves first cancellation source | INTERMEDIATE PASS |
+| C35R1-E16 | Prior explicit rejection/cancellation dispositions are not overwritten | INTERMEDIATE PASS |
+| C35R1-E17 | Cancellation provenance survives snapshot reopen | INTERMEDIATE PASS |
+| C35R1-E18 | Withdrawn unstarted prerequisite is unavailable, not a terminal result | PARTIAL |
+| C35R1-E19 | Historical actual terminal predecessor remains eligible under normal dependency rules | PARTIAL |
+| C35R1-E20 | Dependent rejection does not block independent admission | PARTIAL |
+| C35R1-E21 | Trace actual provider/client/model-visible ref and identity capabilities | PARTIAL |
+| C35R1-E22 | Investigate direct native model-visible delivery, no invented hook | PARTIAL |
+| C35R1-E23 | Retain scoped positive discovery and canonical fetch | INTERMEDIATE PASS |
+| C35R1-E24 | Reproduce actual bridge retrieval and ambiguous native echo | PARTIAL |
+| C35R1-E25 | Reduce only proven retrieval mirrors; otherwise report unsupported correlation | OPEN / native UNVERIFIED |
+| C35R1-E26 | Preserve original bodies, canonical and positional access and journal facts | PARTIAL |
+| C35R1-E27 | External/native name collisions remain normal observations | PARTIAL |
+| C35R1-E28 | Preserve errors, permissions, publication and Decision receipts | PARTIAL |
+| C35R1-E29 | relatedTo supports canonical and positional live/historical anchors | INTERMEDIATE PASS |
+| C35R1-E30 | Anchor obeys visibility, invocation/Attempt scope and prefix | INTERMEDIATE PASS |
+| C35R1-E31 | Non-MCP history request supports granular query and previews | INTERMEDIATE PASS |
+| C35R1-E32 | Bound query cursor and partial-page scan progress are exact | INTERMEDIATE PASS |
+| C35R1-E33 | Measure and reduce repeated retrieval preparation overhead | UNVERIFIED — comparative pending |
+| C35R1-E34 | Legacy fetch/list, native metadata and normal execution remain compatible | PARTIAL |
+| C35R1-E35 | Expand matched comparative workloads and report actual cost/coverage | PARTIAL |
+| C35R1-E36 | Preserve projection savings, measure fixed instruction and retrieval overhead | PARTIAL |
+| C35R1-E37 | Audit old regressions and execute complete suite | PARTIAL |
+| C35R1-E38 | Preserve native independence, legacy scope and ownership | PARTIAL |
+| C35R1-E39 | All five workflows SUCCESS at exact final HEAD | UNVERIFIED |
+| C35R1-E40 | Update contract/roadmap/status/matrix, native scenarios and limitations | PARTIAL |

@@ -81,7 +81,7 @@ await withOwnedRun('C35R1-comparison',async directory=>{
       const live=await traverse(bridge.evidenceListToolName,query,expected);
       const historical=await traverse(bridge.contextListToolName,{...query},expected);
       const full={calls:0,requestBytes:0,responseBytes:0};
-      const fetched=await call(bridge.evidenceFetchToolName,{ref:'record-1030'},full);assert.equal(fetched.kind,'available');assert.equal(fetched.value,observations.at(-1).value);
+      const fetched=await call(bridge.evidenceFetchToolName,{ref:'record-1030'},full);assert.equal(fetched.kind,'value');assert.equal(fetched.value,observations.at(-1).value);
       assert.equal(artifactReads,0);assert.ok(live.metrics.responseBytes<ordinary.metrics.responseBytes);
       if(label==='candidate'){
         const position=await traverse(bridge.evidenceListToolName,{...query,relatedTo:{index:1030}},expected);

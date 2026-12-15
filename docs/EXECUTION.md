@@ -134,3 +134,7 @@ A no_effect retry requires established terminal none and no contradictory confir
 ### Completed native result and cleanup (C34-R3)
 
 ACP may deliver a fully materialized completed ProviderResult before its owned native session/process cleanup finishes. Trusted end_turn alone is not sufficient while proposal finalization is pending. The existing invocation deadline applies until result delivery; existing ProviderPort.close and bounded Application cleanup grace own detachment. A completed result is not proof of detachment. Only technical cleanup evidence may follow successful result delivery; native work and result admission remain closed. Cancelled dependency consumers stop their own traversal across awaited edges; independently admitted or already running predecessors retain their existing authority.
+
+### C35-R1 — Closed generation recovery and dependencies
+
+Explicit new input does not require optional status checks of historical cancelled generations. Local orphan settlement and current-generation recovery remain mandatory where applicable. Only explicit no_effect retry of an exact predecessor can request that predecessor's optional status enrichment; existing timeout, unknown-effect and retry permission rules remain. A permanently withdrawn unstarted prerequisite cannot satisfy after_terminal or after_model_acceptance. Reject its dependent component as unavailable_dependency; preserve unrelated valid admissions and actual historical terminal results. WorkMap retains first durable cancellation source and prior explicit dispositions.

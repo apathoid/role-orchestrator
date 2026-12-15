@@ -58,3 +58,7 @@ An ordinary new prompt whose implicit default target is still active may resolve
 Set a provider with adapter acp and a real stdio launch command in [configuration](CONFIGURATION.md). Provider settings and permissions remain native. Feature bindings must reference real native options. A static diagnosis cannot negotiate them.
 
 See [provider contracts](PROVIDERS_AND_CONFIGURATION.md), [architecture](ARCHITECTURE.md) and [public contracts](CONTRACTS.md) for precise correlation, negotiation, resource, transport and recovery behavior. Actual SDK and subprocess fixtures are engineering evidence; real Zed, model quality and native integration remain separately UNVERIFIED until observed.
+
+### C35-R1 — Pending continuation identity
+
+Persist each new pending continuation target's generation and last durable cancellation event ID (null when none). Under existing scoped ownership, exact already-accepted request redelivery takes precedence; a new admission requires the same generation and cancellation boundary. Independent new journal records do not invalidate the identity. A stale or unproven legacy pending continuation crossing cancellation, or an unavailable target, refuses with existing diagnostics rather than creating a new Operation. Explicit fresh input can continue the cancelled Operation under existing authority. No new session or execution owner is inferred.

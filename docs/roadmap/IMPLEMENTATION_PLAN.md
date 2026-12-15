@@ -7,3 +7,5 @@ C35.0–C35.8, A255–A284 in the [sole acceptance matrix](../../tests/ACCEPTANC
 Use deterministic fault/actual receiving-boundary tests, matched resource/comparative checks and all five exact-final-SHA workflows. [Native N35-01–13](NATIVE_ACCEPTANCE.md#c35--context-efficiency--operational-continuity) separately tracked, UNVERIFIED until actually exercised. No retrospective closure of C34 F06/F10/C34R1-E07 or earlier native gaps. No PR, merge or release.
 
 [C34 plan](C34_KNOWLEDGE_ACCESSIBILITY.md), [C33 plan](C33_CONTRACT_RELIABILITY.md) and [C32 plan](C32_CAPABILITY_CLARITY.md) are historical. The previous active plan is preserved at the [C34 merge baseline](https://github.com/apathoid/role-orchestrator/blob/f2ea5894f4c2d1d7915f52df236afbc1d4026a19/docs/roadmap/IMPLEMENTATION_PLAN.md).
+
+**Active review correction:** C35-R1.0–R1.7, F01–F11, E01–E40, review baseline `cc1dff931cbbb65065816a39d5f0ed86b2c809ad`. [Scope and evidence](C35_CONTEXT_EFFICIENCY_CONTINUITY.md#c35-r1--review-correction-scope-active). Preserve all original C35 criteria, verify against exact candidate SHA and keep N35/N35R1 native obligations separate. No PR, merge, release or next cluster.

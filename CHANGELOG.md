@@ -9,6 +9,8 @@ Current operational status: [roadmap STATUS](https://github.com/apathoid/role-or
 - Continue cancelled/settled Operations on explicit new input using the existing generation and cancellation authority fence; retain unknown effects and original journal. Add optional scoped directory predicates, relatedTo, bounded inline previews and query-bound cursors, without native wrapping, extra inference or implicit artifact fetch. Preserve ambiguous native retrieval echoes and exact fetch.
 - Pin historical C34 comparison and add matched C35 renderer/Store experiment (1/10/25/50/100 user turns); separate byte reduction from native token/cache claims.
 
+- C35-R1: remove optional cancelled-generation lookup from explicit continuation, retain exact predecessor retry checks, bind pending ACP identity to cancellation boundary, preserve first cancellation provenance and reject withdrawn unstarted prerequisites independently. Add scoped positional anchors and non-MCP historical query with exact partial-page progress. Preserve ambiguous native echoes; matched review comparison and final verification pending.
+
 ## Unreleased — C34 — Knowledge accessibility
 
 - Recommend preserving useful focused Findings throughout research, distinguishing recorded supporting observations from file citations, selectively retrieving saved records and revising notes with supersedes. Retain all ordinary-result and native-context paths, model choice and scope. Adopt the tested R4 B wording unchanged; reported native evidence supports adoption, not a universal efficiency claim.
