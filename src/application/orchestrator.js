@@ -425,8 +425,8 @@ export function createOrchestrator(deps) {
     try{return await task();}finally{await releaseIfIdle(operationId);}
   }
 
-  /** @param {Operation} state @param {Execution | undefined} execution @param {boolean} [recover] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @returns {Submission} */
-  function launch(state, execution, recover = false,workRequestId=state.request.requestId,admission,attachmentAdmission) {
+  /** @param {Operation} state @param {Execution | undefined} execution @param {boolean} [recover] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @param {boolean} [newInput] @returns {Submission} */
+  function launch(state, execution, recover = false,workRequestId=state.request.requestId,admission,attachmentAdmission,newInput=false) {
     const signal = new AbortController();
     // The attachment fence survives foreground completion; the exact Turn
     // fence does not. Background Workers may still be authorized after it.
@@ -462,7 +462,7 @@ export function createOrchestrator(deps) {
           return finishAcceptedAssessment(await settleOrphans(current));
         });
       }
-      const lookups = recover ? await recoverAttempts(state.operationId, signal.signal, execution) : undefined;
+      const lookups = recover ? await recoverAttempts(state.operationId, signal.signal, execution,newInput) : undefined;
       if (recover && !signal.signal.aborted) {
         const restored = await serialize(async()=>{
           const current=await inspect(state.operationId);
@@ -576,8 +576,8 @@ export function createOrchestrator(deps) {
     });
   }
 
-  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @param {number} [targetGeneration] @returns {Promise<Submission>} */
-  async function resume(operationId, input, accepted,ownedOnly=false,workRequestId,admission,attachmentAdmission,targetGeneration) {
+  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @param {number} [targetGeneration] @param {string|null} [targetCancellationId] @returns {Promise<Submission>} */
+  async function resume(operationId, input, accepted,ownedOnly=false,workRequestId,admission,attachmentAdmission,targetGeneration,targetCancellationId) {
     if (input === undefined) {
       return serialize(async () => {
         requireRunning();
@@ -676,6 +676,8 @@ export function createOrchestrator(deps) {
       if(duplicate)return activeSubmission(state);
       if(targetGeneration!==undefined&&state.generation!==targetGeneration)
         throw new OrchestrationError('STORE_CONFLICT','Operation generation changed; send a new request');
+      if(targetCancellationId!==undefined&&targetCancellationId!==(state.events.findLast(event=>event.kind==='operation.cancelled')?.eventId??null))
+        throw new OrchestrationError('STORE_CONFLICT','Operation cancellation boundary changed; send a new request');
       const question = state.waiting?.kind === 'question' ? state.waiting : undefined;
       if (follow.questionId !== question?.questionId) {
         throw new OrchestrationError('INVALID_PROPOSAL', 'Question is missing, closed or belongs to another operation', '$.questionId');
@@ -699,7 +701,7 @@ export function createOrchestrator(deps) {
       }
       const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },prepared.payloads);
       notifyAccepted(accepted, operationId);
-      return launch(next,execution,true,workRequestId??follow.requestId,admission,attachmentAdmission);
+      return launch(next,execution,true,workRequestId??follow.requestId,admission,attachmentAdmission,true);
       },ownedOnly);
     });
   }
@@ -962,8 +964,19 @@ export function createOrchestrator(deps) {
     return current;
   }
 
-  /** @param {string} operationId @param {AbortSignal} stop @param {Execution} execution */
-  async function recoverAttempts(operationId, stop, { catalog }) {
+  /** Last generation whose execution authority ended at an Operation cancellation.
+   * @param {Operation} state */
+  function cancelledGeneration(state){
+    const boundary=state.events.findLastIndex(event=>event.kind==='operation.cancelled');
+    if(boundary<0)return -1;
+    let generation=state.generation;
+    for(let index=boundary+1;index<state.events.length;index++)
+      if(state.events[index].kind==='operation.continued')generation--;
+    return generation;
+  }
+
+  /** @param {string} operationId @param {AbortSignal} stop @param {Execution} execution @param {boolean} [newInput] */
+  async function recoverAttempts(operationId, stop, { catalog },newInput=false) {
     const state = await serialize(async () => {
       const current = await inspect(operationId);
       if(stop.aborted)return current;
@@ -975,9 +988,20 @@ export function createOrchestrator(deps) {
       // is for continuing work, not a prerequisite for this local transition.
       return stop.aborted ? settled : finishAcceptedAssessment(settled);
     });
+    // A fresh input continues the journal, not cancelled execution. Do not
+    // repeatedly sweep unknowns from closed generations. Explicit recovery
+    // retains its original scope; explicit no-effect retry can check its own
+    // exact predecessor below.
+    const boundary=newInput?cancelledGeneration(state):-1;
+    const unknown=state.attempts.filter(attempt=>attempt.outcome?.terminal==='unknown'&&attempt.generation>boundary);
+    return enrichAttempts(state,stop,catalog,unknown);
+  }
+
+  /** @param {Operation} state @param {AbortSignal} stop @param {Execution['catalog']} catalog @param {readonly import('../core/operation.js').Attempt[]} unknown */
+  async function enrichAttempts(state,stop,catalog,unknown){
+    const operationId=state.operationId;
     /** @type {Map<string, LookupStatus>} */
     const lookups = new Map();
-    const unknown = state.attempts.filter(attempt => attempt.outcome?.terminal === 'unknown');
     if (state.status==='finished' || !unknown.length || stop.aborted) return lookups;
     const signal = AbortSignal.any([stop, shuttingDown.signal]);
     /** @type {PromiseWithResolvers<Lookup>} */
@@ -1606,7 +1630,15 @@ export function createOrchestrator(deps) {
         ? workerRequestHash({handoff, action, context:workerContext,
           instructions:workerInstructions, skillInstructions, attachments,
           requiredCapabilities:[...requiredCapabilities],approvalMode}) : undefined;
-      retryKey(state, requestHash);
+      let retryState=state;
+      if(action?.retryBasis==='no_effect'&&action.retryOf){
+        const prior=state.attempts.find(item=>item.attemptId===action.retryOf);
+        if(prior?.outcome?.terminal==='unknown'&&prior.generation<=cancelledGeneration(state)){
+          await withinDeadline(enrichAttempts(state,signal,catalog,[prior]));
+          retryState=await serialize(()=>inspect(state.operationId));
+        }
+      }
+      retryKey(retryState, requestHash);
       if (requiredCapabilities.size) {
         signal.throwIfAborted();
         const capabilities = selectedProfile.capabilities ?? (await withinDeadline(executor.describe())).capabilities;
@@ -2335,7 +2367,10 @@ export function createOrchestrator(deps) {
         code: 'INVALID_PROPOSAL', path: '$.cancellations', expected: 'ids of previously admitted actions',
       }) };
     }
-    const admissions = admitActions(known, decision.additions);
+    const attempted=new Set(state.attempts.map(attempt=>attempt.actionId));
+    const unavailable=new Set(known.filter(action=>!attempted.has(action.actionId)&&
+      workerAuthorityWithdrawn(state.events,action.actionId)).map(action=>action.actionId));
+    const admissions = admitActions(known, decision.additions,unavailable);
     const newlyAdmitted = admissions.flatMap(item => item.kind === 'accepted' ? [item.action] : []);
     const actions = new Map([...known, ...newlyAdmitted].map(action => [action.actionId, action]));
     const rejected = new Set(admissions.flatMap(item => item.kind === 'rejected' ? [item.actionId] : []));

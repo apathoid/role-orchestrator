@@ -166,6 +166,8 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       (request.targetOperationId!==undefined&&request.targetOperationId!==null&&!session.operations.includes(request.targetOperationId))||
       (typeof request.targetOperationId==='string'&&request.operationId!==undefined&&request.operationId!==request.targetOperationId)||
       (request.targetGeneration!==undefined&&(!Number.isSafeInteger(request.targetGeneration)||request.targetGeneration<0||typeof request.targetOperationId!=='string'))||
+      (request.targetCancellationId!==undefined&&(typeof request.targetOperationId!=='string'||request.targetGeneration===undefined||
+        (request.targetCancellationId!==null&&(typeof request.targetCancellationId!=='string'||!request.targetCancellationId))))||
       (request.questionId!==undefined&&request.questionId!==null&&
         (typeof request.questionId!=='string'||!request.questionId||typeof request.targetOperationId!=='string'))||
       (present&&request.targetOperationId===undefined)))throw invalid('Invalid stored session requests');
@@ -237,7 +239,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   }
 
   /** @param {Session['requests'][number]} request */
-  const pendingIdentity=request=>[request.requestId,request.fingerprint,request.targetOperationId,request.questionId,request.targetGeneration,
+  const pendingIdentity=request=>[request.requestId,request.fingerprint,request.targetOperationId,request.questionId,request.targetGeneration,request.targetCancellationId,
     request.controllerProfile,request.userSettings,request.agentSkill];
 
   /** Only attach the named accepted request; unrelated concurrent turns and
@@ -728,7 +730,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             const selection=view.controllerProfile;
             if(selection.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
             checkAdmission();
-            request={requestId,fingerprint,targetOperationId,questionId,...(targetOperationId!==null&&prior?.status==='cancelled'&&{targetGeneration:prior.generation}),controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
+            request={requestId,fingerprint,targetOperationId,questionId,...(targetOperationId!==null&&prior&&{targetGeneration:prior.generation,targetCancellationId:prior.events.findLast(event=>event.kind==='operation.cancelled')?.eventId??null}),controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
             session.requests.push(request);
           }
         }
@@ -752,6 +754,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           if(typeof request.targetOperationId==='string'&&request.questionId===undefined)throw invalid('Pending continuation question correlation is unknown; send a new request');
           const target=request.targetOperationId;
           const prior=target?await api.inspect(target):undefined;
+          if(typeof target==='string'&&!prior)throw invalid('Pending continuation target is unavailable; send a new request');
           const workspaceContext = { cwd: session.cwd };
           const delivery = request;
           const continuing=Boolean(prior);
@@ -791,7 +794,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           checkAdmission();
           const submission = prior
             ? await api.resume(prior.operationId, { requestId: durableRequestId, ...userInput, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill, replaceSettings:true,
-              questionId: request.questionId??undefined }, accepted,false,undefined,admission,attachmentAdmission,request.targetGeneration)
+              questionId: request.questionId??undefined }, accepted,false,undefined,admission,attachmentAdmission,request.targetGeneration,request.targetCancellationId??null)
             : await api.submit({
               schemaVersion: 1, requestId: durableRequestId, ...userInput, attachments: [], userConstraints: [],
               configurationRef: api.configurationRef, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill,

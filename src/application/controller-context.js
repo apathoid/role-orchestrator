@@ -352,6 +352,10 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
   const firstAttemptByAction = new Map();
   /** @type {Map<string, Extract<import('../core/operation.js').Event, {kind: 'action.cancelled' | 'action.rejected' | 'action.deferred'}>>} */
   const dispositions = new Map();
+  /** @type {Map<string, Extract<import('../core/operation.js').Event,{kind:'operation.cancelled'}>>} */
+  const operationCancellations=new Map();
+  /** @type {Set<string>} */
+  const awaitingCancellation=new Set();
   /** @type {Map<string, string[]>} */
   const observations = new Map();
   /** @type {Map<string, ContextItem>} */
@@ -365,10 +369,17 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
   state.events.forEach((event, index) => {
     if (event.kind === 'controller.responded') {
       for (const [admissionIndex, admission] of (event.admissions ?? []).entries()) {
-        if (admission.kind === 'accepted') accepted.set(admission.action.actionId, {
-          action: admission.action, decisionRef: 'decision:' + event.decision.decisionId, order: index, admissionIndex,
-        });
+        if (admission.kind === 'accepted') {
+          if(!accepted.has(admission.action.actionId))awaitingCancellation.add(admission.action.actionId);
+          accepted.set(admission.action.actionId, {
+            action: admission.action, decisionRef: 'decision:' + event.decision.decisionId, order: index, admissionIndex,
+          });
+        }
       }
+    }
+    if(event.kind==='operation.cancelled'){
+      for(const id of awaitingCancellation)operationCancellations.set(id,event);
+      awaitingCancellation.clear();
     }
     // Reservation identity/order is immutable after admission; completion
     // order is not. Keeping the original order makes model-selected workCursor
@@ -380,6 +391,8 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
     // These are execution lifecycle events, not rejected admissions of a
     // new proposal that happens to reuse an already accepted actionId.
     if (event.kind === 'action.cancelled' || event.kind === 'action.rejected' || event.kind === 'action.deferred') {
+      if(operationCancellations.has(event.actionId))return;
+      if(event.kind!=='action.deferred')awaitingCancellation.delete(event.actionId);
       const prior = dispositions.get(event.actionId);
       // Deferral is temporary and cannot undo a terminal execution blocker.
       if (event.kind === 'action.cancelled' ||
@@ -389,8 +402,6 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
       }
     }
   });
-  const cancellationIndex=state.events.findLastIndex(event=>event.kind==='operation.cancelled');
-  const cancellation=cancellationIndex<0?undefined:state.events[cancellationIndex];
   const existingActions = new Set(state.attempts.map(attempt => attempt.actionId));
   const attempts = state.attempts.map(attempt => {
     const first = firstAttemptByAction.get(attempt.actionId) === attempt.attemptId;
@@ -423,12 +434,12 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
   const unstarted = [...accepted].flatMap(([actionId, item]) => {
     if (existingActions.has(actionId)) return [];
     const event = dispositions.get(actionId);
-    const cancelledByOperation=cancellation?.kind==='operation.cancelled'&&item.order<cancellationIndex;
-    const status = cancelledByOperation||event?.kind === 'action.cancelled' ? 'cancelled' :
+    const cancellation=operationCancellations.get(actionId);
+    const status = cancellation||event?.kind === 'action.cancelled' ? 'cancelled' :
       event?.kind === 'action.rejected' ? 'rejected' :
         event?.kind === 'action.deferred' ? 'deferred' : 'accepted';
     return [{ order: item.order, admissionIndex: item.admissionIndex, row: { actionId, objectiveRef: item.decisionRef, status,
-      ...(cancelledByOperation?{cancellation:cancellation.source}:event?.kind === 'action.cancelled' ? { cancellation: event.source } :
+      ...(cancellation?{cancellation:cancellation.source}:event?.kind === 'action.cancelled' ? { cancellation: event.source } :
         event ? { code: event.code, resource: event.resource, category: event.category } : {}),
       outputRefs: [], observationRefs: [] } }];
   });

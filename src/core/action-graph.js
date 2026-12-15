@@ -13,9 +13,10 @@ import { sameRecord } from './operation.js';
  * malformed. Existing entries are immutable and may satisfy new references.
  * @param {readonly Action[]} existing
  * @param {readonly Action[]} additions
+ * @param {ReadonlySet<string>} [unavailable] Known but permanently withdrawn, without an execution result.
  * @returns {Admission[]}
  */
-export function admitActions(existing, additions) {
+export function admitActions(existing, additions,unavailable=new Set()) {
   const known = new Map(existing.map(action => [action.actionId, action]));
   /** @type {Map<string, Action>} */
   const proposed = new Map();
@@ -43,6 +44,11 @@ export function admitActions(existing, additions) {
     if (results.has(actionId)) {
       invalid.push(actionId);
       continue;
+    }
+    const blocked=action.dependsOn.find(edge=>unavailable.has(edge.actionId));
+    if(blocked){
+      results.set(actionId,{kind:'rejected',actionId,code:'INVALID_PROPOSAL',dependencyId:blocked.actionId,reason:'unavailable_dependency'});
+      invalid.push(actionId);continue;
     }
     const pending = new Set(action.dependsOn.map(edge => edge.actionId).filter(id => !known.has(id)));
     const missing = [...pending].find(id => !proposed.has(id));
