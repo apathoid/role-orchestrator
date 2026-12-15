@@ -2,7 +2,7 @@ import { admitFindings, admitPublication, eventFindings, evidenceRefs, findingRe
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, acceptedAssessmentSource } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, Operation} from './operation.js' */
@@ -119,7 +119,7 @@ const event = tagged('kind', {
   'operation.waiting': record({ ...eventFields, kind: oneOf('operation.waiting'), waiting }),
   'operation.continued': record({ ...eventFields, kind: oneOf('operation.continued'), input: followup, trusted: optional(trusted) }),
   'operation.recovered': record({ ...eventFields, kind: oneOf('operation.recovered'), trusted }),
-  'operation.finished': record({ ...eventFields, kind: oneOf('operation.finished'), assessment }),
+  'operation.finished': record({ ...eventFields, kind: oneOf('operation.finished'), assessment, sourceDecisionId: optional(id) }),
   'operation.cancelled': record({ ...eventFields, kind: oneOf('operation.cancelled'), source: cancellation }),
 });
 const operation = record({
@@ -238,7 +238,12 @@ function validateSnapshot(value,path,onOutcome) {
     }
     const batch = item.kind==='findings.published'?undefined:eventFindings(item);
     if(item.kind==='operation.cancelled')cancelled=true;
-    if(item.kind==='operation.finished')finished=true;
+    if(item.kind==='operation.finished'){
+      if(item.sourceDecisionId!==undefined &&
+         !acceptedAssessmentSource(value.events,item.assessment,item.sourceDecisionId,index))
+        invalid(at+'.sourceDecisionId','the accepted Controller Decision producing this exact Assessment');
+      finished=true;
+    }
     if(item.kind==='operation.continued'){cancelled=false;finished=false;}
     if(item.kind==='attempt.cancel_requested')cancelledAttempts.add(item.attemptId);
     if(item.kind==='action.cancelled'||item.kind==='action.rejected')withdrawnActions.add(item.actionId);

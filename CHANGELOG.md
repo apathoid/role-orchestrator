@@ -2,6 +2,10 @@
 
 Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
 
+## Unreleased — C35 — Context efficiency and operational continuity (partial candidate)
+
+- Record proven final Assessment source identity and project its repeated body only when the complete original Decision is present in automatic Controller context after packing and the actual serialized representation is smaller. Preserve separate Assessment identity, original retrieval and legacy history. Candidate engineering and native verification remain open.
+
 ## Unreleased — C34 — Knowledge accessibility
 
 - Recommend preserving useful focused Findings throughout research, distinguishing recorded supporting observations from file citations, selectively retrieving saved records and revising notes with supersedes. Retain all ordinary-result and native-context paths, model choice and scope. Adopt the tested R4 B wording unchanged; reported native evidence supports adoption, not a universal efficiency claim.

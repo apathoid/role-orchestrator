@@ -8,7 +8,7 @@ import { eventFindings, findingRef, observationOwner } from '../core/finding.js'
 import { observation } from '../core/observation.js';
 /** @import {FieldError} from '../core/decode.js' */
 /** @import {LookupStatus} from './recovery.js' */
-import { pendingControllerDecision, pendingControllerReasoning, acceptedSettingsFor, resourceSnapshot } from '../core/operation.js';
+import { pendingControllerDecision, pendingControllerReasoning, acceptedSettingsFor, resourceSnapshot, acceptedAssessmentSource } from '../core/operation.js';
 /** @import {Operation} from '../core/operation.js' */
 
 // Shared meaning of received knowledge; publication and transport rules belong
@@ -256,6 +256,44 @@ function projectDeliveredFindings(state, items) {
     // Capture completeness stays true; the explicit presentation marker
     // distinguishes this from an original full Decision and a budget excerpt.
     return { ...item, value: { ...event.decision, findings, ...presentation } };
+  });
+}
+
+/**
+ * Post-packing presentation only. The complete original Decision must still
+ * be in the actual automatic payload, and the final record keeps its own
+ * identity and attribution. Older/unproven records, partial targets and
+ * Decisions whose Finding presentation changed stay untouched.
+ * @param {Operation} state @param {ContextItem[]} items
+ * @returns {ContextItem[]}
+ */
+function projectDeliveredAssessments(state, items) {
+  if (!items.some(item => item.ref.startsWith('assessment:') && item.receivedSequence?.index === 0 &&
+      state.events[item.receivedSequence.revision-1]?.kind === 'operation.finished')) return items;
+  const byRef = new Map(items.map(item => [item.ref,item]));
+  /** @param {ContextItem | undefined} item */
+  const full = item => item?.completeness === 'complete' && item.excerpt === undefined &&
+    !item.duplicateOf && !item.omittedMetadataFields && item.provenance?.kind === 'model';
+  return items.map(item => {
+    const position = item.receivedSequence;
+    if (!position || position.index !== 0 || !full(item)) return item;
+    const event = state.events[position.revision-1];
+    if (event?.kind !== 'operation.finished' || !event.sourceDecisionId ||
+        item.ref !== 'assessment:'+event.eventId || item.value !== event.assessment ||
+        item.provenance?.sourceId !== event.assessment.author) return item;
+    const target = byRef.get('decision:'+event.sourceDecisionId);
+    if (!target || !full(target) || target.receivedSequence?.index !== 0 ||
+        target.receivedSequence.revision >= position.revision ||
+        target.provenance?.sourceId !== event.sourceDecisionId) return item;
+    const source = acceptedAssessmentSource(state.events,event.assessment,event.sourceDecisionId,position.revision-1);
+    if (!source || state.events[target.receivedSequence.revision-1] !== source ||
+        target.value !== source.decision) return item;
+    const projected = {...item,value:{
+      sharedAssessmentBody:{ref:target.ref,field:'finalAssessment'},
+      presentation:'Complete body is the indicated field of the delivered Decision; this is a separate recorded Assessment.'
+    }};
+    return Buffer.byteLength(JSON.stringify(projected),'utf8') < Buffer.byteLength(JSON.stringify(item),'utf8')
+      ? projected : item;
   });
 }
 
@@ -1040,7 +1078,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // active correction keep their baseline presentation. No refill or change
   // to packing priorities/counters; only already delivered bodies can save bytes.
   const automatic = requested.length || explicitWorkPage || correctionItem ? selectedHistory :
-    projectDeliveredFindings(state, selectedHistory);
+    projectDeliveredAssessments(state, projectDeliveredFindings(state, selectedHistory));
   const items = [request, host, ...automatic, ...selectedRequests];
   if (correctionItem) items.push(correctionItem);
   return items;

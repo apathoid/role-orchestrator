@@ -44,7 +44,7 @@ import { admitPublication, evidenceRefs } from './finding.js';
  *   {kind: 'operation.waiting', waiting: Waiting} |
  *   {kind: 'operation.continued', input: ReturnType<typeof import('./contracts.js').followup>, trusted?: ResumeAuthority} |
  *   {kind: 'operation.recovered', trusted: ResumeAuthority} |
- *   {kind: 'operation.finished', assessment: Assessment} |
+ *   {kind: 'operation.finished', assessment: Assessment, sourceDecisionId?: string} |
  *   {kind: 'operation.cancelled', source: CancellationSource}
  * )} Event
  * @typedef {{kind: 'cancel', attemptId: string, source: CancellationSource}} Intent
@@ -76,6 +76,49 @@ export function sameRecord(left, right) {
   const entries = Object.entries(left).filter(([, value]) => value !== undefined);
   return entries.length === Object.values(other).filter(value => value !== undefined).length &&
     entries.every(([key, value]) => Object.hasOwn(other, key) && sameRecord(value, other[key]));
+}
+
+/**
+ * Last Controller admission/lifecycle boundary in an accepted journal prefix.
+ * Recovery itself does not consume an already admitted final Decision.
+ * @param {readonly Event[]} events @param {number} [through]
+ */
+export function controllerJournalBoundary(events, through = events.length) {
+  for (let index = through - 1; index >= 0; index--) {
+    const event = events[index];
+    if (event.kind === 'controller.responded' || event.kind === 'controller.invalid_proposal' ||
+        event.kind === 'operation.continued' || event.kind === 'operation.waiting' ||
+        event.kind === 'operation.finished' || event.kind === 'operation.cancelled' ||
+        (event.kind === 'attempt.reserved' && event.actionId === event.attemptId) ||
+        (event.kind === 'attempt.outcome' && event.controllerStop)) return {index, last:event};
+  }
+  return {index:-1,last:undefined};
+}
+
+/**
+ * Validate a Host-recorded final Assessment source against the accepted
+ * Controller boundary, its actual reservation and completed non-late receipt.
+ * Equality alone is never provenance. An ordinary continuation, new Controller
+ * reservation or termination boundary cannot supply an older Decision.
+ * @param {readonly Event[]} events @param {Assessment} assessment
+ * @param {string} sourceDecisionId @param {number} [through]
+ * @returns {Extract<Event,{kind:'controller.responded'}>|undefined}
+ */
+export function acceptedAssessmentSource(events, assessment, sourceDecisionId, through = events.length) {
+  const {index,last} = controllerJournalBoundary(events, through);
+  if (last?.kind !== 'controller.responded' || !last.attemptId ||
+      last.decision.operationId !== last.operationId || last.decision.decisionId !== sourceDecisionId ||
+      !last.decision.finalAssessment || !sameRecord(last.decision.finalAssessment, assessment)) return;
+  const previous = controllerJournalBoundary(events, index);
+  const reservation = previous.last;
+  if (reservation?.kind !== 'attempt.reserved' || reservation.actionId !== last.attemptId ||
+      reservation.attemptId !== last.attemptId || reservation.operationId !== last.operationId) return;
+  for (let i = index - 1; i > previous.index; i--) {
+    const receipt = events[i];
+    if (receipt.kind === 'attempt.outcome' && receipt.outcome.attemptId === last.attemptId &&
+        receipt.operationId === last.operationId && !receipt.late &&
+        receipt.dispatchCertainty !== 'not_sent' && receipt.outcome.terminal === 'completed') return last;
+  }
 }
 
 /** @param {Operation} state */
@@ -635,6 +678,8 @@ export function applyEvent(state, event) {
     case 'operation.finished':
       if (state.status !== 'active') return reject('INVALID_PROPOSAL');
       if (state.attempts.some(item => item.status !== 'terminal')) return reject('INVALID_PROPOSAL');
+      if (event.sourceDecisionId !== undefined &&
+          !acceptedAssessmentSource(state.events,event.assessment,event.sourceDecisionId)) return reject('INVALID_PROPOSAL');
       return apply({ status: 'finished', assessment: event.assessment }, 'ASSESSMENT_RECORDED');
     case 'operation.cancelled': {
       if (state.status === 'cancelled') return duplicate;

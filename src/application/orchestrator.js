@@ -5,7 +5,7 @@ import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, acceptedAssessmentSource } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
 import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory, publicationContextItems } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
@@ -785,12 +785,7 @@ export function createOrchestrator(deps) {
    * the marked ordinary Controller stop. Do not rescan the history for each.
    * @param {Operation} state */
   function controllerBoundary(state){
-    const index=state.status==='active'?state.events.findLastIndex(event=>event.kind==='controller.responded'||
-      event.kind==='controller.invalid_proposal'||event.kind==='operation.continued'||
-      event.kind==='operation.waiting'||event.kind==='operation.finished'||event.kind==='operation.cancelled'||
-      (event.kind==='attempt.reserved'&&event.actionId===event.attemptId)||
-      (event.kind==='attempt.outcome'&&event.controllerStop)):-1;
-    return {index,last:index<0?undefined:state.events[index]};
+    return state.status==='active'?controllerJournalBoundary(state.events):{index:-1,last:undefined};
   }
 
   /** Derive only an applicable missing waiting transition. An old orphan
@@ -873,11 +868,23 @@ export function createOrchestrator(deps) {
       return last.decision.finalAssessment;
   }
 
+  /** Record provenance only when the exact admitted source is demonstrable.
+   * Missing provenance is not a new finalization gate.
+   * @param {Operation} state @param {import('../core/contracts.js').Assessment} assessment
+   * @param {string | undefined} sourceDecisionId
+   */
+  function finishAssessment(state, assessment, sourceDecisionId) {
+    const proven = sourceDecisionId !== undefined &&
+      acceptedAssessmentSource(state.events,assessment,sourceDecisionId);
+    return transition(state,{kind:'operation.finished',assessment,...(proven&&{sourceDecisionId})});
+  }
+
   /** @param {Operation} state */
   async function finishAcceptedAssessment(state) {
-    const assessment = acceptedFinalAssessment(state);
+    const boundary = controllerBoundary(state);
+    const assessment = acceptedFinalAssessment(state,boundary);
     if (!assessment || state.attempts.some(attempt=>attempt.status!=='terminal') || workers.get(state.operationId)?.size) return state;
-    return transition(state,{kind:'operation.finished',assessment});
+    return finishAssessment(state,assessment,boundary.last?.kind==='controller.responded'?boundary.last.decision.decisionId:undefined);
   }
 
   /** @param {Operation} state @param {boolean} [recoverWorkers] @param {boolean} [prefixConfirmed] */
@@ -2462,7 +2469,7 @@ export function createOrchestrator(deps) {
               // authority, but cannot settle any still-live Attempt.
               if (assessment && !live.size && (!value.waitPolicy || !round.selected.some(action =>
                 !state.attempts.some(attempt => attempt.actionId === action.actionId && attempt.status === 'terminal') &&
-                acceptedWorkerAllowed(state, action.actionId)))) return transition(state, { kind: 'operation.finished', assessment });
+                acceptedWorkerAllowed(state, action.actionId)))) return finishAssessment(state, assessment, value.decisionId);
               if (assessment && value.waitPolicy && acceptedFinalAssessment(state)) {
                 // All admitted attempts were terminal before the Decision.
                 // Any remaining task here is technical cleanup, not work the
