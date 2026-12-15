@@ -3532,6 +3532,12 @@ test('C30-R9 T17-T19 closes actual background Worker but preserves idle waiting 
 }));
 
 // In-process SDK + real scoped Store, with deterministic test-side barriers.
+// Follow the Controller's explicit latest-user reference, not the initial objective.
+function latestControllerText(inv){
+  const latest=inv.context.find(item=>item.ref==='host:invocation-context')?.value?.userTurns?.latest?.ref;
+  return inv.context.find(item=>item.ref===latest)?.value;
+}
+
 async function sessionCloseCase(name,run,options={}){
   return withOwnedRun(name,async cwd=>{
     const {serveAcp}=await import('../../src/hosts/acp.js');
@@ -3551,7 +3557,7 @@ async function sessionCloseCase(name,run,options={}){
       frames.push(frame);controller.enqueue(frame);
     }}))});
     const remote=client().onNotification(c.session.update,({params})=>{messages.push(params);options.onUpdate?.(params);}).connect(ndJsonStream(input.writable,out.readable));
-    const send=(id,text,requestId,signal)=>remote.agent.request(a.session.prompt,{sessionId:id,prompt:[{type:'text',text}],_meta:{roleOrchestrator:{requestId}}},signal?{cancellationSignal:signal,stopWaitingOnCancel:false}:undefined);
+    const send=(id,text,requestId,signal,extra={})=>remote.agent.request(a.session.prompt,{sessionId:id,prompt:[{type:'text',text}],_meta:{roleOrchestrator:{requestId,...extra}}},signal?{cancellationSignal:signal,stopWaitingOnCancel:false}:undefined);
     const create=async()=> (await remote.agent.request(a.session.new,{cwd,mcpServers:[]})).sessionId;
     const load=id=>remote.agent.request(a.session.load,{sessionId:id,cwd,mcpServers:[]});
     const close=id=>remote.agent.request(a.session.close,{sessionId:id});
@@ -3677,7 +3683,7 @@ for(const fault of ['before','after'])test('C30-R9 T34-T35 failed cancellation '
     await load(id);assert.equal((await send(id,'next','next')).stopReason,'end_turn');
   },{
     respond:async inv=>{
-      if(inv.context[0].value!=='hold')return (await import('../fixtures/application.js')).final(inv);
+      if(latestControllerText(inv)!=='hold')return (await import('../fixtures/application.js')).final(inv);
       held.resolve();
       await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
       return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
@@ -3739,7 +3745,7 @@ for(const mode of ['early','active','close-race'])test('C30-R9 T41-T45 native RP
         return settings(...args);
       }}),
       respond:async inv=>{
-        const text=inv.context[0].value;
+        const text=latestControllerText(inv);
         if(text==='peer'||text==='hold'){
           if(text==='peer')held.resolve();else gate.entered.resolve();
           await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
@@ -3895,7 +3901,7 @@ test('C30-R9 T22/T33 late provider reply cannot mutate a reloaded attachment or 
     const oldJournal=await journal(id),cancelled=await store.load(oldId);
     assert.equal(cancelled.cancellation,'client');
     await load(id);
-    assert.equal((await send(id,'fresh','new')).stopReason,'end_turn');
+    assert.equal((await send(id,'fresh','new',undefined,{newOperation:true})).stopReason,'end_turn');
     const newId=fx.invocations[1].operationId,saved=await store.load(newId),accepted=await journal(id);
     late.resolve();await returned.promise;
     // Drive another ordinary SDK request after the old callback is released.
@@ -3909,7 +3915,7 @@ test('C30-R9 T22/T33 late provider reply cannot mutate a reloaded attachment or 
     cleanup:()=>late.resolve(),
     respond:async inv=>{
       const {final}=await import('../fixtures/application.js');
-      if(inv.context[0].value!=='hold')return final(inv);
+      if(latestControllerText(inv)!=='hold')return final(inv);
       held.resolve();await late.promise;
       const {assessment}=await import('../fixtures/core.js');
       returned.resolve();
@@ -4080,8 +4086,8 @@ for(const fault of ['error','drain','both','eof'])test('C30-R9.1 M01-M10 accepte
         return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
       }
       if(inv.kind==='delegate')return {dispatchCertainty:'sent',outcome:coreOutcome(inv.attemptId),output:'fast done'};
-      if(inv.context[0].value==='first')return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
-      if(inv.context[0].value==='peer'){
+      if(latestControllerText(inv)==='first')return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
+      if(latestControllerText(inv)==='peer'){
         peerHeld.resolve(inv.operationId);
         await Promise.race([peerRelease.promise,new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}))]);
       }
@@ -4540,7 +4546,7 @@ for(const fault of ['before','after','twice','eof'])test('C30-R9.1 J01-J04/J06-J
         return result;
       }}),
       respond:async inv=>{
-        if(inv.context[0].value==='hold'){
+        if(latestControllerText(inv)==='hold'){
           held.resolve();await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
           return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
         }
@@ -4845,9 +4851,9 @@ for(const mode of ['finished','background','background-invoke','background-artif
     }}),
     respond:async inv=>{
       const {final}=await import('../fixtures/application.js');
-      if(inv.kind==='controller'&&inv.context[0].value==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
-      if(inv.kind==='controller'&&mode==='failed-cancel'&&inv.context[0].value==='work'){providerHeld.resolve();await providerRelease.promise;return final(inv);}
-      if(background&&inv.kind==='controller'&&inv.context[0].value==='work'){
+      if(inv.kind==='controller'&&latestControllerText(inv)==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
+      if(inv.kind==='controller'&&mode==='failed-cancel'&&latestControllerText(inv)==='work'){providerHeld.resolve();await providerRelease.promise;return final(inv);}
+      if(background&&inv.kind==='controller'&&latestControllerText(inv)==='work'){
         if(++controllerCount===1){
           const additions=['fast','slow'].map(actionId=>({kind:'delegate',actionId,profileId:actionId==='slow'?slowProfile.profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
           return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
@@ -4930,7 +4936,7 @@ test('C33-R1 stale foreground Stop preserves queued Worker on active continuatio
     async respond(inv){
       const {final}=await import('../fixtures/application.js');
       if(inv.kind==='controller'){
-        if(inv.context[0].value==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
+        if(latestControllerText(inv)==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
         if(++controllers===1)return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
         if(controllers===2){
           const additions=['first','slow'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',
