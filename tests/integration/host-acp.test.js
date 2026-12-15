@@ -2095,7 +2095,7 @@ test('C30-R3 T07-T13 pending question identity is retained across journal failur
     await submit('create question','next');
     const next=await store.load(id);assert.equal(next.waiting.kind,'question');
     assert.equal((await read()).requests.find(r=>r.requestId==='none').questionId,null);
-    await assert.rejects(submit('ordinary continuation','none'),/Question is missing, closed/);
+    await assert.rejects(submit('ordinary continuation','none'),e=>e.data?.code==='STORE_CONFLICT'&&e.message==='Operation generation changed; send a new request');
     assert.deepEqual(await store.load(id),next);
     assert.equal(fixture.invocations.length,4);
   }finally{fs.promises.rename=rename;fs.promises.open=open;syncBuiltinESMExports();await link.close();await fixture.api.close();await store.close();}
