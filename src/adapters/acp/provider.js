@@ -416,6 +416,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // Keep opaque native payload as text to avoid recursive decoding of unbounded shapes.
       publish({ ref: 'acp-update-' + ++line, sourceId: update.toolCallId, kind: 'provider_tool', completeness: 'complete',
         native: { eventKind: update.sessionUpdate, nativeToolCallId: update.toolCallId,
+          ...(sessionId&&{namespace:sessionId}),
+          ...(Array.isArray(update.content)&&update.content.length<=8&&{contentKinds:[...new Set(update.content.map(item=>item.type))]}),
           ...(typeof title === 'string' && {title}),
           ...(typeof kind === 'string' && {kind}),
           ...(typeof update.status === 'string' && {status: update.status}),
