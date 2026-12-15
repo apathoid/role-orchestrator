@@ -5223,7 +5223,7 @@ test('C35-R2 pending ACP question survives a delayed original Worker receipt and
       }
       if(++turn===1)return final(inv,{finalAssessment:undefined,
         additions:[{actionId:'original',kind:'delegate',profileId:'primary',objective:'Original Worker',expectedResult:'report',contextRefs:[],dependsOn:[]}],
-        waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'original'}]}}});
+        waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'original'}]}});
       if(turn===2)return final(inv,{finalAssessment:undefined,clarification:{question:'Proceed?'}});
       return final(inv);
     },
