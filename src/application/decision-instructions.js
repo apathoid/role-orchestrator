@@ -17,8 +17,8 @@ Do not combine finalAssessment with additions, clarification or nextController. 
 Do not combine waitPolicy with nextController.continue:true. A reasoningLevel alone needs a separate reason for the next turn.
 Wait targets must be nonempty. acceptedActionIds must name terminal Actions.
 retryOf and retryBasis appear together; a new Action uses a fresh actionId.
-contextRequest needs continue:true plus a ref or cursor/workCursor. Requested refs must be unique;
-0 starts a traversal; a subsequent page uses the returned {revision,index}, not a numeric offset.`;
+contextRequest needs continue:true plus refs, cursor/workCursor or query. Requested refs must be unique.
+0 starts a traversal; copy nextCursor unchanged and repeat the same query for filtered pages.`;
 
 // The legacy Decision reference retains its original standalone guidance.
 // ControllerIntent already describes Requirement.reason in the shared input description.
@@ -33,7 +33,9 @@ Optional fields (omit when absent; do not use null): acceptedActionIds: string[]
   clarification: {question: non-empty string}, finalAssessment: Assessment, findings: Finding[],
   nextController: {reasoningLevel?: string, continue?: true,
     contextRequest?: {refs?: (string|{revision:number,index:number}|{ref:string|{revision:number,index:number},offset:number})[],
-      cursor?:0|{revision:number,index:number}, workCursor?:0|{revision:number,index:number}}}.
+      cursor?:0|{revision:number,index:number,queryKey?:string}, workCursor?:0|{revision:number,index:number},
+      query?:{nativeToolCallId?:string,relatedTo?:string|{revision:number,index:number},nativeKind?:string,eventKind?:string,titleContains?:string,contentKinds?:string[],status?:string,completeness?:string,source?:string,attemptId?:string,recordKind?:string,direction?:"newest"|"oldest",limit?:number,previewBytes?:number}}}.
+Optional contextRequest.query filters saved records by metadata (AND, contentKinds ANY), relatedTo selects the same native call, previewBytes requests a prefix.
 Action: {actionId: fresh string, kind: "delegate", objective: string, profileId: string,
   contextRefs: string[], dependsOn: {actionId: string, kind: "after_terminal" | "after_model_acceptance"}[],
   expectedResult: string, roleId?: string, reasoningLevel?: string, skills?: string[],

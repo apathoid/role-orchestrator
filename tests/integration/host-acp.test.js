@@ -5046,7 +5046,7 @@ for(const mode of ['inline','notices','unsupported'])test('C34R3 publication is 
   }finally{await reopened.close();}
 }));
 
-test('C35-R1 pending ACP continuation cannot cross a newer cancellation event in the same generation',{timeout:15000},async()=>{
+for(const technical of [false,true])test('C35-R1 pending ACP continuation cannot cross a newer cancellation event in the same generation: '+(technical?'technical':'question'),{timeout:15000},async()=>{
   const held=Promise.withResolvers(),released=Promise.withResolvers();
   let armed=false;
   await sessionCloseCase('C35R1-pending-cancellation',async({store,fx,send,create,journal})=>{
@@ -5074,6 +5074,6 @@ test('C35-R1 pending ACP continuation cannot cross a newer cancellation event in
   },{
     cleanup:()=>released.resolve(),
     wrapApi:api=>({async resume(...args){if(armed){armed=false;held.resolve();await released.promise;}return api.resume(...args);}}),
-    respond:(inv,count)=>import('../fixtures/application.js').then(({final})=>count===1?final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}}):final(inv)),
+    respond:(inv,count)=>import('../fixtures/application.js').then(({final})=>count===1?(technical?{dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})}:final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}})):final(inv)),
   });
 });

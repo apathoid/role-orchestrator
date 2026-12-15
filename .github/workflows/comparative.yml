@@ -46,6 +46,8 @@ jobs:
         run: nix develop --no-update-lock-file --command node --expose-gc scripts/c34r1-knowledge-comparison.mjs
       - name: C35 matched ordinary continuation and context projection
         run: nix develop --no-update-lock-file --command node --expose-gc scripts/c35-context-comparison.mjs
+      - name: C35-R1 review baseline and retrieval wire comparison
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c35r1-review-comparison.mjs
       - name: Verify committed lock files unchanged
         if: always()
         run: git diff --exit-code -- flake.lock package-lock.json

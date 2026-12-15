@@ -21,7 +21,7 @@ await withOwnedRun('C35-comparison',async directory=>{
   async function measure(build,turns){
     const {fixture,core,renderer,snapshot}=build,states=new Map();
     const counts={invocations:0,opens:0,closes:0,loads:0,commits:0,snapshotWriteBytes:0,contextBytes:0,promptBytes:0,
-      sampledHeap:0,sampledRss:0,projectedAssessments:0};
+      sampledHeap:0,sampledRss:0,projectedAssessments:0,instructionBytes:0};
     const coverage=[];
     function sample(){const m=process.memoryUsage();counts.sampledHeap=Math.max(counts.sampledHeap,m.heapUsed);counts.sampledRss=Math.max(counts.sampledRss,m.rss);}
     const store={async open(){},async close(){},async list(){return [...states.values()].map(s=>snapshot.decodeSnapshot(s).value);},
@@ -29,7 +29,7 @@ await withOwnedRun('C35-comparison',async directory=>{
       async commit(id,revision,next){counts.commits++;const old=states.get(id);if((old===undefined?null:snapshot.decodeSnapshot(old).value.revision)!==revision)return {kind:'conflict'};
         const s=snapshot.encodeSnapshot(next);counts.snapshotWriteBytes+=Buffer.byteLength(s);states.set(id,s);sample();return {kind:'committed'};}};
     const env=fixture.setup({store,maxInvocations:turns+2,idPrefix:'matched-',open(){counts.opens++;},close(){counts.closes++;},
-      respond(inv,n,observe){counts.invocations++;counts.contextBytes+=bytes(inv.context);counts.promptBytes+=Buffer.byteLength(renderer.renderInvocationPrompt(inv,'matched C35 fixture'));
+      respond(inv,n,observe){counts.invocations++;counts.contextBytes+=bytes(inv.context);counts.promptBytes+=Buffer.byteLength(renderer.renderInvocationPrompt(inv,'matched C35 fixture',parts=>{counts.instructionBytes+=parts.instructionBytes;}));
         const items=inv.context.map(i=>[i.ref,i.completeness,i.excerpt!==undefined]);coverage.push(items);
         for(const item of inv.context){const link=item.value?.sharedAssessmentBody;if(!link)continue;
           counts.projectedAssessments++;const target=inv.context.find(i=>i.ref===link.ref);assert.ok(target&&target.completeness==='complete'&&target.value?.[link.field]);}
@@ -72,9 +72,11 @@ await withOwnedRun('C35-comparison',async directory=>{
     for(const key of ['invocations','opens','closes','loads','commits','events'])assert.equal(b.metrics[key],a.metrics[key],key+' at '+turns);
     assert.deepEqual(b.coverage,a.coverage);
     assert.ok(b.metrics.contextBytes<=a.metrics.contextBytes);
-    assert.ok(b.metrics.promptBytes<=a.metrics.promptBytes);
-    if(turns===1){assert.equal(b.metrics.promptBytes,a.metrics.promptBytes);assert.equal(b.metrics.projectedAssessments,0);}
+    // Charge actual guidance bytes separately; require the data projection gain
+    // to remain independently observable, including the short unused path.
+    assert.ok(b.metrics.promptBytes-b.metrics.instructionBytes<=a.metrics.promptBytes-a.metrics.instructionBytes);
+    if(turns===1){assert.equal(b.metrics.promptBytes-b.metrics.instructionBytes,a.metrics.promptBytes-a.metrics.instructionBytes);assert.equal(b.metrics.projectedAssessments,0);}
     else assert.ok(b.metrics.projectedAssessments>0&&b.metrics.promptBytes<a.metrics.promptBytes);
-    console.log('C35_DELTA '+JSON.stringify({turns,promptBytes:b.metrics.promptBytes-a.metrics.promptBytes,contextBytes:b.metrics.contextBytes-a.metrics.contextBytes,snapshotWriteBytes:b.metrics.snapshotWriteBytes-a.metrics.snapshotWriteBytes}));
+    console.log('C35_DELTA '+JSON.stringify({turns,promptBytes:b.metrics.promptBytes-a.metrics.promptBytes,contextBytes:b.metrics.contextBytes-a.metrics.contextBytes,snapshotWriteBytes:b.metrics.snapshotWriteBytes-a.metrics.snapshotWriteBytes,instructionBytes:b.metrics.instructionBytes-a.metrics.instructionBytes}));
   }
 });
