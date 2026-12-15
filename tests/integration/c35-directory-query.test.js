@@ -238,3 +238,57 @@ test('C35-R2 actual non-MCP sparse and partially packed pages traverse a frozen 
     assert.deepEqual(env.respondErrors,[]);
   }finally{await env.api.close();}
 });
+
+test('C35-R2 complete-prefix relatedTo excludes metadata acquired after its original revision',()=>{
+  const initial={...event(1,[row('anchor'),row('sibling')]),outcome:outcome('a',{outputRefs:[{ref:'late',kind:'output',source:'provider_reported'}]})};
+  const base=withEvents([initial]),updated=withEvents([initial,event(2,[row('late')])]);
+  const q={relatedTo:{revision:1,index:0},direction:'oldest',limit:1};
+  const first=localScope(base).list(0,q);
+  assert.equal(first.kind,'available');assert.equal(first.items[0].ref,'anchor');
+  const next=localScope(updated,[],'other').list(first.nextCursor,q);
+  assert.equal(next.kind,'available');assert.deepEqual(next.items.map(i=>i.ref),['sibling']);
+  if(next.nextCursor){const tail=localScope(updated).list(next.nextCursor,q);assert.equal(tail.kind,'available');assert.deepEqual(tail.items,[]);assert.equal(tail.nextCursor,undefined);}
+  assert.deepEqual(localScope(updated).list(0,{...q,limit:12}).items.map(i=>i.ref),['anchor','sibling','late']);
+});
+
+test('C35-R2 ControllerIntent combines explicit ranges, workMap and query, then traverses an unfiltered prefix',{timeout:15000},async()=>{
+  let wanted,expected=[],seen=[],done=false;
+  const query={titleContains:'match',direction:'oldest',limit:1,previewBytes:24};
+  const env=setup({maxInvocations:18,context:{controllerMaxBytes:65536},respond(inv,count,observe){
+    const host=inv.context.find(i=>i.ref==='host:invocation-context').value;
+    const intent=nextController=>({dispatchCertainty:'sent',outcome:outcome(inv.attemptId),
+      controllerDeclaration:{kind:'intent',value:{nextController}}});
+    const page=inv.context.find(i=>i.ref.startsWith('host:history-page:'))?.value;
+    if(count===1){
+      for(let i=0;i<53;i++){
+        const ref=observe({ref:'record-'+i,kind:'provider_tool',sourceId:'native-'+i,completeness:'complete',value:'payload-'+i,
+          native:{title:i===5?'match':'other',namespace:'native-session',nativeToolCallId:'call-'+i}});
+        if(i===5)wanted=ref;
+      }
+      return intent({continue:true,contextRequest:{refs:[{ref:wanted,offset:2}],workCursor:0,query}});
+    }
+    if(count===2){
+      assert.equal(page.kind,'available');assert.deepEqual(page.items.map(i=>i.ref),[wanted]);
+      const chunk=inv.context.find(i=>i.ref.startsWith('host:history-chunk:'));
+      assert.equal(chunk.value.requestedRef,wanted);assert.equal(chunk.value.offset,2);
+      assert.equal(Buffer.from(chunk.value.base64,'base64').toString('utf8'),'yload-5');
+      assert.ok(host.workMap.cursor);assert.equal(host.workMap.cursor.index,0);
+      return intent({continue:true,contextRequest:{cursor:0}});
+    }
+    assert.equal(page.kind,'available');
+    if(count===3){
+      let all=inv.contextAccess.list(page.cursor);
+      for(;;){assert.equal(all.kind,'available');expected.push(...all.items.map(i=>i.ref));if(!all.nextCursor)break;all=inv.contextAccess.list(all.nextCursor);}
+    }
+    seen.push(...page.items.map(i=>i.ref));
+    assert.deepEqual(seen,expected.slice(0,seen.length));
+    observe({ref:'added-'+count,kind:'provider_tool',sourceId:'native-new',completeness:'complete',value:'new'});
+    if(page.nextCursor)return intent({continue:true,contextRequest:{cursor:page.nextCursor}});
+    assert.deepEqual(seen,expected);assert.ok(count>3);done=true;return final(inv);
+  }});
+  try{
+    const result=await(await env.api.submit(request())).completion;
+    assert.equal(result.status,'finished',env.respondErrors.map(x=>x.stack??String(x)).join('\n'));
+    assert.ok(done);assert.deepEqual(env.respondErrors,[]);
+  }finally{await env.api.close();}
+});
