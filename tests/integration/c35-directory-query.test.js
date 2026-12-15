@@ -178,6 +178,12 @@ test('C35-R2 row budget includes scanIndex and optional previews at exact UTF-8 
     assert.deepEqual(result.receivedSequence,{revision:1,index:0});
   }
   assert.ok(exact>0,'fixture reaches actual old row boundary');
+  const observations=Array.from({length:513},(_,i)=>row(i===512?'漢字"\\'.repeat(140):'other-'+i,'id',i===512?'wanted':'other'));
+  const port=localScope(withEvents([event(1,observations)]));
+  const q={titleContains:'wanted',direction:'oldest',previewBytes:1024};
+  const sparse=port.list(0,q);assert.equal(sparse.items.length,0);assert.equal(sparse.scanned,512);
+  const found=port.list(sparse.nextCursor,q);assert.equal(found.items.length,1);
+  assert.ok(found.items[0].scanIndex>512);assert.ok(Buffer.byteLength(JSON.stringify(found.items[0]))<=1024);
 });
 
 test('C35-R2 actual independent Worker publication ACKs cannot change or transfer an invocation-local directory',{timeout:15000},async()=>{

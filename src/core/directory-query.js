@@ -40,7 +40,8 @@ export const liveQueryCursor=record({start:count,total:count,index:count,queryKe
 const viewKey=(value,path)=>typeof value==='string'&&/^(local|scope):[a-f0-9]{64}$/u.test(value)?value:invalid(path,'a returned history view key');
 const historyPageFields={...contextPositionFields,viewKey:optional(viewKey)};
 export const historyQueryCursor=record({...historyPageFields,queryKey:key});
-const historyPagePosition=record(historyPageFields);
+export const historyCursorHint='Omit the cursor where optional or use 0 for a fresh traversal; use {revision, index} (non-negative safe integers) for a journal-prefix traversal. Other non-negative safe integers decode for legacy Decisions but are not valid retrieval cursors.';
+const historyPagePosition=record(historyPageFields,historyCursorHint+' Preserve any returned viewKey.');
 /** @param {unknown} value @param {string} path */
 export const historyListCursor=(value,path)=>typeof value==='number'?count(value,path):
   value&&typeof value==='object'&&Object.hasOwn(value,'queryKey')?historyQueryCursor(value,path):historyPagePosition(value,path);

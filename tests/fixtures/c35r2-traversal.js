@@ -9,7 +9,7 @@ const bytes=value=>Buffer.byteLength(JSON.stringify(value));
 // Actual coordinator, publication ACK and model-selected continuation.
 // Baseline comparison retains the same workload and expected difference.
 export async function publicationTraversal(localBinding=true){
-  const entered=Promise.withResolvers(),allowForeign=Promise.withResolvers(),foreign=Promise.withResolvers(),release=Promise.withResolvers();
+  const entered=Promise.withResolvers(),allowForeign=Promise.withResolvers(),foreign=Promise.withResolvers(),release=Promise.withResolvers(),bPublished=Promise.withResolvers();
   let ready=0,published=0,turn=0,localPage,localNext,localOrdinary,initial,fullPage;
   const query={recordKind:'finding',direction:'oldest',limit:1};
   const metrics={loads:0,lists:0,commits:0,snapshotReadBytes:0,snapshotWriteBytes:0,acknowledged:0,invocations:0,requestBytes:0,responseBytes:0};
@@ -37,14 +37,16 @@ export async function publicationTraversal(localBinding=true){
         if(++ready===2)entered.resolve();
         await allowForeign.promise;
         try{
+          if(inv.actionId==='c')await bPublished.promise;
           await publish(['foreign-'+inv.actionId]);
+          if(inv.actionId==='b')bPublished.resolve();
           assert.equal((await inv.contextAccess.fetch('finding:foreign-'+inv.actionId)).kind,'available');
           const other=inv.actionId==='b'?'c':'b';
           assert.equal((await inv.contextAccess.fetch('finding:foreign-'+other)).reason,'denied');
           const p=list(0,query);
           assert.deepEqual(p.items.map(x=>x.ref),['finding:foreign-'+inv.actionId]);
           if(localBinding)assert.match(p.cursor.viewKey,/^local:/);
-        }finally{if(++published===2)foreign.resolve();}
+        }finally{if(inv.actionId==='b')bPublished.resolve();if(++published===2)foreign.resolve();}
         await release.promise;
       }
       return {outcome:outcome(inv.attemptId),dispatchCertainty:'sent'};
@@ -100,5 +102,5 @@ export async function publicationTraversal(localBinding=true){
     assert.equal(metrics.acknowledged,5-1); // two Workers and two Controller calls
     assert.equal(metrics.invocations,6);
     return {...metrics,events:saved.events.length,elapsedMs:performance.now()-start,cpu:process.cpuUsage(cpu),heapUsed:process.memoryUsage().heapUsed,rss:process.memoryUsage().rss,fullRefs:expected};
-  }finally{entered.resolve();allowForeign.resolve();foreign.resolve();release.resolve();await env.api.close();}
+  }finally{entered.resolve();allowForeign.resolve();foreign.resolve();release.resolve();bPublished.resolve();await env.api.close();}
 }

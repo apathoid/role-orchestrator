@@ -1,5 +1,5 @@
 import { findings } from './finding.js';
-import {contextPositionFields,historyDirectoryQuery,historyListCursor} from './directory-query.js';
+import {contextPositionFields,historyDirectoryQuery,historyListCursor,historyCursorHint} from './directory-query.js';
 import { arrayOf, count, decode, id, invalid, jsonValue, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 
 /**
@@ -95,8 +95,7 @@ export const followup=(input,path)=>{const value=followupFields(input,path);vali
 // rejection conditions. The position fields and their checks remain shared.
 const referenceForm = 'a non-empty reference string or an object {revision, index} (non-negative safe integers)';
 const referencePosition = record(contextPositionFields, 'A reference may be ' + referenceForm + '.');
-const cursorPosition = record(contextPositionFields,
-  'Omit the cursor where optional or use 0 for a fresh traversal; use {revision, index} (non-negative safe integers) for a journal-prefix traversal. Other non-negative safe integers decode for legacy Decisions but are not valid retrieval cursors.');
+const cursorPosition = record(contextPositionFields,historyCursorHint);
 const selectionPosition = record(contextPositionFields,
   'A selection may be ' + referenceForm + ', or an object {ref, offset} where ref has either reference form and offset is a non-negative safe integer.');
 /** Journal-prefix page cursor. Legacy nonzero numbers decode for persisted Decisions;
