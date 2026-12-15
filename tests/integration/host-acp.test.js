@@ -3179,7 +3179,7 @@ for(const scenario of ['canonical-before','conflict-after','contenders','default
     assert.equal((await send(B,'different','next',{newOperation:true})).stopReason,'end_turn');
     const confirmed=await journal();
     barrier.release.resolve();
-    await assert.rejects(pending,e=>e.code===-32602&&e.message==='Accepted request identity conflict');
+    await assert.rejects(pending,e=>e.code===-32602&&e.message==='Request id reused');
     assert.equal(settlements,1);assert.equal(A.fx.invocations.length,0);assert.equal(B.fx.invocations.length,1);
     assert.deepEqual(await journal(),confirmed);
   }else if(scenario==='default-changed'){

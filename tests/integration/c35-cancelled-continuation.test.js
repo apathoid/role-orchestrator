@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {admitActions} from '../../src/core/action-graph.js';
 import {applyEvent,createOperation,acceptedWorkerAllowed,canPublishFindings,resourceSnapshot} from '../../src/core/operation.js';
 import {decodeSnapshot,encodeSnapshot} from '../../src/core/snapshot.js';
 import {operationWorkMap,operationHistory} from '../../src/application/controller-context.js';
@@ -172,4 +173,16 @@ test('C35-R1 first cancellation provenance is stable across generations, rejecti
   assert.equal(rows.find(r=>r.actionId==='later').cancellation,'shutdown');
   assert.equal(rows.find(r=>r.actionId==='explicit').cancellation,'superseded');
   assert.equal(rows.find(r=>r.actionId==='rejected').status,'rejected');
+});
+
+test('C35-R1 permanently withdrawn prerequisites reject their dependents but preserve independent admissions',()=>{
+  const child=(actionId,dependency,kind='after_terminal')=>({...action,actionId,dependsOn:[{actionId:dependency,kind}]});
+  const independent={...action,actionId:'independent'};
+  const withdrawn=new Set([action.actionId]);
+  const proposed=[child('first',action.actionId),child('second','first'),child('accepted-edge',action.actionId,'after_model_acceptance'),independent];
+  const actual=admitActions([action],proposed,withdrawn);
+  assert.deepEqual(actual.map(a=>a.kind),['rejected','rejected','rejected','accepted']);
+  assert.ok(actual.slice(0,3).every(a=>a.reason==='unavailable_dependency'));
+  assert.equal(actual[3].action.actionId,'independent');
+  assert.equal(admitActions([action],[child('historical-result',action.actionId)])[0].kind,'accepted');
 });

@@ -352,7 +352,7 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
   const firstAttemptByAction = new Map();
   /** @type {Map<string, Extract<import('../core/operation.js').Event, {kind: 'action.cancelled' | 'action.rejected' | 'action.deferred'}>>} */
   const dispositions = new Map();
-  /** @type {Map<string, import('../core/operation.js').CancellationSource>} */
+  /** @type {Map<string, import('../core/contracts.js').CancellationSource>} */
   const operationCancellations=new Map();
   /** @type {Set<string>} */
   const awaitingCancellation=new Set();
