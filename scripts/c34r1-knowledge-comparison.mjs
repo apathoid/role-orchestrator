@@ -14,7 +14,7 @@ const versions=[['B','4ea9d86b5d5fd791ef8a8a3d197a566d321a54c2'],
   ['R2','fd2f982c654aa193e3f29778ec82b54d09fbd23e'],
   ['R3','0c54bc90c42e8866e4592952ac93006632913628'],
   ['R4','fce55b25a95c919823a6f8a404e0df045cebe998'],
-  ['R5',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
+  ['R5','f2ea5894f4c2d1d7915f52df236afbc1d4026a19']];
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const size=value=>Buffer.byteLength(JSON.stringify(value));
 const note=(id,ref)=>({findingId:id,subject:'fixture',claim:'Saved source '+id,supports:[ref]});
@@ -22,8 +22,8 @@ const rounds=12;
 await withOwnedRun('C34R1-comparison',async directory=>{
   const builds=[];
   for(const [label,sha] of versions){
-    const dir=label==='R5'?root:join(directory,label);
-    if(label!=='R5'){
+    const dir=join(directory,label);
+    {
       await fs.mkdir(dir);
       execFileSync('tar',['-xf','-','-C',dir],{input:execFileSync('git',['archive',sha],{maxBuffer:32*1024*1024})});
       await fs.symlink(resolve(root,'node_modules'),join(dir,'node_modules'),'dir');

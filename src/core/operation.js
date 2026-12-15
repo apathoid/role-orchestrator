@@ -165,7 +165,7 @@ export function pendingControllerDecision(events,through=events.length){
   const dispatched=new Set(),outcomes=new Set();
   for(let i=through-1;i>=0;i--){
     const event=events[i];
-    if(event.kind==='operation.continued')return undefined;
+    if(event.kind==='operation.continued'||event.kind==='operation.cancelled')return undefined;
     if(event.kind==='controller.responded')return event.decision.nextController?event.decision:undefined;
     if(event.kind==='operation.recovered'){recovered=true;outcomes.clear();}
     if(event.kind==='attempt.dispatched')dispatched.add(event.attemptId);
@@ -199,13 +199,27 @@ function withdrawsAction(event, actionId) {
     (event.kind === 'controller.responded' && event.decision.cancellations.includes(actionId));
 }
 
+/** A cancellation closes every earlier admission, including work with no
+ * Attempt. Neither a duplicate declaration nor a later wait target can
+ * reactivate that Action identity. Ordinary generations are not fences.
+ * @param {readonly Event[]} events @param {string} actionId
+ */
+export function workerAuthorityWithdrawn(events,actionId){
+  let admitted=false;
+  return events.some(event=>{
+    if(event.kind==='controller.responded'&&event.admissions?.some(item=>
+      item.kind==='accepted'&&item.action.actionId===actionId))admitted=true;
+    return withdrawsAction(event,actionId)||(event.kind==='action.rejected'&&event.actionId===actionId)||
+      (admitted&&event.kind==='operation.cancelled');
+  });
+}
+
 /** @param {Operation} state @param {string} actionId */
 export function acceptedWorkerAllowed(state, actionId) {
   if (state.status !== 'active' && !controllerFailureWaiting(state)) return false;
   return state.events.some(event => event.kind === 'controller.responded' &&
     event.admissions?.some(item => item.kind === 'accepted' && item.action.actionId === actionId)) &&
-    !state.events.some(event => withdrawsAction(event, actionId) ||
-      (event.kind === 'action.rejected' && event.actionId === actionId));
+    !workerAuthorityWithdrawn(state.events,actionId);
 }
 
 /** Durable admission fence for an already active native invocation.
@@ -219,8 +233,7 @@ export function canPublishFindings(state,attemptId){
     (attempt.generation===state.generation||state.events.some(event=>event.kind==='controller.responded'&&
       event.admissions?.some(item=>item.kind==='accepted'&&item.action.actionId===attempt.actionId)))&&
     !attempt.cancellation&&state.status!=='cancelled'&&state.status!=='finished'&&
-    (attempt.actionId===attempt.attemptId||!state.events.some(item=>withdrawsAction(item,attempt.actionId)||
-      (item.kind==='action.rejected'&&item.actionId===attempt.actionId))));
+    (attempt.actionId===attempt.attemptId||!workerAuthorityWithdrawn(state.events,attempt.actionId)));
 }
 
 /** The durable generation predicate is shared by reducer and snapshot.
@@ -587,7 +600,7 @@ export function applyEvent(state, event, finalSourceCandidate) {
       if (event.actionId === event.attemptId) {
         if (event.reasoningDecisionId !== pendingReasoning?.decisionId) return reject('INVALID_PROPOSAL');
       } else if (event.reasoningDecisionId !== undefined) return reject('INVALID_PROPOSAL');
-      if (state.events.some(item => withdrawsAction(item, event.actionId))) return reject('CANCELLED');
+      if (workerAuthorityWithdrawn(state.events,event.actionId)) return reject('CANCELLED');
       if (state.status !== 'active' && (event.actionId === event.attemptId ||
           !acceptedWorkerAllowed(state, event.actionId))) {
         return reject(state.status === 'cancelled' ? 'CANCELLED' : 'INVALID_PROPOSAL');
@@ -605,7 +618,7 @@ export function applyEvent(state, event, finalSourceCandidate) {
     case 'attempt.dispatched':
       if (!attempt || attempt.status !== 'reserved') return reject('INVALID_PROPOSAL');
       if (state.status === 'cancelled' || attempt.cancellation ||
-          (attempt.actionId !== attempt.attemptId && state.events.some(item => withdrawsAction(item, attempt.actionId)))) return reject('CANCELLED');
+          (attempt.actionId !== attempt.attemptId && workerAuthorityWithdrawn(state.events,attempt.actionId))) return reject('CANCELLED');
       if (state.status === 'finished') return reject('INVALID_PROPOSAL');
       return apply(updateAttempt({
         ...attempt, status: 'dispatched', dispatchedAt: event.receivedAt, route: event.route, dispatchCertainty: 'unknown',
@@ -651,7 +664,8 @@ export function applyEvent(state, event, finalSourceCandidate) {
     }
     case 'controller.invalid_proposal':
       if (state.status !== 'active' || attempt?.actionId !== event.attemptId ||
-          attempt.status !== 'terminal' || attempt.outcome.terminal !== 'completed') return reject('INVALID_PROPOSAL');
+          attempt.status !== 'terminal' || attempt.outcome.terminal !== 'completed' ||
+          attempt.generation!==state.generation || attempt.cancellation) return reject('INVALID_PROPOSAL');
       if (event.result) {
         const receipt = state.events.find(item => item.kind === 'attempt.outcome' &&
           item.outcome.attemptId === event.attemptId && !item.late);
@@ -669,6 +683,7 @@ export function applyEvent(state, event, finalSourceCandidate) {
           ? duplicate : reject('IDENTITY_CONFLICT');
       }
       if (state.status !== 'active') return reject(state.status === 'cancelled' ? 'CANCELLED' : 'INVALID_PROPOSAL');
+      if (attempt && (attempt.generation!==state.generation || attempt.cancellation)) return reject('CANCELLED');
       return apply({}, 'ACCEPTED');
     }
     case 'action.cancelled': {
@@ -686,9 +701,11 @@ export function applyEvent(state, event, finalSourceCandidate) {
       if (state.status !== 'active') return reject('INVALID_PROPOSAL');
       return apply({ status: 'waiting', waiting: event.waiting }, event.waiting.kind === 'question' ? 'USER_INPUT' : event.waiting.reason.code);
     case 'operation.continued':
-      if (state.status !== 'waiting' && state.status !== 'finished') return reject('INVALID_PROPOSAL');
+      if (state.status !== 'waiting' && state.status !== 'finished' && state.status !== 'cancelled') return reject('INVALID_PROPOSAL');
+      if(state.status==='cancelled'&&(!event.trusted||event.trusted.authorityRef!==state.authorityRef||
+        state.attempts.some(item=>item.status!=='terminal'&&!item.cancellation)))return reject('CANCELLED');
       return apply({
-        ...resumeAuthority(event.trusted), status: 'active', waiting: undefined, generation: state.generation + 1,
+        ...resumeAuthority(event.trusted), status: 'active', waiting: undefined, cancellation:undefined, generation: state.generation + 1,
         transcriptRefs: [...state.transcriptRefs, event.input.requestId],
       }, 'USER_INPUT');
     case 'operation.recovered':

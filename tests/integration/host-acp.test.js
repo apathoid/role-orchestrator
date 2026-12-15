@@ -2805,7 +2805,8 @@ test('C30-R7 T01 ordinary ACP EOF cancels admitted active work and preserves ind
     // submit after cancellation, without reload or takeover.
     assert.equal((await prompt(peer.agent,one,'hold unknown effect',meta)).stopReason,'cancelled');
     assert.equal((await prompt(peer.agent,one,'after disconnect')).stopReason,'end_turn');
-    assert.equal((await journal(one)).operations.length,2);
+    assert.equal((await journal(one)).operations.length,1);
+    assert.equal((await reader.load(a1.operationId)).status,'finished');
     await peer.agent.notify(a.session.cancel,{sessionId:other});
     for(let i=0;i<500&&(await reader.load(b.operationId)).status!=='cancelled';i++)await delay(10);
     assert.equal((await reader.load(b.operationId)).status,'cancelled');
@@ -2931,13 +2932,13 @@ test('C30-R8 T01 actual crashed ACP owner no longer blocks ordinary prompt after
       assert.deepEqual(await journal(sessionId),oldJournal,'redelivery does not rewrite journal');
       assert.equal((await prompt(first.agent,sessionId,'after crash '+round)).stopReason,'end_turn');
       const saved=await reader.load(before.operationId);
-      assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'orphaned');
-      assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
-      assert.equal(saved.attempts.length,before.attempts.length);
+      assert.equal(saved.status,'finished');assert.equal(saved.cancellation,undefined);
+      assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled'&&e.source==='orphaned').length,1);
+      assert.equal(saved.attempts.length,before.attempts.length+1);
       assert.ok(saved.attempts.every(a=>a.status==='terminal'));
       assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
       assert.deepEqual(saved.events.slice(0,before.events.length),before.events);
-      assert.equal((await journal(sessionId)).operations.length,oldJournal.operations.length+1);
+      assert.equal((await journal(sessionId)).operations.length,oldJournal.operations.length);
       await reader.assertOperationIdle(before.operationId);
       assert.deepEqual(await reader.load(unrelated.operationId),unrelated);
     }
@@ -3068,8 +3069,15 @@ for(const independent of [false,true])test('C30-R8.1 D02-D09 implicit admission 
       fail=false;
       assert.equal((await send(third,'next','new')).stopReason,'end_turn');
     }
-    assert.equal(renames,1);
-    assert.deepEqual(await third.store.load(id),visible);
+    if(independent){
+      assert.equal(renames,1);
+      assert.deepEqual(await third.store.load(id),visible);
+    }else{
+      const continued=await third.store.load(id);
+      assert.equal(continued.status,'finished');
+      assert.deepEqual(continued.events.slice(0,visible.events.length),visible.events);
+      assert.equal((await journal()).requests.at(-1).targetOperationId,id);
+    }
     assert.equal(third.fx.invocations.length,1);
     assert.equal((await journal()).requests.length,2);
   }finally{
@@ -3195,8 +3203,8 @@ for(const scenario of ['canonical-before','conflict-after','contenders','default
     assert.equal(A.fx.invocations.length+B.fx.invocations.length,count);
   }
   const saved=await A.store.load(id);
-  assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'orphaned');
-  assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+  assert.equal(saved.status,scenario==='conflict-after'?'cancelled':'finished');
+  assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled'&&e.source==='orphaned').length,1);
   await B.store.assertOperationIdle(id);
 }));
 
@@ -3236,9 +3244,9 @@ for(const boundary of ['outcome','settled','pending'])test('C30-R8.1 C05-C06/T36
         if(armed&&boundary==='settled'){armed=false;barrier.entered.resolve();await barrier.release.promise;}
         return result;
       },
-      async submit(...args){
+      async resume(...args){
         if(armed&&boundary==='pending'){armed=false;barrier.entered.resolve();await barrier.release.promise;}
-        return api.submit(...args);
+        return api.resume(...args);
       },
     }),
   });
@@ -3269,7 +3277,10 @@ for(const boundary of ['outcome','settled','pending'])test('C30-R8.1 C05-C06/T36
     for(const key of ['fingerprint','targetOperationId','questionId','controllerProfile','userSettings'])
       assert.deepEqual(accepted.requests[1][key],journalAtBoundary.requests[1][key]);
   }
-  assert.deepEqual(await B.store.load(id),old);
+  const continued=await B.store.load(id);
+  assert.equal(continued.status,'finished');
+  assert.deepEqual(continued.events.slice(0,old.events.length),old.events);
+  assert.equal(accepted.requests[1].targetOperationId,id);
 },{dispatched:true}));
 
 test('C30-R8.1 unavailable selected Controller is checked before orphan mutation; durable notice uses existing capability',{timeout:15000},()=>orphanAcpCase('C30R81-settings',async({connect,send,journal,id,before,original,settings})=>{
@@ -3290,7 +3301,8 @@ test('C30-R8.1 unavailable selected Controller is checked before orphan mutation
   assert.equal(notices.length,1);
   assert.equal(notices[0].description,'Some external effects may remain unknown.');
   assert.equal(notices[0]._meta.roleOrchestratorSource.operationId,id);
-  assert.equal((await A.store.load(id)).cancellation,'orphaned');
+  assert.ok((await A.store.load(id)).events.some(e=>e.kind==='operation.cancelled'&&e.source==='orphaned'));
+  assert.equal((await A.store.load(id)).status,'finished');
   assert.equal(A.fx.invocations.length,1);
 },{dispatched:true}));
 
@@ -3322,11 +3334,11 @@ test('C30-R8.1 A01-A03/A08 actual ACP restart after retiring previous Controller
     await assert.rejects(prompt(second.agent,sessionId,'hold unknown effect',meta),e=>e.data?.code==='PERMISSION_DENIED');
     assert.equal((await prompt(second.agent,sessionId,'settings')).stopReason,'end_turn');
     const saved=await reader.load(id),current=await reader.load((await journal()).requests.at(-1).operationId);
-    assert.equal(saved.cancellation,'orphaned');
+    assert.ok(saved.events.some(e=>e.kind==='operation.cancelled'&&e.source==='orphaned'));
     assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
-    assert.notEqual(current.operationId,id);
-    assert.equal(current.attempts[0].route.profileId,'replacement');
-    assert.equal(current.attempts[0].route.providerId,'new-test');
+    assert.equal(current.operationId,id);
+    assert.equal(current.attempts.at(-1).route.profileId,'replacement');
+    assert.equal(current.attempts.at(-1).route.providerId,'new-test');
     assert.equal(current.status,'finished');
     await second.close();
   }finally{
@@ -3367,7 +3379,10 @@ for(const boundary of ['settled','pending'])test('C30-R8.1 C05-C06 SIGKILL after
         assert.deepEqual(accepted.requests[1][key],published.requests[1][key]);
     }
     assert.equal(B.fx.invocations.length,1);
-    assert.deepEqual(await B.store.load(id),saved);
+    const continued=await B.store.load(id);
+    assert.equal(continued.status,'finished');
+    assert.deepEqual(continued.events.slice(0,saved.events.length),saved.events);
+    assert.equal(accepted.requests[1].targetOperationId,id);
   }finally{
     remote.close();
     if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
@@ -3383,6 +3398,8 @@ test('C30-R8.1 D08 ordinary user-cancelled target has no orphan acknowledgement 
   assert.equal((await send(A,'next','next')).stopReason,'end_turn');
   assert.equal(probes,0);
   assert.equal(A.fx.invocations.length,1);
+  assert.equal((await A.store.load(id)).status,'finished');
+  assert.equal(A.fx.invocations[0].operationId,id);
 }));
 
 test('C30-R8.1 confirmed orphan without unknown effects does not claim uncertainty',{timeout:10000},()=>orphanAcpCase('C30R81-notice-known',async({connect,send,id})=>{
@@ -3625,7 +3642,9 @@ test('C30-R9 T25 close during orphan mutation preserves settled state and fences
   const B=await connect('r9-orphan-b-');
   assert.equal((await send(B,'next','next')).stopReason,'end_turn');
   assert.equal(B.fx.invocations.length,1);
-  assert.deepEqual(await B.store.load(id),saved);
+  const continued=await B.store.load(id);
+  assert.equal(continued.status,'finished');
+  assert.deepEqual(continued.events.slice(0,saved.events.length),saved.events);
 },{dispatched:true}));
 
 for(const fault of ['before','after'])test('C30-R9 T34-T35 failed cancellation '+fault+' publication is not close ACK and explicit retry confirms',{timeout:15000},async()=>{
@@ -3920,11 +3939,11 @@ test('C30-R9 T36 SIGKILL during session close uses existing addressed orphan rec
     await load(sessionId);
     assert.equal((await send(sessionId,'next','next')).stopReason,'end_turn');
     const saved=await store.load(id);
-    assert.equal(saved.cancellation,'orphaned');
+    assert.equal(saved.status,'finished');
     assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
-    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled'&&e.source==='orphaned').length,1);
     assert.equal(fx.invocations.length,1);
-    assert.equal((await journal(sessionId)).operations.length,2);
+    assert.equal((await journal(sessionId)).operations.length,1);
     await close(sessionId);
   }finally{
     remote.close();

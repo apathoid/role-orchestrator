@@ -389,6 +389,8 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
       }
     }
   });
+  const cancellationIndex=state.events.findLastIndex(event=>event.kind==='operation.cancelled');
+  const cancellation=cancellationIndex<0?undefined:state.events[cancellationIndex];
   const existingActions = new Set(state.attempts.map(attempt => attempt.actionId));
   const attempts = state.attempts.map(attempt => {
     const first = firstAttemptByAction.get(attempt.actionId) === attempt.attemptId;
@@ -421,11 +423,12 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
   const unstarted = [...accepted].flatMap(([actionId, item]) => {
     if (existingActions.has(actionId)) return [];
     const event = dispositions.get(actionId);
-    const status = event?.kind === 'action.cancelled' ? 'cancelled' :
+    const cancelledByOperation=cancellation?.kind==='operation.cancelled'&&item.order<cancellationIndex;
+    const status = cancelledByOperation||event?.kind === 'action.cancelled' ? 'cancelled' :
       event?.kind === 'action.rejected' ? 'rejected' :
         event?.kind === 'action.deferred' ? 'deferred' : 'accepted';
     return [{ order: item.order, admissionIndex: item.admissionIndex, row: { actionId, objectiveRef: item.decisionRef, status,
-      ...(event?.kind === 'action.cancelled' ? { cancellation: event.source } :
+      ...(cancelledByOperation?{cancellation:cancellation.source}:event?.kind === 'action.cancelled' ? { cancellation: event.source } :
         event ? { code: event.code, resource: event.resource, category: event.category } : {}),
       outputRefs: [], observationRefs: [] } }];
   });
@@ -609,6 +612,12 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   const attemptedActionIds = new Set(state.attempts.map(attempt => attempt.actionId));
   const blockedActionIds = new Set(state.events.flatMap(event => event.kind === 'action.cancelled' ||
     event.kind === 'action.rejected' ? [event.actionId] : []));
+  const cancellationBoundary=state.events.findLastIndex(event=>event.kind==='operation.cancelled');
+  if(cancellationBoundary>=0)for(let index=0;index<cancellationBoundary;index++){
+    const event=state.events[index];
+    if(event.kind==='controller.responded')for(const entry of event.admissions??[])
+      if(entry.kind==='accepted')blockedActionIds.add(entry.action.actionId);
+  }
   /** @param {string} actionId */
   const currentAction=actionId=>pendingActionIds.has(actionId) ||
     (!attemptedActionIds.has(actionId)&&!blockedActionIds.has(actionId));

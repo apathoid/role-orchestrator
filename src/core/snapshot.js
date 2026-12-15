@@ -177,6 +177,8 @@ function validateSnapshot(value,path,onOutcome) {
   const initialControllerReceipts = new Map();
   let generation = 0;
   let cancelled=false,finished=false;
+  let cancellationGeneration=-1;
+  const operationWithdrawnActions=new Set();
   const cancelledAttempts=new Set(),withdrawnActions=new Set();
   /** @type {{decisionId: string, reasoningLevel?: string} | undefined} */
   let pendingController;
@@ -227,7 +229,8 @@ function validateSnapshot(value,path,onOutcome) {
       const reporting=ledger.get(item.attemptId);
       if(!reporting?.route||reporting.status!=='dispatched'||!publicationGenerationAllowed(reporting,generation)||
         (reporting.generation!==generation&&!priorAdmissions.has(reporting.actionId))||
-        cancelled||finished||cancelledAttempts.has(item.attemptId)||withdrawnActions.has(reporting.actionId))
+        cancelled||finished||reporting.generation<=cancellationGeneration||cancelledAttempts.has(item.attemptId)||
+        withdrawnActions.has(reporting.actionId)||operationWithdrawnActions.has(reporting.actionId))
         invalid(at+'.attemptId','an authorized dispatched attempt at this journal prefix');
       if(!admitPublication(refs,item,reporting.route.profileId))invalid(at+'.findings','new attributed Findings and necessary supporting observations');
       for(const [position,body] of (item.observations??[]).entries()){
@@ -237,14 +240,22 @@ function validateSnapshot(value,path,onOutcome) {
       for(const [position,finding] of item.findings.entries())register(findingRef(finding),at+'.findings['+position+'].findingId');
     }
     const batch = item.kind==='findings.published'?undefined:eventFindings(item);
-    if(item.kind==='operation.cancelled')cancelled=true;
+    if(item.kind==='operation.cancelled'){
+      cancelled=true;cancellationGeneration=generation;
+      for(const actionId of priorAdmissions.keys())operationWithdrawnActions.add(actionId);
+      for(const attempt of ledger.values())if(attempt.status!=='terminal')cancelledAttempts.add(attempt.attemptId);
+    }
     if(item.kind==='operation.finished'){
       if(item.sourceDecisionId!==undefined &&
          !acceptedAssessmentSource(value.events,item.assessment,item.sourceDecisionId,index))
         invalid(at+'.sourceDecisionId','the accepted Controller Decision producing this exact Assessment');
       finished=true;
     }
-    if(item.kind==='operation.continued'){cancelled=false;finished=false;}
+    if(item.kind==='operation.continued'){
+      if(cancelled&&(!item.trusted||item.trusted.authorityRef!==value.authorityRef))
+        invalid(at+'.trusted','current authority for cancelled Operation continuation');
+      cancelled=false;finished=false;
+    }
     if(item.kind==='attempt.cancel_requested')cancelledAttempts.add(item.attemptId);
     if(item.kind==='action.cancelled'||item.kind==='action.rejected')withdrawnActions.add(item.actionId);
     if(item.kind==='controller.responded')for(const actionId of item.decision.cancellations)withdrawnActions.add(actionId);
@@ -306,6 +317,8 @@ function validateSnapshot(value,path,onOutcome) {
     const prior = ledger.get(attemptId);
     if (item.kind === 'attempt.reserved') {
       if (prior) invalid(at + '.attemptId', 'a single reservation per attempt');
+      if(cancelled||operationWithdrawnActions.has(item.actionId))
+        invalid(at+'.actionId','execution authority after the last Operation cancellation');
       if (item.actionId === item.attemptId) {
         // Older snapshots consumed at reservation even in a pre-dispatch
         // recovery gap. Keep them readable; new reservations bind the choice.
@@ -332,8 +345,13 @@ function validateSnapshot(value,path,onOutcome) {
           !validRejectedResult(initialControllerReceipts.get(attemptId), item.result,value.events,index)) {
         invalid(at + '.result', 'a correlated observation in the original completed Controller receipt');
       }
+      if ((item.kind==='controller.responded'||item.kind==='controller.invalid_proposal')&&
+          prior.generation<=cancellationGeneration)
+        invalid(at+'.attemptId','a Controller invocation after the last Operation cancellation');
       if (item.kind === 'attempt.dispatched') {
         if (prior.status !== 'reserved') invalid(at + '.kind', 'a dispatch of a reserved attempt');
+        if(cancelled||prior.generation<=cancellationGeneration||operationWithdrawnActions.has(prior.actionId))
+          invalid(at+'.attemptId','a reservation with current execution authority');
         const admitted=priorAdmissions.get(prior.actionId);
         if(prior.actionId!==attemptId&&admitted?.approval&&
           (!item.route||item.route.profileId!==admitted.action.profileId||!sameRecord(item.route.approvalMode,admitted.approval.setting)))

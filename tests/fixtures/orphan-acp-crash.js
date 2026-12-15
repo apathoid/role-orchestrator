@@ -21,9 +21,9 @@ const host=serveAcp({
     if(boundary==='settled')await pause();
     return result;
   },
-  async submit(...args){
+  async resume(...args){
     if(boundary==='pending')await pause();
-    return api.submit(...args);
+    return api.resume(...args);
   },
 },directory,ndJsonStream(Writable.toWeb(process.stdout),Readable.toWeb(process.stdin)));
 process.on('message',()=>{});

@@ -683,7 +683,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               for(const id of current.operations)if(!session.operations.includes(id))session.operations.push(id);
             }else{
               const target=await defaultTarget(current);
-              if(target?.operation.operationId!==prior.operationId)
+              if(target?.operation.operationId!==prior.operationId||target.operation.generation!==prior.generation)
                 throw storageIssue('STORE_CONFLICT','Default Operation changed; send a new request');
               if(view.controllerProfile.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
               checkAdmission();
@@ -709,7 +709,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             }
           }
           if(!request){
-            const targetOperationId=prior&&(continueOperationId||prior.status==='waiting'||prior.status==='finished')?prior.operationId:null;
+            const targetOperationId=prior&&(continueOperationId||prior.status==='waiting'||prior.status==='finished'||prior.status==='cancelled')?prior.operationId:null;
             if(targetOperationId!==null&&selected&&selected.request.operationId===undefined){
               // A relevant initial turn already accepted by the Coordinator
               // may lack journal membership. Confirm that exact association

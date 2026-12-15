@@ -5,7 +5,7 @@ import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, workerAuthorityWithdrawn } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
 import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory, publicationContextItems } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
@@ -678,10 +678,23 @@ export function createOrchestrator(deps) {
       if (follow.questionId !== question?.questionId) {
         throw new OrchestrationError('INVALID_PROPOSAL', 'Question is missing, closed or belongs to another operation', '$.questionId');
       }
+      if(state.status==='cancelled'){
+        authorizeOperationManagement(state);
+        // Old foreground/Worker callbacks must have passed their cancellation
+        // boundary before the pending map can be reused. Late receipt writers
+        // retain their original identities and do not by themselves block input.
+        if(running.has(operationId)||workers.get(operationId)?.size)
+          throw new OrchestrationError('STORE_UNAVAILABLE','Cancelled execution cleanup is not yet confirmed');
+      }
       const execution = await resolveExecution(follow.workspaceContext ?? workspaceContextFor(state), follow.controllerProfile ?? controllerProfileFor(state), {
         explicit:follow.userSettings, inherited:follow.replaceSettings ? undefined : acceptedSettingsFor(state)?.overrides,
       });
       requireAdmission(admission);
+      if(state.status==='cancelled'){
+        requireAdmission(attachmentAdmission);
+        const allowed=authority.authorize(state.authorityRef,execution.profile.profileId);
+        if(allowed!=='ALLOWED')throw new OrchestrationError(allowed,'Continuation is outside the active grant');
+      }
       const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },prepared.payloads);
       notifyAccepted(accepted, operationId);
       return launch(next,execution,true,workRequestId??follow.requestId,admission,attachmentAdmission);
@@ -708,7 +721,7 @@ export function createOrchestrator(deps) {
       attempt.actionId !== attempt.attemptId && attempt.status === 'reserved' &&
       attempt.dispatchCertainty === 'not_sent' && !attempt.cancellation).map(attempt => attempt.attemptId));
     for (const event of state.events) {
-      if (event.kind === 'operation.finished') candidates.clear();
+      if (event.kind === 'operation.finished'||event.kind==='operation.cancelled') candidates.clear();
       // A current, unsent Worker reservation is already accepted execution
       // work, regardless of how the model selected it (including a dependency).
       // Its journal position must still belong to this execution lifecycle.
@@ -859,6 +872,9 @@ export function createOrchestrator(deps) {
         terminal.add(event.outcome.attemptId);
         const actionId=reserved.get(event.outcome.attemptId);
         if(actionId!==undefined)closed.add(actionId);
+      }else if(event.kind==='operation.cancelled'){
+        for(const id of known)closed.add(id);
+        relevant.clear();reserved.clear();terminal.clear();
       }else if(event.kind==='operation.finished'){
         // Finished work is not automatically restored. Keep historical
         // identity and closure facts for an explicit later selection.
@@ -2333,7 +2349,13 @@ export function createOrchestrator(deps) {
         }) };
       }
       waitingFor.add(actionId);
-      if (action && !rejected.has(actionId)) selected.push(action);
+      if (action && !rejected.has(actionId)) {
+        // A terminal receipt is still a usable dependency/result. An
+        // unstarted withdrawn Action is not a pending execution target.
+        if(!terminals.has(actionId)&&workerAuthorityWithdrawn(state.events,actionId))
+          return {error:/** @type {FieldError} */({code:'INVALID_PROPOSAL',path:'$.waitPolicy.targets',expected:'a pending authorized action or a recorded terminal result'})};
+        selected.push(action);
+      }
     }
     const newResult = state.events.some((event, index) => index + 1 > decision.contextCursor && event.kind === 'attempt.outcome' &&
       state.attempts.some(attempt => attempt.attemptId === event.outcome.attemptId && waitingFor.has(attempt.actionId)));
@@ -2371,9 +2393,10 @@ export function createOrchestrator(deps) {
         });
       const next = await serialize(async () => {
         const current=await inspect(operationId);
-        const stopController=current.status==='active'&&response.outcome.terminal!=='completed';
+        const stale=stop.aborted||current.generation!==reserved.state.generation;
+        const stopController=!stale&&current.status==='active'&&response.outcome.terminal!=='completed';
         let state=await transition(current,{...ordinaryReceipt(current,response),...(stopController&&{controllerStop:/** @type {const} */(true)})});
-        if (state.status === 'active' && response.outcome.terminal !== 'completed') {
+        if (!stale && state.status === 'active' && response.outcome.terminal !== 'completed') {
           state = await technicalWait(state, {
             code: response.outcome.diagnostics[0]?.code ?? 'PROTOCOL_ERROR',
             operationId, attemptId, actionId: attemptId, effect: response.outcome.effect, dispatchCertainty: response.certainty,
@@ -2381,7 +2404,7 @@ export function createOrchestrator(deps) {
           });
         }
         state = await response.recordLate(state);
-        if (state.status !== 'active') return state;
+        if (stale||state.status !== 'active') return state;
         // Text parsing facts are supplied only by the adapter; structured
         // ProviderPort results still use the authoritative Decision decoder.
         /** @type {ReturnType<typeof decodeDecision>} */
@@ -2508,6 +2531,7 @@ export function createOrchestrator(deps) {
         const threshold = decisionRecovery(rejectedState).thresholdRejection;
         return threshold ? technicalWait(rejectedState, decisionRecoveryReason(rejectedState, threshold)) : rejectedState;
       }).finally(() => releaseAttempt(attemptId));
+      if(stop.aborted)return next;
       if (next.status !== 'active') {
         if (controllerFailureWaiting(next)) {
           await runRecoveredWorkers(next, pending, execution, lookups);
