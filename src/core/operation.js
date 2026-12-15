@@ -84,13 +84,21 @@ export function sameRecord(left, right) {
  * @param {readonly Event[]} events @param {number} [through]
  */
 export function controllerJournalBoundary(events, through = events.length) {
+  /** @param {Event} event */
+  const isBoundary = event => event.kind === 'controller.responded' || event.kind === 'controller.invalid_proposal' ||
+    event.kind === 'operation.continued' || event.kind === 'operation.waiting' ||
+    event.kind === 'operation.finished' || event.kind === 'operation.cancelled' ||
+    (event.kind === 'attempt.reserved' && event.actionId === event.attemptId) ||
+    (event.kind === 'attempt.outcome' && event.controllerStop);
+  // Retain the established current-state lookup path and its exact cost.
+  // Historical prefixes must not inspect the later journal suffix.
+  if (through === events.length) {
+    const index = events.findLastIndex(isBoundary);
+    return {index,last:index < 0 ? undefined : events[index]};
+  }
   for (let index = through - 1; index >= 0; index--) {
     const event = events[index];
-    if (event.kind === 'controller.responded' || event.kind === 'controller.invalid_proposal' ||
-        event.kind === 'operation.continued' || event.kind === 'operation.waiting' ||
-        event.kind === 'operation.finished' || event.kind === 'operation.cancelled' ||
-        (event.kind === 'attempt.reserved' && event.actionId === event.attemptId) ||
-        (event.kind === 'attempt.outcome' && event.controllerStop)) return {index, last:event};
+    if (isBoundary(event)) return {index,last:event};
   }
   return {index:-1,last:undefined};
 }
