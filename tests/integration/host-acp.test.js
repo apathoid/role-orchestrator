@@ -3546,7 +3546,7 @@ async function sessionCloseCase(name,run,options={}){
     await store.open();
     const gates=[],gate=()=>{const value={entered:Promise.withResolvers(),release:Promise.withResolvers()};gates.push(value);return value;};
     const enteredClose=Promise.withResolvers(),logs=[],messages=[];
-    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open,close:options.providerClose,lookupStatus:options.lookupStatus,capabilities:options.capabilities,maxInvocations:options.maxInvocations??3,maxConcurrentInvocations:options.maxConcurrentInvocations??3,invocationTimeoutMs:null,extraCatalog:options.extraCatalog,authority:options.authority});
+    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open,close:options.providerClose,lookupStatus:options.lookupStatus,capabilities:options.capabilities,maxInvocations:options.maxInvocations??3,maxConcurrentInvocations:options.maxConcurrentInvocations??3,invocationTimeoutMs:options.invocationTimeoutMs??null,schedule:options.schedule,extraCatalog:options.extraCatalog,authority:options.authority});
     const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
     const api={...fx.api,configurationRef:'test-config',settings,ownsOperation:store.ownsOperation,
       lifecycle(event,reason,level,details){logs.push({event,reason,level,details});if(event==='acp.session_close_received')enteredClose.resolve(details.sessionId);},
@@ -5171,6 +5171,59 @@ test('C35-R2 pending ACP question survives independent Worker publication and te
       if(++turn===1)return final(inv,{finalAssessment:undefined,
         additions:['fast','background'].map(actionId=>({actionId,kind:'delegate',profileId:'primary',objective:actionId,expectedResult:'report',contextRefs:[],dependsOn:[]})),
         waitPolicy:{kind:'next_completion',targets:['fast','background'].map(id=>({kind:'action',id}))}});
+      if(turn===2)return final(inv,{finalAssessment:undefined,clarification:{question:'Proceed?'}});
+      return final(inv);
+    },
+  });
+});
+
+test('C35-R2 pending ACP question survives a delayed original Worker receipt and detach',{timeout:15000},async()=>{
+  const ready=Promise.withResolvers(),reply=Promise.withResolvers(),closing=Promise.withResolvers(),grace=Promise.withResolvers(),
+    detached=Promise.withResolvers(),pendingEntered=Promise.withResolvers(),pendingRelease=Promise.withResolvers(),lateCommitted=Promise.withResolvers();
+  let deadline,holding=false,holdClose=false,original,turn=0,armed=false;
+  await sessionCloseCase('C35R2-pending-late',async({store,fx,send,create,journal})=>{
+    const id=await create(),initial=send(id,'start','initial');initial.catch(()=>{});
+    await ready.promise;deadline();await closing.promise;(await grace.promise)();holding=false;
+    assert.equal((await initial).stopReason,'end_turn');
+    const op=(await journal(id)).operations[0],before=await store.load(op);
+    assert.equal(before.waiting.kind,'question');
+    assert.equal(before.attempts.find(a=>a.attemptId===original).outcome.effect,'unknown');
+    armed=true;
+    const pending=send(id,'answer','pending');pending.catch(()=>{});
+    await pendingEntered.promise;
+    const identity=(await journal(id)).requests.at(-1);
+    assert.equal(identity.targetGeneration,before.generation);assert.equal(identity.targetCancellationId,null);
+    reply.resolve();await lateCommitted.promise;detached.resolve();
+    const after=await store.load(op);
+    assert.ok(after.revision>before.revision);assert.equal(after.generation,before.generation);
+    assert.ok(after.events.some(e=>e.kind==='attempt.outcome'&&e.late&&e.outcome.attemptId===original&&e.outcome.effect==='confirmed'));
+    pendingRelease.resolve();
+    assert.equal((await pending).stopReason,'end_turn');
+    const completed=await store.load(op);assert.equal(completed.status,'finished');
+    assert.equal(completed.events.filter(e=>e.kind==='operation.continued').length,1);
+    assert.equal((await send(id,'answer','pending')).stopReason,'end_turn');
+    assert.equal(fx.invocations.length,4);assert.deepEqual(fx.respondErrors,[]);
+  },{
+    maxInvocations:8,maxConcurrentInvocations:3,invocationTimeoutMs:10000,
+    schedule(ms,callback){if(ms===2000){if(holding)grace.resolve(callback);}else deadline=callback;return()=>{};},
+    providerClose(){if(holdClose){holdClose=false;closing.resolve();return detached.promise;}},
+    cleanup(){ready.resolve();reply.resolve();detached.resolve();pendingRelease.resolve();lateCommitted.resolve();},
+    wrapApi:api=>({async resume(...args){if(armed){armed=false;pendingEntered.resolve();await pendingRelease.promise;}return api.resume(...args);}}),
+    wrapStore:store=>({...store,async commit(id,revision,next,...rest){
+      const result=await store.commit(id,revision,next,...rest),e=next.events.at(-1);
+      if(result.kind==='committed'&&e?.kind==='attempt.outcome'&&e.late&&e.outcome.attemptId===original&&e.outcome.effect==='confirmed')lateCommitted.resolve();
+      return result;
+    }}),
+    async respond(inv,_n,observe){
+      const {final}=await import('../fixtures/application.js');
+      if(inv.kind==='delegate'){
+        original=inv.attemptId;holding=true;holdClose=true;ready.resolve();await reply.promise;
+        observe({ref:'late-native',kind:'provider_tool',sourceId:'native',completeness:'complete',value:'Late evidence'});
+        return {dispatchCertainty:'sent',outcome:coreOutcome(original,{effect:'confirmed'})};
+      }
+      if(++turn===1)return final(inv,{finalAssessment:undefined,
+        additions:[{actionId:'original',kind:'delegate',profileId:'primary',objective:'Original Worker',expectedResult:'report',contextRefs:[],dependsOn:[]}],
+        waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'original'}]}}});
       if(turn===2)return final(inv,{finalAssessment:undefined,clarification:{question:'Proceed?'}});
       return final(inv);
     },

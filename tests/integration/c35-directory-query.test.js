@@ -272,7 +272,7 @@ test('C35-R2 ControllerIntent combines explicit ranges, workMap and query, then 
       const chunk=inv.context.find(i=>i.ref.startsWith('host:history-chunk:'));
       assert.equal(chunk.value.requestedRef,wanted);assert.equal(chunk.value.offset,2);
       assert.equal(Buffer.from(chunk.value.base64,'base64').toString('utf8'),'yload-5');
-      assert.ok(host.workMap.cursor);assert.equal(host.workMap.cursor.index,0);
+      assert.equal(host.workMap.cursor,0);assert.equal(host.workMap.excludedByDefault,undefined);assert.equal(host.workMap.omitted,0);
       return intent({continue:true,contextRequest:{cursor:0}});
     }
     assert.equal(page.kind,'available');
