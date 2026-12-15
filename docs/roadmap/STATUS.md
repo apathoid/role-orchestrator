@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C35 — Context Efficiency & Operational Continuity (planned; implementation UNVERIFIED)
+
+- Branch `feature/context-efficiency-continuity`; exact implementation baseline `f2ea5894f4c2d1d7915f52df236afbc1d4026a19`, merged C34 PR #18. GitHub push runs queried at planning: Static checks, Regression, Comparative checks, Resource checks, Distribution all completed SUCCESS on this SHA. This is baseline evidence, not C35 verification. Record final Planning HEAD at first implementation checkpoint.
+- [Reviewed detailed plan](C35_CONTEXT_EFFICIENCY_CONTINUITY.md), C35.0–C35.8, A255–A284; [native N35-01–13](NATIVE_ACCEPTANCE.md#c35--context-efficiency--operational-continuity). Scope includes post-packing-first dedup, cancelled Operation continuity with authority fence, metadata/correlation and retrieval/preview, measured canonical ref discoverability and RO retrieval self-noise treatment. User report: 13 saved response items mention evidence_list; actual causal classification/reproducer pending, no claim of 13 confirmed mirrors. All C35 implementation and native checks UNVERIFIED. No production changes in planning.
+- C34 merged; historical R5 candidate evidence below retained as originally recorded. A237 NO CHANGE at C34 is historical, C35 authorizes successor investigation. F06 same-Operation lookup barrier OPEN/DEFERRED, F10 unbound artifact retention DESIGN LIMITATION / NO CHANGE, C34R1-E07 existence disclosure OPEN; earlier native gaps including A217/N33/N34 retained. No retrospective PASS. No merge/release authorization for C35.
+
 ## C34-R5 — Final Consolidation & Control Tool Metadata (candidate)
 
 - Exact R5 baseline `fce55b25a95c919823a6f8a404e0df045cebe998`: all five workflows SUCCESS, 1250/1250 root and 16/16 Linux PTY. Existing branch `feature/knowledge-accessibility`; R5.0–R5.4 / C34R5-E01–E26. B selected unchanged on reported native evidence, C not implemented.
