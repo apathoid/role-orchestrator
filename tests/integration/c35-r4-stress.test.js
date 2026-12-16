@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {performance} from 'node:perf_hooks';
 import {bindLiveEvidenceAccess} from '../../src/application/live-evidence.js';
+import {startMcpBridge} from '../../src/adapters/mcp-bridge.js';
 
 function entries(count){
   return Array.from({length:count},(_,i)=>({
@@ -126,4 +127,62 @@ test('RB4-09..12 concurrent independent scopes, cancellation responsiveness and 
     observedSetImmediateDelayMs:+delay.toFixed(3),
     observedPostAbortRejectionMs:+observedCancelLatency.toFixed(3),
     note:'Single-threaded synchronous request blocks until complete; cancellation is checked at request boundaries, not within the scan. Timings are samples, not performance guarantees.'}));
+});
+
+test('RB4-09..11 actual two concurrent MCP invocation-bound retrieval endpoints and deferred cancellation callback',{timeout:15000},async()=>{
+  const rows=entries(50000),abortA=new AbortController(),abortB=new AbortController();
+  let activeA=true,scheduled=false,callbackDelay=0,resolveCancel;
+  const cancelled=new Promise(resolve=>{resolveCancel=resolve;});
+  const firstPort=bindLiveEvidenceAccess({observations:rows,isActive:()=>activeA,scopeId:'parallel-a'});
+  const secondPort=bindLiveEvidenceAccess({observations:rows,isActive:()=>true,scopeId:'parallel-b'});
+  const firstAccess={
+    list(...args){
+      if(!scheduled){
+        scheduled=true;
+        const begin=performance.now();
+        setImmediate(()=>{activeA=false;callbackDelay=performance.now()-begin;resolveCancel();});
+      }
+      return firstPort.list(...args);
+    },
+    fetch(...args){return firstPort.fetch(...args);},
+  };
+  const [a,b]=await Promise.all([
+    startMcpBridge({signal:abortA.signal,evidenceAccess:firstAccess,nativeToolCallIdsScoped:true}),
+    startMcpBridge({signal:abortB.signal,evidenceAccess:secondPort,nativeToolCallIdsScoped:true}),
+  ]);
+  let reqId=0;
+  async function send(url,args){
+    const body=JSON.stringify({jsonrpc:'2.0',id:++reqId,method:'tools/call',
+      params:{name:'evidence_list',arguments:args}});
+    const begin=performance.now();
+    const response=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body});
+    assert.equal(response.status,200);
+    const packet=await response.json();
+    assert.ok(packet.result?.content?.[0]?.text);
+    return {value:JSON.parse(packet.result.content[0].text),elapsedMs:performance.now()-begin,
+      sent:Buffer.byteLength(body),returned:Buffer.byteLength(JSON.stringify(packet))};
+  }
+  try{
+    const [slow,peer]=await Promise.all([
+      send(a.url,{query:{relatedTo:'evidence:not-present'}}),
+      send(b.url,{cursor:'tail'}),
+    ]);
+    await cancelled;
+    assert.equal(slow.value.reason,'unknown_correlation');
+    assert.equal(peer.value.kind,'available');assert.equal(peer.value.items.length,12);
+    assert.ok(callbackDelay>=0);
+    const after=await send(a.url,{cursor:0});
+    assert.equal(after.value.reason,'closed');
+    const unaffected=await send(b.url,{cursor:'tail'});
+    assert.equal(unaffected.value.kind,'available');
+    console.log('C35R4_MCP_CONCURRENT '+JSON.stringify({
+      records:50000,parallelRequests:2,
+      slowElapsedMs:+slow.elapsedMs.toFixed(3),
+      peerElapsedMs:+peer.elapsedMs.toFixed(3),
+      queuedCancelCallbackDelayMs:+callbackDelay.toFixed(3),
+      slowBytes:[slow.sent,slow.returned],peerBytes:[peer.sent,peer.returned],
+      note:'Actual MCP loopback concurrently submits independent Invocation-scoped endpoints; cancellation callback is queued during synchronous full canonical scan and is not preemptive.'}));
+  }finally{
+    abortA.abort();abortB.abort();a.close();b.close();
+  }
 });
