@@ -93,15 +93,15 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
   /** @type {{ref:string,index:number}|undefined} */
   let lastAnchor;
   return {
-    list(cursor = 0, filter,query) {
+    list(cursor = 0, scope,query) {
       if (!isActive()) return unavailable('closed');
       // Capture the append-only array length exactly once for this traversal.
       const total = observations.length;
       if(query!==undefined||typeof cursor==='object'){
-        if(!query||filter?.nativeToolCallId||cursor==='tail')return unavailable('invalid_cursor');
+        if(!query||cursor==='tail')return unavailable('invalid_cursor');
         const parsed=decode(liveDirectoryQuery,query);
         if(parsed.kind!=='accepted')return unavailable('invalid_cursor');
-        const selection=parsed.value,scoped=filter?.invocationScoped===true;
+        const selection=parsed.value,scoped=scope?.invocationScoped===true;
         if(selection.nativeToolCallId!==undefined&&!scoped)return unavailable('native_identity_scope');
         const scope=JSON.stringify([scopeId??=randomUUID(),scoped]);
         /** @param {number} start @param {number} end @param {number} index */
@@ -149,8 +149,6 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
         if(index===position.index&&index<length)return unavailable('budget');
         return addDirectoryPreviews(page(index),originals,selection.previewBytes,pageBytes,itemBytes);
       }
-      if (cursor === 'tail' && filter) return unavailable('invalid_cursor');
-      if (filter && filter.invocationScoped !== true) return unavailable('native_identity_scope');
       const start = cursor === 'tail' ? Math.max(0,total-pageRecords) : cursor;
       if (!Number.isSafeInteger(start) || start < 0 || start > total) return unavailable('invalid_cursor');
       /** @type {import('../core/ports.js').LiveEvidenceListItem[]} */
@@ -159,10 +157,6 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
       while (next < total && items.length < pageRecords) {
         const item = observations[next];
         // Inspect accepted metadata, not the bounded directory projection.
-        if (filter && item.native?.nativeToolCallId !== filter.nativeToolCallId) {
-          next++;
-          continue;
-        }
         const metadata = evidenceMetadata(item,next);
         const entry = metadata ? {...metadata,index:next} :
           {kind:/** @type {const} */ ('unavailable'),index:next,reason:/** @type {const} */ ('budget')};

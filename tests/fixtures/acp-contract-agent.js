@@ -587,10 +587,10 @@ agent()
       assert.equal(directory.kind,'available');
       const records=directory.items.filter(item=>item.provenance?.sourceId===nativeName);
       assert.equal(records.length,7);
-      const matched=await call(22,'evidence_list',{nativeToolCallId:nativeName});
+      const matched=await call(22,'evidence_list',{query:{nativeToolCallId:nativeName}});
       assert.equal(matched.total,directory.total);
       assert.deepEqual(matched.items,records);
-      assert.equal(matched.resumeCursor,directory.total);
+      assert.equal(matched.resumeCursor.index,directory.total);
       const positional=await call(23,'evidence_fetch',{ref:{index:records[2].index}});
       const canonical=await call(24,'evidence_fetch',{ref:records[2].ref,representation:'value'});
       assert.deepEqual(positional,canonical);
@@ -598,7 +598,7 @@ agent()
       assert.equal(positional.item.ref,records[2].ref);
       assert.equal(typeof positional.value.json,'string');
       assert.deepEqual(JSON.parse(positional.value.json),statusless);
-      assert.deepEqual((await call(25,'evidence_list',{nativeToolCallId:'unknown-native'})).items,
+      assert.deepEqual((await call(25,'evidence_list',{query:{nativeToolCallId:'unknown-native'}})).items,
         directory.items.filter(item=>item.native?.nativeToolCallId==='unknown-native'));
       assert.deepEqual(records[0].native,{eventKind:'tool_call',nativeToolCallId:nativeName,namespace:sessionId,
         title:'Native inspection',kind:'read',status:'in_progress'});

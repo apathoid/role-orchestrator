@@ -255,7 +255,6 @@ await withOwnedRun('C21-comparison',async directory=>{
       const expected=structuredClone(rows[0].schema);
       const list=expected.find(x=>x.name==='evidence_list').inputSchema.properties;
       list.cursor={anyOf:[list.cursor,{type:'string',enum:['tail']}]};
-      list.nativeToolCallId={type:'string',minLength:1};
       const fetch=expected.find(x=>x.name==='evidence_fetch').inputSchema.properties;
       fetch.ref={anyOf:[fetch.ref,{type:'object',properties:{index:{type:'integer',minimum:0}},required:['index'],additionalProperties:false}]};
       fetch.representation={type:'string',enum:['value','chunk']};

@@ -152,7 +152,7 @@
  * @typedef {LiveEvidenceValue | LiveEvidenceChunk} LiveEvidenceFetch
  * Native correlation is opt-in by a trusted adapter that owns one native identity scope
  * for the whole invocation. A live position is never a historical or citation ref.
- * @typedef {{list:(cursor?:number|'tail'|import('./directory-query.js').LiveQueryCursor,filter?:{nativeToolCallId?:string,invocationScoped?:true},query?:import('./directory-query.js').DirectoryQuery)=>LiveEvidenceList,
+ * @typedef {{list:(cursor?:number|'tail'|import('./directory-query.js').LiveQueryCursor,scope?:{invocationScoped?:true},query?:import('./directory-query.js').DirectoryQuery)=>LiveEvidenceList,
  *   fetch:(ref:string|{index:number},range?:{offset:number,maxBytes?:number})=>LiveEvidenceFetch}} LiveEvidencePort
  * @typedef {{kind:'committed'|'previously_committed',refs:string[]} | {kind:'rejected'|'uncertain',reason:string,diagnostic?:import('./decode.js').FieldError}} FindingPublicationReceipt
  * @typedef {(input:unknown)=>Promise<FindingPublicationReceipt>} FindingPublicationPort

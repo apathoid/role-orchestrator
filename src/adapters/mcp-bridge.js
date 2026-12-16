@@ -32,14 +32,7 @@ const fetchArgs = record({
 /** @type {import('../core/decode.js').Decoder<number|'tail'|import('../core/directory-query.js').LiveQueryCursor>} */
 const evidenceCursor = (input,path) => input === 'tail' ? input :
   input&&typeof input==='object'?liveQueryCursor(input,path):count(input,path);
-const evidenceListFields = record({cursor:optional(evidenceCursor),nativeToolCallId:optional(id),query:optional(liveDirectoryQuery)});
-/** @type {typeof evidenceListFields} */
-const evidenceListArgs = (input,path) => {
-  const value = evidenceListFields(input,path);
-  if (value.cursor === 'tail' && value.nativeToolCallId !== undefined) invalid(path+'.cursor','a numeric cursor when filtering by nativeToolCallId');
-  if(value.query!==undefined&&value.nativeToolCallId!==undefined)invalid(path+'.query','a query without the legacy top-level nativeToolCallId filter');
-  return value;
-};
+const evidenceListArgs = record({cursor:optional(evidenceCursor),query:optional(liveDirectoryQuery)});
 const evidenceFetchFields = record({ref:evidenceReference,representation:optional(oneOf('value','chunk')),offset:optional(count),maxBytes:optional(count)});
 /** @type {typeof evidenceFetchFields} */
 const evidenceFetchArgs = (input,path) => {
@@ -96,13 +89,13 @@ const fetchTool = {
   }, required: ['ref'], additionalProperties: false },
 };
 
-const evidenceListShortDescription = 'Optional accepted current-invocation observations. total is all accepted records at request time; row index and legacy numeric cursors are absolute observation positions (default 0, tail starts latest 12). Structured query cursor.index is a traversal offset in its captured window; copy returned cursors unchanged with the same query; pass resumeCursor as cursor to read later, even after an empty/exhausted page; nextCursor signals unexamined positions within total. Rows include canonical refs or explicit budget gaps. nativeToolCallId exact filter requires scoped native identity and numeric cursor; absence of matches is not absence of native calls. Capture completeness is not tool success.';
+const evidenceListShortDescription = 'Optional accepted current-invocation observations. total is all accepted records at request time; row index and numeric cursors are absolute observation positions (default 0, tail starts latest 12). Structured query cursor.index is a traversal offset in its captured window; copy returned cursors unchanged with the same query; pass resumeCursor as cursor to read later, even after an empty/exhausted page; nextCursor signals unexamined positions within total. Rows include canonical refs or explicit budget gaps. query.nativeToolCallId requires trusted invocation-local native identity; sparse query pages may contain no matches despite nextCursor. Absence of matches is not absence of native calls. Capture completeness is not tool success.';
 const evidenceListTool = {
   name:'evidence_list',
   description:evidenceListShortDescription + '\nIdentity: canonical ref identifies a record, not proof; source/provenance attribute the report. Native title/kind are provider-reported; inheritedFields marks earlier same-call values.\nAvailability: completeness describes capture, not tool success. hasCapturedValue, if present, indicates a stored value, not guaranteed fetch access. native.omittedFields marks capture-metadata omissions; omittedMetadataFields marks projection omissions. Positional unavailable entries are budget gaps, not tool failures.'+directoryQueryDescription,
   inputSchema:{type:'object',properties:{cursor:{anyOf:[countSchema,{type:'string',enum:['tail']},{type:'object',
     properties:{start:countSchema,total:countSchema,index:countSchema,queryKey:queryKeySchema},
-    required:['start','total','index','queryKey'],additionalProperties:false}]},nativeToolCallId:{type:'string',minLength:1},query:liveDirectoryQuerySchema},additionalProperties:false},
+    required:['start','total','index','queryKey'],additionalProperties:false}]},query:liveDirectoryQuerySchema},additionalProperties:false},
 };
 const evidenceFetchShortDescription = 'Read an accepted current-invocation observation by canonical ref or {index} (live position, not a durable citation). Default: kind:value with exact saved value if deliverable, otherwise first chunk. Explicit value never falls back and forbids offset/maxBytes. representation:chunk or offset/maxBytes reads kind:chunk saved byte ranges (offset defaults to 0). Chunk fields: base64, format (utf8/json), offset, totalBytes, nextOffset (byte offset for the next chunk). Missing ref, unavailable payload, closed scope and budget are access outcomes, not capture completeness or tool status. Full value or exhausted bytes do not establish full source capture or durable commit.';
 const evidenceFetchTool = {
@@ -428,10 +421,8 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
       if (name === evidenceListToolName && evidenceAccess) {
         const parsed = decode(evidenceListArgs, args);
         if (parsed.kind === 'rejected') return invalidInput(parsed.reason);
-        const {cursor,nativeToolCallId,query} = parsed.value;
-        return evidenceAccess.list(cursor,nativeToolCallId === undefined&&query===undefined ? undefined : {
-          nativeToolCallId,invocationScoped:nativeToolCallIdsScoped,
-        },query);
+        const {cursor,query} = parsed.value;
+        return evidenceAccess.list(cursor,nativeToolCallIdsScoped ? {invocationScoped:true}:undefined,query);
       }
       if (name === evidenceFetchToolName && evidenceAccess) {
         const parsed = decode(evidenceFetchArgs, args);
