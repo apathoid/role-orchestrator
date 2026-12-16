@@ -96,7 +96,7 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
   /** @type {{ref:string,index:number}|undefined} */
   let lastAnchor;
   return {
-    list(cursor = 0, scope,query) {
+    list(cursor = 0, trusted,query) {
       if (!isActive()) return unavailable('closed');
       // Capture the append-only array length exactly once for this traversal.
       const total = observations.length;
@@ -104,7 +104,7 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
         if(!query||cursor==='tail')return unavailable('invalid_cursor');
         const parsed=decode(liveDirectoryQuery,query);
         if(parsed.kind!=='accepted')return unavailable('invalid_cursor');
-        const selection=parsed.value,scoped=scope?.invocationScoped===true;
+        const selection=parsed.value,scoped=trusted?.invocationScoped===true;
         if(selection.nativeToolCallId!==undefined&&!scoped)return unavailable('native_identity_scope');
         const scope=JSON.stringify([scopeId??=randomUUID(),scoped]);
         /** @param {number} start @param {number} end @param {number} index */
