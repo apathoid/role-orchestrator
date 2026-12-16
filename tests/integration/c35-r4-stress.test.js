@@ -58,8 +58,14 @@ test('Q4-10/RB4-01..06 50,000 accepted records: live pagination, sparse/combined
   const ordinary=port.list(0,undefined,{titleContains:'no match'});
   assert.equal(ordinary.kind,'available');assert.equal(ordinary.scanned,512);
   assert.equal(port.list(0,undefined,q).reason,'native_identity_scope');
+  proxy.reset();
+  const positional=port.list(0,{invocationScoped:true},{relatedTo:{index:49999},limit:1});
+  assert.equal(positional.kind,'available');
+  const positionalReads=proxy.reads();
+  assert.ok(positionalReads<=513,'positional anchor resolution is a direct array lookup plus bounded matching traversal');
   console.log('C35R4_STRESS '+JSON.stringify({records:50000,sparseCalls:calls,scanned,
-    matches:matched,ordinaryMax:512,nativeMax:4096,append:grown.scanned}));
+    matches:matched,ordinaryMax:512,nativeMax:4096,append:grown.scanned,
+    positionalReads}));
 });
 
 test('RB4-07..08 maximal admissible metadata/dense results/previews fit page/row budgets without suppressing original fetch',()=>{
@@ -94,7 +100,11 @@ test('RB4-09..12 concurrent independent scopes, cancellation responsiveness and 
   const second=bindLiveEvidenceAccess({observations:rows,isActive:()=>!secondActive.signal.aborted,scopeId:'second'});
   const q={relatedTo:'evidence:not-present'};
   const started=performance.now();
-  const timer=new Promise(resolve=>setImmediate(()=>resolve(performance.now()-started)));
+  // Schedule cancellation before retrieval begins. The single-threaded Host
+  // cannot run this callback inside the synchronous 50k-record scan.
+  const timer=new Promise(resolve=>setImmediate(()=>{
+    firstActive.abort();resolve(performance.now()-started);
+  }));
   const [a,b]=await Promise.all([
     Promise.resolve().then(()=>first.list(0,{invocationScoped:true},q)),
     Promise.resolve().then(()=>second.list('tail')),
@@ -104,7 +114,7 @@ test('RB4-09..12 concurrent independent scopes, cancellation responsiveness and 
   assert.equal(b.kind,'available');assert.equal(b.items.length,12);
   assert.ok(Number.isFinite(delay)&&delay>=0);
   const cancelStart=performance.now();
-  firstActive.abort();
+  assert.ok(firstActive.signal.aborted,'scheduled cancellation must be delivered after synchronous traversal');
   assert.equal(first.list(0).reason,'closed');
   assert.equal(first.fetch({index:1}).reason,'closed');
   const observedCancelLatency=performance.now()-cancelStart;
