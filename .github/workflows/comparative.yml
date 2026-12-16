@@ -52,6 +52,8 @@ jobs:
         run: nix develop --no-update-lock-file --command node --expose-gc scripts/c35r2-review-comparison.mjs
       - name: C35-R3 matched pre-removal retrieval cost and functional equivalence
         run: nix develop --no-update-lock-file --command node --expose-gc scripts/c35r3-retrieval-comparison.mjs
+      - name: C35-R3 pinned pre-removal vs candidate schema and retrieval resource comparison
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c35r3-review-comparison.mjs
       - name: Verify committed lock files unchanged
         if: always()
         run: git diff --exit-code -- flake.lock package-lock.json
