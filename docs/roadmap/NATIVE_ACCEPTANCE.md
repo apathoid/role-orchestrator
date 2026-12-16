@@ -413,3 +413,19 @@ Reuse the existing IDs and record each applicable result separately; this is a c
 | Explicit capability controls | N35-06, N35-07, N35-08, N35-09, N35-13, N35R1-08 | Historical/live queries, positional alias, previews, portable/selected/local cursors, non-MCP path and native independence |
 
 Do not infer model-visible native IDs or default echo suppression from fixtures. Record actual native evidence for C35-F05 before reconsidering suppression; no name/content/time heuristic.
+
+
+## C35-R3 — Native acceptance for the consolidated evidence query (UNVERIFIED)
+
+The engineering MCP/ACP fixtures and CI benchmarks do not prove model usability. Run these six separately after exact-HEAD engineering verification; maintain the original N35/N35R1 cases independently. Compare cloud, local-high and local-small only when available; do not add special small-model instructions.
+
+| ID | Scenario | Observable success condition | Status |
+|---|---|---|---|
+| N35R3-01 | Explicit exact native identity | Model selects `evidence_list.query.nativeToolCallId`, uses reliably scoped actual native identity, retrieves the intended refs, does not resort to obsolete top-level filter | UNVERIFIED |
+| N35R3-02 | Explicit sparse native retrieval | On a long sparse native history, model recognizes empty nonterminal pages, copies structured `nextCursor` unchanged, retrieves a late match without premature failure | UNVERIFIED |
+| N35R3-03 | Ordinary recent observations | Model can freely use `{}`, numeric pagination, `tail` and original fetch; no forced filter | UNVERIFIED |
+| N35R3-04 | Natural repository investigation | Canonical refs are discovered and reused without asking for a specific RO retrieval tool | UNVERIFIED |
+| N35R3-05 | Natural independent Workers | Findings/evidence remain accessible and independent Worker choices are not constrained by Host retrieval rules | UNVERIFIED |
+| N35R3-06 | Natural long Operation | Large history retrieval does not lead to avoidable repetitions, excessive model turns or task-quality regression | UNVERIFIED |
+
+Record exact provider/model/runtime version and tasks; accepted evidence/canonical ref discovery, invalid_input/invalid_cursor, repeated reads, retrieval calls, Controller/Worker Invocations, elapsed time and task outcome. Native token/cache data only if actually available. A model may correctly use no retrieval. C35-F05 echoes and direct native ref delivery remain open; do not infer their resolution from schema removal.

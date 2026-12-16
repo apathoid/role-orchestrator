@@ -1,5 +1,7 @@
 # Changelog
 
+- C35-R3 candidate: remove redundant top-level `evidence_list.nativeToolCallId` filter from model-facing and internal contracts in favor of scoped `query.nativeToolCallId`. Preserve ordinary numeric/tail traversal, historical retrieval, canonical refs, fetch, native metadata and trusted authority. Pre-removal synthetic comparison identified 24 query calls versus one legacy call on a sparse 12,000-record history; a finite exact-ID-only scan window reduces continuation opportunities without persistent indices or implicit Host retrieval. Engineering and native checks are tracked separately; no native usability claim.
+
 - C35-R2.1 candidate: corrected sparse historical directory delivery accounting so an omitted nonterminal cursor cannot be reported delivered; same-Decision cancellation is considered for unattempted prerequisite admission, preserving terminal receipt and independent Actions; clarified absolute numeric vs query-bound live evidence cursor positions. Added focused regression coverage; exact-HEAD CI and native verification remain separate.
 
 Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.

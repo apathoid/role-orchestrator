@@ -1181,3 +1181,41 @@ Focused C35/ACP tests at `b399a004` passed 26/26 and 88/88, comparison SUCCESS (
 | C35R21-E12 | Candidate documentation consolidated, native gaps retained; final evidence pending |
 
 Pre-patch R2 baseline: 1288/1288 root, 16/16 Linux PTY, C35 28/28 and ACP 89/89 focused (not double counted), all five push workflows SUCCESS at `ad7cfe40`. Historical engineering success is not native verification. C35R1-E13/E14 legacy pending and publication checks are represented by previous regression, E21/E22 stay PARTIAL and E25 OPEN; E38 separates engineering/native verification. R2-E20/E21/R2-E23–E28 require new exact-HEAD proof where applicable. All N35/N35R1 remain UNVERIFIED.
+
+
+## C35-R3 — Retrieval Contract Consolidation (engineering candidate)
+
+All rows below are **candidate requirements**, not automatic PASS dispositions. Exact-final-SHA CI must be checked before declaring engineering closure. N35R3-01–06 and earlier native obligations remain UNVERIFIED. Historical R1/R2/R2.1 records and pinned comparison expectations are unchanged.
+
+| Criterion | Acceptance condition | Candidate evidence / remaining verification |
+|---|---|---|
+| C35R3-E01 | Exact R3 clean baseline and distinct pre-removal checkpoint | GitHub branch/ref and pinned comparison; final candidate CI pending |
+| C35R3-E02 | User-local ACP/provider debug changes untouched | Diff audit; local worktree cannot be certified remotely; final candidate CI pending |
+| C35R3-E03 | Previous R2.1 findings classified and same-Decision wait verified | C35 cancellation fixture; final candidate CI pending |
+| C35R3-E04 | Accessible accepted identities/refs/positions equivalent | W3-01–W3-12 plus source/transport fixtures; final candidate CI pending |
+| C35R3-E05 | 1024 UTF-16 code-unit boundary including surrogate pairs | C35 consolidation boundary test; final candidate CI pending |
+| C35R3-E06 | Sparse cost regression measured on pre-removal code | Comparative 49785515451; final candidate CI pending |
+| C35R3-E07 | Bounded cost trade-off justified by repeated comparisons | R3 comparator / no unbounded scan; final candidate CI pending |
+| C35R3-E08 | Legacy top-level field absent from actual schema | MCP tools/list fixture; final candidate CI pending |
+| C35R3-E09 | Legacy request rejected before retrieval | MCP counter fixture; final candidate CI pending |
+| C35R3-E10 | Legacy filter matching and pagination removed | Production diff review; final candidate CI pending |
+| C35R3-E11 | No hidden translation/dead fallback | Production diff and invalid input; final candidate CI pending |
+| C35R3-E12 | Trusted native identity authority preserved | MCP scoped fixture; final candidate CI pending |
+| C35R3-E13 | Actual ACP structured native identity retrieval | ACP contract fixture; final candidate CI pending |
+| C35R3-E14 | Ordinary {}, numeric, tail preserved | C18N/C35 tests; final candidate CI pending |
+| C35R3-E15 | Query-bound cursors and metadata filtering preserved | C35 directory query tests; final candidate CI pending |
+| C35R3-E16 | Sparse progress and resumeCursor preserved | C18N/C35 sparse/growth tests; final candidate CI pending |
+| C35R3-E17 | relatedTo, previews and original fetch preserved | C35 directory test / ACP fixture; final candidate CI pending |
+| C35R3-E18 | No legacy filter guidance | Actual tools/list description assertions; final candidate CI pending |
+| C35R3-E19 | Provenance, completeness, scope and omissions disclosed | MCP description checks; final candidate CI pending |
+| C35R3-E20 | Actual schema/description/tools-list bytes measured | C35R3_SCHEMA comparator; final candidate CI pending |
+| C35R3-E21 | context_list unchanged | Pinned actual schema comparison; final candidate CI pending |
+| C35R3-E22 | Historical snapshots and Decisions readable | Root core/integration regression; final candidate CI pending |
+| C35R3-E23 | Canonical refs, positions and metadata intact | Matched refs/positions and snapshot tests; final candidate CI pending |
+| C35R3-E24 | Native tools, skills/provider capabilities unchanged | Adapter untouched and ACP contracts; final candidate CI pending |
+| C35R3-E25 | No mandatory Store/provider/artifact operations | Source diff and matched scripts; final candidate CI pending |
+| C35R3-E26 | Comparative/resource verification and compromises documented | ABBA comparison and Resource workflow; final candidate CI pending |
+| C35R3-E27 | Root regression and actual transport successful | Regression workflow + Linux PTY; final candidate CI pending |
+| C35R3-E28 | All five workflows success on exact final SHA | GitHub Actions final SHA; final candidate CI pending |
+| C35R3-E29 | Normative docs and acceptance matrix updated | C35 R3 docs; final candidate CI pending |
+| C35R3-E30 | Native gaps not claimed proven | Native protocol UNVERIFIED / C35-F05 OPEN; final candidate CI pending |
