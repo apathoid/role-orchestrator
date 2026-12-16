@@ -153,9 +153,9 @@ test('C34R4 recommended practice reaches actual Controller and Worker Invocation
       }while(cursor!==undefined);
       assert.ok(names.every(name=>tools.some(t=>t.name===name)));
       const publication=tools.find(t=>t.name===bridge.publicationToolName);
-      assert.match(publication.description,/Use publication to retain intermediate discoveries/);
-      assert.match(publication.description,/uncertain is not an ACK/);
-      assert.match(publication.description,/Exact retry reuses IDs and content/);
+      assert.match(publication.description,/Use this tool throughout non-trivial work/);
+      assert.match(publication.description,/uncertain is not an acknowledgment/);
+      assert.match(publication.description,/Exact retries reuse IDs and content/);
       assert.deepEqual(publication.annotations,{readOnlyHint:false,destructiveHint:false,openWorldHint:false});
       const detail=retrievalDetail(true,bridge,role);
       assert.match(detail,/Use known refs directly/);
@@ -202,7 +202,7 @@ test('C34R4 recommended practice reaches actual Controller and Worker Invocation
     return final(inv,{contextCursor});
   }});
   try{
-    assert.match(findingUseGuidance,/Use them throughout your task/);
+    assert.match(findingUseGuidance,/actively use Findings/);
     assert.match(findingUseGuidance,/focused notes/);
     assert.match(findingUseGuidance,/canonical observation ref identifies the recorded result/);
     assert.match(findingUseGuidance,/scope, budgets and available interfaces/);

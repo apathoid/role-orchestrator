@@ -385,7 +385,7 @@ test('C32 selected Worker knowledge uses shared guidance without changing ordina
       assert.ok(prompt.instructions.includes(findingUseGuidance));
       assert.match(findingUseGuidance,/model-authored claims, not Host-verified facts/);
       assert.match(findingUseGuidance,/actively use Findings/);
-      assert.match(findingUseGuidance,/Use publish_findings during ongoing work/);
+      assert.match(findingUseGuidance,/Use the independent publication tool when available during ongoing work/);
       assert.ok(!prompt.instructions.some(line=>line.includes('submit_decision')));
       assert.deepEqual(inv.context.find(item=>item.ref==='finding:known')?.value,known);
       assert.ok(!inv.context.some(item=>item.ref==='finding:other'));
