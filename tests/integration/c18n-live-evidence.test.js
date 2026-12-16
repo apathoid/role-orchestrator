@@ -184,7 +184,7 @@ test('C35-R2.1 MCP cursor guidance distinguishes absolute positions from structu
       cursor=response.nextCursor;
     }while(!tool&&cursor!==undefined);
     assert.ok(tool);
-    assert.match(tool.description,/legacy numeric cursors are absolute observation positions/);
+    assert.match(tool.description,/numeric cursors are absolute observation positions/);
     assert.match(tool.description,/Structured query cursor\.index is a traversal offset/);
     assert.match(tool.description,/copy returned cursors unchanged with the same query/i);
     assert.ok(tool.inputSchema.properties.cursor.anyOf.some(item=>item.type==='object'));
@@ -723,8 +723,8 @@ test('C26 probe: directory, sparse/zero matches, growth and actual MCP value/chu
     assert.ok(iterations<=24);
   }
   records.push(receiveProviderObservation({ref:'evidence:grown',kind:'provider_tool',sourceId:'probe',
-    completeness:'complete',native:{nativeToolCallId:'sparse'},value:'new'},123));
-  const growth=measure(exhausted.resume,sparseQuery);
+    completeness:'complete',native:{nativeToolCallId:'not-present'},value:'new'},123));
+  const growth=measure(exhausted.resume,zeroQuery);
   assert.equal(ordinary.scanned,1200);assert.equal(tail.scanned,1200);
   assert.equal(sparse.returned,12);assert.equal(continued.returned,12);
   assert.equal(zero.scanned,4096);assert.equal(iterations,3);

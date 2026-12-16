@@ -2395,7 +2395,7 @@ export function createOrchestrator(deps) {
         // A terminal receipt is still a usable dependency/result. An
         // unstarted withdrawn Action is not a pending execution target.
         if(!terminals.has(actionId)&&(workerAuthorityWithdrawn(state.events,actionId)||
-          (decision.cancellations.includes(actionId)&&!state.attempts.some(attempt=>attempt.actionId===actionId))))
+          (decision.cancellations.includes(actionId)&&!attempted.has(actionId)&&!decision.finalAssessment)))
           return {error:/** @type {FieldError} */({code:'INVALID_PROPOSAL',path:'$.waitPolicy.targets',expected:'a pending authorized action or a recorded terminal result'})};
         selected.push(action);
       }
