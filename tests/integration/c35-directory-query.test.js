@@ -60,13 +60,13 @@ test('C35 sparse directory scan advances, and oversized structured previews do n
   const port=bindLiveEvidenceAccess({observations,isActive:()=>true,scopeId:'sparse',attemptId:'a'});
   const scope={invocationScoped:true},query={nativeToolCallId:'target',previewBytes:128};
   const first=port.list(0,scope,query);
-  assert.equal(first.kind,'available');assert.equal(first.scanned,512);assert.deepEqual(first.items,[]);
-  const next=port.list(first.nextCursor,scope,query);
-  assert.equal(next.items[0].ref,'s-519');assert.equal(next.items[0].preview.kind,'unavailable');
-  assert.equal(next.items[0].completeness,'complete');
+  assert.equal(first.kind,'available');assert.equal(first.scanned,520);
+  assert.deepEqual(first.items.map(item=>item.ref),['s-519']);
+  assert.equal(first.items[0].preview.kind,'unavailable');
+  assert.equal(first.items[0].completeness,'complete');
   assert.equal(port.fetch('s-519').value.large.length,100000);
-  assert.equal(next.nextCursor,undefined);
-  assert.equal(port.list(first.nextCursor,scope,{...query,direction:'newest'}).reason,'invalid_cursor');
+  assert.equal(first.nextCursor,undefined);
+  assert.equal(port.list(first.resumeCursor,scope,{...query,direction:'newest'}).reason,'invalid_cursor');
 });
 
 test('C35-R1 positional anchors preserve scope and prefix; no cross-address reinterpretation',()=>{

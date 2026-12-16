@@ -250,11 +250,13 @@ await withOwnedRun('C21-comparison',async directory=>{
   assert.deepEqual(rows.find(r=>r.label==='C25B').c26rRegisteredCatalog.names,rows.find(r=>r.label==='D').c26rRegisteredCatalog.names);
   for(const row of rows){
     if(row.label==='C26B'||row.label==='D'){
-      // C26 intentionally extends only the two live retrieval schemas. Keep
-      // exact historical assertions and the unaffected schemas unchanged.
+      // Both historical C26 and D pinned comparison trees retain the original
+      // legacy top-level native ID field. This is a fixed historical assertion,
+      // not an expectation that the new C35-R3 candidate retain the field.
       const expected=structuredClone(rows[0].schema);
       const list=expected.find(x=>x.name==='evidence_list').inputSchema.properties;
       list.cursor={anyOf:[list.cursor,{type:'string',enum:['tail']}]};
+      list.nativeToolCallId={type:'string',minLength:1};
       const fetch=expected.find(x=>x.name==='evidence_fetch').inputSchema.properties;
       fetch.ref={anyOf:[fetch.ref,{type:'object',properties:{index:{type:'integer',minimum:0}},required:['index'],additionalProperties:false}]};
       fetch.representation={type:'string',enum:['value','chunk']};
