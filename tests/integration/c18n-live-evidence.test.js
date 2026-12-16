@@ -93,7 +93,10 @@ test('C18N.2/4 actual MCP list/fetch, nonblocking preflight and same-turn correc
     const list=tools.find(t=>t.name==='evidence_list');
     const fetch=tools.find(t=>t.name==='evidence_fetch');
     assert.deepEqual(list.inputSchema.properties.cursor.anyOf.slice(0,2),[{type:'integer',minimum:0},{type:'string',enum:['tail']}]);
-    assert.deepEqual(list.inputSchema.properties.nativeToolCallId,{type:'string',minLength:1});
+    assert.deepEqual(Object.keys(list.inputSchema.properties),['cursor','query']);
+    assert.equal(Object.hasOwn(list.inputSchema.properties,'nativeToolCallId'),false);
+    assert.deepEqual(list.inputSchema.properties.query.properties.nativeToolCallId,
+      {type:'string',minLength:1,maxLength:1024});
     assert.equal(list.inputSchema.properties.query.type,'object');
     assert.equal(list.inputSchema.additionalProperties,false);
     assert.deepEqual(Object.keys(fetch.inputSchema.properties),['ref','representation','offset','maxBytes']);
@@ -469,7 +472,7 @@ test('C22 F2/F4 actual MCP argument errors and annotation-only Intent shape; no 
     const samples=[
       ['context_list',{cursor:false},'$.cursor','an object',undefined,/use 0.*\{revision, index\}.*legacy Decisions.*not valid retrieval cursors/],
       ['context_fetch',{},'$.ref','an object',undefined,/non-empty reference string or an object \{revision, index\}/],
-      ['evidence_list',{bogus:1},'$.bogus','a supported field',['cursor','nativeToolCallId','query']],
+      ['evidence_list',{bogus:1},'$.bogus','a supported field',['cursor','query']],
       ['evidence_fetch',{ref:'x',offset:-1},'$.offset','a non-negative safe integer'],
       ['context_fetch',{ref:'x',bogus:1},'$.bogus','a supported field',['ref','sourceOperationId','offset','maxBytes']],
     ];
@@ -487,7 +490,7 @@ test('C22 F2/F4 actual MCP argument errors and annotation-only Intent shape; no 
     const large=value(await call(bridge.url,++n,'evidence_list',{[key]:1}));
     assert.equal(large.reason,'invalid_input');
     assert.equal(large.diagnostic.path.length,512);
-    assert.deepEqual(large.diagnostic.allowedFields,['cursor','nativeToolCallId','query']);
+    assert.deepEqual(large.diagnostic.allowedFields,['cursor','query']);
     assert.equal(calls,0);
     assert.equal((await bridge.finalizeDecision()).kind,'missing');
   }finally{stop.abort();bridge.close();}
@@ -518,7 +521,7 @@ test('C26 EV01–EV05: total, absolute indices, tail, positional gap and growth'
   assert.deepEqual(empty,{kind:'available',cursor:0,total:0,items:[],resumeCursor:0});
 });
 
-test('C26 NC01–NC05: exact scoped native filter and absolute continuation at actual MCP boundary',async()=>{
+test('C35-R3 exact scoped native query and structured continuation at actual MCP boundary',async()=>{
   const records=Array.from({length:40},(_,i)=>receiveProviderObservation({
     ref:'evidence:c26-native-'+i,kind:'provider_tool',sourceId:'native',completeness:'complete',
     value:{status:i===39?'completed':'in_progress',json:'{"delta":"opaque"}'},
@@ -529,27 +532,36 @@ test('C26 NC01–NC05: exact scoped native filter and absolute continuation at a
   const stop=new AbortController();
   const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:access,nativeToolCallIdsScoped:true});
   const unsupported=await startMcpBridge({signal:stop.signal,evidenceAccess:access});
-  try {
-    const first=value(await call(bridge.url,1,'evidence_list',{nativeToolCallId:'same'}));
-    assert.equal(first.kind,'available');
-    assert.equal(first.total,40);
+  const query={nativeToolCallId:'same',direction:'oldest'};
+  try{
+    const first=value(await call(bridge.url,1,'evidence_list',{query}));
+    assert.equal(first.kind,'available');assert.equal(first.total,40);
     assert.deepEqual(first.items.map(item=>item.index),Array.from({length:12},(_,i)=>i*3));
-    assert.ok(first.nextCursor>=34&&first.nextCursor<=36);
+    assert.ok(first.nextCursor&&first.nextCursor.index>=34);
+    assert.ok(first.scanned>0);
     records.push(receiveProviderObservation({ref:'evidence:c26-native-late',kind:'provider_tool',sourceId:'native',
       completeness:'complete',native:{nativeToolCallId:'same'},value:'late'},123));
-    const next=value(await call(bridge.url,2,'evidence_list',{cursor:first.resumeCursor,nativeToolCallId:'same'}));
-    assert.equal(next.total,41);
-    assert.deepEqual(next.items.map(item=>item.index),[36,39,40]);
-    assert.equal(next.resumeCursor,41);
+    const next=value(await call(bridge.url,2,'evidence_list',{cursor:first.resumeCursor,query}));
+    assert.equal(next.total,40);
+    assert.deepEqual(next.items.map(item=>item.index),[36,39]);
+    assert.equal(next.resumeCursor.index,40);
     assert.equal(next.nextCursor,undefined);
-    const zero=value(await call(bridge.url,3,'evidence_list',{nativeToolCallId:'SAME'}));
-    assert.deepEqual(zero,{kind:'available',cursor:0,total:41,items:[],resumeCursor:41});
-    assert.equal(value(await call(bridge.url,4,'evidence_list',{cursor:'tail',nativeToolCallId:'same'})).reason,'invalid_input');
-    assert.equal(value(await call(unsupported.url,5,'evidence_list',{nativeToolCallId:'same'})).reason,'native_identity_scope');
-    assert.equal(value(await call(unsupported.url,6,'evidence_list',{})).kind,'available');
+    const grown=value(await call(bridge.url,3,'evidence_list',{cursor:next.resumeCursor,query}));
+    assert.deepEqual(grown.items.map(item=>item.index),[40]);
+    assert.equal(grown.total,41);
+    const zero=value(await call(bridge.url,4,'evidence_list',{query:{nativeToolCallId:'SAME'}}));
+    assert.equal(zero.kind,'available');assert.deepEqual(zero.items,[]);assert.equal(zero.scanned,41);
+    assert.equal(zero.nextCursor,undefined);
+    assert.equal(value(await call(bridge.url,5,'evidence_list',{cursor:'tail',query})).reason,'invalid_cursor');
+    assert.equal(value(await call(unsupported.url,6,'evidence_list',{query})).reason,'native_identity_scope');
+    assert.equal(value(await call(unsupported.url,7,'evidence_list',{})).kind,'available');
+    const obsolete=value(await call(bridge.url,8,'evidence_list',{nativeToolCallId:'same'}));
+    assert.equal(obsolete.reason,'invalid_input');
+    assert.equal(obsolete.diagnostic.path,'$.nativeToolCallId');
+    assert.deepEqual(obsolete.diagnostic.allowedFields,['cursor','query']);
     active=false;
-    assert.equal(value(await call(bridge.url,7,'evidence_list',{nativeToolCallId:'same'})).reason,'closed');
-  } finally {stop.abort();bridge.close();unsupported.close();}
+    assert.equal(value(await call(bridge.url,9,'evidence_list',{query})).reason,'closed');
+  }finally{stop.abort();bridge.close();unsupported.close();}
 });
 
 test('C26 RF/VL: live positions resolve canonical identity and exact saved values, not durable citations',async()=>{
@@ -626,17 +638,18 @@ test('C26 NC: source identity survives directory omission, but not ingress omiss
   assert.equal(accepted[0].native.nativeToolCallId,long);
   assert.equal(accepted[1].native.nativeToolCallId,undefined);
   assert.ok(accepted[1].native.omittedFields.includes('nativeToolCallId'));
-  const query=nativeToolCallId=>({nativeToolCallId,invocationScoped:true});
-  const match=port.list(0,query(long));
+  const query=nativeToolCallId=>({nativeToolCallId});
+  const scope={invocationScoped:true};
+  const match=port.list(0,scope,query(long));
   assert.equal(match.items.length,1);
   assert.equal(match.items[0].ref,accepted[0].ref);
   assert.equal(match.items[0].native?.nativeToolCallId,undefined);
   assert.ok(match.items[0].omittedMetadataFields.includes('native.nativeToolCallId'));
   assert.equal(match.items[0].completeness,'truncated');
-  assert.deepEqual(port.list(0,query(lost)).items,[]);
+  assert.deepEqual(port.list(0,scope,query(lost)),{kind:'unavailable',reason:'invalid_cursor'});
   const other=bindLiveEvidenceAccess({observations:[record('evidence:other','same')],isActive:()=>true});
-  assert.equal(other.list(0,query('same')).items[0].ref,'evidence:other');
-  assert.equal(port.list(0,query('same')).items[0].ref,'evidence:scope');
+  assert.equal(other.list(0,scope,query('same')).items[0].ref,'evidence:other');
+  assert.equal(port.list(0,scope,query('same')).items[0].ref,'evidence:scope');
   assert.equal(other.fetch({index:0}).item.ref,'evidence:other');
   assert.equal(other.fetch(accepted[0].ref).reason,'missing');
 });
@@ -695,21 +708,27 @@ test('C26 probe: directory, sparse/zero matches, growth and actual MCP value/chu
     return Reflect.get(target,key,receiver);
   }});
   const port=bindLiveEvidenceAccess({observations,isActive:()=>true});
-  function measure(cursor,filter,repeat=1){
+  function measure(cursor,query,repeat=1){
     const t=performance.now();scanned=0;let page;
-    for(let i=0;i<repeat;i++)page=port.list(cursor,filter);
-    return {ms:performance.now()-t,repeat,scanned,returned:page.items.length,resume:page.resumeCursor};
+    for(let i=0;i<repeat;i++)page=port.list(cursor,query?{invocationScoped:true}:undefined,query);
+    return {ms:performance.now()-t,repeat,scanned,returned:page.items.length,resume:page.resumeCursor,next:page.nextCursor};
   }
   const ordinary=measure(5000,undefined,100),tail=measure('tail',undefined,100);
-  const filter={nativeToolCallId:'sparse',invocationScoped:true};
-  const sparse=measure(0,filter),continued=measure(sparse.resume,filter);
-  const zero=measure(0,{nativeToolCallId:'not-present',invocationScoped:true});
+  const sparseQuery={nativeToolCallId:'sparse'},zeroQuery={nativeToolCallId:'not-present'};
+  const sparse=measure(0,sparseQuery),continued=measure(sparse.resume,sparseQuery);
+  const zero=measure(0,zeroQuery);
+  let exhausted=zero,iterations=1;
+  while(exhausted.next!==undefined){
+    exhausted=measure(exhausted.next,zeroQuery);iterations++;
+    assert.ok(iterations<=24);
+  }
   records.push(receiveProviderObservation({ref:'evidence:grown',kind:'provider_tool',sourceId:'probe',
     completeness:'complete',native:{nativeToolCallId:'sparse'},value:'new'},123));
-  const growth=measure(zero.resume,filter);
+  const growth=measure(exhausted.resume,sparseQuery);
   assert.equal(ordinary.scanned,1200);assert.equal(tail.scanned,1200);
-  assert.equal(sparse.returned,12);assert.equal(continued.returned,12);
-  assert.equal(zero.scanned,12000);assert.equal(growth.scanned,1);assert.equal(growth.returned,1);
+  assert.equal(sparse.returned,6);assert.equal(continued.returned,5);
+  assert.equal(zero.scanned,512);assert.equal(iterations,24);
+  assert.equal(growth.scanned,1);assert.equal(growth.returned,1);
   records.push(sample('evidence:probe-value','界'.repeat(16000)));
   records.push(sample('evidence:probe-escape',String.fromCharCode(34,92).repeat(512*1024)));
   const stop=new AbortController();const bridge=await startMcpBridge({signal:stop.signal,evidenceAccess:port});
@@ -806,7 +825,7 @@ test('C26-R RI01–07/12: every live representation isolates accepted value and 
   alter(first.item);
   assert.deepEqual(second.value,saved[0].value,'independent value consumer');
   assert.deepEqual(port.fetch(report.ref).value,saved[0].value);
-  for(const page of [port.list(),port.list('tail'),port.list(0,{nativeToolCallId:'call',invocationScoped:true})]){
+  for(const page of [port.list(),port.list('tail'),port.list(0,{invocationScoped:true},{nativeToolCallId:'call'})]){
     assert.equal(page.kind,'available');for(const row of page.items)alter(row);
   }
   const chunk=port.fetch({index:0},{offset:0});
