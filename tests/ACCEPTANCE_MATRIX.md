@@ -1,4 +1,4 @@
-# Матрица приёмки и регрессий
+| C35R4-E35 | All five workflows SUCCESS on exact final SHA | 5/5 SUCCESS on implementation SHA 770387d: Static 49813268915, Regression 49813268909, Comparative 49813268913, Resource 49813268937, Distribution 49813268847. The documentation-follow-up SHA must separately pass all five before sign-off. |
 
 **Матрица требований и сценариев — единственная действующая копия в исходном репозитории.** M01–M04 — условия инженерной миграции, не новый runtime scope. Результаты выполнения и native gaps ведутся в [STATUS](../docs/roadmap/STATUS.md).
 
@@ -1271,6 +1271,6 @@ E02 local preservation is limited to remote diff evidence; E04/E07/E25/E26 are b
 | C35R4-E35 | All five workflows SUCCESS on exact final SHA | PENDING until final document/test commit workflows complete. |
 | C35R4-E36 | Remaining native gaps/architecture limits explicit | PASS: C35-F05 OPEN, N35/N35R1/N35R3/N35R4 UNVERIFIED, first unknown anchor O(N). |
 
-**Resource evidence:** exact implementation checkpoint `899095ecfc5b2d9ddf813357f7cd201ca0693b83` passed five GitHub Actions workflows; 1119/1119 integration, 50/50 targeted C35, 89/89 focused ACP (focus included in integration), 16/16 Linux PTY. In repeated ABBA runs with 12,000 records, alternating anchor reads 120036→20026; repeated absent anchors 60000→12000; append-after-miss 12003→3; ordinary and exact/combined work unchanged. The later 50k and lifecycle additions must pass exact-HEAD CI before updating final dispositions. Actual loopback MCP and per-request event-loop/heap/RSS samples were collected; no real native-model timing/token proof. User-local changes outside GitHub are not observable.
+**Resource evidence:** exact implementation checkpoint `899095ecfc5b2d9ddf813357f7cd201ca0693b83` passed five GitHub Actions workflows; 1119/1119 integration, 50/50 targeted C35, 89/89 focused ACP (focus included in integration), 16/16 Linux PTY. In repeated ABBA runs with 12,000 records, alternating anchor reads 120036→20026; repeated absent anchors 60000→12000; append-after-miss 12003→3; ordinary and exact/combined work unchanged. The 50k and lifecycle additions passed targeted 56/56 and full integration 1125/1125 at 770387d; the final documentation-follow-up SHA must still pass its own CI. Actual loopback MCP and per-request event-loop/heap/RSS samples were collected; no real native-model timing/token proof. User-local changes outside GitHub are not observable.
 
 **Native and independent review remain separate:** C35-F05 and direct native ref delivery OPEN; N35/N35R1/N35R3/N35R4 UNVERIFIED. Remote diff excludes unrelated provider adapters and collect_codex_usage.py. No PR or merge.

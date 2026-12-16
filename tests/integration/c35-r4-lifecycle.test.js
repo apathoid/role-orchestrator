@@ -32,7 +32,7 @@ test('CW4-02 prior withdrawn unattempted Action cannot become a later explicit w
   }finally{await env.api.close();}
 });
 
-test('CW4-03 and CW4-26 final Decision withdrawal retains C33 final-acceptance semantics', {timeout:15000},async()=>{
+test('CW4-03 and C35R4-E26 final Decision withdrawal retains C33 final-acceptance semantics', {timeout:15000},async()=>{
   const retired=action('cw4-final-retired');
   let controllers=0;
   const env=setup({maxInvocations:8,maxConcurrentInvocations:1,respond(inv){
