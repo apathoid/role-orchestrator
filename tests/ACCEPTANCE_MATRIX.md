@@ -1219,3 +1219,10 @@ All rows below are **candidate requirements**, not automatic PASS dispositions. 
 | C35R3-E28 | All five workflows success on exact final SHA | GitHub Actions final SHA; final candidate CI pending |
 | C35R3-E29 | Normative docs and acceptance matrix updated | C35 R3 docs; final candidate CI pending |
 | C35R3-E30 | Native gaps not claimed proven | Native protocol UNVERIFIED / C35-F05 OPEN; final candidate CI pending |
+
+
+### C35-R3 verified implementation checkpoint evidence
+
+Verified implementation checkpoint `e6cde6b0c08472c31f540a5506a6f6aa67948cbf`: all five push workflows SUCCESS: Static 49789943150, Regression 49789943385, Comparative 49789943363, Resource 49789943337, Distribution 49789943299. Root regression 1297/1297 (1105 integration, 14 foundation, 31 core, 143 provider, 4 acceptance); Linux PTY 16/16; focused C35 36/36 and ACP 89/89 included in root. Repeated W3-08/09: 24→3 structured calls, 12000 positions unchanged, legacy 1 call. W3-08 request/response bytes 4328/10875→440/1482; W3-09 4328/10605→440/1212. Actual MCP schema 1646→1595 B, description 1651→1698 B, tools/list 14615→14611 B, tool count 7 unchanged; Controller/Worker guidance 418/467 B unchanged. All C33 withdrawal recovery tests pass after retaining final Decision withdrawal semantics; nonfinal impossible waits remain rejected. No provider adapter, local debug file or collect_codex_usage.py in branch diff. Local worktree state cannot be certified remotely. Native N35/N35R1/N35R3 remain UNVERIFIED; C35-F05 OPEN. These results apply to the implementation checkpoint, not automatically to subsequent documentation commits.
+
+E02 local preservation is limited to remote diff evidence; E04/E07/E25/E26 are bounded to the executed synthetic and transport workloads, not exhaustive native behavior. E28 is PASS at the implementation checkpoint only. Independent review and any unexecuted native scenarios remain open; do not convert the candidate matrix into blanket PASS.
