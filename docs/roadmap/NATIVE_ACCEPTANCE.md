@@ -429,3 +429,18 @@ The engineering MCP/ACP fixtures and CI benchmarks do not prove model usability.
 | N35R3-06 | Natural long Operation | Large history retrieval does not lead to avoidable repetitions, excessive model turns or task-quality regression | UNVERIFIED |
 
 Record exact provider/model/runtime version and tasks; accepted evidence/canonical ref discovery, invalid_input/invalid_cursor, repeated reads, retrieval calls, Controller/Worker Invocations, elapsed time and task outcome. Native token/cache data only if actually available. A model may correctly use no retrieval. C35-F05 echoes and direct native ref delivery remain open; do not infer their resolution from schema removal.
+
+
+## C35-R4 — Native retrieval and orchestration acceptance (OPEN, UNVERIFIED)
+
+| Scenario | Real-runtime observation required | Status |
+|---|---|---|
+| N35R4-01 | Real model uses combined trusted native identity and metadata query without legacy filter or false identity | UNVERIFIED |
+| N35R4-02 | Model discovers/reuses two distinct canonical anchors with no incorrect correlation and reports practical latency | UNVERIFIED |
+| N35R4-03 | Long sparse model retrieval follows nonterminal empty pages and the returned cursor to a late exact match | UNVERIFIED |
+| N35R4-04 | Actual concurrent Worker cancellation, late receipt authority and independent work continuity | UNVERIFIED |
+| N35R4-05 | Natural repository investigation finds evidence without forced retrieval or repeated research | UNVERIFIED |
+| N35R4-06 | Natural parallel orchestration selects Workers freely; task quality and resource costs observed | UNVERIFIED |
+| N35R4-07 | Natural Stop/continue resumes facts without unauthorized old work or repeated external effects | UNVERIFIED |
+
+Capture exact model/provider/client/runtime version, task, invocation/action count, native tool calls, query/cursor errors, canonical refs, Findings, task outcome, elapsed time and tokens only if actually reported. Compare cloud/local-high/local-small when available, without requiring the model to use a named tool. Engineering matched fixtures and GitHub workflow passes are not native acceptance. Existing N35/N35R1/N35R3 gaps and C35-F05 remain OPEN.
