@@ -84,8 +84,10 @@ export function bindContextAccess(scope) {
   let directory;
   /** @type {string|undefined} */
   let queryScope;
-  /** @type {{revision:number,address:string,item:ContextItem}|undefined} */
-  let lastAnchor;
+  // Cache only successful anchors in this Invocation's authorized directory.
+  // Revisions change the visible rows and invalidate cached addresses.
+  /** @type {Map<string,ContextItem>} */
+  const anchors=new Map();
   return {
     recheckSharedRead,
     list(cursor = 0,query) {
@@ -124,6 +126,7 @@ export function bindContextAccess(scope) {
         const source = start.revision >= state.events.length ? localHistory() : operationHistory(state, start.revision);
         directory = {revision: start.revision, items: [...source.filter(item => !selected || selected.has(item.ref)),
           ...publishedItems.filter(item=>(item.receivedSequence?.revision??0)<=start.revision)].reverse()};
+        anchors.clear();
       }
       const rows = directory.items;
       if (start.index > rows.length) return { kind: 'unavailable', reason: 'invalid_cursor' };
@@ -132,11 +135,16 @@ export function bindContextAccess(scope) {
         let anchor;
         if(address!==undefined){
           const key=JSON.stringify(address);
-          if(lastAnchor?.revision===start.revision&&lastAnchor.address===key)anchor=lastAnchor.item;
-          else{
+          anchor=anchors.get(key);
+          if(!anchor){
             anchor=typeof address==='string'?rows.find(item=>item.ref===address):
               'revision' in address?resolveHistoricalPosition(state,address,rows,start.revision):undefined;
-            if(anchor&&hasCallIdentity(anchor))lastAnchor={revision:start.revision,address:key,item:anchor};
+            if(anchor&&hasCallIdentity(anchor)){
+              anchors.set(key,anchor);
+              if(anchors.size>32)anchors.delete(anchors.keys().next().value);
+            }
+          }else{
+            anchors.delete(key);anchors.set(key,anchor);
           }
         }
         if(selection.relatedTo!==undefined&&!hasCallIdentity(anchor))return {kind:'unavailable',reason:'unknown_correlation'};

@@ -93,8 +93,31 @@ export function liveEvidenceChunk(result,range) {
 export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId}) {
   /** @param {LiveEvidenceUnavailableReason} reason */
   const unavailable = reason => ({kind: /** @type {const} */ ('unavailable'), reason});
-  /** @type {{ref:string,index:number}|undefined} */
-  let lastAnchor;
+  // Lazy, bounded Invocation-local cache. Neither ordinary retrieval nor
+  // native-ID-only queries build an index or retain duplicate payloads.
+  // Missing refs remember the examined append-only prefix so later appends
+  // require inspecting only newly accepted observations.
+  /** @type {Map<string,{index?:number,scannedThrough:number}>} */
+  const anchors=new Map();
+  /** @param {string} ref @param {number} total */
+  function resolveAnchor(ref,total){
+    const cached=anchors.get(ref);
+    if(cached){
+      anchors.delete(ref);anchors.set(ref,cached);
+      if(cached.index!==undefined)return cached.index<total?observations[cached.index]:undefined;
+      if(cached.scannedThrough>=total)return undefined;
+    }
+    const start=cached?.scannedThrough??0;
+    for(let i=start;i<total;i++)if(observations[i].ref===ref){
+      const entry={index:i,scannedThrough:i+1};
+      anchors.set(ref,entry);
+      if(anchors.size>32)anchors.delete(anchors.keys().next().value);
+      return observations[i];
+    }
+    anchors.set(ref,{scannedThrough:total});
+    if(anchors.size>32)anchors.delete(anchors.keys().next().value);
+    return undefined;
+  }
   return {
     list(cursor = 0, trusted,query) {
       if (!isActive()) return unavailable('closed');
@@ -123,10 +146,7 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
         if(typeof address==='object'){
           if(address.index<position.total)anchor=observations[address.index];
         }else if(typeof address==='string'){
-          if(lastAnchor?.ref===address&&lastAnchor.index<position.total)anchor=observations[lastAnchor.index];
-          else for(let i=0;i<position.total;i++){
-            if(observations[i].ref===address){anchor=observations[i];lastAnchor={ref:address,index:i};break;}
-          }
+          anchor=resolveAnchor(address,position.total);
         }
         if(selection.relatedTo!==undefined&&(!anchor||!hasCallIdentity({...anchor,attemptId},scoped)))
           return unavailable('unknown_correlation');
