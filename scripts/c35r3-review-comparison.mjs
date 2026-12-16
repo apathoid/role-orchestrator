@@ -64,7 +64,27 @@ try{
   const before=await import(pathToFileURL(join(baseline,'src/adapters/mcp-bridge.js')).href);
   const a=await contract(before),b=await contract(current);
   assert.equal(a.count,b.count,'retrieval tool count unchanged');
-  assert.deepEqual(b.contextSchema,a.contextSchema,'historical context_list schema unchanged');
+  // R4 deliberately removed JSON Schema maxLength from bounded query strings:
+  // JSON Schema counts code points, the existing receiver uses UTF-16 units.
+  // Compare every other schema member strictly, including historical cursors.
+  const normalizeUnicodeLimit=schema=>{
+    const copy=structuredClone(schema);
+    const fields=copy.properties.query.properties;
+    for(const name of ['nativeToolCallId','nativeKind','eventKind','titleContains','status','attemptId']){
+      assert.equal(fields[name].type,'string');delete fields[name].maxLength;
+    }
+    assert.equal(fields.contentKinds.items.type,'string');
+    delete fields.contentKinds.items.maxLength;
+    assert.equal(fields.relatedTo.anyOf[0].type,'string');
+    delete fields.relatedTo.anyOf[0].maxLength;
+    return copy;
+  };
+  assert.deepEqual(normalizeUnicodeLimit(b.contextSchema),
+    normalizeUnicodeLimit(a.contextSchema),'only justified query Unicode schema difference permitted');
+  assert.equal(a.contextSchema.properties.query.properties.nativeToolCallId.maxLength,1024,
+    'pinned historical schema must retain its UTF-16 mismatch');
+  assert.equal(b.contextSchema.properties.query.properties.nativeToolCallId.maxLength,undefined,
+    'R4 query schema must not advertise code-point maxLength');
   assert.deepEqual(b.fetchSchema,a.fetchSchema,'single evidence fetch schema unchanged');
   assert.ok(Object.hasOwn(a.schema.properties,'nativeToolCallId'));
   assert.equal(Object.hasOwn(b.schema.properties,'nativeToolCallId'),false);
