@@ -1230,47 +1230,47 @@ E02 local preservation is limited to remote diff evidence; E04/E07/E25/E26 are b
 
 ## C35-R4 — Retrieval Resource Bounds & Final Contract Reliability (engineering checkpoint)
 
-R4 criteria are separately tracked. PASS means only the cited engineering observation; it does not assert native-model behavior or completion of an unexecuted lifecycle subcase. **Verified implementation checkpoint:** `899095ecfc5b2d9ddf813357f7cd201ca0693b83` on `feature/context-efficiency-continuity`: all five push workflows SUCCESS — Static [49802402657](https://github.com/apathoid/role-orchestrator/actions/runs/49802402657), Regression [49802402605](https://github.com/apathoid/role-orchestrator/actions/runs/49802402605), Comparative [49802402646](https://github.com/apathoid/role-orchestrator/actions/runs/49802402646), Resource [49802402494](https://github.com/apathoid/role-orchestrator/actions/runs/49802402494), Distribution [49802402676](https://github.com/apathoid/role-orchestrator/actions/runs/49802402676). Regression: 1119/1119 integration, 50/50 targeted C35, 89/89 focused ACP (focus suites overlap integration; do not sum), 16/16 Linux PTY, plus successful foundation/core, provider and acceptance jobs. The C35-R4 matched ABBA comparison and actual MCP transport completed successfully.
+**Corrected source-of-truth alignment:** the E01–E36 numbering below follows the original C35-R4 review plan, not an earlier provisional mapping. Engineering PASS refers only to the named fixtures and exact implementation checkpoint; `PARTIAL` is not silently closed by a general CI success. Final documentation SHA workflows are checked separately.
 
-| Criterion | Acceptance condition | Engineering disposition and evidence |
+| Criterion | Actual C35-R4 acceptance requirement | Disposition and evidence |
 |---|---|---|
-| C35R4-E01 | Branch/review baseline, AGENTS and normative scope verified | PASS (remote baseline/AGENTS read) |
-| C35R4-E02 | User-local provider/debug modifications preserved | PARTIAL (remote diff excludes; local uncommitted state unobservable) |
-| C35R4-E03 | R3 review findings and previous C35 obligations classified | PASS (R4 finding dispositions; C35-F05 remains open) |
-| C35R4-E04 | Combined query predicate semantics preserved | PASS (c35-r4-contract test, focused 50/50) |
-| C35R4-E05 | Boundary 32,512,513,4096,4097,12000 | PASS (c35-r4-contract and comparator) |
-| C35R4-E06 | Per-request full cost investigated | PASS (C35R4_RESOURCE ABBA actual readings) |
-| C35R4-E07 | Resource technique selected with alternatives documented | PASS (D35-R4 lazy cache; first lookup O(N) limitation) |
-| C35R4-E08 | Ordinary lookup performs no mandatory indexing | PASS (proxy access test, 12 reads unchanged) |
-| C35R4-E09 | Exact native-ID matching 4096 and scope preserved | PASS (targeted and full regression) |
-| C35R4-E10 | Combined native-ID matching 4096 and predicates preserved | PASS (3 calls,12000 reads; metadata AND/ANY tests) |
-| C35R4-E11 | Non-native structured matching bound 512 | PASS (boundary test) |
-| C35R4-E12 | First canonical ref full lookup outcome not falsely absent | PASS (absent and late-anchor tests; O(N) limitation) |
-| C35R4-E13 | Alternating canonical anchors amortize repeated work | PASS (120036→20026 reads) |
-| C35R4-E14 | Repeated missing anchor does not rescan checked prefix | PASS (60000→12000 reads) |
-| C35R4-E15 | Append after negative cache discovers new ref | PASS (12003→3 reads) |
-| C35R4-E16 | Canonical ref positions and frozen cursor scope | PASS (live relatedTo and cursor tests) |
-| C35R4-E17 | Historical authorized view and revision cache invalidation | PASS (historical fixture and R2 prefix tests; no new authority) |
-| C35R4-E18 | Cache bounded/no persistent state | PASS (source review 32 entries invocation-local) |
-| C35R4-E19 | No payload copy or additional Store/artifact fetch during listing | SUPPORTED (source review + benchmark; full runtime Store counts not measured) |
-| C35R4-E20 | Previews, original fetch, metadata budgets preserved | PASS (focused and 1119 integration suite) |
-| C35R4-E21 | 1024 UTF-16 ingress/query boundary | PASS (BMP/supplementary boundary fixture) |
-| C35R4-E22 | MCP schema does not misstate Unicode limit | PASS (actual tools/list and corrected comparator) |
-| C35R4-E23 | Invalid query remains rejected without clipping | PASS (decoder/bridge tests) |
-| C35R4-E24 | Model-facing tools/pagination/scope unaffected | PASS (7 tools and Controller/Worker lengths unchanged) |
-| C35R4-E25 | C33 final-Decision withdrawal compatibility | PASS (CW4-03 + historical C33 recovery) |
-| C35R4-E26 | C35 withdrawn unattempted waits rejected safely | PASS (CW4-02 + C35-R3) |
-| C35R4-E27 | Late outcomes, reopens and independent actions intact | PASS (full C33/C34/C35 regression) |
-| C35R4-E28 | CW4-01–20 independently signed off one by one | OPEN (partial explicit mapping, full regression PASS is not per-case review) |
-| C35R4-E29 | Matched ABBA resource comparison | PASS (two baseline and two candidate runs) |
-| C35R4-E30 | Real MCP/transport and serialized bytes compared | PASS (loopback and schema measurements) |
-| C35R4-E31 | Memory/latency/response costs disclosed without false bounds | PASS (logs with noisy samples, documented limitations) |
-| C35R4-E32 | Full static, integration, core, provider, acceptance regression | PASS (exact implementation SHA) |
-| C35R4-E33 | Linux PTY and focused ACP/Controller compatibility | PASS (16/16 PTY,89/89 ACP,50/50 targeted) |
-| C35R4-E34 | All five workflows success on exact HEAD | PASS at implementation checkpoint; documentation SHA still pending |
-| C35R4-E35 | Normative docs/roadmap/status/changelog/matrix consolidated | CANDIDATE until documentation SHA CI |
-| C35R4-E36 | Native gaps and C35-F05 honestly open | PASS (native UNVERIFIED; C35-F05 OPEN) |
+| C35R4-E01 | Exact baseline and working-tree condition | PARTIAL: remote review SHA and clean CI checkout verified; user-local uncommitted state is not remotely observable. |
+| C35R4-E02 | All C35R3-F01–F07 classified by reproduction | PASS: R4 finding dispositions in roadmap; targeted/baseline workloads and regression logs. |
+| C35R4-E03 | User modifications preserved and excluded | PARTIAL: GitHub R4 diff excludes ACP debug/provider and collect_codex_usage.py; cannot inspect user-local tree. |
+| C35R4-E04 | Combined native-ID AND/ANY semantics | PASS: c35-r4-contract test plus R4 combined ABBA workload. |
+| C35R4-E05 | 512/513 and 4096/4097 scan boundaries | PASS: c35-r4-contract and R4 50k stress test. |
+| C35R4-E06 | Sparse traversal has no skipped/duplicated results | PASS: 50k stress with 13 pages, exact original late match; existing R3 cursor regression. |
+| C35R4-E07 | Frozen windows, nextCursor and resumeCursor | PASS: 50k append/resume, changed-query rejection, R3/R2 prefix fixtures. |
+| C35R4-E08 | Trusted scope combined with filters | PASS: MCP scoped native queries, cross-invocation cursor refusal. |
+| C35R4-E09 | Complete per-request cost measured | PASS for direct port + actual MCP loopback: reads, latency, request/response, heap/RSS, event-loop samples, including anchor pre-scan. |
+| C35R4-E10 | Max accepted metadata resource cost | PASS: 300-record maximal metadata and 1024-byte preview fixture; row/page budgets and original fetch preserved. |
+| C35R4-E11 | Event loop and concurrent Invocation effect | PARTIAL: two independently bound live scopes and queued event-loop probe; no full native simultaneous Invocation-resource benchmark. |
+| C35R4-E12 | Retrieval effect on cancellation responsiveness | PARTIAL: queued cancellation delayed until synchronous scan ends and post-abort rejection measured; no actual native concurrent cancellation latency distribution. |
+| C35R4-E13 | Chosen scan budgets justified by measured costs | PASS engineering trade-off: 512 ordinary / 4096 trusted native, 50k sparse 13 calls; first canonical pre-scan O(N) disclosed. |
+| C35R4-E14 | Existing lookup structures examined | PASS source audit: no existing safe ref→position index; D35-R4 alternatives. |
+| C35R4-E15 | Canonical and positional anchor lookup costs | PASS: ABBA canonical repeated/alternating, 50k direct positional reads <=513 (including 512-position traversal). |
+| C35R4-E16 | Repeated, alternating and missing anchors | PASS: 12 alternating 120036→20026; 5 misses 60000→12000; append 12003→3. |
+| C35R4-E17 | Minimal retrieval optimization chosen and justified | PASS: lazy bounded 32-entry positive/negative-prefix cache, O(N) first lookup acknowledged. |
+| C35R4-E18 | Frozen-window and authorized historical views | PASS: c35-r4-anchor + R2 historical prefix, selected scope and cross-scope cursor fixtures. |
+| C35R4-E19 | No false unknown_correlation due to technical cap | PASS: 50k full canonical lookup, missing-prefix caching and append; no partial-search negative. |
+| C35R4-E20 | No mandatory indexing in ordinary Invocation | PASS: 0 observation reads at bind, numeric/tail 12 reads/page, exact ID unchanged. |
+| C35R4-E21 | No persistent index, Store ops or payload clones | PASS production diff: only invocation-local Map and original references; no changed Store/adapter artifact paths. Global runtime I/O not measured here. |
+| C35R4-E22 | Unattempted withdrawn Action cannot create impossible wait | PASS: CW4-01/02 actual orchestrator tests. |
+| C35R4-E23 | Running Action retains actual settlement obligations | PASS: CW4-04/05 running Worker test plus C33 durable partial settlement, subject to exact SHA regression. |
+| C35R4-E24 | Terminal result accessible after cancellation | PASS: CW4-06/07 test and C33 final wait/terminal receipts, subject to exact SHA regression. |
+| C35R4-E25 | Same-Decision withdrawal respected for dependency admission | PASS: C35-R2.1 after_terminal and after_model_acceptance with independent Action. |
+| C35R4-E26 | C33 final Decision withdrawal semantics retained | PASS: CW4-03 final assessment plus C33 durable final and lost ACK tests. |
+| C35R4-E27 | Late receipts, unknown effects and cancellation fences | PASS: C34R2 late/confirmed, C34R21 unknown terminal and C35 scoped abort tests. |
+| C35R4-E28 | Recovery, continuation and exact redelivery | PASS inherited C33 recovery, duplicate reselect, stopped-operation resume and snapshot validation regression; see CW4 coverage. |
+| C35R4-E29 | Unicode runtime validation matches published contract | PASS: ASCII/BMP/supplementary 1024 UTF-16 boundary and actual MCP schema. |
+| C35R4-E30 | Previously accepted native IDs remain accessible | PASS: supplementary ID and original metadata retrieval fixture. |
+| C35R4-E31 | Fragile tools/list size gate removed without weakening assertions | PASS: pinned R3 comparator still asserts exact schema invariants, count 7, scope/fetch; only justified Unicode delta allowed. |
+| C35R4-E32 | No unjustified comparative/resource regression | PASS: matched ABBA deterministic identities and per-request 50k observation budget tests; latency/RSS are samples, not universal bounds. |
+| C35R4-E33 | Normative docs and acceptance dispositions updated | CANDIDATE until documentation final SHA CI; CONTRACTS, CONTEXT, EXTENSIONS, PROVIDERS, DECISIONS, roadmap, STATUS, matrix, NATIVE and CHANGELOG. |
+| C35R4-E34 | Full regression and actual transport checks successful | PASS on verified implementation checkpoint 899095ec; candidate stress/lifecycle exact SHA requires final run. |
+| C35R4-E35 | All five workflows SUCCESS on exact final SHA | PENDING until final document/test commit workflows complete. |
+| C35R4-E36 | Remaining native gaps/architecture limits explicit | PASS: C35-F05 OPEN, N35/N35R1/N35R3/N35R4 UNVERIFIED, first unknown anchor O(N). |
 
-**Observed R4 resource comparison (same 12,000 accepted Observations; two ABBA runs each):** 12 alternating canonical `relatedTo` queries: 120,036 → 20,026 Observation reads (−83.3%); five repeated absent-anchor queries: 60,000 → 12,000 (−80%); newly appended anchor following a cached miss: 12,003 → 3; ordinary unfiltered listing: 12 → 12; exact and combined native identity workloads: 3 calls, 12,000 traversed positions and byte-identical response totals before/after. Both phases returned the same canonical identities and availability reasons. Schema/description/tools-list actual measured bytes for historical pre-removal R3 versus R4: 1646→1459 / 1651→1780 / 14615→14503; 7 tools unchanged; Controller/Worker guidance lengths remain 418/467 bytes. Timings (including event-loop delays), heap/RSS samples and HTTP transport round trips were measured and logged, but are noisy and not used as deterministic product guarantees. No actual model token or native inference costs measured. The benchmark is a direct-port + MCP loopback fixture; its declared zero Store/artifact operations do not prove all runtime paths have zero loads.
+**Resource evidence:** exact implementation checkpoint `899095ecfc5b2d9ddf813357f7cd201ca0693b83` passed five GitHub Actions workflows; 1119/1119 integration, 50/50 targeted C35, 89/89 focused ACP (focus included in integration), 16/16 Linux PTY. In repeated ABBA runs with 12,000 records, alternating anchor reads 120036→20026; repeated absent anchors 60000→12000; append-after-miss 12003→3; ordinary and exact/combined work unchanged. The later 50k and lifecycle additions must pass exact-HEAD CI before updating final dispositions. Actual loopback MCP and per-request event-loop/heap/RSS samples were collected; no real native-model timing/token proof. User-local changes outside GitHub are not observable.
 
-**Architectural limits and native gates:** initial unseen canonical anchor lookup can still be O(N) **outside** the 512/4096-position matching traversal budget. Historical directory construction may also scan visible history. The 32-entry positive/negative-prefix cache is lazy, Invocation-local and bounded; no persistent index, semantic Host analysis, native wrappers, provider adapter change or mandatory retrieval. MCP query string decoder remains 1–1024 UTF-16 code units; schema omits misleading Unicode-code-point `maxLength`; invalid inputs remain rejected at runtime. C35-F05 self-noise and direct native model-visible canonical ref delivery stay **OPEN**. N35/N35R1/N35R3/N35R4 are **UNVERIFIED** without real models/clients. Remote GitHub diffs cannot attest to local uncommitted changes. No PR, merge or release.
+**Native and independent review remain separate:** C35-F05 and direct native ref delivery OPEN; N35/N35R1/N35R3/N35R4 UNVERIFIED. Remote diff excludes unrelated provider adapters and collect_codex_usage.py. No PR or merge.

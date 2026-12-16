@@ -276,3 +276,37 @@ R4.0 baseline AGENTS/normative review; R4.1 combined-query and length/boundary t
 ### Engineering and native closure boundary
 
 Implementation checkpoint and CI verification are OBSERVED. Documentation-only follow-up commits need their own exact-SHA CI. Native N35R4-01–07 cannot be marked successful by synthetic tests or MCP loopback; C35-F05 remains OPEN. Independent review, historical unresolved native tests, local uncommitted changes and model-level token/usability evidence are not silently closed. No PR or merge.
+
+
+### R4.4 — CW4-01–20 lifecycle/withdrawal/wait coverage matrix
+
+The following identifies the relevant actual integration/core fixtures, not a mandatory new Host lifecycle or invented terminal receipts. New CW4-04/05 and CW4-06/07 tests were added after the initial verified implementation checkpoint and must pass on final SHA. A scenario's cited suite covers the stated safety invariant; native client/real provider outcomes remain independently UNVERIFIED.
+
+| Scenario | Requirement | Executed/proposed fixture | Technical expectation |
+|---|---|---|---|
+| CW4-01 | Nonfinal same-Decision cancellation + wait on unattempted Action | `C35-R3 same-Decision cancellation cannot explicitly wait ...` | Targeted C35; refusal before admission |
+| CW4-02 | Nonfinal wait on previously withdrawn unattempted Action | `CW4-02 prior withdrawn ... wait target` | New actual orchestrator |
+| CW4-03 | Final Decision cancels unattempted Action | `CW4-03 final Decision + C33-R2 cancelled unreserved` | New + historical C33 |
+| CW4-04 | Running Action cancelled by current Decision | `CW4-04/05 running Worker + C33 durable withdrawal survives partial settlement` | New + durable recovery |
+| CW4-05 | Running Action cancelled and chosen as wait target | `CW4-04/05 running Worker with explicit wait` | New actual in-flight Attempt and settlement |
+| CW4-06 | Terminal Action as wait target | `C33-R1 final with wait and already terminal unseen result; CW4-06/07` | Actual terminal receipt |
+| CW4-07 | Terminal Action mentioned in cancellations | `CW4-06/07 final cancellation with unseen result` | New actual terminal receipt |
+| CW4-08 | New Action depends on withdrawn unattempted Action | `C35-R1 permanently withdrawn prerequisites reject their dependents` | after_terminal and after_model_acceptance |
+| CW4-09 | Same-Decision withdrawal affects dependency admission | `C35-R2.1 same-Decision cancellation rejects dependents` | Two dependency conditions |
+| CW4-10 | Dependency predecessor has a real Attempt | `C33-R3 terminal predecessor after restart; C33-R3.1 T02` | Existing settlement/dependency test |
+| CW4-11 | Dependency predecessor terminal | `C33-R3 terminal predecessor provider failure and catalog rejection` | Existing complete outcome |
+| CW4-12 | Independent Action with another Action withdrawn | `C35-R2.1 same-Decision cancellation and independent admission` | Independent Action dispatched |
+| CW4-13 | Late confirmed receipt after cancellation | `C34R2 late confirmed report during acknowledged retry dispatch boundary` | Existing late receipt fence |
+| CW4-14 | Late unknown effect is not replaced | `C34R21 unknown-terminal confirmed lookup survives contradiction` | Existing exact uncertainty |
+| CW4-15 | Stop during settlement | `C35-R2 scoped lookup abort/authority boundary, C33-R1 cancellation publication` | Existing cancellation/Store boundaries |
+| CW4-16 | Continuation after Stop | `C35 explicit new input after Stop uses same Operation` | Actual continuation |
+| CW4-17 | Exact Decision redelivery | `C33-R3 duplicate selection and C35 duplicate resume` | Existing duplicate identity/idempotent management; no new native event replay |
+| CW4-18 | Store failure at lifecycle boundary | `C33-R1 cancellation publication lost ACK, C34R21 unacknowledged lookup` | Existing fail/recover |
+| CW4-19 | Snapshot reload after withdrawal | `C35 cancellation closes historical work with encode/decode snapshot` | Core snapshot + integration |
+| CW4-20 | Repeated Stop/continue | `C35 first cancellation provenance across generations and repeated continuation` | Existing multiple generations/restart |
+
+CW4-05 does not justify blanket rejection of cancelled running Attempts: accepted ongoing Attempts have actual settlement duties. CW4-01/02 reject waits on unattempted withdrawn Actions. CW4-03/06/07 preserve accepted final/terminal results. Only technical feasibility is checked; the model still owns action choice. Exact Decision re-delivery remains covered by the inherited duplicate-recovery contracts rather than assuming model-tool transport exactly-once. No code change to orchestrator was needed for R4; the first CW4-04/05 test draft was invalid because `waitPolicy` and `nextController.continue` cannot coexist and was corrected without weakening the intended running-Attempt assertion.
+
+### R4.1/R4.2 coverage and limitations
+
+Q4-01–05: 32, 512/513, 4096/4097 boundary fixtures; Q4-06–09: 12k ABBA exact/combined/sparse/empty and 300 dense previews; Q4-10: 50k original-index, frozen-cursor, append/resume and cross-scope stress. RB4-01–08: numeric, tail, ordinary 512, native 4096, combined, absent, metadata and dense previews. RB4-09–12: independently bound read scopes, queued cancellation during synchronous 50k query, measured Node event-loop delay and repeated canonical-query ABBA. This is technical scope-level concurrency, not a real multi-provider invocation load test. Measurements are sampled and not absolute time/resource guarantees. A long first canonical lookup still blocks the Node event loop until the current request completes; scheduled cancellation runs at the next event-loop opportunity, not mid-scan. Preserve this DESIGN LIMITATION rather than introduce new scheduler/incomplete-correlation protocol without evidence.
