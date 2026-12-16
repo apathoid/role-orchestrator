@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {bindLiveEvidenceAccess} from '../src/application/live-evidence.js';
-import {matchesDirectory} from '../src/application/directory-projection.js';
-import {receiveProviderObservation} from '../src/core/observation.js';
+import {bindLiveEvidenceAccess} from '../../src/application/live-evidence.js';
+import {matchesDirectory} from '../../src/application/directory-projection.js';
+import {receiveProviderObservation} from '../../src/core/observation.js';
 
 const row=(i,unique=false)=>receiveProviderObservation({ref:'evidence:r4-'+i,
   kind:'provider_tool',sourceId:'native',completeness:'complete',value:'captured',
