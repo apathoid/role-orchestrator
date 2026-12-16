@@ -96,7 +96,7 @@ test('C18N.2/4 actual MCP list/fetch, nonblocking preflight and same-turn correc
     assert.deepEqual(Object.keys(list.inputSchema.properties),['cursor','query']);
     assert.equal(Object.hasOwn(list.inputSchema.properties,'nativeToolCallId'),false);
     assert.deepEqual(list.inputSchema.properties.query.properties.nativeToolCallId,
-      {type:'string',minLength:1,maxLength:1024});
+      {type:'string',minLength:1});
     assert.equal(list.inputSchema.properties.query.type,'object');
     assert.equal(list.inputSchema.additionalProperties,false);
     assert.deepEqual(Object.keys(fetch.inputSchema.properties),['ref','representation','offset','maxBytes']);

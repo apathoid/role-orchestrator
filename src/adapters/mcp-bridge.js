@@ -48,7 +48,10 @@ const contextBatchArgs = record({requests:batchItems,sourceOperationId:optional(
 const evidenceBatchArgs = record({requests:batchItems});
 const contextBatchItem = record({ref:contextReference,offset:optional(count),maxBytes:optional(count)});
 const countSchema = { type: 'integer', minimum: 0 };
-const directoryString={type:'string',minLength:1,maxLength:1024};
+// JSON Schema maxLength counts Unicode code points; the accepted RO decoder
+// and native ingress use UTF-16 code units. Do not advertise a mismatched
+// provider-side limit; the bounded decoder remains authoritative.
+const directoryString={type:'string',minLength:1};
 const queryKeySchema={type:'string',pattern:'^[a-f0-9]{64}$'};
 const directoryQuerySchema={type:'object',additionalProperties:false,properties:{
   nativeToolCallId:directoryString,nativeKind:directoryString,eventKind:directoryString,
@@ -64,7 +67,7 @@ const liveDirectoryQuerySchema={...directoryQuerySchema,properties:{...directory
   relatedTo:{anyOf:[directoryString,{type:'object',properties:{index:countSchema},required:['index'],additionalProperties:false}]}}};
 const historyDirectoryQuerySchema={...directoryQuerySchema,properties:{...directoryQuerySchema.properties,
   relatedTo:{anyOf:[directoryString,{type:'object',properties:{revision:countSchema,index:countSchema},required:['revision','index'],additionalProperties:false}]}}};
-const directoryQueryDescription=' Optional query uses accepted metadata only (AND; contentKinds ANY; titleContains literal case-sensitive). relatedTo selects the same reliably scoped native call as a visible canonical ref or position from this directory. previewBytes requests a bounded inline prefix; fetch reads original. Copy returned cursor with the identical query; scanned counts examined positions, not matches. Missing metadata is not evidence that native work did not occur.';
+const directoryQueryDescription=' Optional query uses accepted metadata only (AND; contentKinds ANY; titleContains literal case-sensitive). Nonempty query strings accept at most 1024 UTF-16 code units (runtime validated). relatedTo selects the same reliably scoped native call as a visible canonical ref or position from this directory. previewBytes requests a bounded inline prefix; fetch reads original. Copy returned cursor with the identical query; scanned counts examined positions, not matches. Missing metadata is not evidence that native work did not occur.';
 const listTool = {
   name:'context_list',description:'Optionally list visible historical records by page. Copy nextCursor exactly with the same query. A local: viewKey is invocation-local; scope: requires the same selection. Omit cursor or use 0 for a fresh traversal, including after invalid_cursor. Page index is not a record position. Capture completeness is independent of projection omissions. Historical nativeToolCallId requires attemptId or relatedTo.'+directoryQueryDescription,
   inputSchema:{type:'object',properties:{cursor:{anyOf:[{type:'integer',enum:[0]},{type:'object',properties:{revision:countSchema,index:countSchema,queryKey:queryKeySchema,viewKey:{type:'string',pattern:'^(local|scope):[a-f0-9]{64}$'}},required:['revision','index'],additionalProperties:false}]},query:historyDirectoryQuerySchema},additionalProperties:false},

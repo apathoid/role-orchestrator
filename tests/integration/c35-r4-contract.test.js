@@ -55,3 +55,22 @@ test('R4 canonical relatedTo cannot read beyond a captured query window',()=>{
   assert.equal(matchesDirectory({...observations[512],attemptId:'a'},{
     nativeToolCallId:'target',titleContains:'target'},undefined,true),true);
 });
+
+
+test('R4 UTF-16 runtime limit does not overpromise JSON Schema code-point maxLength',()=>{
+  const supplementary='🌍';
+  const accepted=[supplementary.repeat(512),'A'.repeat(1024),'漢'.repeat(1024),
+    'A'+supplementary.repeat(511)+'B'];
+  const rejected=[supplementary.repeat(513),supplementary.repeat(512)+'B',
+    'A'.repeat(1025)];
+  const observations=accepted.map((id,i)=>receiveProviderObservation({
+    ref:'evidence:utf16-'+i,kind:'provider_tool',sourceId:'native',completeness:'complete',
+    native:{nativeToolCallId:id,namespace:'one',eventKind:'tool_call_update'},value:'saved'},123));
+  const port=bindLiveEvidenceAccess({observations,isActive:()=>true});
+  for(let i=0;i<accepted.length;i++){
+    const result=port.list(0,{invocationScoped:true},{nativeToolCallId:accepted[i]});
+    assert.deepEqual(result.items.map(item=>item.ref),['evidence:utf16-'+i]);
+  }
+  for(const id of rejected)assert.equal(
+    port.list(0,{invocationScoped:true},{nativeToolCallId:id}).reason,'invalid_cursor');
+});
