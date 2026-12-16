@@ -141,7 +141,7 @@ export function bindContextAccess(scope) {
               'revision' in address?resolveHistoricalPosition(state,address,rows,start.revision):undefined;
             if(anchor&&hasCallIdentity(anchor)){
               anchors.set(key,anchor);
-              if(anchors.size>32)anchors.delete(anchors.keys().next().value);
+              if(anchors.size>32){const oldest=anchors.keys().next().value;if(oldest!==undefined)anchors.delete(oldest);}
             }
           }else{
             anchors.delete(key);anchors.set(key,anchor);

@@ -111,11 +111,11 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
     for(let i=start;i<total;i++)if(observations[i].ref===ref){
       const entry={index:i,scannedThrough:i+1};
       anchors.set(ref,entry);
-      if(anchors.size>32)anchors.delete(anchors.keys().next().value);
+      if(anchors.size>32){const oldest=anchors.keys().next().value;if(oldest!==undefined)anchors.delete(oldest);}
       return observations[i];
     }
     anchors.set(ref,{scannedThrough:total});
-    if(anchors.size>32)anchors.delete(anchors.keys().next().value);
+    if(anchors.size>32){const oldest=anchors.keys().next().value;if(oldest!==undefined)anchors.delete(oldest);}
     return undefined;
   }
   return {
