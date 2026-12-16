@@ -87,8 +87,7 @@ test('CW4-04/05 cancelling a real running Worker with explicit wait preserves it
     if(++controllerCount===1)return final(inv,{contextCursor,finalAssessment:undefined,
       additions:[worker],nextController:{continue:true}});
     if(controllerCount===2){await entered.promise;return final(inv,{contextCursor,finalAssessment:undefined,
-      cancellations:[worker.actionId],waitPolicy:{kind:'next_completion',targets:[{kind:'action',id:worker.actionId}]},
-      nextController:{continue:true}});}
+      cancellations:[worker.actionId],waitPolicy:{kind:'next_completion',targets:[{kind:'action',id:worker.actionId}]}});}
     return final(inv);
   }});
   try{
