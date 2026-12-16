@@ -346,3 +346,22 @@ for(const mode of ['stop-held','deadline-held','stop-commit','revoked'])test('C3
     assert.deepEqual(env.respondErrors,[]);
   }finally{release.resolve();commitRelease.resolve();await env.api.close();}
 });
+
+test('C35-R3 same-Decision cancellation cannot explicitly wait for a withdrawn unattempted Action',{timeout:15000},async()=>{
+  const old={...action,actionId:'c35r3-withdrawn'};
+  const env=setup({maxInvocations:6,maxConcurrentInvocations:1,respond(inv,count){
+    if(count===1)return final(inv,{finalAssessment:undefined,additions:[old],nextController:{continue:true}});
+    if(count===2)return final(inv,{finalAssessment:undefined,cancellations:[old.actionId],
+      waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:old.actionId}]}});
+    return final(inv);
+  }});
+  try{
+    const state=await(await env.api.submit(request())).completion;
+    assert.equal(state.status,'finished');
+    const invalid=state.events.find(e=>e.kind==='controller.invalid_proposal'&&
+      e.reason?.path==='$.waitPolicy.targets');
+    assert.ok(invalid,'withdrawn target must be rejected before admission, not silently awaited');
+    assert.equal(state.attempts.filter(a=>a.actionId===old.actionId).length,0);
+    assert.deepEqual(env.respondErrors,[]);
+  }finally{await env.api.close();}
+});
