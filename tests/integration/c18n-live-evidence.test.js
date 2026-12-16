@@ -726,8 +726,8 @@ test('C26 probe: directory, sparse/zero matches, growth and actual MCP value/chu
     completeness:'complete',native:{nativeToolCallId:'sparse'},value:'new'},123));
   const growth=measure(exhausted.resume,sparseQuery);
   assert.equal(ordinary.scanned,1200);assert.equal(tail.scanned,1200);
-  assert.equal(sparse.returned,6);assert.equal(continued.returned,5);
-  assert.equal(zero.scanned,512);assert.equal(iterations,24);
+  assert.equal(sparse.returned,12);assert.equal(continued.returned,12);
+  assert.equal(zero.scanned,4096);assert.equal(iterations,3);
   assert.equal(growth.scanned,1);assert.equal(growth.returned,1);
   records.push(sample('evidence:probe-value','界'.repeat(16000)));
   records.push(sample('evidence:probe-escape',String.fromCharCode(34,92).repeat(512*1024)));

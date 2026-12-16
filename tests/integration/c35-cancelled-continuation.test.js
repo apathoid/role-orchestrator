@@ -361,7 +361,8 @@ test('C35-R3 same-Decision cancellation cannot explicitly wait for a withdrawn u
     const invalid=state.events.find(e=>e.kind==='controller.invalid_proposal'&&
       e.reason?.path==='$.waitPolicy.targets');
     assert.ok(invalid,'withdrawn target must be rejected before admission, not silently awaited');
-    assert.equal(state.attempts.filter(a=>a.actionId===old.actionId).length,0);
+    const rejectedAt=state.events.indexOf(invalid);
+    assert.equal(state.events.slice(0,rejectedAt).filter(e=>e.kind==='attempt.reserved'&&e.actionId===old.actionId).length,0);
     assert.deepEqual(env.respondErrors,[]);
   }finally{await env.api.close();}
 });

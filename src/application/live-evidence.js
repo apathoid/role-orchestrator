@@ -8,6 +8,9 @@ import {decode} from '../core/decode.js';
 import {liveDirectoryQuery,liveQueryCursor} from '../core/directory-query.js';
 import {directoryQueryKey,directoryScanLimit,matchesDirectory,hasCallIdentity,addDirectoryPreviews} from './directory-projection.js';
 const pageRecords = 12;
+// Exact trusted native identity queries use a larger but finite measured scan window.
+// Ordinary structured queries retain the 512-position scan budget.
+const exactNativeScanLimit=4096;
 const pageBytes = 24 * 1024;
 const chunkBytes = 16 * 1024;
 const itemBytes = 1536;
@@ -133,11 +136,12 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
         let index=position.index;
         const length=position.total-position.start;
         const cap=Math.min(pageRecords,selection.limit??pageRecords);
+        const scanLimit=selection.nativeToolCallId!==undefined&&scoped?exactNativeScanLimit:directoryScanLimit;
         /** @param {number} next */
         const page=next=>({kind:/** @type {const} */('available'),cursor:position,total:position.total,items,
           scanned:next-position.index,resumeCursor:{...position,index:next},
           ...(next<length&&{nextCursor:{...position,index:next}})});
-        while(index<length&&index-position.index<directoryScanLimit&&items.length<cap){
+        while(index<length&&index-position.index<scanLimit&&items.length<cap){
           const absolute=selection.direction==='newest'?position.total-1-index:position.start+index;
           const original=observations[absolute];
           if(!matchesDirectory({...original,attemptId},selection,related,scoped)){index++;continue;}
