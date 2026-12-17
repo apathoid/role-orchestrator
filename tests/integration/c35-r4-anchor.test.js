@@ -87,7 +87,7 @@ test('R4 historical anchors remain in selected and frozen view; alternating refs
 
 test('R5 eviction keeps live anchor resolution identical and bounded',()=>{
   let reads=0;
-  const source=Array.from({length:200},(_,i)=>makeLive(i));
+  const source=Array.from({length:200},(_,i)=>makeLive(i,'call-'+i));
   const observations=new Proxy(source,{get(target,key,receiver){
     if(typeof key==='string'&&/^(0|[1-9][0-9]*)$/.test(key))reads++;
     return Reflect.get(target,key,receiver);
@@ -102,10 +102,12 @@ test('R5 eviction keeps live anchor resolution identical and bounded',()=>{
   const cached=port.list(0,{invocationScoped:true},query('evidence:anchor-39'));
   assert.equal(cached.kind,'available');
   const cachedReads=reads;
+  assert.ok(cachedReads<=45,'a retained anchor must not repeat the resolution scan: '+cachedReads);
+  assert.deepEqual(cached.items.map(item=>item.ref),['evidence:anchor-39']);
   reads=0;
   const evicted=port.list(0,{invocationScoped:true},query('evidence:anchor-100'));
   assert.equal(evicted.kind,'available');
-  assert.ok(reads>=100,'an evicted anchor is resolved again, not remembered: '+reads);
+  assert.ok(reads>=150,'an evicted anchor is resolved again, not remembered: '+reads);
   assert.ok(reads>cachedReads,'a retained anchor stays cheaper: '+cachedReads+' vs '+reads);
-  assert.ok(evicted.items.length>0);
+  assert.deepEqual(evicted.items.map(item=>item.ref),['evidence:anchor-100']);
 });

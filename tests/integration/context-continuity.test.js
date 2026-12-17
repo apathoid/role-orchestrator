@@ -522,6 +522,11 @@ test('C35-R5.4: liveTotal is the current map size in both delivery modes and wit
   // The default projection and an explicit page describe the same current map.
   assert.equal(plain.liveTotal,page.liveTotal);
   assert.equal(plain.total,page.total);
+  // liveTotal is the map size (attempts plus unstarted accepted Actions), so
+  // it still counts withdrawn rows that stay represented; it is not a
+  // pending-execution counter.
+  assert.equal(plain.liveTotal,4);
+  assert.equal(plain.total,4);
   const row=id=>page.entries.find(item=>item.actionId===id);
   // Withdrawn unstarted Actions remain represented with their durable
   // disposition and cancellation source; historical access is not hidden.

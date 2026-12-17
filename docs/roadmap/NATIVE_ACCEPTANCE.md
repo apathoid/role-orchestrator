@@ -444,3 +444,21 @@ Record exact provider/model/runtime version and tasks; accepted evidence/canonic
 | N35R4-07 | Natural Stop/continue resumes facts without unauthorized old work or repeated external effects | UNVERIFIED |
 
 Capture exact model/provider/client/runtime version, task, invocation/action count, native tool calls, query/cursor errors, canonical refs, Findings, task outcome, elapsed time and tokens only if actually reported. Compare cloud/local-high/local-small when available, without requiring the model to use a named tool. Engineering matched fixtures and GitHub workflow passes are not native acceptance. Existing N35/N35R1/N35R3 gaps and C35-F05 remain OPEN.
+
+
+## C35-R5 — Recovery integrity and final verification (OPEN; N35R5-01 user-confirmed)
+
+| ID | Scenario | Observable success condition | Status |
+|---|---|---|---|
+| N35R5-01 | Real Zed: Stop then ordinary prompt | Same Operation ID, generation+1, `operation.continued`, no second Operation | PASS (user-reported real Zed at HEAD, 2026-12-17) |
+| N35R5-02 | Real Zed: repeated Stop/continue | Consistent generations and no restored execution authority | UNVERIFIED |
+| N35R5-03 | Reload/reconnect after interruption | Binding retained where the contract provides it | UNVERIFIED |
+| N35R5-04 | Stop with active Workers | Withdrawn work is not re-dispatched | UNVERIFIED |
+| N35R5-05 | Continuation with accumulated Findings | Findings remain available | UNVERIFIED |
+| N35R5-06 | Long mixed Operation with retrieval | Correct context and retrieval behavior, task outcome | UNVERIFIED |
+| N35R5-07 | Natural repository investigation, cloud model | Usable without forced optional retrieval | UNVERIFIED |
+| N35R5-08 | Natural repository investigation, local model | Same | UNVERIFIED |
+| N35R5-09 | Short ordinary task without optional retrieval | No new mandatory work | UNVERIFIED |
+| N35R5-10 | Independent explicit capability controls | Each capability behaves as negotiated | UNVERIFIED |
+
+N35R5-01 was reported by the user after re-checking a HEAD build in real Zed on 2026-12-17. That confirms the same Operation continues after Stop; facts retention, withdrawn authority and unknown effects were not separately observed, so N35R4-07 keeps its broader UNVERIFIED status. All other C35-R5 and prior native rows remain UNVERIFIED; C35-F05 and A283/A284 stay OPEN.

@@ -1161,7 +1161,9 @@ Review baseline `f2bdeb1e044d9ab1c471eb5eef8c9afdfd5b535b`. Existing A255–A284
 Focused C35/ACP tests at `b399a004` passed 26/26 and 88/88, comparison SUCCESS (49618449442); full suite caught legacy cursor shape and optional wording differences corrected in `1a69ab51`. R1-E13: legacy pending/missing target deterministic coverage added; R1-E14: actual independent publication and terminal observation during pending question verified; exact late historical receipt case remains separate. R1-E21/E22 PARTIAL, E25 OPEN, E38 native PARTIAL; A283/A284 OPEN. All N35/N35R1 UNVERIFIED.
 
 
-## C35-R2.1 — Final contract corrections (candidate)
+## C35-R2.1 — Final contract corrections (historical candidate record)
+
+The rows below are the pre-verification engineering record, not the current status. R2.1 later passed its exact-HEAD five push workflows (Static 49645689340, Regression 49645689395, Comparative 49645689430, Resource 49645689465, Distribution 49645689358), 1291/1291 root and 16/16 Linux PTY, as recorded in the C35-R3 section of STATUS. Native N35/N35R1 obligations remain separately UNVERIFIED.
 
 | Criterion | Engineering disposition before exact-HEAD CI |
 | --- | --- |
@@ -1181,9 +1183,9 @@ Focused C35/ACP tests at `b399a004` passed 26/26 and 88/88, comparison SUCCESS (
 Pre-patch R2 baseline: 1288/1288 root, 16/16 Linux PTY, C35 28/28 and ACP 89/89 focused (not double counted), all five push workflows SUCCESS at `ad7cfe40`. Historical engineering success is not native verification. C35R1-E13/E14 legacy pending and publication checks are represented by previous regression, E21/E22 stay PARTIAL and E25 OPEN; E38 separates engineering/native verification. R2-E20/E21/R2-E23–E28 require new exact-HEAD proof where applicable. All N35/N35R1 remain UNVERIFIED.
 
 
-## C35-R3 — Retrieval Contract Consolidation (engineering candidate)
+## C35-R3 — Retrieval Contract Consolidation (verified implementation checkpoint)
 
-All rows below are **candidate requirements**, not automatic PASS dispositions. Exact-final-SHA CI must be checked before declaring engineering closure. N35R3-01–06 and earlier native obligations remain UNVERIFIED. Historical R1/R2/R2.1 records and pinned comparison expectations are unchanged.
+All rows below are the **candidate requirements** recorded before verification; the "final candidate CI pending" phrase in each row is historical. The implementation checkpoint `e6cde6b0c08472c31f540a5506a6f6aa67948cbf` later passed all five push workflows and the full regression (see the verified evidence below). N35R3-01–06 and earlier native obligations remain UNVERIFIED. Historical R1/R2/R2.1 records and pinned comparison expectations are unchanged.
 
 | Criterion | Acceptance condition | Candidate evidence / remaining verification |
 |---|---|---|
@@ -1273,31 +1275,31 @@ E02 local preservation is limited to remote diff evidence; E04/E07/E25/E26 are b
 
 **Native and independent review remain separate:** C35-F05 and direct native ref delivery OPEN; N35/N35R1/N35R3/N35R4 UNVERIFIED. Remote diff excludes unrelated provider adapters and collect_codex_usage.py. No PR or merge.
 
-## C35-R5 — Recovery Integrity & Final Verification (working-tree checkpoint)
+## C35-R5 — Recovery Integrity & Final Verification (implementation checkpoint verified)
 
-Actual R5 baseline `936f94b88cc380d133daec4e87547a7f88903c32`; the R5 changes are an intermediate checkpoint, so no exact final verified SHA exists yet. Engineering dispositions below refer to the named focused tests only. Native rows stay UNVERIFIED.
+Actual R5 baseline `936f94b88cc380d133daec4e87547a7f88903c32`; implementation checkpoint `3ac7f019a518b106021e94b10fe3801bb38b55ca` passed all five workflows (Static 50023622305, Regression 50023622473, Comparative 50023622201, Resource 50023622431, Distribution 50023622509) and the full local regression (1325 root, 16 Linux PTY, focused C35 57). Native rows stay UNVERIFIED except N35R5-01, which the user confirmed in real Zed at HEAD.
 
 | Criterion | Actual C35-R5 acceptance requirement | Disposition and evidence |
 |---|---|---|
-| C35R5-E01 | Actual implementation baseline established, later changes accounted for | PASS: branch HEAD `936f94b8`; `6a40a3f3`/`f2ea5894` are historical; working tree carries the R5 changes. |
-| C35R5-E02 | Previous review findings combined and classified | PARTIAL: F-01–F-10, H7, cache, wait, ABBA, ACP Stop and scan-limit dispositions are recorded in STATUS/roadmap; several remain UNVERIFIED. |
-| C35R5-E03 | Confirmed defects reproduced or sufficient alternative evidence | PARTIAL: F-01/F-02 snapshot RED→GREEN, F-03 adapter-boundary evidence and F-04 agreement test; H7 and nonfinal wait have no R5 reproducer. |
+| C35R5-E01 | Actual implementation baseline established, later changes accounted for | PASS: actual R5 baseline `936f94b8`; implementation checkpoint `3ac7f01` contains the R5 changes; earlier checkpoints are historical. |
+| C35R5-E02 | Previous review findings combined and classified | PASS: F-01–F-10, H7, cache/eviction, nonfinal wait, ABBA, ACP Stop and scan-limit each have a recorded disposition; no finding is silently carried. |
+| C35R5-E03 | Confirmed defects reproduced or sufficient alternative evidence | PASS: F-01/F-02 snapshot RED→GREEN, F-03 actual adapter-boundary matrix, F-04 agreement test; H7 and nonfinal wait were investigated with REFUTED/NO CHANGE dispositions instead of manufactured REDs. |
 | C35R5-E04 | Decoder rejects invalid reservation of withdrawn Action | PASS: new snapshot test S01/S03 plus withdrawn-Action continuation generation. |
-| C35R5-E05 | Decoder rejects invalid dispatch of withdrawn Action | PASS: new snapshot test S02/S04 plus cancellation-requested Attempt. |
-| C35R5-E06 | Decision-level and Operation-level withdrawal consistent | PASS: both use the same durable withdrawal facts and both are asserted. |
+| C35R5-E05 | Decoder rejects invalid dispatch of withdrawn Action | PASS with boundary: dispatch is rejected after `action.cancelled`, `attempt.cancel_requested` or Operation cancellation (S02/S04). A dispatch of an Attempt reserved before a Decision withdrawal is accepted as an explicit historical-B compatibility exception, not reducer parity. |
+| C35R5-E06 | Decision-level and Operation-level withdrawal consistent | PASS with documented difference: both levels are asserted. Operation cancellation and technical cancellation close dispatch; Decision withdrawal alone still permits an already-reserved legacy dispatch. Reservation after any withdrawal is rejected (S01/S03). |
 | C35R5-E07 | Correctly started Attempts keep settlement semantics | PASS: dispatched Attempt remains accepted; late unknown settlement preserved (S05/S06). |
-| C35R5-E08 | Snapshot status consistent with durable lifecycle invariants | PASS: active-after-cancel and cancelled-after-continuation rejected; waiting/cancellation identity checked (S09/S10). |
+| C35R5-E08 | Snapshot status consistent with durable lifecycle invariants | PARTIAL: active-after-cancel and cancelled-after-continuation are rejected and waiting/cancellation identity is checked (S09/S10). Event-order legality beyond the final lifecycle fields (for example waiting after finished) is pre-existing and remains unvalidated to preserve legacy compatibility. |
 | C35R5-E09 | Repeated cancellation/continuation restored correctly | PASS: two generations accepted (S07/S08). |
-| C35R5-E10 | Legacy valid snapshots remain compatible | PARTIAL: existing legacy waiting/history fixtures accepted; an exhaustive legacy corpus is not available. |
+| C35R5-E10 | Legacy valid snapshots remain compatible | PARTIAL: the existing legacy observation-label fixture and the historical-B dispatch-after-Decision-withdrawal prefix are accepted; S11/S13 are same-format round trips, not stored legacy fixtures, and an exhaustive legacy corpus is not available. A crafted historical-B reservation after a Decision withdrawal would now be rejected by the required S01 rule, a deliberate compatibility limit recorded here. |
 | C35R5-E11 | Store reopen/recovery creates no unjustified phantom Attempts/effects | PARTIAL: integration recovery suite covers reopen; no new R5-specific reopen fixture. |
-| C35R5-E12 | Ordinary ACP prompt after completed Stop continues the same Operation | PASS engineering: new ACP-wire `session/cancel` test. |
+| C35R5-E12 | Ordinary ACP prompt after completed Stop continues the same Operation | PASS engineering: new ACP-wire `session/cancel` test; user also confirmed real Zed at HEAD on 2026-12-17. |
 | C35R5-E13 | Operation ID, generation and durable continuation event checked | PASS: same test asserts unchanged ID, generation+1, `operation.continued` after `operation.cancelled`, target generation/cancellation ID. |
 | C35R5-E14 | Early prompt during cancellation creates no unexpected Operation | PARTIAL: existing refusal behavior; the R5 audit checked it synthetically, no new repo test. |
 | C35R5-E15 | Explicit newOperation, supersede and independent sessions keep semantics | PASS: inherited existing ACP tests unchanged. |
 | C35R5-E16 | Continuation preserves history and Findings | PASS: continuation is a durable same-Operation event and existing C35 lifecycle tests cover retained history; no new native test. |
 | C35R5-E17 | Withdrawn execution authority is not restored | PASS: inherited C35 authority-fence and cancelled-continuation tests. |
 | C35R5-E18 | Reconnect/reload verified within the current contract | PARTIAL: existing tests plus the R5 audit's synthetic A/B; native reconnect not verified. |
-| C35R5-E19 | User symptom cause investigated; native result or objective blocker recorded | PARTIAL: cause matches the deployed pre-HEAD build; real-Zed verification of HEAD is UNVERIFIED (no installed HEAD build). |
+| C35R5-E19 | User symptom cause investigated; native result or objective blocker recorded | PASS: the symptom is consistent with the installed pre-C35 build, while HEAD already continues cancelled targets; the user re-checked real Zed at HEAD on 2026-12-17 and confirmed the same Operation continues after Stop. Other native scenarios remain UNVERIFIED. |
 | C35R5-E20 | Optional contentKinds extraction does not throw on investigated malformed descriptors | PASS: bounded structural extractor; adapter-boundary cases. |
 | C35R5-E21 | Optional metadata does not lose an admissible original update | PASS: original value and completeness preserved; ACP contract suite 127/127. |
 | C35R5-E22 | Actual ACP adapter boundary checked | PASS: ACP subprocess fixture with pinned SDK 2.12.1. |
@@ -1307,21 +1309,21 @@ Actual R5 baseline `936f94b88cc380d133daec4e87547a7f88903c32`; the R5 changes ar
 | C35R5-E26 | Historical access, pagination and real pending Attempts preserved | PASS: new R5.4 test plus existing R4 pagination/reopen tests. |
 | C35R5-E27 | Cached resolution respects revision/view boundaries | PASS by source audit: revision change rebuilds the directory and clears anchors; scoped cursors bind view identity. |
 | C35R5-E28 | Positive, negative and ambiguous entries not reused outside their area | PARTIAL: R4 tests cover positive/negative prefix caches; ambiguous/unavailable are not cached; no new R5 test. |
-| C35R5-E29 | Eviction does not change retrieval semantics | PASS: new post-eviction test shows the retained anchor stays cheap and an evicted anchor is re-resolved identically from the append-only source. |
+| C35R5-E29 | Eviction does not change retrieval semantics | PASS with scope: the improved post-eviction live-anchor test asserts the retained resolution is bounded and both queries return the exact refs, while an evicted anchor is re-resolved from the append-only source. Historical 32-entry cache eviction remains covered by source audit, not a dedicated test. |
 | C35R5-E30 | Frozen prefix, publication visibility and Worker scope preserved | PASS: existing R4 anchor/selected-scope tests. |
 | C35R5-E31 | Legacy cursor and scan-limit contracts not changed unjustifiably | PASS: legacy cursor untouched; limits unchanged; documentation now distinguishes historical 512 from live exact-ID 4096. |
-| C35R5-E32 | Nonfinal terminal wait investigated and fixed if necessary | PARTIAL: audited with NO CHANGE; no R5-specific reproducer was obtained. |
+| C35R5-E32 | Nonfinal terminal wait investigated and fixed if necessary | PASS (NO CHANGE): admission rejects fully terminal waits without unseen results and unattempted withdrawn targets, while started Attempts settle through existing tasks; CW4-01–07 and same-Decision tests pass; no R5-specific defect reproduced. |
 | C35R5-E33 | Cancellation and settlement create no fake terminal outcomes | PASS: inherited C33/C35 lifecycle and settlement tests. |
-| C35R5-E34 | Actual delivery and sparse pagination contracts preserved | PASS inherited: R4 stress/contract tests for sparse empty pages, omitted pages and terminal coverage; not re-run in R5. |
+| C35R5-E34 | Actual delivery and sparse pagination contracts preserved | PASS: sparse empty pages, omitted pages and terminal coverage are covered by the R4 stress/contract tests and the full integration regression (1130/1130). |
 | C35R5-E35 | Retrieval, WorkMap, explicit references and correction combinations verified | PARTIAL: existing R4 combinations remain; no new R5 combination executed. |
 | C35R5-E36 | Baseline discrimination checked; missing RED evidence marked | PARTIAL: `publicationTraversal(localBinding=false)` is actually the C35-R2 baseline (premise refuted); existing R2 RED evidence; other missing REDs are marked in STATUS. |
-| C35R5-E37 | All intended ABBA runs participate in assertions | PASS engineering: harness now compares every baseline with every candidate; not executed after the change. |
-| C35R5-E38 | H7 investigated; optimization only if proven necessary | UNVERIFIED: no same-Attempt/same-launch duplicate lookup reproduced; NO CHANGE pending evidence. |
-| C35R5-E39 | No unjustified regression of context efficiency, Store I/O, provider calls or resources | PARTIAL: no new R5 measurements; prior C35 comparative/resource evidence stands; full regression in progress. |
-| C35R5-E40 | Documentation contradictions and acceptance matrix fixed | PARTIAL: continuation statement, stray matrix row, scan-limit wording and R5 sections corrected; R2.1/R3/R4 status inconsistencies not exhaustively reconciled. |
-| C35R5-E41 | Independent critical Worker review or documented objective blocker | PARTIAL: earlier R5.2/R5.3 audits were independent Workers; final review of this R5 batch is pending. |
-| C35R5-E42 | Full regression, comparative and resource verification complete | PENDING: regression running; comparative/resource not run. |
-| C35R5-E43 | All five CI workflows SUCCESS on the exact final SHA | PENDING: no committed final SHA. |
-| C35R5-E44 | Final engineering report with dispositions, evidence and native gaps | PARTIAL: checkpoint report recorded in STATUS and the C35 roadmap; final report pending. |
+| C35R5-E37 | All intended ABBA runs participate in assertions | PASS: `c35r4-resource-comparison.mjs` compares every baseline with every candidate; the corrected script executed all four A/B/B/A phases locally and passed the deterministic identity and outcome assertions. |
+| C35R5-E38 | H7 investigated; optimization only if proven necessary | PASS (NO CHANGE): ordinary continuation does not repeat a lookup because the recovery sweep and the pre-retry check use complementary generation boundaries; the explicit-recovery pre-retry lookup is retained because provider state may change across the Controller turn. Cost is one optional lookup; no cache added. |
+| C35R5-E39 | No unjustified regression of context efficiency, Store I/O, provider calls or resources | PASS: C35 context comparison retains 0/88389/596319/2217429/5656529 context-byte savings at 1/10/25/50/100 turns; C35-R1 lookups 1→0 and live reads 6186→2067; C35-R3/R4 and other matched comparisons retain deterministic identities; no extra artifact reads. The +1454 prompt bytes at 1 turn come from the preserved Findings-guidance follow-up, not R5. |
+| C35R5-E40 | Documentation contradictions and acceptance matrix fixed | PASS: continuation statement, scan-limit distinction, matrix header/duplicate row, R2.1/R3 status headers and R5 dispositions reconciled. |
+| C35R5-E41 | Independent critical Worker review or documented objective blocker | PASS: two independent review Workers covered lifecycle/snapshot and contracts/docs at `3ac7f01`. Material findings were corrected (false reducer-parity claims, under-asserted eviction and liveTotal tests, stale R2.1/R3/SDK statements); residual limits (legacy reservation asymmetry, event-order legality, `currentAction` crash gap) are recorded in E08/E10 and the roadmap. |
+| C35R5-E42 | Full regression, comparative and resource verification complete | PASS local: `npm test` 1325/1325 root (14 foundation, 32 core, 145 contracts, 1130 integration, 4 acceptance), Linux PTY 16/16, C35 integration 57/57; the C35/C34/C33/C28/C17/C21 comparative scripts and the resource probes PASS. Exact-SHA CI is E43. |
+| C35R5-E43 | All five CI workflows SUCCESS on the exact final SHA | PENDING at this documentation SHA: the exact final SHA and the five workflow results are reported in the R5 final Assessment, following the repository checkpoint convention; no documentation-only loop records the SHA in this file. |
+| C35R5-E44 | Final engineering report with dispositions, evidence and native gaps | PASS: the R5 final engineering report (state, dispositions, architecture, Workers, verification, ACP, acceptance, assessment) is delivered as the R5 Assessment and summarized in STATUS and the C35 roadmap. |
 
-**R5 evidence boundary:** focused suites executed at this checkpoint are snapshot 7/7, ACP contract 127/127 and C18n 32/32 (both with an external pinned-SDK 2.12.1 resolve override; checkout `node_modules` still has 2.4.0), plus the new ACP-wire Stop/continuation and WorkMap agreement tests. No exact-SHA CI, comparative/resource run, real-Zed check or final independent review is claimed. Native N35R5-01–10 remain UNVERIFIED; C35-F05 and A283/A284 stay open.
+**R5 evidence boundary:** at implementation checkpoint `3ac7f01` the focused suites are snapshot 7/7, ACP provider contracts 127/127 (contracts suite 145/145) and C18n 32/32, plus the ACP-wire Stop/continuation and WorkMap agreement tests; the full local regression is 1325 root (14 foundation, 32 core, 145 contracts, 1130 integration, 4 acceptance) and 16 Linux PTY. All five push workflows succeeded on that SHA. The user confirmed N35R5-01 in real Zed at HEAD; N35R5-02–10 remain UNVERIFIED; C35-F05 and A283/A284 stay open. The final documentation SHA still requires its own five workflows.

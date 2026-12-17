@@ -170,7 +170,8 @@ test('C35-R5.1 snapshot lifecycle validation agrees with Decision/operation with
       expected: 'execution authority after the last Operation cancellation' } });
   // Historical B dispatched an Attempt that was reserved before the Decision
   // withdrawal and before its technical action.cancelled record. That already
-  // started work remains restorable; the current reducer also permits it.
+  // started work remains restorable as an explicit legacy-B compatibility
+  // exception; the current reducer rejects this dispatch.
   assert.equal(damaged(build([admitted, reserved, cancelAction]), wireDispatch).kind, 'accepted');
   // A technical action.cancelled record cancels the Attempt, so dispatch is closed.
   assert.equal(damaged(build([admitted, reserved, { kind: 'action.cancelled', actionId: 'worker', source: 'superseded' }]),
