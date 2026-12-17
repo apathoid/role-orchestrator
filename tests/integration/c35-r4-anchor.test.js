@@ -84,3 +84,28 @@ test('R4 historical anchors remain in selected and frozen view; alternating refs
   assert.equal(isolated.list(0,{relatedTo:'a'}).reason,'unknown_correlation');
   assert.deepEqual(isolated.list(0,{relatedTo:'b'}).items.map(item=>item.ref),['b']);
 });
+
+test('R5 eviction keeps live anchor resolution identical and bounded',()=>{
+  let reads=0;
+  const source=Array.from({length:200},(_,i)=>makeLive(i));
+  const observations=new Proxy(source,{get(target,key,receiver){
+    if(typeof key==='string'&&/^(0|[1-9][0-9]*)$/.test(key))reads++;
+    return Reflect.get(target,key,receiver);
+  }});
+  const port=bindLiveEvidenceAccess({observations,isActive:()=>true,scopeId:'r5-eviction',attemptId:'a'});
+  const query=ref=>({relatedTo:ref,limit:1});
+  assert.equal(port.list(0,{invocationScoped:true},query('evidence:anchor-100')).kind,'available');
+  for(let i=0;i<40;i++)assert.equal(port.list(0,{invocationScoped:true},query('evidence:anchor-'+i)).kind,'available');
+  // The 32-entry LRU keeps the newest anchors; an evicted entry is resolved
+  // again from the same append-only source, never answered from a stale position.
+  reads=0;
+  const cached=port.list(0,{invocationScoped:true},query('evidence:anchor-39'));
+  assert.equal(cached.kind,'available');
+  const cachedReads=reads;
+  reads=0;
+  const evicted=port.list(0,{invocationScoped:true},query('evidence:anchor-100'));
+  assert.equal(evicted.kind,'available');
+  assert.ok(reads>=100,'an evicted anchor is resolved again, not remembered: '+reads);
+  assert.ok(reads>cachedReads,'a retained anchor stays cheaper: '+cachedReads+' vs '+reads);
+  assert.ok(evicted.items.length>0);
+});

@@ -3402,6 +3402,39 @@ test('C30-R8.1 D08 ordinary user-cancelled target has no orphan acknowledgement 
   assert.equal(A.fx.invocations[0].operationId,id);
 }));
 
+test('C35-R5.2 ACP wire Stop then ordinary prompt continues the same Operation',{timeout:15000},()=>orphanAcpCase('C35R5-acp-stop',async({connect,send,journal,final,sessionId})=>{
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  let turns=0;
+  const A=await connect('stop-wire-',{respond:async invocation=>{
+    if(++turns===1){entered.resolve(invocation.operationId);await release.promise;}
+    return final(invocation);
+  }});
+  const running=send(A,'hold','first',{newOperation:true});running.catch(()=>{});
+  const firstId=await entered.promise;
+  assert.equal((await A.store.load(firstId)).status,'active');
+  await A.remote.agent.notify(a.session.cancel,{sessionId});
+  release.resolve();
+  assert.equal((await running).stopReason,'cancelled');
+  const stopped=await A.store.load(firstId);
+  assert.equal(stopped.operationId,firstId);
+  assert.equal(stopped.status,'cancelled');
+  assert.equal(stopped.cancellation,'client');
+  const firstRecord=(await journal()).requests.find(item=>item.requestId==='first');
+  assert.equal(firstRecord.operationId,firstId);
+  assert.equal((await send(A,'next','next')).stopReason,'end_turn');
+  const continued=await A.store.load(firstId);
+  assert.equal(continued.operationId,firstId);
+  assert.equal(continued.generation,stopped.generation+1);
+  const cancelledAt=continued.events.findIndex(event=>event.kind==='operation.cancelled');
+  const continuedAt=continued.events.findIndex(event=>event.kind==='operation.continued');
+  assert.ok(cancelledAt>=0&&continuedAt>cancelledAt,'continuation is durable after the Stop');
+  const nextRecord=(await journal()).requests.find(item=>item.requestId==='next');
+  assert.equal(nextRecord.targetOperationId,firstId);
+  assert.equal(nextRecord.targetGeneration,stopped.generation);
+  assert.ok(nextRecord.targetCancellationId);
+  assert.equal(A.fx.invocations.length,2,'the Stop turn and its continuation only');
+}));
+
 test('C30-R8.1 confirmed orphan without unknown effects does not claim uncertainty',{timeout:10000},()=>orphanAcpCase('C30R81-notice-known',async({connect,send,id})=>{
   const A=await connect('notice-known-',{notices:true});
   assert.equal((await send(A,'next','next')).stopReason,'end_turn');

@@ -107,6 +107,125 @@ test('snapshot rejects lifecycle regressions and fabricated no-effect outcomes',
 });
 
 
+test('C35-R5.1 snapshot lifecycle validation agrees with Decision/operation withdrawal and recorded status', () => {
+  const route = { configurationRef: 'test-config', profileId: 'worker', providerId: 'fixture', model: 'fake' };
+  const action = {
+    actionId: 'worker', kind: 'delegate', profileId: 'worker', objective: 'Execute',
+    contextRefs: [], dependsOn: [], expectedResult: 'Report',
+  };
+  const admitted = {
+    kind: 'controller.responded', decision: decision({ finalAssessment: undefined, additions: [action] }),
+    admissions: [{ kind: 'accepted', action }],
+  };
+  const cancelAction = {
+    kind: 'controller.responded',
+    decision: decision({ decisionId: 'decision-2', finalAssessment: undefined, cancellations: ['worker'] }),
+  };
+  const reserved = { kind: 'attempt.reserved', actionId: 'worker', attemptId: 'worker-attempt' };
+  const dispatched = { kind: 'attempt.dispatched', attemptId: 'worker-attempt', route };
+  const stopped = { kind: 'operation.cancelled', source: 'client' };
+  const continued = requestId => ({
+    kind: 'operation.continued', input: { requestId, text: 'Next task' },
+    trusted: { authorityRef: 'authority-ref', configurationRef: 'test-config', limits: stateLimits },
+  });
+  const stateLimits = { maxInvocations: 4, maxConcurrentInvocations: 2 };
+  const build = steps => {
+    let state = initial();
+    let n = 0;
+    for (const step of steps) {
+      const result = applyEvent(state, { ...step, operationId: 'op-1', eventId: 'ev-' + (++n), receivedAt: n });
+      assert.equal(result.kind, 'applied', JSON.stringify(result.reason));
+      state = result.state;
+    }
+    return state;
+  };
+  const damaged = (state, mutate) => {
+    const wire = JSON.parse(encodeSnapshot(state));
+    mutate(wire);
+    return decodeSnapshot(JSON.stringify(wire));
+  };
+  const wireReservation = (wire, at) => {
+    wire.events.push({ kind: 'attempt.reserved', actionId: 'worker', attemptId: 'worker-attempt',
+      operationId: 'op-1', eventId: 'bad-reservation', receivedAt: 99 });
+    wire.revision++;
+    if (at === 'after-continuation') {
+      wire.attempts.push({ attemptId: 'worker-attempt', actionId: 'worker', generation: wire.generation,
+        reservedAt: 99, dispatchCertainty: 'not_sent', status: 'reserved' });
+    } else {
+      wire.attempts.push({ attemptId: 'worker-attempt', actionId: 'worker', generation: 0,
+        reservedAt: 99, dispatchCertainty: 'not_sent', status: 'reserved' });
+    }
+  };
+  const wireDispatch = wire => {
+    wire.events.push({ kind: 'attempt.dispatched', attemptId: 'worker-attempt', route,
+      operationId: 'op-1', eventId: 'bad-dispatch', receivedAt: 99 });
+    wire.revision++;
+    wire.attempts[0] = { ...wire.attempts[0], status: 'dispatched', dispatchCertainty: 'unknown',
+      dispatchedAt: 99, route };
+  };
+
+  // S01/S02: a Decision withdrawal closes new reservation and dispatch of that Action.
+  assert.deepEqual(damaged(build([admitted, cancelAction]), wire => wireReservation(wire)),
+    { kind: 'corrupt', reason: { code: 'INVALID_PROPOSAL', path: '$.events[2].actionId',
+      expected: 'execution authority after the last Operation cancellation' } });
+  assert.equal(damaged(build([admitted, reserved, cancelAction]), wireDispatch).reason.path, '$.events[3].attemptId');
+  // S03/S04: operation-level cancellation closes the same admissions.
+  assert.equal(damaged(build([admitted, stopped]), wire => wireReservation(wire)).reason.path, '$.events[2].actionId');
+  assert.equal(damaged(build([admitted, reserved, stopped]), wireDispatch).reason.path, '$.events[3].attemptId');
+  // A previously withdrawn Action remains closed in a continuation generation.
+  assert.equal(damaged(build([admitted, stopped, continued('next-1')]), wire => wireReservation(wire, 'after-continuation')).reason.path,
+    '$.events[3].actionId');
+  // An attempt requested for cancellation cannot still dispatch.
+  assert.equal(damaged(build([admitted, reserved, { kind: 'attempt.cancel_requested', attemptId: 'worker-attempt', source: 'client' }]),
+    wireDispatch).reason.path, '$.events[3].attemptId');
+
+  // S05/S06: an already dispatched Attempt and its late unknown settlement remain valid after cancellation.
+  const stoppedAfterDispatch = build([admitted, reserved, dispatched, stopped]);
+  const restoredStopped = decodeSnapshot(encodeSnapshot(stoppedAfterDispatch));
+  assert.equal(restoredStopped.kind, 'accepted');
+  assert.equal(restoredStopped.value.status, 'cancelled');
+  assert.equal(restoredStopped.value.attempts[0].status, 'dispatched');
+  const late = build([admitted, reserved, dispatched, stopped, {
+    kind: 'attempt.outcome', dispatchCertainty: 'unknown', late: true,
+    outcome: outcome('worker-attempt', { terminal: 'unknown', effect: 'unknown' }),
+  }]);
+  const restoredLate = decodeSnapshot(encodeSnapshot(late));
+  assert.equal(restoredLate.kind, 'accepted');
+  assert.equal(restoredLate.value.attempts[0].status, 'terminal');
+  assert.equal(restoredLate.value.attempts[0].outcome.effect, 'unknown');
+
+  // S07/S08: repeated cancellation/continuation generations restore consistently.
+  const once = decodeSnapshot(encodeSnapshot(build([admitted, stopped, continued('next-1')])));
+  assert.equal(once.kind, 'accepted');
+  assert.equal(once.value.status, 'active');
+  assert.equal(once.value.generation, 1);
+  assert.equal(once.value.cancellation, undefined);
+  const twice = decodeSnapshot(encodeSnapshot(build([admitted, stopped, continued('next-1'), stopped, continued('next-2')])));
+  assert.equal(twice.kind, 'accepted');
+  assert.equal(twice.value.status, 'active');
+  assert.equal(twice.value.generation, 2);
+
+  // S09/S10: top-level lifecycle fields must agree with the durable event history.
+  const activeAfterStop = damaged(build([admitted, stopped]), wire => { wire.status = 'active'; delete wire.cancellation; });
+  assert.deepEqual(activeAfterStop, { kind: 'corrupt', reason: { code: 'INVALID_PROPOSAL', path: '$.status',
+    expected: 'the lifecycle state recorded by the events' } });
+  assert.equal(damaged(build([admitted, stopped, continued('next-1')]), wire => {
+    wire.status = 'cancelled'; wire.cancellation = 'client';
+  }).reason.path, '$.status');
+  assert.equal(damaged(build([admitted, stopped]), wire => { wire.cancellation = 'user'; }).reason.path, '$.cancellation');
+  const waiting = build([{ kind: 'operation.waiting', waiting: { kind: 'question', questionId: 'question-1', question: 'Continue?' } }]);
+  assert.equal(damaged(waiting, wire => { wire.waiting.question = 'Changed?'; }).reason.path, '$.waiting');
+  // A late settlement may refresh only dispatch certainty/effect of a technical wait.
+  const technical = build([{ kind: 'operation.waiting', waiting: { kind: 'technical',
+    reason: { code: 'PROTOCOL_ERROR', operationId: 'op-1', attemptId: 'controller-1', actionId: 'controller-1' } } }]);
+  const patched = JSON.parse(encodeSnapshot(technical));
+  Object.assign(patched.waiting.reason, { dispatchCertainty: 'unknown', effect: 'unknown' });
+  assert.equal(decodeSnapshot(JSON.stringify(patched)).kind, 'accepted');
+  assert.equal(damaged(technical, wire => { wire.waiting.reason.attemptId = 'other-controller'; }).reason.path, '$.waiting');
+  // S11/S13: existing legacy waiting/continuation and unknown-effect history remains valid.
+  assert.equal(decodeSnapshot(encodeSnapshot(withHistory())).kind, 'accepted');
+});
+
 test('snapshot preserves legacy observation labels and rejects contradictory typed exits', () => {
   const wire = JSON.parse(encodeSnapshot(withHistory()));
   const item = wire.events[3].observations[0];

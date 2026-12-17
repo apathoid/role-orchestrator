@@ -275,6 +275,103 @@ test('C19 optional metadata snapshots current provider fields and omits invalid 
   assert.equal(claim.native,undefined);
 });
 
+test('C35-R5.3 contentKinds metadata is accepted only as a bounded own-property string list',()=>{
+  const base={eventKind:'tool_call_update',nativeToolCallId:'call'};
+  const accept=native=>{
+    const item=receiveProviderObservation({ref:'native-content',sourceId:'call',kind:'provider_tool',
+      completeness:'complete',value:{raw:'原本🧪'},native},100);
+    assert.ok(item);
+    assert.deepEqual(item.value,{raw:'原本🧪'});
+    assert.equal(item.completeness,'complete');
+    return item;
+  };
+  const omitted=native=>{
+    const item=accept(native);
+    assert.equal(item.native.contentKinds,undefined);
+    assert.deepEqual(item.native.omittedFields,['contentKinds']);
+    const restored=decode(contextItem,JSON.parse(JSON.stringify(item)));
+    assert.equal(restored.kind,'accepted');
+    assert.deepEqual(restored.value.native,item.native);
+    return item;
+  };
+  assert.deepEqual(accept({...base,contentKinds:[]}).native,{...base,contentKinds:[]});
+  assert.deepEqual(accept({...base,contentKinds:['content']}).native.contentKinds,['content']);
+  const eight=['content','diff','terminal','session','a','b','c','d'];
+  assert.deepEqual(accept({...base,contentKinds:eight}).native.contentKinds,eight);
+  assert.deepEqual(accept({...base,contentKinds:['content','diff','content']}).native.contentKinds,['content','diff']);
+  const longest='界'.repeat(128);
+  assert.deepEqual(accept({...base,contentKinds:[longest]}).native.contentKinds,[longest]);
+  const accepted=accept({...base,contentKinds:['content','diff']});
+  const restored=decode(contextItem,JSON.parse(JSON.stringify(accepted)));
+  assert.equal(restored.kind,'accepted');
+  assert.deepEqual(restored.value.native,accepted.native);
+  assert.deepEqual(restored.value.value,{raw:'原本🧪'});
+  // An own data property explicitly set to undefined is absent, not omitted.
+  const absent=accept({...base,contentKinds:undefined});
+  assert.equal(absent.native.contentKinds,undefined);
+  assert.equal(absent.native.omittedFields,undefined);
+  // Malformed lists never produce a partial tag list and never reject evidence.
+  for(const contentKinds of [Array.from({length:9},(_,i)=>'k'+i),[''],['x'.repeat(129)],[7],[null],[{}],[['content']],
+    [null,'content'],[longest,'x'.repeat(129)]]){
+    omitted({...base,contentKinds});
+  }
+  const sparse=[];
+  sparse.length=2;
+  sparse[1]='content';
+  omitted({...base,contentKinds:sparse});
+  let invoked=0;
+  const indexed=[];
+  Object.defineProperty(indexed,0,{get(){invoked++;return 'content';},enumerable:true});
+  omitted({...base,contentKinds:indexed});
+  const accessorNative={...base};
+  Object.defineProperty(accessorNative,'contentKinds',{get(){invoked++;return ['content'];},enumerable:true});
+  omitted(accessorNative);
+  assert.equal(invoked,0,'no getter may be invoked by the receiver');
+});
+
+test('C35-R5.3 capturedValueBytes stays an optional receiver-validated field without a producer',()=>{
+  const base={eventKind:'tool_call_update',nativeToolCallId:'call'};
+  const accept=native=>{
+    const item=receiveProviderObservation({ref:'native-bytes',sourceId:'call',kind:'provider_tool',
+      completeness:'complete',value:{raw:'原本🧪'},native},100);
+    assert.ok(item);
+    assert.deepEqual(item.value,{raw:'原本🧪'});
+    assert.equal(item.completeness,'complete');
+    return item;
+  };
+  for(const capturedValueBytes of [0,42,Number.MAX_SAFE_INTEGER]){
+    const item=accept({...base,capturedValueBytes});
+    assert.equal(item.native.capturedValueBytes,capturedValueBytes);
+    assert.equal(item.native.omittedFields,undefined);
+    const restored=decode(contextItem,JSON.parse(JSON.stringify(item)));
+    assert.equal(restored.kind,'accepted');
+    assert.deepEqual(restored.value.native,item.native);
+  }
+  for(const capturedValueBytes of [-1,1.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1,'42',null,{},[]]){
+    const item=accept({...base,capturedValueBytes});
+    assert.equal(item.native.capturedValueBytes,undefined);
+    assert.deepEqual(item.native.omittedFields,['capturedValueBytes']);
+    const restored=decode(contextItem,JSON.parse(JSON.stringify(item)));
+    assert.equal(restored.kind,'accepted');
+    assert.deepEqual(restored.value.native,item.native);
+  }
+  let invoked=0;
+  const accessorNative={...base};
+  Object.defineProperty(accessorNative,'capturedValueBytes',{get(){invoked++;return 42;},enumerable:true});
+  const item=accept(accessorNative);
+  assert.equal(item.native.capturedValueBytes,undefined);
+  assert.deepEqual(item.native.omittedFields,['capturedValueBytes']);
+  assert.equal(invoked,0,'no getter may be invoked by the receiver');
+  // The accepted value survives the existing bounded projection unchanged.
+  const entry={ref:'evidence:fixture',source:'provider_reported',completeness:'complete',
+    provenance:{kind:'provider_tool',sourceId:'call',receivedAt:1},value:'body'};
+  const native={...base,contentKinds:['content'],capturedValueBytes:42};
+  const full={...entry,native};
+  assert.deepEqual(projectNativeMetadata(entry,native,Buffer.byteLength(JSON.stringify(full))),full);
+  assert.deepEqual(projectNativeMetadata(entry,native,Buffer.byteLength(JSON.stringify(entry))),entry);
+  assert.equal(entry.native,undefined,'projection never mutates the stored record');
+});
+
 test('C19 bounded metadata keeps prior refs/provenance and raw retrieval; omissions and continuation remain explicit',()=>{
   const records=Array.from({length:13},(_,i)=>receiveProviderObservation({
     ref:'evidence:fixture:'+i,sourceId:'tool',kind:'provider_tool',completeness:'complete',

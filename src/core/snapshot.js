@@ -177,6 +177,7 @@ function validateSnapshot(value,path,onOutcome) {
   const initialControllerReceipts = new Map();
   let generation = 0;
   let cancelled=false,finished=false;
+  let lifecycleStatus='active', lifecycleWaiting, lifecycleCancellation;
   let cancellationGeneration=-1;
   const operationWithdrawnActions=new Set();
   const cancelledAttempts=new Set(),withdrawnActions=new Set();
@@ -242,21 +243,34 @@ function validateSnapshot(value,path,onOutcome) {
     const batch = item.kind==='findings.published'?undefined:eventFindings(item);
     if(item.kind==='operation.cancelled'){
       cancelled=true;cancellationGeneration=generation;
+      lifecycleStatus='cancelled';lifecycleWaiting=undefined;lifecycleCancellation=item.source;
       for(const actionId of priorAdmissions.keys())operationWithdrawnActions.add(actionId);
-      for(const attempt of ledger.values())if(attempt.status!=='terminal')cancelledAttempts.add(attempt.attemptId);
+      for(const [attemptId,attempt] of ledger)if(attempt.status!=='terminal'){
+        cancelledAttempts.add(attemptId);
+        if(!attempt.cancellation)ledger.set(attemptId,{...attempt,cancellation:item.source});
+      }
+    }
+    if(item.kind==='operation.waiting'){
+      lifecycleStatus='waiting';lifecycleWaiting=item.waiting;
     }
     if(item.kind==='operation.finished'){
       if(item.sourceDecisionId!==undefined &&
          !acceptedAssessmentSource(value.events,item.assessment,item.sourceDecisionId,index))
         invalid(at+'.sourceDecisionId','the accepted Controller Decision producing this exact Assessment');
-      finished=true;
+      finished=true;lifecycleStatus='finished';
     }
     if(item.kind==='operation.continued'){
       if(cancelled&&(!item.trusted||item.trusted.authorityRef!==value.authorityRef))
         invalid(at+'.trusted','current authority for cancelled Operation continuation');
       cancelled=false;finished=false;
+      lifecycleStatus='active';lifecycleWaiting=undefined;lifecycleCancellation=undefined;
     }
-    if(item.kind==='attempt.cancel_requested')cancelledAttempts.add(item.attemptId);
+    if(item.kind==='attempt.cancel_requested'){
+      cancelledAttempts.add(item.attemptId);
+      const current=ledger.get(item.attemptId);
+      if(current&&current.status!=='terminal'&&!current.cancellation)
+        ledger.set(item.attemptId,{...current,cancellation:item.source});
+    }
     if(item.kind==='action.cancelled'||item.kind==='action.rejected')withdrawnActions.add(item.actionId);
     if(item.kind==='controller.responded')for(const actionId of item.decision.cancellations)withdrawnActions.add(actionId);
     if (item.kind === 'operation.continued' || item.kind === 'operation.recovered') {
@@ -317,7 +331,7 @@ function validateSnapshot(value,path,onOutcome) {
     const prior = ledger.get(attemptId);
     if (item.kind === 'attempt.reserved') {
       if (prior) invalid(at + '.attemptId', 'a single reservation per attempt');
-      if(cancelled||operationWithdrawnActions.has(item.actionId))
+      if(cancelled||withdrawnActions.has(item.actionId)||operationWithdrawnActions.has(item.actionId))
         invalid(at+'.actionId','execution authority after the last Operation cancellation');
       if (item.actionId === item.attemptId) {
         // Older snapshots consumed at reservation even in a pre-dispatch
@@ -350,7 +364,8 @@ function validateSnapshot(value,path,onOutcome) {
         invalid(at+'.attemptId','a Controller invocation after the last Operation cancellation');
       if (item.kind === 'attempt.dispatched') {
         if (prior.status !== 'reserved') invalid(at + '.kind', 'a dispatch of a reserved attempt');
-        if(cancelled||prior.generation<=cancellationGeneration||operationWithdrawnActions.has(prior.actionId))
+        if(cancelled||prior.cancellation||prior.generation<=cancellationGeneration||
+          withdrawnActions.has(prior.actionId)||operationWithdrawnActions.has(prior.actionId))
           invalid(at+'.attemptId','a reservation with current execution authority');
         const admitted=priorAdmissions.get(prior.actionId);
         if(prior.actionId!==attemptId&&admitted?.approval&&
@@ -418,6 +433,9 @@ function validateSnapshot(value,path,onOutcome) {
       }
     }
   }
+  if(value.status!==lifecycleStatus)invalid(path+'.status','the lifecycle state recorded by the events');
+  if(!sameWaitingLifecycle(value.waiting,lifecycleWaiting))invalid(path+'.waiting','the lifecycle state recorded by the events');
+  if(value.cancellation!==lifecycleCancellation)invalid(path+'.cancellation','the lifecycle state recorded by the events');
   for (const [index, item] of value.attempts.entries()) {
     const at = path + '.attempts[' + index + ']';
     const recorded = ledger.get(item.attemptId);
@@ -429,6 +447,22 @@ function validateSnapshot(value,path,onOutcome) {
     }
   }
   return value;
+}
+
+/**
+ * The durable wait identity. A late Attempt settlement may refresh only the
+ * dispatch certainty and effect of a technical reason, so those two fields
+ * are not part of the lifecycle identity.
+ * @param {Operation['waiting']} value @param {Operation['waiting']} expected
+ */
+function sameWaitingLifecycle(value,expected){
+  if(value===undefined||expected===undefined)return value===expected;
+  if(value.kind!==expected.kind)return false;
+  if(value.kind==='question'&&expected.kind==='question')return sameRecord(value,expected);
+  if(value.kind!=='technical'||expected.kind!=='technical')return false;
+  /** @param {Extract<Operation['waiting'],{kind:'technical'}>['reason']} reason */
+  const stable=reason=>{const copy={...reason};delete copy.dispatchCertainty;delete copy.effect;return copy;};
+  return sameRecord(stable(value.reason),stable(expected.reason));
 }
 
 /** Classify durable reports using the same validated historical prefix as snapshot decoding.

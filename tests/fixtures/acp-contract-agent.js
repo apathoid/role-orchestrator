@@ -185,6 +185,37 @@ agent()
       }else await message('r3-result',JSON.stringify({finalAssessment}));
       return {stopReason:'end_turn'};
     }
+    if (scenario === 'c35r5-metadata') {
+      // Raw NDJSON session/update frames: the wire carries exactly these bytes,
+      // so the receiving SDK parser, not this fixture, decides what survives.
+      const content = text => ({ type: 'content', content: { type: 'text', text } });
+      const notify = update => process.stdout.write(JSON.stringify({
+        jsonrpc: '2.0', method: 'session/update', params: { sessionId, update },
+      }) + '\n');
+      const cases = [
+        ['M01', { content: [null] }],
+        ['M02', {}],
+        ['M03', { content: [] }],
+        ['M04', { content: [{ value: 'missing tag' }] }],
+        ['M05', { content: [{ type: 7 }, { type: null }, { type: {} }, { type: 'content' }] }],
+        ['M06', { content: Array.from({ length: 9 }, (_, i) => content('item-' + i)) }],
+        ['M07', { title: 'T'.repeat(1025), content: [content('S'.repeat(4096))] }],
+        ['M08', { content: [{ type: 'future_kind', payload: { kept: false } }, { type: 'terminal_output_delta', text: 'x' }] }],
+        ['M09', { content: [null, content('valid'), { value: 'missing tag' }, { type: 42 }, { type: 'future_kind' }] }],
+      ];
+      notify({ sessionUpdate: 'tool_call', toolCallId: 'M00-baseline', title: 'Baseline', kind: 'read', status: 'in_progress' });
+      for (const [id, fields] of cases) {
+        notify({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed', ...fields });
+        // A valid update immediately after each malformed one must still publish.
+        notify({ sessionUpdate: 'tool_call_update', toolCallId: id + '-valid', status: 'completed', content: [content('after-' + id)] });
+      }
+      // M10: every structural tag the pinned ACP v1 accepts, with duplicates.
+      notify({ sessionUpdate: 'tool_call_update', toolCallId: 'M10-valid-tags', status: 'completed',
+        content: [content('x'), content('y'), { type: 'diff', path: '/tmp/example', oldText: '', newText: 'd' },
+          { type: 'terminal', terminalId: 't1' }, { type: 'session', sessionId: 's1' }, content('z')] });
+      notify({ sessionUpdate: 'agent_message_chunk', messageId: 'metadata-result', content: { type: 'text', text: 'metadata matrix complete' } });
+      return { stopReason: 'end_turn' };
+    }
     if(scenario.startsWith('c33r1-bridge-')){
       let names=[];
       if(mcpUrl){

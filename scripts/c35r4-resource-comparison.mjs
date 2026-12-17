@@ -138,11 +138,14 @@ try{
     console.log('C35R4_RESOURCE '+JSON.stringify({phase,...value}));
   }
   for(const key of ['ordinary','exactSparse','combined']){
+    // Every ABBA run participates: both baselines are compared with both
+    // candidates. Deterministic reads/calls/outcomes, not noisy timings.
     for(const b of observations.filter(x=>x.phase==='baseline')){
-      const n=observations.find(x=>x.phase==='candidate');
-      assert.equal(b.value.report[key].reads,n.value.report[key].reads,key+' must not transfer scan cost');
-      assert.equal(b.value.report[key].calls,n.value.report[key].calls,key+' traversal calls preserved');
-      assert.deepEqual(b.value.report[key].lastOutcomes,n.value.report[key].lastOutcomes);
+      for(const n of observations.filter(x=>x.phase==='candidate')){
+        assert.equal(b.value.report[key].reads,n.value.report[key].reads,key+' must not transfer scan cost');
+        assert.equal(b.value.report[key].calls,n.value.report[key].calls,key+' traversal calls preserved');
+        assert.deepEqual(b.value.report[key].lastOutcomes,n.value.report[key].lastOutcomes);
+      }
     }
   }
   const b=observations.filter(x=>x.phase==='baseline').map(x=>x.value.report);

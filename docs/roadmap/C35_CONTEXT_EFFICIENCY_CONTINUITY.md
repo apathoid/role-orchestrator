@@ -321,3 +321,37 @@ Q4-10/50,000 accepted Observations: 13 sparse exact/combined calls, 50,000 posit
 CW4-04/05 real in-flight cancelled Worker plus explicit wait and CW4-06/07 terminal-withdrawal preservation passed. Original first running-wait fixture erroneously combined `waitPolicy` with `nextController.continue`, which was already invalid in the decoder. Fixture corrected to a legal wait-only Decision; no production lifecycle code change was necessary. C33/C34/C35 lifecycle and recovery regression remains passing.
 
 The R4 engineering change is limited to lazy bounded Invocation-local anchor reuse and truthful UTF-16 MCP schema plus technical tests. The initial unknown canonical anchor can still require O(N) synchronous work, and queued cancellation cannot preempt that request; this design limitation is documented. GitHub cannot inspect user-local uncommitted modifications; the diff excludes provider debug paths and `collect_codex_usage.py`. C35-F05 and native N35/N35R1/N35R3/N35R4 remain OPEN/UNVERIFIED; no PR, merge or release. Documentation-follow-up SHA exact CI verification is a distinct last step.
+
+## C35-R5 — Recovery Integrity & Final Verification (candidate)
+
+Actual R5 baseline: branch HEAD `936f94b88cc380d133daec4e87547a7f88903c32` on `feature/context-efficiency-continuity`. Earlier checkpoints (`6a40a3f3`, `936f94b8`) are historical, and the R5 changes below are an intermediate checkpoint commit, not a final verified SHA. R5 is a correction and verification iteration, not a new functional cluster.
+
+### R5.0–R5.4 finding dispositions
+
+| Finding | Disposition | Evidence / decision |
+|---|---|---|
+| F-01 Snapshot withdrawal parity | **FIXED** | `src/core/snapshot.js` now rejects `attempt.reserved`/`attempt.dispatched` for Actions withdrawn by an accepted Decision or by Operation cancellation, using the same durable withdrawal facts as the reducer. Previously dispatched Attempts remain valid. |
+| F-02 Snapshot status consistency | **FIXED** | Top-level `status`, `waiting` and `cancellation` must agree with the durable event history (`operation.waiting/continued/cancelled/finished`). A late settlement may refresh only dispatch certainty/effect of a technical wait; it cannot change the wait identity. |
+| F-03 Malformed ACP content | **FIXED / NO CHANGE** | The pinned ACP SDK already filters malformed content elements before the adapter. `extractedContentKinds` is now a bounded structural extractor: no getter invocation, no throw on null/primitive/array elements, no fabricated partial list, original update value and completeness preserved. |
+| F-04 WorkMap liveTotal | **NO CHANGE** | Contract (`CONTEXT_AND_RECOVERY`, `CONTRACTS`, `DECISIONS`) defines `liveTotal` as the current map size, not pending execution obligations. Default and explicit-page projections agree, including after Decision/Operation withdrawal; withdrawn rows remain addressable with status, cancellation source and refs. `currentAction` remains the pending-execution view. |
+| F-07 capturedValueBytes | **NO CHANGE** | Optional trusted-adapter metadata with no in-tree producer or semantic consumer; permitted by the public context contract. Targeted validation/persistence tests only; no serialization, artifact read or extra pass to populate it. |
+| F-10 Legacy cursor | **NO CHANGE** | `{revision,index}` semantics remain unchanged; scoped cursors keep their view binding. |
+| Historical cache revision/eviction | **NO CHANGE** | Historical anchor cache is cleared when the cursor revision changes and lives only in the Invocation view; the live cache is an append-only prefix with 32-entry LRU eviction. Existing R4 anchor tests cover alternation, missing-prefix growth and selected/frozen scope. |
+| Historical scan-limit docs | **FIXED (documentation)** | Historical traversal keeps 512 positions; only the live directory uses the finite 4096 window for trusted exact native-ID queries. The actual values are unchanged. |
+| Nonfinal terminal wait | **NO CHANGE** | Existing admission refuses a wait whose targets are all terminal with no unseen result, preserves started Attempt settlement and rejects unattempted withdrawn targets. R4 CW4 cases cover the combinations; no new R5 reproducer was obtained. |
+| H7 duplicate lookupStatus | **UNVERIFIED** | A deterministic same-Attempt/same-launch double lookup was not reproduced; no optimization is added without proof. |
+| ABBA comparative assertions | **FIXED (harness)** | `scripts/c35r4-resource-comparison.mjs` previously compared every baseline with only the first candidate. Both baseline runs now compare with both candidate runs. `publicationTraversal(localBinding=false)` was already the C35-R2 baseline, so the "unused baseline" premise is refuted. |
+| ACP Stop in Zed | **FIXED IN HEAD; native UNVERIFIED** | HEAD continues a cancelled target (`src/hosts/acp.js`), while the deployed Nix build predates HEAD and lacks that term. No installed build matches HEAD, so real-Zed verification of HEAD remains UNVERIFIED. |
+
+### R5.1–R5.7 engineering evidence
+
+- R5.1: `tests/core/snapshot.test.js` 7/7, including Decision/Operation withdrawal before reservation or dispatch, already dispatched Attempts with late unknown settlement, repeated cancellation/continuation generations, status/waiting/cancellation inconsistency detection, legacy waiting history and technical-wait late-settlement compatibility. Store reopen/recovery remains exercised by the integration suite rather than a new R5-specific fixture.
+- R5.2: stale `docs/ARCHITECTURE.md` statement that a cancelled target starts new work corrected. New ACP-wire regression asserts a `session/cancel` Stop followed by an ordinary prompt keeps one Operation ID, advances generation, records `operation.continued` after `operation.cancelled`, and binds the target generation/cancellation ID. Explicit `newOperation`, supersede, independent sessions, question continuation and reload keep their existing tests and semantics.
+- R5.3: actual ACP subprocess boundary with pinned SDK 2.12.1: ACP contract suite 127/127 and C18n live-evidence suite 32/32. The checkout `node_modules` still has SDK 2.4.0 while `package.json`/lock require 2.12.1; the pinned comparison used an external resolve override without changing manifests.
+- R5.4: new integration regression pins equality of the default and explicit-page `liveTotal`/`total` and retains withdrawn Action dispositions, cancellation sources and a real reserved Attempt.
+- R5.5/R5.6: source audit plus a post-eviction anchor regression (a retained entry stays cheap, an evicted entry is re-resolved identically from the append-only source); no new stress or lifecycle measurements were run in R5 at this checkpoint.
+- R5.7: ABBA harness correction as above; no comparative or resource workflow was executed after it.
+
+### Remaining R5 obligations
+
+Independent Worker review of the R5 batch, H7 closure, comparative/resource runs, exact final SHA with five SUCCESS workflows, native N35R5-01–10, and the remaining R5 acceptance rows. C35-F05, A283/A284 and prior C34 native obligations remain open.

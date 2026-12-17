@@ -508,6 +508,34 @@ test('C12R.9: journal-prefix pages keep accepted rows in place across reservatio
   assert.equal(controllerContext(f.state,[],undefined,undefined,65536,undefined,[],0)[1].value.workMap.entries[0].actionId,'later');
 });
 
+test('C35-R5.4: liveTotal is the current map size in both delivery modes and withdrawal stays addressable',()=>{
+  const f=workLifecycleFixture();
+  f.admit(['a','b','c']);
+  f.reserve('b');
+  f.apply({kind:'operation.cancelled',source:'client'});
+  f.apply({kind:'operation.continued',input:{requestId:'next',text:'next'},
+    trusted:{authorityRef:'grant',configurationRef:'config',limits:{maxInvocations:40,maxConcurrentInvocations:10}}});
+  f.admit(['d']);
+  f.apply({kind:'action.cancelled',actionId:'d',source:'superseded'});
+  const plain=controllerContext(f.state,[],undefined,undefined,65536,undefined,[])[1].value.workMap;
+  const page=controllerContext(f.state,[],undefined,undefined,65536,undefined,[],0)[1].value.workMap;
+  // The default projection and an explicit page describe the same current map.
+  assert.equal(plain.liveTotal,page.liveTotal);
+  assert.equal(plain.total,page.total);
+  const row=id=>page.entries.find(item=>item.actionId===id);
+  // Withdrawn unstarted Actions remain represented with their durable
+  // disposition and cancellation source; historical access is not hidden.
+  assert.equal(row('a').status,'cancelled');
+  assert.equal(row('a').cancellation,'client');
+  assert.equal(row('c').status,'cancelled');
+  assert.equal(row('c').cancellation,'client');
+  assert.equal(row('d').status,'cancelled');
+  assert.equal(row('d').cancellation,'superseded');
+  // A started Attempt keeps its real lifecycle row.
+  assert.equal(row('b').status,'reserved');
+  assert.equal(row('b').attemptId,'run-b');
+});
+
 test('C12R.9: cancelled accepted-only row remains truthful even without cancellations preview',()=>{
   const f=workLifecycleFixture();
   f.admit(['older']);
