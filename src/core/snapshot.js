@@ -271,7 +271,15 @@ function validateSnapshot(value,path,onOutcome) {
       if(current&&current.status!=='terminal'&&!current.cancellation)
         ledger.set(item.attemptId,{...current,cancellation:item.source});
     }
-    if(item.kind==='action.cancelled'||item.kind==='action.rejected')withdrawnActions.add(item.actionId);
+    if(item.kind==='action.cancelled'){
+      withdrawnActions.add(item.actionId);
+      // The reducer marks the current non-terminal Attempt of the Action as
+      // cancelled; a later dispatch of it is no longer authorized.
+      for(const [attemptId,attempt] of ledger)if(attempt.actionId===item.actionId&&
+        attempt.status!=='terminal'&&!attempt.cancellation)
+        ledger.set(attemptId,{...attempt,cancellation:item.source});
+    }
+    if(item.kind==='action.rejected')withdrawnActions.add(item.actionId);
     if(item.kind==='controller.responded')for(const actionId of item.decision.cancellations)withdrawnActions.add(actionId);
     if (item.kind === 'operation.continued' || item.kind === 'operation.recovered') {
       generation++;
@@ -365,7 +373,7 @@ function validateSnapshot(value,path,onOutcome) {
       if (item.kind === 'attempt.dispatched') {
         if (prior.status !== 'reserved') invalid(at + '.kind', 'a dispatch of a reserved attempt');
         if(cancelled||prior.cancellation||prior.generation<=cancellationGeneration||
-          withdrawnActions.has(prior.actionId)||operationWithdrawnActions.has(prior.actionId))
+          operationWithdrawnActions.has(prior.actionId))
           invalid(at+'.attemptId','a reservation with current execution authority');
         const admitted=priorAdmissions.get(prior.actionId);
         if(prior.actionId!==attemptId&&admitted?.approval&&

@@ -164,11 +164,17 @@ test('C35-R5.1 snapshot lifecycle validation agrees with Decision/operation with
       dispatchedAt: 99, route };
   };
 
-  // S01/S02: a Decision withdrawal closes new reservation and dispatch of that Action.
+  // S01/S02: a Decision withdrawal closes new reservation of that Action.
   assert.deepEqual(damaged(build([admitted, cancelAction]), wire => wireReservation(wire)),
     { kind: 'corrupt', reason: { code: 'INVALID_PROPOSAL', path: '$.events[2].actionId',
       expected: 'execution authority after the last Operation cancellation' } });
-  assert.equal(damaged(build([admitted, reserved, cancelAction]), wireDispatch).reason.path, '$.events[3].attemptId');
+  // Historical B dispatched an Attempt that was reserved before the Decision
+  // withdrawal and before its technical action.cancelled record. That already
+  // started work remains restorable; the current reducer also permits it.
+  assert.equal(damaged(build([admitted, reserved, cancelAction]), wireDispatch).kind, 'accepted');
+  // A technical action.cancelled record cancels the Attempt, so dispatch is closed.
+  assert.equal(damaged(build([admitted, reserved, { kind: 'action.cancelled', actionId: 'worker', source: 'superseded' }]),
+    wireDispatch).reason.path, '$.events[3].attemptId');
   // S03/S04: operation-level cancellation closes the same admissions.
   assert.equal(damaged(build([admitted, stopped]), wire => wireReservation(wire)).reason.path, '$.events[2].actionId');
   assert.equal(damaged(build([admitted, reserved, stopped]), wireDispatch).reason.path, '$.events[3].attemptId');
