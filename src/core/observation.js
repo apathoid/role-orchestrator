@@ -37,11 +37,11 @@ const reportedContext = optional(record({
 // A small optional provider-event snapshot, not an ontology or a second source
 // of evidence. Identification fields from an earlier same-call report must
 // retain explicit attribution. The original captured value is unchanged.
-const nativeFields = /** @type {const} */ (['eventKind', 'nativeToolCallId', 'title', 'kind', 'status']);
+const nativeFields = /** @type {const} */ (['eventKind', 'nativeToolCallId', 'title', 'kind', 'status', 'namespace']);
 /** @typedef {typeof nativeFields[number]} NativeField */
 /** @typedef {'title' | 'kind'} InheritedNativeField */
-/** @typedef {NativeField | 'inheritedFields' | 'metadata'} NativeOmission */
-/** @typedef {Partial<Record<NativeField, string>> & {inheritedFields?: InheritedNativeField[], omittedFields?: NativeOmission[]}} NativeMetadata */
+/** @typedef {NativeField | 'contentKinds' | 'capturedValueBytes' | 'inheritedFields' | 'metadata'} NativeOmission */
+/** @typedef {Partial<Record<NativeField, string>> & {inheritedFields?: InheritedNativeField[], omittedFields?: NativeOmission[], contentKinds?:string[], capturedValueBytes?:number}} NativeMetadata */
 
 /** @param {unknown} input @param {boolean} stored @returns {NativeMetadata | undefined} */
 function readNativeMetadata(input, stored) {
@@ -60,6 +60,24 @@ function readNativeMetadata(input, stored) {
     if ('value' in descriptor && typeof descriptor.value === 'string' && descriptor.value.length <= 1024) {
       native[field] = descriptor.value;
     } else omitted.add(field);
+  }
+  const content=Object.getOwnPropertyDescriptor(input,'contentKinds');
+  if(content&&(!('value' in content)||content.value!==undefined)){
+    const kinds='value' in content?content.value:undefined;
+    /** @type {string[]} */ const values=[];
+    let valid=Array.isArray(kinds)&&kinds.length<=8;
+    if(valid)for(let i=0;i<kinds.length;i++){
+      const field=Object.getOwnPropertyDescriptor(kinds,String(i));
+      if(!field||!('value' in field)||typeof field.value!=='string'||!field.value||field.value.length>128){valid=false;break;}
+      values.push(field.value);
+    }
+    if(valid)native.contentKinds=[...new Set(values)];
+    else omitted.add('contentKinds');
+  }
+  const bytes=Object.getOwnPropertyDescriptor(input,'capturedValueBytes');
+  if(bytes&&(!('value' in bytes)||bytes.value!==undefined)){
+    if('value' in bytes&&Number.isSafeInteger(bytes.value)&&bytes.value>=0)native.capturedValueBytes=bytes.value;
+    else omitted.add('capturedValueBytes');
   }
   // Attribution is source metadata, not a receiver omission diagnostic.
   // Validate it independently; malformed attribution must never expose an
@@ -98,9 +116,9 @@ function readNativeMetadata(input, stored) {
     const descriptor = Object.getOwnPropertyDescriptor(input, 'omittedFields');
     if (descriptor && 'value' in descriptor && Array.isArray(descriptor.value)) {
       const values = descriptor.value;
-      if (values.length > nativeFields.length + 2) omitted.add('metadata');
+      if (values.length > nativeFields.length + 4) omitted.add('metadata');
       else for (const field of values) {
-        if (field === 'metadata' || field === 'inheritedFields' || nativeFields.some(name => name === field)) omitted.add(field);
+        if (field === 'metadata' || field === 'inheritedFields' || field === 'contentKinds' || field === 'capturedValueBytes' || nativeFields.some(name => name === field)) omitted.add(field);
         else omitted.add('metadata');
       }
     } else if (descriptor && (!('value' in descriptor) || descriptor.value !== undefined)) omitted.add('metadata');

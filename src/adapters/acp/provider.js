@@ -414,8 +414,11 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       if (update.title === undefined && typeof title === 'string') inheritedFields.push('title');
       if (update.kind === undefined && typeof kind === 'string') inheritedFields.push('kind');
       // Keep opaque native payload as text to avoid recursive decoding of unbounded shapes.
+      const contentKinds = extractedContentKinds(update.content);
       publish({ ref: 'acp-update-' + ++line, sourceId: update.toolCallId, kind: 'provider_tool', completeness: 'complete',
         native: { eventKind: update.sessionUpdate, nativeToolCallId: update.toolCallId,
+          ...(sessionId&&{namespace:sessionId}),
+          ...(contentKinds!==undefined&&{contentKinds}),
           ...(typeof title === 'string' && {title}),
           ...(typeof kind === 'string' && {kind}),
           ...(typeof update.status === 'string' && {status: update.status}),
@@ -887,6 +890,32 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     result.outcome.outputRefs = refs;
     return result;
   }
+}
+
+/**
+ * Structural content tags of one native update, or undefined when the source
+ * is not reliably readable. Only an array of at most eight own data
+ * properties, each holding an object with an own data-property string `type`,
+ * is read: no getter is invoked, nothing is thrown for null, primitive,
+ * non-object or array elements, and no partial list is fabricated. Anything
+ * else stays absent, exactly like an oversized array. Bounded nonempty string
+ * rules for the accepted metadata remain owned by the observation receiver.
+ * @param {unknown} content @returns {string[] | undefined}
+ */
+export function extractedContentKinds(content) {
+  if (!Array.isArray(content) || content.length > 8) return undefined;
+  /** @type {string[]} */
+  const kinds = [];
+  for (let index = 0; index < content.length; index++) {
+    const element = Object.getOwnPropertyDescriptor(content, String(index));
+    if (!element || !('value' in element)) return undefined;
+    const item = element.value;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return undefined;
+    const type = Object.getOwnPropertyDescriptor(item, 'type');
+    if (!type || !('value' in type) || typeof type.value !== 'string') return undefined;
+    kinds.push(type.value);
+  }
+  return [...new Set(kinds)];
 }
 
 /** @param {ToolCallUpdate | undefined} previous @param {ToolCallUpdate} update @returns {ToolCallUpdate} */

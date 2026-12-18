@@ -108,13 +108,22 @@ test('C11 review P2-3: durable technical causes and IDs agree with reducer diagn
       dispatchCertainty: 'unknown' },
     { kind: 'operation.recovered', trusted: { authorityRef: 'authority', configurationRef: 'cfg',
       limits: { maxInvocations: 5, maxConcurrentInvocations: 2 } } },
-    { kind: 'controller.responded', attemptId: 'attempt-a',
+    // Recovery advances the execution generation. The old cancelled Worker
+    // cannot produce a Controller response; use a genuinely fresh Controller.
+    { kind: 'attempt.reserved', attemptId: 'controller-b', actionId: 'controller-b' },
+    { kind: 'attempt.dispatched', attemptId: 'controller-b' },
+    { kind: 'attempt.outcome', outcome: outcome('controller-b'), dispatchCertainty: 'sent' },
+    { kind: 'controller.responded', attemptId: 'controller-b',
       decision: /** @type {any} */ ({ schemaVersion: 1, operationId: 'op', decisionId: 'd-1',
-        contextCursor: 4, additions: [], cancellations: [] }) },
+        contextCursor: 8, additions: [], cancellations: [] }) },
     { kind: 'operation.finished', assessment: /** @type {any} */ ({ author: 'primary', answer: 'Done' }) },
   ];
   const coreReasons = [];
   for (const [i, data] of events.entries()) {
+    if(data.kind==='controller.responded'){
+      const stale=applyEvent(operation,{operationId:'op',eventId:'stale-response',receivedAt:i+1,...data,attemptId:'attempt-a'});
+      assert.equal(stale.kind,'rejected');
+    }
     const result = applyEvent(operation, { operationId: 'op', eventId: 'event-' + i, receivedAt: i + 1, ...data });
     assert.equal(result.kind, 'applied', data.kind);
     operation = result.state;
@@ -127,8 +136,8 @@ test('C11 review P2-3: durable technical causes and IDs agree with reducer diagn
   assert.equal(entries[2].actionId, 'work-a');
   assert.equal(entries[2].source, 'client');
   assert.equal(entries[4].reasonCode, 'RECOVERED');
-  assert.equal(entries[5].decisionId, 'd-1');
-  assert.equal(entries[6].reasonCode, 'ASSESSMENT_RECORDED');
+  assert.equal(entries[8].decisionId, 'd-1');
+  assert.equal(entries[9].reasonCode, 'ASSESSMENT_RECORDED');
 
   const cancelled = state([
     { kind: 'attempt.reserved', attemptId: 'b', actionId: 'work-b' },

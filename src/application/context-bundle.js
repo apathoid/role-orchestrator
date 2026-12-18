@@ -89,9 +89,13 @@ function boundHistoryPage(item, maxBytes) {
   if (page?.kind !== 'available' || page.items.length === 0) return undefined;
   {
     for (let count = page.items.length; count > 0; count--) {
-      const nextCursor = count === page.items.length ? page.nextCursor :
-        {revision: page.cursor.revision, index: page.cursor.index + count};
-      const candidate = {...item, value: {...page, items: page.items.slice(0, count), nextCursor}};
+      const shortened=count<page.items.length;
+      const scanIndex=page.cursor.queryKey?page.items[count-1].scanIndex:page.cursor.index+count;
+      // Never advance a filtered traversal by matched row count.
+      if(shortened&&(scanIndex===undefined||scanIndex<=page.cursor.index))continue;
+      const nextCursor = shortened ? {...page.cursor,index:/** @type {number} */(scanIndex)} : page.nextCursor;
+      const candidate = {...item, value: {...page, items: page.items.slice(0, count), nextCursor,
+        ...(shortened&&page.scanned!==undefined&&{scanned:/** @type {number} */(scanIndex)-page.cursor.index})}};
       if (jsonBytes(candidate) <= maxBytes) return candidate;
     }
   }

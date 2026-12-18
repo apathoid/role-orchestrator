@@ -78,7 +78,7 @@ agent()
     if (scenario === 'init-exit') process.exit(1);
     if (scenario === 'c25-limit-before') return { protocolVersion: 1, _meta: { payload: c25OverLimit() } };
     return { protocolVersion: scenario === 'bad-version' ? 2 : 1,
-      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: ['c33r1-bridge-http','c33r1-correction-mcp'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
+      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: ['c33r1-bridge-http','c33r1-correction-mcp'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c35r6-mixed-execute' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
   })
   .onRequest(a.session.new, async ({ params }) => {
     if (scenario === 'c20-silent-session-new') {
@@ -91,7 +91,7 @@ agent()
       mcpUrl=params.mcpServers[0]?.url;
     }
     if (scenario==='c18-text'||scenario==='c32-r1-worker') assert.deepEqual(params.mcpServers,[]);
-    if (scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
+    if (scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c35r6-mixed-execute' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
       assert.equal(params.mcpServers[0]?.type, 'http');
       mcpUrl = params.mcpServers[0].url;
     }
@@ -184,6 +184,37 @@ agent()
         await message('r3-ordinary','ordinary native message');
       }else await message('r3-result',JSON.stringify({finalAssessment}));
       return {stopReason:'end_turn'};
+    }
+    if (scenario === 'c35r5-metadata') {
+      // Raw NDJSON session/update frames: the wire carries exactly these bytes,
+      // so the receiving SDK parser, not this fixture, decides what survives.
+      const content = text => ({ type: 'content', content: { type: 'text', text } });
+      const notify = update => process.stdout.write(JSON.stringify({
+        jsonrpc: '2.0', method: 'session/update', params: { sessionId, update },
+      }) + '\n');
+      const cases = [
+        ['M01', { content: [null] }],
+        ['M02', {}],
+        ['M03', { content: [] }],
+        ['M04', { content: [{ value: 'missing tag' }] }],
+        ['M05', { content: [{ type: 7 }, { type: null }, { type: {} }, { type: 'content' }] }],
+        ['M06', { content: Array.from({ length: 9 }, (_, i) => content('item-' + i)) }],
+        ['M07', { title: 'T'.repeat(1025), content: [content('S'.repeat(4096))] }],
+        ['M08', { content: [{ type: 'future_kind', payload: { kept: false } }, { type: 'terminal_output_delta', text: 'x' }] }],
+        ['M09', { content: [null, content('valid'), { value: 'missing tag' }, { type: 42 }, { type: 'future_kind' }] }],
+      ];
+      notify({ sessionUpdate: 'tool_call', toolCallId: 'M00-baseline', title: 'Baseline', kind: 'read', status: 'in_progress' });
+      for (const [id, fields] of cases) {
+        notify({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed', ...fields });
+        // A valid update immediately after each malformed one must still publish.
+        notify({ sessionUpdate: 'tool_call_update', toolCallId: id + '-valid', status: 'completed', content: [content('after-' + id)] });
+      }
+      // M10: every structural tag the pinned ACP v1 accepts, with duplicates.
+      notify({ sessionUpdate: 'tool_call_update', toolCallId: 'M10-valid-tags', status: 'completed',
+        content: [content('x'), content('y'), { type: 'diff', path: '/tmp/example', oldText: '', newText: 'd' },
+          { type: 'terminal', terminalId: 't1' }, { type: 'session', sessionId: 's1' }, content('z')] });
+      notify({ sessionUpdate: 'agent_message_chunk', messageId: 'metadata-result', content: { type: 'text', text: 'metadata matrix complete' } });
+      return { stopReason: 'end_turn' };
     }
     if(scenario.startsWith('c33r1-bridge-')){
       let names=[];
@@ -587,10 +618,10 @@ agent()
       assert.equal(directory.kind,'available');
       const records=directory.items.filter(item=>item.provenance?.sourceId===nativeName);
       assert.equal(records.length,7);
-      const matched=await call(22,'evidence_list',{nativeToolCallId:nativeName});
+      const matched=await call(22,'evidence_list',{query:{nativeToolCallId:nativeName}});
       assert.equal(matched.total,directory.total);
       assert.deepEqual(matched.items,records);
-      assert.equal(matched.resumeCursor,directory.total);
+      assert.equal(matched.resumeCursor.index,directory.total);
       const positional=await call(23,'evidence_fetch',{ref:{index:records[2].index}});
       const canonical=await call(24,'evidence_fetch',{ref:records[2].ref,representation:'value'});
       assert.deepEqual(positional,canonical);
@@ -598,22 +629,50 @@ agent()
       assert.equal(positional.item.ref,records[2].ref);
       assert.equal(typeof positional.value.json,'string');
       assert.deepEqual(JSON.parse(positional.value.json),statusless);
-      assert.deepEqual((await call(25,'evidence_list',{nativeToolCallId:'unknown-native'})).items,
+      assert.deepEqual((await call(25,'evidence_list',{query:{nativeToolCallId:'unknown-native'}})).items,
         directory.items.filter(item=>item.native?.nativeToolCallId==='unknown-native'));
-      assert.deepEqual(records[0].native,{eventKind:'tool_call',nativeToolCallId:nativeName,
+      assert.deepEqual(records[0].native,{eventKind:'tool_call',nativeToolCallId:nativeName,namespace:sessionId,
         title:'Native inspection',kind:'read',status:'in_progress'});
-      assert.deepEqual(records[1].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,
-        title:'Native inspection',kind:'read',status:'completed',inheritedFields:['kind']});
-      assert.deepEqual(records[2].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,
-        title:'Native inspection',kind:'read',inheritedFields:['title','kind']});
-      assert.deepEqual(records[3].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,
+      assert.deepEqual(records[1].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,
+        title:'Native inspection',kind:'read',status:'completed',contentKinds:['content'],inheritedFields:['kind']});
+      assert.deepEqual(records[2].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,
+        title:'Native inspection',kind:'read',contentKinds:['content'],inheritedFields:['title','kind']});
+      assert.deepEqual(records[3].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,
         title:'Changed title',kind:'read',inheritedFields:['kind']});
-      assert.deepEqual(records[4].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,
+      assert.deepEqual(records[4].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,
         title:'Changed title',kind:'read',status:'in_progress',inheritedFields:['title','kind']});
       assert.deepEqual(directory.items.find(item=>item.native?.nativeToolCallId==='unknown-native').native,
-        {eventKind:'tool_call_update',nativeToolCallId:'unknown-native',status:'completed'});
-      assert.deepEqual(records[5].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName});
-      assert.deepEqual(records[6].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,status:'failed'});
+        {eventKind:'tool_call_update',nativeToolCallId:'unknown-native',namespace:sessionId,status:'completed'});
+      assert.deepEqual(records[5].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId});
+      assert.deepEqual(records[6].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,status:'failed'});
+      const filtered=await call(26,'evidence_list',{query:{relatedTo:records[1].ref,status:'completed',previewBytes:80}});
+      assert.equal(filtered.kind,'available');
+      assert.deepEqual(filtered.items.map(item=>item.ref),[records[1].ref]);
+      assert.equal(filtered.items[0].preview.kind,'prefix');
+      assert.deepEqual((await call(27,'evidence_list',{})).items,directory.items);
+      assert.deepEqual((await call(28,'evidence_fetch',{ref:records[2].ref,representation:'value'})),canonical);
+      // The ACP notification exposes a native ID, not the bridge's trusted
+      // request identity. Even an exact reflected response cannot establish
+      // RO ownership; a same-name unrelated tool must also survive.
+      const mirrors=[];
+      for(const [id,method,args] of [[29,'evidence_list',{}],[30,'evidence_fetch',{ref:records[2].ref,representation:'value'}]]){
+        const result=await call(id,method,args);
+        const toolCallId='c35-echo-'+id;
+        await client.notify(c.session.update,{sessionId,update:{
+          sessionUpdate:'tool_call',toolCallId,title:method,kind:'read',status:'completed',rawOutput:result,
+        }});
+        mirrors.push(toolCallId);
+      }
+      await client.notify(c.session.update,{sessionId,update:{
+        sessionUpdate:'tool_call',toolCallId:'c35-same-name-external',title:'evidence_list',kind:'read',status:'completed',
+      }});
+      const echoed=await call(31,'evidence_list',{});
+      assert.equal(echoed.total,directory.total+3);
+      assert.deepEqual(echoed.items.slice(0,directory.items.length),directory.items);
+      assert.deepEqual(echoed.items.slice(-3).map(item=>item.native.nativeToolCallId),[...mirrors,'c35-same-name-external']);
+      const related=await call(32,'evidence_list',{query:{relatedTo:records[1].ref}});
+      assert.deepEqual(related.items.map(item=>item.ref),records.map(item=>item.ref));
+      assert.deepEqual(await call(33,'evidence_fetch',{ref:records[2].ref,representation:'value'}),canonical);
       const sparse=await call(21,'evidence_fetch',{ref:records[2].ref,offset:0});
       assert.deepEqual(sparse.item.native,records[2].native);
       const originalSparse=JSON.parse(JSON.parse(Buffer.from(sparse.base64,'base64').toString('utf8')).json);
@@ -649,6 +708,64 @@ agent()
       assert.equal(corrected.kind,'proposal_pending');
       assert.deepEqual(corrected.preflight.issues,[]);
       await message('post-submission','Native final text is not ControllerIntent');
+      return {stopReason:'end_turn'};
+    }
+    if (scenario === 'c35r6-mixed-execute') {
+      assert.equal(kind,'controller');
+      const portCalls={}; let bytes=0;
+      const call=async(id,name,args)=>{
+        portCalls[name]=(portCalls[name]??0)+1;
+        const response=await fetch(mcpUrl,{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params:{name,arguments:args}})});
+        assert.equal(response.status,200);
+        const wire=await response.text();
+        bytes+=Buffer.byteLength(wire);
+        const payload=JSON.parse(wire);
+        assert.ok(payload.result,wire);
+        return JSON.parse(payload.result.content[0].text);
+      };
+      const wrapper='c35r6-mixed-execute';
+      const opened={sessionUpdate:'tool_call',toolCallId:wrapper,title:'execute',kind:'execute',status:'in_progress'};
+      await client.notify(c.session.update,{sessionId,update:opened});
+      // Inside one native execute wrapper: two RO reads, an independent local
+      // action and a repeated read. None of the port calls publishes a provider
+      // event; the wrapper itself has no protocol link to them.
+      const first=await call(1,'evidence_list',{});
+      const own=first.items.find(item=>item.native?.nativeToolCallId===wrapper);
+      assert.ok(own,'the wrapper event itself is already observed');
+      assert.equal(own.provenance.kind,'provider_tool');
+      assert.equal(own.provenance.sourceId,wrapper);
+      const fetched=await call(2,'evidence_fetch',{ref:own.ref,representation:'value'});
+      assert.equal(fetched.kind,'value');
+      assert.deepEqual(JSON.parse(fetched.value.json),opened);
+      await writeFile('c35r6-mixed-action.txt','independent action executed once');
+      const repeated=await call(3,'evidence_list',{});
+      assert.deepEqual(repeated.items,first.items,'a direct port read adds no provider record');
+      const completed={sessionUpdate:'tool_call_update',toolCallId:wrapper,status:'completed',
+        content:[{type:'content',content:{type:'text',text:'mixed execute result'}}]};
+      await client.notify(c.session.update,{sessionId,update:completed});
+      const after=await call(4,'evidence_list',{});
+      assert.equal(after.total,first.total+1);
+      const filtered=await call(5,'evidence_list',{query:{nativeToolCallId:wrapper}});
+      assert.equal(filtered.total,2);
+      assert.deepEqual(filtered.items.map(item=>item.native.eventKind),['tool_call','tool_call_update']);
+      assert.ok(filtered.items.every(item=>item.provenance.kind==='provider_tool'&&item.provenance.sourceId===wrapper));
+      const original=await call(6,'evidence_fetch',{ref:filtered.items[1].ref,representation:'value'});
+      assert.equal(original.kind,'value');
+      assert.deepEqual(JSON.parse(original.value.json),completed);
+      const proposal=await call(7,'submit_decision',{intent:{finalAssessment:{
+        overall:'complete',answer:'Mixed execute retained',requirements:[{
+          requirementId:'native',status:'fulfilled',observationRefs:[filtered.items[1].ref],
+        }],
+      }}});
+      assert.equal(proposal.kind,'proposal_pending');
+      await writeFile('c35r6-mixed-execute.json',JSON.stringify({
+        providerEventNotifications:[opened,completed],
+        portCalls,wireBytes:bytes,uniqueSourceRefs:[own.ref,filtered.items[1].ref],
+        directoryTotals:{before:first.total,repeated:repeated.total,after:after.total,filtered:filtered.total},
+        independentActions:1,
+      }));
+      await message('mixed-final','Native final text is not ControllerIntent');
       return {stopReason:'end_turn'};
     }
     if (scenario === 'c18-large') {
@@ -709,6 +826,48 @@ agent()
         await message('final','x'.repeat(100)+'\ud83e');
         await update('flood','tool completion');
         await message('final','\uddea');
+      }else if(mode.startsWith('limit-')){
+        // Exact 1 MiB capture boundary. The complete native result is produced
+        // first, so the history boundary and the result boundary are measured
+        // separately. Sizes are computed from the same update objects the
+        // provider serializes, including the multibyte variant.
+        const limit=1024*1024;
+        const toolUpdate=(toolCallId,title)=>({sessionUpdate:'tool_call',toolCallId,title,status:'in_progress'});
+        const sendTool=async(toolCallId,title)=>client.notify(c.session.update,{sessionId,update:toolUpdate(toolCallId,title)});
+        const size=(toolCallId,title)=>Buffer.byteLength(JSON.stringify(toolUpdate(toolCallId,title)));
+        const pad=mode==='limit-multibyte'?'界':'x';
+        await message('final',json);
+        let total=Buffer.byteLength(JSON.stringify({sessionUpdate:'agent_message_chunk',messageId:'final',
+          content:{type:'text',text:json}}));
+        const fillerBase=size('pad-final','');
+        let index=0;
+        for(;;){
+          const title=pad.repeat(2000)+' '+index;
+          const bytes=size('pad-'+index,title);
+          if(total+bytes+fillerBase>limit)break;
+          await sendTool('pad-'+index,title);
+          total+=bytes;index++;
+        }
+        const rest=limit-total-fillerBase;
+        assert.ok(rest>=0,'padding must leave room for the exact filler');
+        const unit=Buffer.byteLength(pad);
+        const filler=pad.repeat(Math.floor(rest/unit))+'x'.repeat(rest%unit);
+        assert.equal(Buffer.byteLength(filler),rest);
+        await sendTool('pad-final',filler);
+        total+=size('pad-final',filler);
+        assert.equal(total,limit);
+        if(mode==='limit-over')for(const extra of ['over-1','over-2','over-3'])await sendTool(extra,'crossing');
+      }else if(mode==='result-exact'||mode==='result-over'){
+        // Exact 1 MiB current-result boundary with several native chunks.
+        const limit=1024*1024;
+        const prefix='{"finalAssessment":{"overall":"complete","answer":"';
+        const suffix='"}}';
+        const text=prefix+'x'.repeat(limit-Buffer.byteLength(prefix)-Buffer.byteLength(suffix))+suffix;
+        assert.equal(Buffer.byteLength(text),limit);
+        const chunks=4;
+        const step=Math.floor(text.length/chunks);
+        for(let i=0;i<chunks;i++)await message('final',text.slice(i*step,i===chunks-1?text.length:(i+1)*step));
+        if(mode==='result-over')await message('final','y');
       }else if(mode==='cancel'||mode==='deadline'||mode==='disconnect'||mode==='refusal'){
         await flood();
         await message('final',json);

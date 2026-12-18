@@ -381,9 +381,11 @@ test('C32 selected Worker knowledge uses shared guidance without changing ordina
       const prompt = readInvocationPrompt(renderInvocationPrompt(inv,'fixture'));
       assert.deepEqual(prompt.instructions,inv.instructions);
       assert.deepEqual(prompt.skillInstructions,inv.skillInstructions);
-      assert.ok(prompt.instructions.some(line=>line.includes('Findings are your working notes')));
+      assert.ok(prompt.instructions.some(line=>line.includes('Findings are operation-scoped working notes')));
       assert.ok(prompt.instructions.includes(findingUseGuidance));
-      assert.match(findingUseGuidance,/model_claim, not Host-confirmed facts/);
+      assert.match(findingUseGuidance,/model-authored claims, not Host-verified facts/);
+      assert.match(findingUseGuidance,/actively use Findings/);
+      assert.match(findingUseGuidance,/Use the independent publication tool when available during ongoing work/);
       assert.ok(!prompt.instructions.some(line=>line.includes('submit_decision')));
       assert.deepEqual(inv.context.find(item=>item.ref==='finding:known')?.value,known);
       assert.ok(!inv.context.some(item=>item.ref==='finding:other'));

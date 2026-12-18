@@ -8,12 +8,12 @@ import { eventFindings, findingRef, observationOwner } from '../core/finding.js'
 import { observation } from '../core/observation.js';
 /** @import {FieldError} from '../core/decode.js' */
 /** @import {LookupStatus} from './recovery.js' */
-import { pendingControllerDecision, pendingControllerReasoning, acceptedSettingsFor, resourceSnapshot } from '../core/operation.js';
+import { pendingControllerDecision, pendingControllerReasoning, acceptedSettingsFor, resourceSnapshot, acceptedAssessmentSource } from '../core/operation.js';
 /** @import {Operation} from '../core/operation.js' */
 
 // Shared meaning of received knowledge; publication and transport rules belong
 // to their actual delivery contracts, not to this read/use guidance.
-export const findingUseGuidance = 'Findings are your working notes (model_claim, not Host-confirmed facts). Use them throughout your task: preserve useful discoveries, conclusions and hypotheses as they emerge, build on earlier notes during further investigation and share across Invocations, profiles and continuations even without native history. Keep distinct discoveries in focused notes for independent reuse. Link supports to relevant recorded observations when available: unlike a file or line citation, a canonical observation ref identifies the recorded result of research. Record caveats and open questions in uncertainties; revise conclusions with a new findingId and supersedes, retaining both notes. A new findingId "note-1" yields "finding:note-1"; use returned refs for saved notes. New notes can also accompany ordinary results where supported. Findings complement native context and summaries; delivery and retrieval depend on scope, budgets and available interfaces. You decide what to preserve, when to save it, and what to retrieve, revise and verify.';
+export const findingUseGuidance = 'Findings are operation-scoped working notes: model-authored claims, not Host-verified facts. Use them as part of your working process to organize knowledge, compare alternatives, preserve intermediate conclusions, and maintain continuity across stages, Invocations, Workers or context loss.\n\nFor non-trivial work, actively use Findings to capture useful knowledge as it emerges. Good opportunities include discovering relevant facts, establishing constraints, evaluating alternatives, identifying problems, forming hypotheses, obtaining partial results, and recognizing uncertainties or open questions.\n\nKnowledge does not need to be final, fully verified, immediately relevant to the final result, or intended for a known future consumer to be worth recording. Preserve useful intermediate knowledge before it becomes difficult to recover or is lost among subsequent work. Keep distinct discoveries in focused notes for independent reuse. Use supports for relevant existing recorded observations or Findings when available: a canonical observation ref identifies the recorded result of research. Use uncertainties for caveats and open questions, and a new findingId and supersedes when revising a previous note. A findingId "note-1" becomes canonical ref "finding:note-1"; use returned refs for saved notes.\n\nUse the independent publication tool when available during ongoing work rather than deferring all knowledge capture until your final result. Revisit and build on existing Findings when relevant. Findings can also accompany ordinary results where supported.\n\nFindings complement native memory, context tools and ordinary results. Avoid routine activity logs, redundant notes and information with no meaningful knowledge value. You decide what to record, when to publish, and how to use the retained knowledge. Availability and retrieval depend on scope, budgets and available interfaces.';
 
 export const controllerInstructions = [
   'You own the task approach, coordination, and assessment. A direct answer is valid.',
@@ -259,6 +259,47 @@ function projectDeliveredFindings(state, items) {
   });
 }
 
+/**
+ * Post-packing presentation only. The complete original Decision must still
+ * be in the actual automatic payload, and the final record keeps its own
+ * identity and attribution. Older/unproven records and partial targets stay
+ * untouched. This projection runs before the Finding presentation changes, so
+ * its identity check still observes the exact original accepted Decision
+ * object; the later Finding projection preserves that Decision's complete
+ * finalAssessment field and ref.
+ * @param {Operation} state @param {ContextItem[]} items
+ * @returns {ContextItem[]}
+ */
+function projectDeliveredAssessments(state, items) {
+  if (!items.some(item => item.ref.startsWith('assessment:') && item.receivedSequence?.index === 0 &&
+      state.events[item.receivedSequence.revision-1]?.kind === 'operation.finished')) return items;
+  const byRef = new Map(items.map(item => [item.ref,item]));
+  /** @param {ContextItem | undefined} item */
+  const full = item => item?.completeness === 'complete' && item.excerpt === undefined &&
+    !item.duplicateOf && !item.omittedMetadataFields && item.provenance?.kind === 'model';
+  return items.map(item => {
+    const position = item.receivedSequence;
+    if (!position || position.index !== 0 || !full(item)) return item;
+    const event = state.events[position.revision-1];
+    if (event?.kind !== 'operation.finished' || !event.sourceDecisionId ||
+        item.ref !== 'assessment:'+event.eventId || item.value !== event.assessment ||
+        item.provenance?.sourceId !== event.assessment.author) return item;
+    const target = byRef.get('decision:'+event.sourceDecisionId);
+    if (!target || !full(target) || target.receivedSequence?.index !== 0 ||
+        target.receivedSequence.revision >= position.revision ||
+        target.provenance?.sourceId !== event.sourceDecisionId) return item;
+    const source = acceptedAssessmentSource(state.events,event.assessment,event.sourceDecisionId,position.revision-1);
+    if (!source || state.events[target.receivedSequence.revision-1] !== source ||
+        target.value !== source.decision) return item;
+    const projected = {...item,value:{
+      sharedAssessmentBody:{ref:target.ref,field:'finalAssessment'},
+      presentation:'Complete body is the indicated field of the delivered Decision; this is a separate recorded Assessment.'
+    }};
+    return Buffer.byteLength(JSON.stringify(projected),'utf8') < Buffer.byteLength(JSON.stringify(item),'utf8')
+      ? projected : item;
+  });
+}
+
 /** Derive result identity from the existing receipt, not a second store.
  * A late receipt can add a link; repeated identical links do not add rows.
  * @param {Operation} state
@@ -314,6 +355,10 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
   const firstAttemptByAction = new Map();
   /** @type {Map<string, Extract<import('../core/operation.js').Event, {kind: 'action.cancelled' | 'action.rejected' | 'action.deferred'}>>} */
   const dispositions = new Map();
+  /** @type {Map<string, import('../core/contracts.js').CancellationSource>} */
+  const operationCancellations=new Map();
+  /** @type {Set<string>} */
+  const awaitingCancellation=new Set();
   /** @type {Map<string, string[]>} */
   const observations = new Map();
   /** @type {Map<string, ContextItem>} */
@@ -327,10 +372,21 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
   state.events.forEach((event, index) => {
     if (event.kind === 'controller.responded') {
       for (const [admissionIndex, admission] of (event.admissions ?? []).entries()) {
-        if (admission.kind === 'accepted') accepted.set(admission.action.actionId, {
-          action: admission.action, decisionRef: 'decision:' + event.decision.decisionId, order: index, admissionIndex,
-        });
+        if (admission.kind === 'accepted') {
+          if(!accepted.has(admission.action.actionId))awaitingCancellation.add(admission.action.actionId);
+          accepted.set(admission.action.actionId, {
+            action: admission.action, decisionRef: 'decision:' + event.decision.decisionId, order: index, admissionIndex,
+          });
+        }
       }
+      // The accepted Decision itself withdraws authority before any
+      // materialized action.cancelled receipt (including a crash gap).
+      for(const id of event.decision.cancellations)if(awaitingCancellation.delete(id))
+        operationCancellations.set(id,'superseded');
+    }
+    if(event.kind==='operation.cancelled'){
+      for(const id of awaitingCancellation)operationCancellations.set(id,event.source);
+      awaitingCancellation.clear();
     }
     // Reservation identity/order is immutable after admission; completion
     // order is not. Keeping the original order makes model-selected workCursor
@@ -342,6 +398,8 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
     // These are execution lifecycle events, not rejected admissions of a
     // new proposal that happens to reuse an already accepted actionId.
     if (event.kind === 'action.cancelled' || event.kind === 'action.rejected' || event.kind === 'action.deferred') {
+      if(operationCancellations.has(event.actionId))return;
+      if(event.kind!=='action.deferred')awaitingCancellation.delete(event.actionId);
       const prior = dispositions.get(event.actionId);
       // Deferral is temporary and cannot undo a terminal execution blocker.
       if (event.kind === 'action.cancelled' ||
@@ -383,11 +441,12 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
   const unstarted = [...accepted].flatMap(([actionId, item]) => {
     if (existingActions.has(actionId)) return [];
     const event = dispositions.get(actionId);
-    const status = event?.kind === 'action.cancelled' ? 'cancelled' :
+    const cancellation=operationCancellations.get(actionId);
+    const status = cancellation||event?.kind === 'action.cancelled' ? 'cancelled' :
       event?.kind === 'action.rejected' ? 'rejected' :
         event?.kind === 'action.deferred' ? 'deferred' : 'accepted';
     return [{ order: item.order, admissionIndex: item.admissionIndex, row: { actionId, objectiveRef: item.decisionRef, status,
-      ...(event?.kind === 'action.cancelled' ? { cancellation: event.source } :
+      ...(cancellation?{cancellation}:event?.kind === 'action.cancelled' ? { cancellation: event.source } :
         event ? { code: event.code, resource: event.resource, category: event.category } : {}),
       outputRefs: [], observationRefs: [] } }];
   });
@@ -571,6 +630,12 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   const attemptedActionIds = new Set(state.attempts.map(attempt => attempt.actionId));
   const blockedActionIds = new Set(state.events.flatMap(event => event.kind === 'action.cancelled' ||
     event.kind === 'action.rejected' ? [event.actionId] : []));
+  const cancellationBoundary=state.events.findLastIndex(event=>event.kind==='operation.cancelled');
+  if(cancellationBoundary>=0)for(let index=0;index<cancellationBoundary;index++){
+    const event=state.events[index];
+    if(event.kind==='controller.responded')for(const entry of event.admissions??[])
+      if(entry.kind==='accepted')blockedActionIds.add(entry.action.actionId);
+  }
   /** @param {string} actionId */
   const currentAction=actionId=>pendingActionIds.has(actionId) ||
     (!attemptedActionIds.has(actionId)&&!blockedActionIds.has(actionId));
@@ -973,15 +1038,29 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     const directory = host.value.historyRequestCoverage.directory;
     if (directory && requestedPage) {
       const presentedPage = bounded.context.find(item => item.ref === requestedPage.ref)?.value;
-      const page = presentedPage ?? requestedPage.value;
+      // A sparse page may have no matches but still carry the only cursor
+      // proving progress. Never report that progress if packing omitted it.
+      // An empty terminal result needs no continuation cursor, so its
+      // materialized terminal fact can remain visible in compact coverage.
+      const originalPage = requestedPage.value;
+      const terminalEmpty = originalPage && typeof originalPage === 'object' &&
+        'kind' in originalPage && originalPage.kind === 'available' &&
+        'items' in originalPage && Array.isArray(originalPage.items) &&
+        originalPage.items.length === 0 && !('nextCursor' in originalPage && originalPage.nextCursor !== undefined);
+      const page = presentedPage ?? (terminalEmpty ? originalPage : undefined);
       if (page && typeof page === 'object' && 'kind' in page &&
-          page.kind === 'available' && 'items' in page && Array.isArray(page.items) &&
-          (presentedPage || page.items.length === 0)) {
+          page.kind === 'available' && 'items' in page && Array.isArray(page.items)) {
         directory.kind = 'available';
         directory.end = !('nextCursor' in page) || page.nextCursor === undefined;
         directory.reason = undefined;
-      } else directory.reason = page && typeof page === 'object' && 'kind' in page &&
-        page.kind === 'unavailable' && 'reason' in page ? String(page.reason) : 'budget';
+      } else {
+        directory.kind = 'unavailable';
+        directory.end = false;
+        directory.reason = page && typeof page === 'object' && 'kind' in page &&
+          page.kind === 'unavailable' && 'reason' in page ? String(page.reason) :
+          originalPage && typeof originalPage === 'object' && 'kind' in originalPage &&
+          originalPage.kind === 'unavailable' && 'reason' in originalPage ? String(originalPage.reason) : 'budget';
+      }
     }
   }
   if (resultDelivery) {
@@ -1039,8 +1118,14 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // Explicit selections (even partial or unavailable materializations) and
   // active correction keep their baseline presentation. No refill or change
   // to packing priorities/counters; only already delivered bodies can save bytes.
+  // The two projections address disjoint record kinds (assessment:* and
+  // decision:*/finding:*). Assessment projection is applied first, while the
+  // delivered Decision item is still the exact original accepted object its
+  // provenance proof requires; the Finding projection then replaces only the
+  // Decision's Finding presentation and keeps the same ref and the complete
+  // finalAssessment body the Assessment link now addresses.
   const automatic = requested.length || explicitWorkPage || correctionItem ? selectedHistory :
-    projectDeliveredFindings(state, selectedHistory);
+    projectDeliveredFindings(state, projectDeliveredAssessments(state, selectedHistory));
   const items = [request, host, ...automatic, ...selectedRequests];
   if (correctionItem) items.push(correctionItem);
   return items;

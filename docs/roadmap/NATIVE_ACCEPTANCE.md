@@ -355,3 +355,127 @@ Assess whether B improves useful intermediate preservation and subsequent reason
 R4 B (exact engineering-verified `fce55b25a95c919823a6f8a404e0df045cebe998`) is selected unchanged for C34. Review/acceptance reports voluntary cloud intermediate Findings, supporting refs and substantive work after publication; recent five Controller Invocations complete, no additional correction Invocations, no observed forced delegation or unnecessary short-task notes. This supports adoption; it does not establish universal improvement, matched A/B coverage, native cost reduction or local-model parity. Preserve previous unexecuted N34/N34R4 scenarios as UNVERIFIED. Reported Guardian Review on the five observed runs: 5/5 approved, low risk. No assertion that ToolAnnotations remove Guardian.
 
 **N34R5-01 — short native control (prepared; real run UNVERIFIED).** Repeat the last short /changed task with identical user input and commit range, same exact provider/client/model/version/effort, workspace/configuration and native approval policy as the observed Guardian path. Use the exact R5 candidate executable SHA. Distinguish Codex CLI text delivery from ACP through Codex ACP; only negotiated Controller Intent MCP has this control tool. Record actual tools/list (including collision-safe alias and three new hints where envelope permits), native representation and availability, successful proposal registration, subsequent native completion, admission, exact user result and whether Guardian Review occurs. Use existing available diagnostics; absence of native diagnostics is UNVERIFIED, not zero. If Guardian remains but the tool works and annotations are accurate, retain native policy; that is not itself a product defect. If a delivery, registration, completion or authority regression occurs, investigate before merge. Do not repeat the full costly matrix solely for metadata; no mandatory usage KPI or permission changes.
+
+## C35 — Context Efficiency & Operational Continuity
+
+All N35 scenarios PLANNED / UNVERIFIED. Baseline `f2ea5894f4c2d1d7915f52df236afbc1d4026a19` and exact final C35 candidate; use matched provider/client/model/version/effort/settings/workspace/task, real Zed and applicable CLI/cloud/local profiles. Separate natural prompts (no instruction to use RO tools) from explicit capability controls. Existing diagnostics only; never infer missing native usage, metadata, cache, permission or actual effects. See [C35 plan](C35_CONTEXT_EFFICIENCY_CONTINUITY.md).
+
+| ID | Scenario and observable outcome |
+| --- | --- |
+| N35-01 | Long Operation with repeated final assessments and distinct independent sources; compare actual prompt bytes, comprehension/provenance, repeated work, final answer, tokens/cache when reported. |
+| N35-02 | Start longer work, ordinary Stop, send new input (including unrelated task); same Operation ID, retained history, no old dispatch, accurate uncertainty. |
+| N35-03 | Controlled abrupt client/runtime termination and reopen, new prompt; same Operation after safe settlement, no replay, no claim external process stopped; live owner refusal allowed. |
+| N35-04 | Change Controller profile across continuation; prior knowledge accessible, current permissions respected, no restoration of cancelled work. |
+| N35-05 | Native tool calls with multiple observations; compact optional live discovery of correct canonical refs, actual model-visible IDs and unsupported metadata cases. |
+| N35-06 | Search historical observations, verify exact original records and prefix/positions, including supported non-MCP history path. |
+| N35-07 | Known ref to related native updates; same trusted call only, no unrelated match when IDs/titles repeat. |
+| N35-08 | Explicit bounded previews vs metadata-only and full fetch; compare calls/bytes/accuracy, preserve original capture and scope. |
+| N35-09 | Local-model natural task and optional retrieval control; categorize ControllerIntent errors, no forced use or model-specific schema relaxation. |
+| N35-10 | Short ordinary task with no new optional calls; compare prompt/discovery overhead, native tools and direct result. |
+| N35-11 | Native research followed by evidence reference selection; repeated evidence_list/fetch controls; inspect actual accepted typed reports and ordinary directory/context for proven RO mirrors, retained source refs, explicit access, collisions/unsupported association, counts and actual calls. A name mention alone proves nothing. |
+| N35-12 | Ordinary clarification continuation while independently authorized Worker runs; preserve valid result/publication; compare with cancelled continuation fence. |
+| N35-13 | Direct provider vs RO where applicable: native skills/files/scripts/subagents, permissions, non-Git or non-coding/mutable environment, provider without optional metadata; no capability loss due to RO. No requirement for identical decisions. |
+
+Record exact SHA/config/versions, Operation/Attempt/ref correlation, raw available evidence, native tool advertisement and whether directly delivered refs actually reach model, number of discovery/fetch calls and noise records with proven attribution, correctness and quality of findings/final assessment, unnecessary repeated work, duration and actual input/cached/uncached tokens when available. Previews and dedup may increase work or reduce cache reuse; do not infer savings from bytes alone. Zero optional use may be success. Fixtures are engineering evidence only. No mandatory usage KPI, artificial OOM, policy changes or user diagnostic archives in repository. Prior native gaps remain as recorded.
+
+## C35-R1 — Review native verification
+
+All UNVERIFIED. Compare review baseline and exact candidate on matching provider/model/client/effort and real tasks; do not prescribe tool use in natural cases. Explicit controls separate. Preserve original N35 cases.
+
+| ID | Scenario | Status |
+| --- | --- | --- |
+| N35R1-01 | Start long task, Stop, submit unrelated new input on same Operation; no old status sweep or old work. | UNVERIFIED |
+| N35R1-02 | Reload after interrupted task and submit new input; verify journal, ownership and uncertainty. | UNVERIFIED |
+| N35R1-03 | Repeat Stop/continue, pending conflict and exact redelivery; verify no duplicate dispatch. | UNVERIFIED |
+| N35R1-04 | Ordinary clarification with live independent authorized Worker; preserve completion. | UNVERIFIED |
+| N35R1-05 | Long natural native research; inspect actual accepted typed observations and original results. | UNVERIFIED |
+| N35R1-06 | Locate canonical refs for known native results; compare actual model-visible identities and optional discovery calls. | UNVERIFIED |
+| N35R1-07 | Repeat actual retrieval; distinguish proven RO mirrors from ambiguous/native/external reports; record source and wire counts. | UNVERIFIED |
+| N35R1-08 | Local-model optional live/history directory query, positional anchor, preview and non-MCP fallback controls. | UNVERIFIED |
+| N35R1-09 | Long Operation with unrelated tasks; measure actual prompt/tokens/cache if reported and task quality. | UNVERIFIED |
+| N35R1-10 | Short ordinary task without optional retrieval; compare guidance/usage/latency and native capability. | UNVERIFIED |
+
+### C35-R2 — Consolidated execution of existing native scenarios
+
+Reuse the existing IDs and record each applicable result separately; this is a crosswalk, not new acceptance IDs or closure. All remain UNVERIFIED. Compare real matched runs at the C34 baseline, R2 review baseline and exact candidate where applicable. Natural tasks must not prescribe tool use; explicit controls can check capability availability, positions and cursor contracts. Classify no use, misunderstood capability, unavailable capability, tool error, and correct use without measured benefit separately.
+
+| Workload | Existing scenarios | Specific observation |
+| --- | --- | --- |
+| Long task, Stop, unrelated input | N35-02, N35R1-01 | Same Operation; no old dispatch or sweep |
+| Interrupted runtime, reload | N35-03, N35R1-02 | Orphan settlement, ownership and uncertainty |
+| Repeated Stop/continue | N35R1-03 | Pending identity, redelivery and recovery cost |
+| Clarification with live Worker | N35-12, N35R1-04 | Independent execution obligations and publication |
+| Native research | N35-05, N35R1-05, N35R1-06 | Actual canonical ref availability and raw provenance |
+| Retrieval-heavy task | N35-11, N35R1-07 | Proven mirrors vs ambiguous reports, discovery/fetch calls |
+| Multiple Workers | N35-12, N35-06 | Own ACK visibility, independent publication, local cursor refusal, fresh complete prefix |
+| Long chat, mixed tasks/profiles | N35-01, N35-04, N35R1-09 | Context growth, knowledge accessibility and current permission |
+| Short ordinary task | N35-10, N35R1-10 | Ordinary path cost, no forced optional calls |
+| Explicit capability controls | N35-06, N35-07, N35-08, N35-09, N35-13, N35R1-08 | Historical/live queries, positional alias, previews, portable/selected/local cursors, non-MCP path and native independence |
+
+Do not infer model-visible native IDs or default echo suppression from fixtures. Record actual native evidence for C35-F05 before reconsidering suppression; no name/content/time heuristic.
+
+
+## C35-R3 — Native acceptance for the consolidated evidence query (UNVERIFIED)
+
+The engineering MCP/ACP fixtures and CI benchmarks do not prove model usability. Run these six separately after exact-HEAD engineering verification; maintain the original N35/N35R1 cases independently. Compare cloud, local-high and local-small only when available; do not add special small-model instructions.
+
+| ID | Scenario | Observable success condition | Status |
+|---|---|---|---|
+| N35R3-01 | Explicit exact native identity | Model selects `evidence_list.query.nativeToolCallId`, uses reliably scoped actual native identity, retrieves the intended refs, does not resort to obsolete top-level filter | UNVERIFIED |
+| N35R3-02 | Explicit sparse native retrieval | On a long sparse native history, model recognizes empty nonterminal pages, copies structured `nextCursor` unchanged, retrieves a late match without premature failure | UNVERIFIED |
+| N35R3-03 | Ordinary recent observations | Model can freely use `{}`, numeric pagination, `tail` and original fetch; no forced filter | UNVERIFIED |
+| N35R3-04 | Natural repository investigation | Canonical refs are discovered and reused without asking for a specific RO retrieval tool | UNVERIFIED |
+| N35R3-05 | Natural independent Workers | Findings/evidence remain accessible and independent Worker choices are not constrained by Host retrieval rules | UNVERIFIED |
+| N35R3-06 | Natural long Operation | Large history retrieval does not lead to avoidable repetitions, excessive model turns or task-quality regression | UNVERIFIED |
+
+Record exact provider/model/runtime version and tasks; accepted evidence/canonical ref discovery, invalid_input/invalid_cursor, repeated reads, retrieval calls, Controller/Worker Invocations, elapsed time and task outcome. Native token/cache data only if actually available. A model may correctly use no retrieval. C35-F05 echoes and direct native ref delivery remain open; do not infer their resolution from schema removal.
+
+
+## C35-R4 — Native retrieval and orchestration acceptance (OPEN, UNVERIFIED)
+
+| Scenario | Real-runtime observation required | Status |
+|---|---|---|
+| N35R4-01 | Real model uses combined trusted native identity and metadata query without legacy filter or false identity | UNVERIFIED |
+| N35R4-02 | Model discovers/reuses two distinct canonical anchors with no incorrect correlation and reports practical latency | UNVERIFIED |
+| N35R4-03 | Long sparse model retrieval follows nonterminal empty pages and the returned cursor to a late exact match | UNVERIFIED |
+| N35R4-04 | Actual concurrent Worker cancellation, late receipt authority and independent work continuity | UNVERIFIED |
+| N35R4-05 | Natural repository investigation finds evidence without forced retrieval or repeated research | UNVERIFIED |
+| N35R4-06 | Natural parallel orchestration selects Workers freely; task quality and resource costs observed | UNVERIFIED |
+| N35R4-07 | Natural Stop/continue resumes facts without unauthorized old work or repeated external effects | UNVERIFIED |
+
+Capture exact model/provider/client/runtime version, task, invocation/action count, native tool calls, query/cursor errors, canonical refs, Findings, task outcome, elapsed time and tokens only if actually reported. Compare cloud/local-high/local-small when available, without requiring the model to use a named tool. Engineering matched fixtures and GitHub workflow passes are not native acceptance. Existing N35/N35R1/N35R3 gaps and C35-F05 remain OPEN.
+
+
+## C35-R5 — Recovery integrity and final verification (OPEN; N35R5-01 user-confirmed)
+
+| ID | Scenario | Observable success condition | Status |
+|---|---|---|---|
+| N35R5-01 | Real Zed: Stop then ordinary prompt | Same Operation ID, generation+1, `operation.continued`, no second Operation | PASS (user-reported real Zed at HEAD, 2026-12-17) |
+| N35R5-02 | Real Zed: repeated Stop/continue | Consistent generations and no restored execution authority | UNVERIFIED |
+| N35R5-03 | Reload/reconnect after interruption | Binding retained where the contract provides it | UNVERIFIED |
+| N35R5-04 | Stop with active Workers | Withdrawn work is not re-dispatched | UNVERIFIED |
+| N35R5-05 | Continuation with accumulated Findings | Findings remain available | UNVERIFIED |
+| N35R5-06 | Long mixed Operation with retrieval | Correct context and retrieval behavior, task outcome | UNVERIFIED |
+| N35R5-07 | Natural repository investigation, cloud model | Usable without forced optional retrieval | UNVERIFIED |
+| N35R5-08 | Natural repository investigation, local model | Same | UNVERIFIED |
+| N35R5-09 | Short ordinary task without optional retrieval | No new mandatory work | UNVERIFIED |
+| N35R5-10 | Independent explicit capability controls | Each capability behaves as negotiated | UNVERIFIED |
+
+N35R5-01 was reported by the user after re-checking a HEAD build in real Zed on 2026-12-17. That confirms the same Operation continues after Stop; facts retention, withdrawn authority and unknown effects were not separately observed, so N35R4-07 keeps its broader UNVERIFIED status. All other C35-R5 and prior native rows remain UNVERIFIED; C35-F05 and A283/A284 stay OPEN.
+
+
+## C35-R6 — Native acceptance evidence supplied on 2026-12-18 (earlier builds; not this SHA)
+
+The user supplied the observations below from runs made before C35-R6. They are retained as user-reported native evidence for the named scenarios, with the stated limits. They do not verify the R6 candidate SHA, do not repeat a run, and do not close the remaining C35 native obligations. No new native IDs are invented; the existing N35/N35R5/N35R3/N35R4 identifiers are reused.
+
+| Evidence | What it supports | What remains open |
+|---|---|---|
+| `cc050c46`, SubQ Savant | N35R5-02: one Operation with two cancellations and two continuations, generations 0/1/2, correct marker; a second Controller in generation 2 followed a missing `submit_decision`. | The second cancelled Attempt stayed `unknown`; that all external effects stopped is not confirmed. |
+| `aaa74b18`, SubQ → DeepSeek | N35R5-04/05: Gemini and Kimi were actually started and then cancelled; old Actions were not restarted; two complete records and both refs were preserved. | Both outcomes were received before the continuation. A result racing a new input and an independent Worker continuing during clarification were not checked. |
+| `db2916cc`, DeepSeek | N35R3-01 and N35R4-01 for the observed provider: two anchors, different triples, preview, exact values of two historical records, 19 + 12 unique rows of one revision. | N35R4-02 latency measurements; no confirmation of an empty intermediate page, full N35R5-06/10 or suppression of retrieval reflections. |
+| `468b7710`, local-high | N35R5-08: both research stages completed by voluntarily chosen means; seven Findings reached the next Controller. | Partial trace of the first turn; no proof that all reads were complete or that it was better than C34. |
+| `e2aaca87`, gpt-6.2-sol | N35R5-07 partially: two prompts, two Findings and the first answer in the next context. | No complete state and no second result. |
+
+**Post-change native checks (R6):** UNVERIFIED. No matched real-model run at the R6 candidate SHA was performed in this iteration. The targeted checks requested by the brief (natural research plus a separate multi-Finding control, passive load with the same Store before sending a new message, long mixed dialogue, profile switch, rare empty intermediate page) require working native profiles and a client session; the fixture-level engineering results in the C35-R6 roadmap are not a substitute. A scenario that was not run stays UNVERIFIED rather than being inferred from an earlier green run.
+
+The evidence above supports only the named observed facts. It does not establish universal model behavior, complete effect termination, full capture completeness or a comparative efficiency gain.
