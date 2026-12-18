@@ -345,3 +345,19 @@ Choose B: explicitly bind a history cursor to a local partial view or a complete
 **Unicode:** receiver ingress and runtime filtering use UTF-16 code-unit limits, while JSON Schema maxLength counts Unicode code points. The query schema omits this mismatched maxLength and describes the existing 1024-unit runtime bound; no previous valid native identity or durable format changes. Pinned prior schemas remain historical evidence.
 
 **Verification:** validate actual model-facing fields, scope, canonical refs, original fetch, ordinary pagination and absence of legacy filter as hard invariants. Report tools/list size, per-request reads/latency, allocation samples and request/response sizes separately; do not make an arbitrary decrease in total text bytes an acceptance condition. Native-model and Store effects require actual evidence.
+
+## C35-R6 — Projection order, capture visibility and retrieval correlation (2026-12-18)
+
+**Decision:** in automatic Controller history, apply the proven Assessment projection before the Finding projection. The Assessment identity proof is evaluated against the exact original accepted Decision object; the later Finding presentation keeps that Decision's ref and its complete `finalAssessment` field. No original↔delivered linkage map, second index or relaxed identity check is introduced.
+
+Keep the ACP capture budgets (1 MiB history, 1 MiB current result, bounded tool identity) and the all-or-nothing whole-event/whole-chunk retention. Truncation counters stay durable in the provider report and explicitly retrievable; result truncation on failure stays automatically delivered through the existing diagnostic reference. Do not add a provider-specific string match or a new typed capture-summary contract without a separate decision.
+
+Do not suppress reflected retrieval events. A provider-generated `toolCallId` is not a trusted link to a specific MCP request or endpoint, and one native wrapper can carry many requests plus unrelated actions. Positive scoped filters, `relatedTo` and exact original fetch remain the provider-independent fallback.
+
+For an interruption after an accepted Decision, keep the existing lifecycle semantics: passive load executes nothing and infers no answer; exact redelivery does not re-execute; an ordinary prompt settles an orphan and continues the same Operation; technical resume performs management-only local completion or waiting restoration. Do not present a saved ControllerIntent as a sent answer and do not attribute a response to a foreign request.
+
+**Reason:** the double Assessment was a real presentation defect with a measured positive saving and no contract change. The other three directions already have a defensible contract; changing them would either need a new product guarantee or forbidden heuristics.
+
+**Recorded alternatives / open questions:** healing a recoverable but unfixed response boundary from load/redelivery/resume (A1); restoring a missing final/waiting on an ordinary prompt before binding new input (A2); launching preserved reserved Workers during a restored question wait (A3); visible-versus-acknowledged durability terminology (A4); redelivery racing live completion (A5). These need a product decision; the current behavior is pinned by tests rather than declared closed.
+
+**Limits:** the projection optimizes only automatic post-packing presentation and does not change raw history, snapshots, canonical refs, explicit materializations or packing priorities. Native comprehension of a jointly projected Decision and Assessment remains a native-acceptance question, not established by byte tests.

@@ -365,3 +365,59 @@ Wait admission (`src/application/orchestrator.js:2384-2409`) resolves each targe
 ### Remaining R5 obligations
 
 N35R5-02–10 native scenarios, C35-F05, A283/A284 and prior C34 native obligations remain open. The final documentation-inclusive SHA must pass its own five workflows before engineering closure is claimed.
+
+## C35-R6 — Native acceptance corrections (2026-12-18)
+
+**Scope and baseline.** R6.0–R6.6 follow the user's C35-R6 brief. Implementation baseline `b919b5f7fba90626e7d0378de5d5d888d40957a9` (the user recorded all five push workflows SUCCESS at that SHA); the branch was verified at that HEAD with no unrelated local changes. Local acceptance numbering F01–F04 is permanentized as C35R6-F01–F04: R6.1→F01, R6.2→F02, R6.3→F04 (historical C35-F05 crosswalk), R6.4→F03. `collect_codex_usage.py` was not touched. No PR, merge or release.
+
+**Independent RO Workers.** The three read-only investigations and the final review are actual RO Actions/Attempts, not native subagents:
+
+| Worker | Role / profile | Attempt | Result |
+|---|---|---|---|
+| W1 context | reasoning / gemini-argon | `8c06162d-d5b5-43dc-8661-e54ded8ba1ea` | completed; blocking guard, composition safety, byte/negative-case analysis |
+| W2 recovery | alternative / muse-ember | `3b4518de-30a2-4549-b025-227804a777df` | completed; transition table, fault mechanisms, ambiguities |
+| W3 capture/retrieval | balanced / qwen-max | `bef21745-3f46-41ba-b438-b047be3e1634` | completed; capture chain, consumer visibility, correlation verdict |
+| W4 review | independent review | recorded in the final report | see matrix C35R6-E25 |
+
+The Controller re-derived the material conclusions instead of trusting the notes: the baseline RED below was executed independently, the recovery table is pinned by executable tests, and the correlation verdict was checked against the actual protocol fields. Worker notes remain model claims, not Host-verified facts.
+
+### Finding dispositions
+
+| Permanent ID | Local | Disposition | Reason |
+|---|---|---|---|
+| C35R6-F01 | R6.1 | **FIXED** | A Decision carrying both eligible Findings and a final Assessment delivered the Assessment body twice because the Finding projection allocated a new Decision value before the Assessment identity guard ran. |
+| C35R6-F02 | R6.2 | **NO CHANGE** (test and limitation pinned) | The 1 MiB capture budget is intentional. Truncation counters are durable in `acp-stop` and explicitly retrievable; result truncation is already automatic on failure. No compact automatic summary is required by the existing contract. |
+| C35R6-F03 | R6.4 | **NO CHANGE** (documented limitation) | No trusted protocol correlation exists between an MCP endpoint/request and all reflected provider events. Suppression would require forbidden name/content heuristics. C35-F05 / A283 / A284 remain OPEN in that unproven part. |
+| C35R6-F04 | R6.3 | **NO CHANGE** to lifecycle semantics; product questions recorded | No fixed response boundary or foreign attribution was lost in the reproduced checkpoints. Ordinary prompt superseding and resume-only local completion are existing contract semantics. |
+
+### C35-R6.1 / F01 — joint Findings and Assessment projection (FIXED)
+
+`controllerContext` now composes `projectDeliveredFindings(state, projectDeliveredAssessments(state, selectedHistory))`. The Assessment projection runs first against the exact original accepted Decision object, so its `acceptedAssessmentSource` proof and `target.value !== source.decision` identity guard observe the unmodified record. The Finding projection then replaces only that Decision's Finding presentation and preserves the same ref and the complete `finalAssessment` value by reference. No linkage map, index, text/hash matching or weakened identity check was added.
+
+- **RED at b919b5f:** the extended `tests/integration/c35-assessment-projection.test.js` (new joint fixture with seven Findings inside one Decision and a long final Assessment) failed 5 of 7 tests, first on an absent `sharedAssessmentBody`. **GREEN at the candidate:** 7/7 pass. The baseline RED was executed from an archived checkout, not inferred from a Worker note.
+- The tests cover: one complete Assessment copy addressed to `decision:<sourceDecisionId>`; seven complete Finding records with original authorship and positions; original fetch by canonical ref, positional selection and byte range; metadata equality for ref, provenance, receivedSequence and completeness; absence of excerpt/duplicateOf/omittedMetadataFields; strict positive-saving boundaries (equal size is not projected; one saved byte is); small Assessment with projected Findings and the inverse; multiple generations with identical independent bodies; legacy events without `sourceDecisionId`; tampered `sourceDecisionId` rejected by snapshot validation; missing or truncated target under budget pressure; partially represented Findings; explicit requests, work page, correction; Store reopen; and zero artifact reads.
+- **Matched R6-only comparison** (`scripts/c35r6-context-comparison.mjs`, pre-R6 baseline `b919b5f` versus candidate, identical fixture with two Findings plus a long Assessment per turn): prompt/context bytes saved 0 / 88,389 / 596,319 / 1,906,073 / 4,535,973 at 1/10/25/50/100 turns. Invocations, Store loads/commits, events and delivered ref coverage are identical. These numbers isolate R6 and do not attribute earlier C35 savings to it; the historical C34-baseline comparison is unchanged in `scripts/c35-context-comparison.mjs`.
+
+### C35-R6.2 / F02 — ACP capture completeness (NO CHANGE)
+
+The path `src/adapters/acp/provider.js` → `acp-output-limit`/`acp-stop` → Attempt outcome → journal → live Evidence/history → next Controller was traced. Two independent 1 MiB budgets exist: history capture (whole events only, never partial JSON) and current result text (whole chunks only); a third bounded budget covers tool identity. A completed ACP Attempt always publishes `acp-stop` before completion; an exchange that throws publishes no stop, but any limit observation already published remains durable.
+
+New actual ACP contract tests pin exact-at-limit acceptance, multibyte padding, over-limit omission with the omitted-event count, exact and over-limit result capture, no partially assembled answer, and explicit next-Controller retrieval of the durable counters after a completed overflow. Existing below-limit tests remain. The limit stays 1 MiB; discarded bodies are still not serialized or retained.
+
+Automatic visibility: Host packing omission is always visible in `historyBudget`; result truncation on failure is automatic through the diagnostic ref; history-truncation counters on a *completed* attempt are explicit-retrieval only. A provider-agnostic typed capture summary on `ProviderResult` would be a new contract (ports, orchestrator, context, snapshot, tests, docs) and is left as a separate product decision. Distinguishing provider capture, Host packing and final result limits is already possible through their separate names and locations.
+
+### C35-R6.3 / F04 — interruption after an accepted Decision
+
+`tests/integration/c35r6-recovery.test.js` runs two independent series (accepted final Assessment, accepted clarification) through four checkpoints: (a) before `controller.responded` is durable; (b) after it but before `operation.finished`/`operation.waiting`; (c) after the boundary event is durable but before the ACP session response boundary is fixed; (d) after it is fixed. Faults are injected only at successful-write boundaries through the real Store (refusal before publication, or published with withheld acknowledgement) without sleep or fabricated states. Each checkpoint is checked through passive `session/load`, an ordinary new prompt, exact redelivery of the original request, and technical resume. All 34 cases pass, plus two multi-turn attribution controls.
+
+Observed contract: no saved ControllerIntent is presented as a sent answer; load never executes or settles; exact redelivery never re-executes; an ordinary prompt settles an orphan through `operation.cancelled{source:'orphaned'}` and continues the same Operation, while technical resume performs local completion/restoration of the accepted Decision without a provider call; a fixed boundary keeps exact request attribution across later generations. Unresolved product questions recorded rather than closed: whether load/redelivery/resume should heal a recoverable but unfixed response boundary (A1), whether an ordinary prompt should restore a missing waiting/final before binding new input (A2), whether reserved Workers preserved across a restored question wait should launch without answer input (A3), terminology for visible-versus-acknowledged durability (A4), and redelivery racing live completion (A5).
+
+### C35-R6.4 / F03 — retrieval self-noise (NO CHANGE)
+
+The new actual ACP fixture wraps several RO reads and an independent action in one native `execute` call. The test asserts that both reflected provider events are retained with their own canonical refs and provider provenance, that direct port calls add no provider records, that the directory totals are 1→1→2→2, that the scoped `nativeToolCallId` filter returns only the two wrapper events, that original fetch returns the saved values, and that the independent action executed exactly once. Same-name external collisions, errors, permissions and publication/decision receipts remain covered by their existing tests.
+
+No trusted correlation exists between the bridge endpoint/request and every reflected event: the ACP side knows only a provider-generated `toolCallId`, and one wrapper can carry many requests plus unrelated actions. One ID, the name `execute`, a similar answer or `readOnlyHint` is insufficient, and payload analysis is prohibited. The positive scoped filters, `relatedTo` and exact original fetch remain the provider-independent fallback. The retrieval regression surface (single structured filter, legacy rejection, combined filters, two independent groups, previews, original fetch, cursor transfer, empty intermediate pages, late match, historical prefix) remains covered by the existing suites.
+
+### C35-R6.5/R6.6 — verification
+
+Local exact candidate: `npm run check` PASS, `npm test` 1372/1372 root (14 foundation, 32 core, 152 contracts, 1170 integration, 4 acceptance), Linux PTY 16/16, `npm run check:package` PASS, targeted C35 integration 63/63, `git diff --check` PASS. All pinned comparison scripts and the ACP/MCP resource probes exit 0, including the new R6-only comparison. Exact final-SHA CI, W4 review result and native post-change checks are recorded in the final report; the native evidence from 18 December remains user-reported evidence for earlier builds, not a test of this SHA.

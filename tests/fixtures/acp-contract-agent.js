@@ -78,7 +78,7 @@ agent()
     if (scenario === 'init-exit') process.exit(1);
     if (scenario === 'c25-limit-before') return { protocolVersion: 1, _meta: { payload: c25OverLimit() } };
     return { protocolVersion: scenario === 'bad-version' ? 2 : 1,
-      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: ['c33r1-bridge-http','c33r1-correction-mcp'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
+      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: ['c33r1-bridge-http','c33r1-correction-mcp'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c35r6-mixed-execute' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
   })
   .onRequest(a.session.new, async ({ params }) => {
     if (scenario === 'c20-silent-session-new') {
@@ -91,7 +91,7 @@ agent()
       mcpUrl=params.mcpServers[0]?.url;
     }
     if (scenario==='c18-text'||scenario==='c32-r1-worker') assert.deepEqual(params.mcpServers,[]);
-    if (scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
+    if (scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c35r6-mixed-execute' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
       assert.equal(params.mcpServers[0]?.type, 'http');
       mcpUrl = params.mcpServers[0].url;
     }
@@ -710,6 +710,64 @@ agent()
       await message('post-submission','Native final text is not ControllerIntent');
       return {stopReason:'end_turn'};
     }
+    if (scenario === 'c35r6-mixed-execute') {
+      assert.equal(kind,'controller');
+      const portCalls={}; let bytes=0;
+      const call=async(id,name,args)=>{
+        portCalls[name]=(portCalls[name]??0)+1;
+        const response=await fetch(mcpUrl,{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params:{name,arguments:args}})});
+        assert.equal(response.status,200);
+        const wire=await response.text();
+        bytes+=Buffer.byteLength(wire);
+        const payload=JSON.parse(wire);
+        assert.ok(payload.result,wire);
+        return JSON.parse(payload.result.content[0].text);
+      };
+      const wrapper='c35r6-mixed-execute';
+      const opened={sessionUpdate:'tool_call',toolCallId:wrapper,title:'execute',kind:'execute',status:'in_progress'};
+      await client.notify(c.session.update,{sessionId,update:opened});
+      // Inside one native execute wrapper: two RO reads, an independent local
+      // action and a repeated read. None of the port calls publishes a provider
+      // event; the wrapper itself has no protocol link to them.
+      const first=await call(1,'evidence_list',{});
+      const own=first.items.find(item=>item.native?.nativeToolCallId===wrapper);
+      assert.ok(own,'the wrapper event itself is already observed');
+      assert.equal(own.provenance.kind,'provider_tool');
+      assert.equal(own.provenance.sourceId,wrapper);
+      const fetched=await call(2,'evidence_fetch',{ref:own.ref,representation:'value'});
+      assert.equal(fetched.kind,'value');
+      assert.deepEqual(JSON.parse(fetched.value.json),opened);
+      await writeFile('c35r6-mixed-action.txt','independent action executed once');
+      const repeated=await call(3,'evidence_list',{});
+      assert.deepEqual(repeated.items,first.items,'a direct port read adds no provider record');
+      const completed={sessionUpdate:'tool_call_update',toolCallId:wrapper,status:'completed',
+        content:[{type:'content',content:{type:'text',text:'mixed execute result'}}]};
+      await client.notify(c.session.update,{sessionId,update:completed});
+      const after=await call(4,'evidence_list',{});
+      assert.equal(after.total,first.total+1);
+      const filtered=await call(5,'evidence_list',{query:{nativeToolCallId:wrapper}});
+      assert.equal(filtered.total,2);
+      assert.deepEqual(filtered.items.map(item=>item.native.eventKind),['tool_call','tool_call_update']);
+      assert.ok(filtered.items.every(item=>item.provenance.kind==='provider_tool'&&item.provenance.sourceId===wrapper));
+      const original=await call(6,'evidence_fetch',{ref:filtered.items[1].ref,representation:'value'});
+      assert.equal(original.kind,'value');
+      assert.deepEqual(JSON.parse(original.value.json),completed);
+      const proposal=await call(7,'submit_decision',{intent:{finalAssessment:{
+        overall:'complete',answer:'Mixed execute retained',requirements:[{
+          requirementId:'native',status:'fulfilled',observationRefs:[filtered.items[1].ref],
+        }],
+      }}});
+      assert.equal(proposal.kind,'proposal_pending');
+      await writeFile('c35r6-mixed-execute.json',JSON.stringify({
+        providerEventNotifications:[opened,completed],
+        portCalls,wireBytes:bytes,uniqueSourceRefs:[own.ref,filtered.items[1].ref],
+        directoryTotals:{before:first.total,repeated:repeated.total,after:after.total,filtered:filtered.total},
+        independentActions:1,
+      }));
+      await message('mixed-final','Native final text is not ControllerIntent');
+      return {stopReason:'end_turn'};
+    }
     if (scenario === 'c18-large') {
       assert.match(prompt,/ControllerIntent reference/);
       const answer='界'.repeat(650_000);
@@ -768,6 +826,48 @@ agent()
         await message('final','x'.repeat(100)+'\ud83e');
         await update('flood','tool completion');
         await message('final','\uddea');
+      }else if(mode.startsWith('limit-')){
+        // Exact 1 MiB capture boundary. The complete native result is produced
+        // first, so the history boundary and the result boundary are measured
+        // separately. Sizes are computed from the same update objects the
+        // provider serializes, including the multibyte variant.
+        const limit=1024*1024;
+        const toolUpdate=(toolCallId,title)=>({sessionUpdate:'tool_call',toolCallId,title,status:'in_progress'});
+        const sendTool=async(toolCallId,title)=>client.notify(c.session.update,{sessionId,update:toolUpdate(toolCallId,title)});
+        const size=(toolCallId,title)=>Buffer.byteLength(JSON.stringify(toolUpdate(toolCallId,title)));
+        const pad=mode==='limit-multibyte'?'界':'x';
+        await message('final',json);
+        let total=Buffer.byteLength(JSON.stringify({sessionUpdate:'agent_message_chunk',messageId:'final',
+          content:{type:'text',text:json}}));
+        const fillerBase=size('pad-final','');
+        let index=0;
+        for(;;){
+          const title=pad.repeat(2000)+' '+index;
+          const bytes=size('pad-'+index,title);
+          if(total+bytes+fillerBase>limit)break;
+          await sendTool('pad-'+index,title);
+          total+=bytes;index++;
+        }
+        const rest=limit-total-fillerBase;
+        assert.ok(rest>=0,'padding must leave room for the exact filler');
+        const unit=Buffer.byteLength(pad);
+        const filler=pad.repeat(Math.floor(rest/unit))+'x'.repeat(rest%unit);
+        assert.equal(Buffer.byteLength(filler),rest);
+        await sendTool('pad-final',filler);
+        total+=size('pad-final',filler);
+        assert.equal(total,limit);
+        if(mode==='limit-over')for(const extra of ['over-1','over-2','over-3'])await sendTool(extra,'crossing');
+      }else if(mode==='result-exact'||mode==='result-over'){
+        // Exact 1 MiB current-result boundary with several native chunks.
+        const limit=1024*1024;
+        const prefix='{"finalAssessment":{"overall":"complete","answer":"';
+        const suffix='"}}';
+        const text=prefix+'x'.repeat(limit-Buffer.byteLength(prefix)-Buffer.byteLength(suffix))+suffix;
+        assert.equal(Buffer.byteLength(text),limit);
+        const chunks=4;
+        const step=Math.floor(text.length/chunks);
+        for(let i=0;i<chunks;i++)await message('final',text.slice(i*step,i===chunks-1?text.length:(i+1)*step));
+        if(mode==='result-over')await message('final','y');
       }else if(mode==='cancel'||mode==='deadline'||mode==='disconnect'||mode==='refusal'){
         await flood();
         await message('final',json);

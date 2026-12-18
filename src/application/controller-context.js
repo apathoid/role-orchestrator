@@ -262,8 +262,11 @@ function projectDeliveredFindings(state, items) {
 /**
  * Post-packing presentation only. The complete original Decision must still
  * be in the actual automatic payload, and the final record keeps its own
- * identity and attribution. Older/unproven records, partial targets and
- * Decisions whose Finding presentation changed stay untouched.
+ * identity and attribution. Older/unproven records and partial targets stay
+ * untouched. This projection runs before the Finding presentation changes, so
+ * its identity check still observes the exact original accepted Decision
+ * object; the later Finding projection preserves that Decision's complete
+ * finalAssessment field and ref.
  * @param {Operation} state @param {ContextItem[]} items
  * @returns {ContextItem[]}
  */
@@ -1115,8 +1118,14 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // Explicit selections (even partial or unavailable materializations) and
   // active correction keep their baseline presentation. No refill or change
   // to packing priorities/counters; only already delivered bodies can save bytes.
+  // The two projections address disjoint record kinds (assessment:* and
+  // decision:*/finding:*). Assessment projection is applied first, while the
+  // delivered Decision item is still the exact original accepted object its
+  // provenance proof requires; the Finding projection then replaces only the
+  // Decision's Finding presentation and keeps the same ref and the complete
+  // finalAssessment body the Assessment link now addresses.
   const automatic = requested.length || explicitWorkPage || correctionItem ? selectedHistory :
-    projectDeliveredAssessments(state, projectDeliveredFindings(state, selectedHistory));
+    projectDeliveredFindings(state, projectDeliveredAssessments(state, selectedHistory));
   const items = [request, host, ...automatic, ...selectedRequests];
   if (correctionItem) items.push(correctionItem);
   return items;

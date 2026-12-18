@@ -462,3 +462,20 @@ Capture exact model/provider/client/runtime version, task, invocation/action cou
 | N35R5-10 | Independent explicit capability controls | Each capability behaves as negotiated | UNVERIFIED |
 
 N35R5-01 was reported by the user after re-checking a HEAD build in real Zed on 2026-12-17. That confirms the same Operation continues after Stop; facts retention, withdrawn authority and unknown effects were not separately observed, so N35R4-07 keeps its broader UNVERIFIED status. All other C35-R5 and prior native rows remain UNVERIFIED; C35-F05 and A283/A284 stay OPEN.
+
+
+## C35-R6 — Native acceptance evidence supplied on 2026-12-18 (earlier builds; not this SHA)
+
+The user supplied the observations below from runs made before C35-R6. They are retained as user-reported native evidence for the named scenarios, with the stated limits. They do not verify the R6 candidate SHA, do not repeat a run, and do not close the remaining C35 native obligations. No new native IDs are invented; the existing N35/N35R5/N35R3/N35R4 identifiers are reused.
+
+| Evidence | What it supports | What remains open |
+|---|---|---|
+| `cc050c46`, SubQ Savant | N35R5-02: one Operation with two cancellations and two continuations, generations 0/1/2, correct marker; a second Controller in generation 2 followed a missing `submit_decision`. | The second cancelled Attempt stayed `unknown`; that all external effects stopped is not confirmed. |
+| `aaa74b18`, SubQ → DeepSeek | N35R5-04/05: Gemini and Kimi were actually started and then cancelled; old Actions were not restarted; two complete records and both refs were preserved. | Both outcomes were received before the continuation. A result racing a new input and an independent Worker continuing during clarification were not checked. |
+| `db2916cc`, DeepSeek | N35R3-01 and N35R4-01 for the observed provider: two anchors, different triples, preview, exact values of two historical records, 19 + 12 unique rows of one revision. | N35R4-02 latency measurements; no confirmation of an empty intermediate page, full N35R5-06/10 or suppression of retrieval reflections. |
+| `468b7710`, local-high | N35R5-08: both research stages completed by voluntarily chosen means; seven Findings reached the next Controller. | Partial trace of the first turn; no proof that all reads were complete or that it was better than C34. |
+| `e2aaca87`, gpt-6.2-sol | N35R5-07 partially: two prompts, two Findings and the first answer in the next context. | No complete state and no second result. |
+
+**Post-change native checks (R6):** UNVERIFIED. No matched real-model run at the R6 candidate SHA was performed in this iteration. The targeted checks requested by the brief (natural research plus a separate multi-Finding control, passive load with the same Store before sending a new message, long mixed dialogue, profile switch, rare empty intermediate page) require working native profiles and a client session; the fixture-level engineering results in the C35-R6 roadmap are not a substitute. A scenario that was not run stays UNVERIFIED rather than being inferred from an earlier green run.
+
+The evidence above supports only the named observed facts. It does not establish universal model behavior, complete effect termination, full capture completeness or a comparative efficiency gain.
