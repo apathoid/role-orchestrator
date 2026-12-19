@@ -5352,13 +5352,14 @@ test('C35-R8 session/load renders accepted user payload while its writer closes'
       const held=await sample('user payload held release');
       const second=await connect();
       const [replay]=await Promise.allSettled([second.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]})]);
+      const journalDuringRelease=await readFile(journalPath,'utf8');
       proceed.resolve();
       assert.equal((await pending).stopReason,'end_turn');
       assert.deepEqual(await sample('user payload after release'),{status:'fulfilled',value:bytes});
       assert.deepEqual(held,{status:'fulfilled',value:bytes});
       assert.equal(replay.status,'fulfilled');
       assert.deepEqual(second.messages.filter(item=>item.sessionUpdate==='user_message_chunk').map(item=>item.content),blocks);
-      assert.equal(await readFile(journalPath,'utf8'),journal);
+      assert.equal(journalDuringRelease,journal);
     }finally{
       proceed.resolve();
       fs.promises.open=original;
