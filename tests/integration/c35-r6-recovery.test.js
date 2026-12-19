@@ -444,7 +444,7 @@ for (const checkpoint of ['b', 'c', 'd']) {
 }
 
 for (const kind of kinds) {
-  for (const order of ['owner first', 'reader first', 'newer turn', 'stop during refresh', 'failed refresh']) {
+  for (const order of ['owner first', 'reader first', 'newer turn', 'stop during refresh', 'disconnect during refresh', 'failed refresh']) {
     const ownerFirst = order !== 'reader first';
     const baseline=process.env.RO_C35R7_MEASURE==='baseline';
     test('C35-R7.2 stale authorized read (' + kind.kind + ', ' + order + ')', { timeout: 30000 }, () =>
@@ -468,16 +468,15 @@ for (const kind of kinds) {
           reader = await createLink({ ...common, idPrefix: 'reader-', sessionId, configureApi(api) {
             const findRequest = api.findRequest;
             api.findRequest = async (...args) => {
-              if (armed && reads === 1) {
+              const reading=armed?++reads:0;
+              if (reading === 2) {
                 refreshing.resolve();
                 await refreshRelease.promise;
-                if (order === 'failed refresh') {
-                  reads++;
+                if (order === 'failed refresh')
                   throw Object.assign(new Error('synthetic unavailable refresh'), { code: 'STORE_UNAVAILABLE' });
-                }
               }
               const snapshot = await findRequest(...args);
-              if (armed && ++reads === 1) {
+              if (reading === 1) {
                 try {
                   assert.equal(snapshot.status, 'active');
                   assert.equal(snapshot.events.some(event => event.kind === kind.boundary), false);
@@ -503,6 +502,7 @@ for (const kind of kinds) {
             await refreshing.promise;
             if (order === 'newer turn')
               assert.equal((await prompt(owner.remote.agent,sessionId,'later input')).stopReason,'end_turn');
+            if (order === 'disconnect during refresh')void reader.close();
             if (order === 'stop during refresh') {
               await reader.remote.agent.notify(a.session.cancel,{sessionId});
               await reader.remote.agent.request(a.session.setConfigOption,
@@ -510,8 +510,9 @@ for (const kind of kinds) {
             }
           }
           refreshRelease.resolve();
-          const delivers = ownerFirst && !baseline && !['stop during refresh','failed refresh'].includes(order);
+          const delivers = ownerFirst && !baseline && !['stop during refresh','disconnect during refresh','failed refresh'].includes(order);
           if(order==='failed refresh')await assert.rejects(duplicate,error=>error.data?.code==='STORE_UNAVAILABLE');
+          else if(order==='disconnect during refresh')await assert.rejects(duplicate);
           else{
             const response=await duplicate;
             if(process.env.RO_C35R7_MEASURE&&order==='owner first')
@@ -811,4 +812,39 @@ test('C35-R7.1 an unfinished producer prevents pinning its visible interim respo
       await Promise.allSettled([original]);
       await Promise.allSettled([reader?.close(),owner.close()]);
     }
+  }));
+
+test('C35-R7.1 two callers competing to pin the same unbound reply converge',{timeout:30000},()=>
+  withScenario('c',kinds[1],'competing-redeliveries',async({first,open,sessionId,operationId,prefix,readJournal,loadState,kind})=>{
+    await first.close();
+    const holding=Promise.withResolvers(), release=Promise.withResolvers();
+    const left=await open({idPrefix:'pin-left-',mode:'normal',sessionId,configureApi(api){
+      const bind=api.bindHistoricalResponse;
+      api.bindHistoricalResponse=(operation,request,commit)=>bind(operation,request,async fresh=>{
+        holding.resolve();
+        await release.promise;
+        return commit(fresh);
+      });
+    }});
+    const right=await open({idPrefix:'pin-right-',mode:'normal',sessionId});
+    const leftMark=left.messages.length, rightMark=right.messages.length;
+    const pending=prompt(left.remote.agent,sessionId,'initial input',exact);
+    void pending.catch(()=>{});
+    try{
+      await holding.promise;
+      await assert.rejects(prompt(right.remote.agent,sessionId,'initial input',exact),
+        error=>error.data?.code==='STATE_STORE_IN_USE');
+      assert.equal(texts(right.messages.slice(rightMark)).includes(kind.accepted),false);
+    }finally{
+      release.resolve();
+      await pending.catch(()=>{});
+    }
+    assert.equal((await pending).stopReason,'end_turn');
+    assert.ok(texts(left.messages.slice(leftMark)).includes(kind.accepted));
+    const pinned=await readJournal(sessionId);
+    assert.equal(pinned.requests[0].responseEventId,prefix.events.find(event=>event.kind===kind.boundary).eventId);
+    assert.equal((await prompt(right.remote.agent,sessionId,'initial input',exact)).stopReason,'end_turn');
+    assert.deepEqual(await readJournal(sessionId),pinned);
+    assert.deepEqual(await loadState(operationId),prefix);
+    assert.equal(left.fx.invocations.length+right.fx.invocations.length,0);
   }));

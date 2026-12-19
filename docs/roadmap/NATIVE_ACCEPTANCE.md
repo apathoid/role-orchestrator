@@ -481,4 +481,8 @@ The user supplied the observations below from runs made before C35-R6. They are 
 The evidence above supports only the named observed facts. It does not establish universal model behavior, complete effect termination, full capture completeness or a comparative efficiency gain.
 
 
-**Post-change native checks (R7):** UNVERIFIED. Repeat the clarification dialogue, Stop followed by a new input, and session load followed by continuation on the candidate build. A separate exact-redelivery run requires a client that sends the same RO request ID and fingerprint. Keep earlier user-reported observations attributed to their original builds. Run publication faults only in the synthetic SDK stand.
+## C35-R7 — Native smoke
+
+At engineering checkpoint `4a27e8cef5293cc29e64c1dc0c1df466701055cb`, actual codex-acp 2.14.1 executed the configured Controller using a small synthetic dialogue. An external SDK 2.12.1 client received a clarification, disconnected, loaded the persisted session, repeated the same RO request ID and fingerprint, and got the exact question without a new journal request. Ordinary input then continued the same Operation with the stored question ID. Stop cancelled a later in-flight prompt, and the next prompt completed in the same Operation. This used a fresh temporary Store and workspace. Client receipt was checked through actual updates.
+
+Zed-specific behavior and wider matched N35 acceptance remain UNVERIFIED. This smoke uses an SDK client capable of stable RO request IDs. Publication faults remain in the synthetic isolated stand. Earlier user-reported observations retain their original attribution.

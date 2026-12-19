@@ -1380,7 +1380,7 @@ Baseline `62be24593450bb02e007fd93383fff8fb476c0ad`. See [C35 roadmap](../docs/r
 | C35R7-E08 | Earlier administrative cancellation, foreign-turn event, non-response event, missing ID and changed fingerprint. See existing ACP session-ownership and technical-wait scenarios for related cases. |
 | C35R7-E09 | Before/after-rename faults and EOF on the real journal. Writer guard excludes active producers. |
 | C35R7-E10 | Owner-first delivery uses exactly two readings of the addressed request. A later turn cannot substitute its response. |
-| C35R7-E11 | Direct and raced submission paths, reverse ordering, Stop during refresh, failed read and closed connection at publication. |
+| C35R7-E11 | Direct and raced submission paths, reverse ordering, Stop and EOF during refresh, failed read and closed connection at publication. Concurrent pinning is checked with a held writer and a second client. |
 | C35R7-E12 | Same connection with or without prior question delivery, and reopened load. Stored question ID correlates the literal next input without asserting receipt or intent. |
 | C35R7-E13 | Explicit independent new input and addressed continuation. Existing C30-R9/R9.1 tests cover Stop, supersession, orphan settlement, reserved Workers and unknown effects. |
 | C35R7-E14 | Disk reopen, scoped directory traversal, exact fetch, rendered ACP prompt and denied/available/closed access in the provider contracts. |
