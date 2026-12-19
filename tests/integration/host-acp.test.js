@@ -5294,9 +5294,21 @@ test('C35-R8 session/load renders accepted user payload while its writer closes'
     let pending;
     try{
       let arm=true;
+      const io={opens:0,closes:0,reads:0,bytesRead:0};
       fs.promises.open=async(file,...args)=>{
         const handle=await original(file,...args);
         const path=String(file);
+        if(/^operations-v2\/[a-f0-9]{64}\/artifact-[a-f0-9]{64}\.blob$/u.test(path.slice(directory.length+1))&&args[0]==='r'){
+          io.opens++;
+          const read=handle.read.bind(handle),close=handle.close.bind(handle);
+          handle.read=async(...parameters)=>{
+            const result=await read(...parameters);
+            io.reads++;
+            io.bytesRead+=result.bytesRead;
+            return result;
+          };
+          handle.close=async()=>{await close();io.closes++;};
+        }
         if(arm&&/^operations-v2\/[a-f0-9]{64}$/u.test(path.slice(directory.length+1))){
           const close=handle.close.bind(handle);
           handle.close=async()=>{
@@ -5325,13 +5337,28 @@ test('C35-R8 session/load renders accepted user payload while its writer closes'
       assert.equal(snapshot.status,'finished',JSON.stringify(snapshot.waiting));
       const image=userAttachments(snapshot).find(item=>item.kind==='image');
       assert.ok(image?.payload);
-      assert.deepEqual(await runtime.api.readUserPayload(id,image.ref),bytes);
+      const sample=async phase=>{
+        const before={...io};
+        const [result]=await Promise.allSettled([runtime.api.readUserPayload(id,image.ref)]);
+        const available=result.status==='fulfilled'&&Buffer.isBuffer(result.value);
+        if(process.env.RO_C35R8_MEASURE)console.log('C35R8_USER_PAYLOAD '+JSON.stringify({
+          phase,available,payloadBytes:available?result.value.length:0,
+          opens:io.opens-before.opens,closes:io.closes-before.closes,
+          reads:io.reads-before.reads,bytesRead:io.bytesRead-before.bytesRead,
+        }));
+        assert.equal(io.opens-before.opens,io.closes-before.closes);
+        return result;
+      };
+      const held=await sample('user payload held release');
       const second=await connect();
-      await second.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
-      assert.deepEqual(second.messages.filter(item=>item.sessionUpdate==='user_message_chunk').map(item=>item.content),blocks);
-      assert.equal(await readFile(journalPath,'utf8'),journal);
+      const [replay]=await Promise.allSettled([second.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]})]);
       proceed.resolve();
       assert.equal((await pending).stopReason,'end_turn');
+      assert.deepEqual(await sample('user payload after release'),{status:'fulfilled',value:bytes});
+      assert.deepEqual(held,{status:'fulfilled',value:bytes});
+      assert.equal(replay.status,'fulfilled');
+      assert.deepEqual(second.messages.filter(item=>item.sessionUpdate==='user_message_chunk').map(item=>item.content),blocks);
+      assert.equal(await readFile(journalPath,'utf8'),journal);
     }finally{
       proceed.resolve();
       fs.promises.open=original;

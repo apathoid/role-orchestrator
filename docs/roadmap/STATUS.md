@@ -4,7 +4,9 @@
 
 - Branch `feature/context-efficiency-continuity`, baseline `a5b2f35932045a7ce12617726e96c70b76c5b3bd`. The two controlled baseline failures and their candidate checks are reproducible with `node scripts/c35r8-recovery-comparison.mjs` in the pinned Nix devShell. See the [sole acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c35-r8--acp-recovery-and-artifact-read-stability).
 - The initial SDK repeat returned refusal at R7 after the original producer confirmed the response ID and the Operation was administratively cancelled. R8 confirms that ID in the bounded recheck and returns the original question on the first repeat. The Store baseline reported closed for an otherwise valid typed artifact while its writer handle closed. R8 yields the same scoped bytes via the temporary reader, including accepted embedded content in an SDK session/load.
-- Exact final SHA workflow results and native coverage are tracked separately from baseline and local fixtures. A283/A284 and C35-F05 remain open.
+- Product checkpoint `3b0418282696fd841c50d285baa7b9107a1bc56c` passed all five push workflows, including 1,415 regression cases and 16 Linux PTY cases with zero skips. CI recorded two Operation reads on both sides of the R8 ACP race, one extra journal confirmation, and no redelivery commits or provider calls. Ordinary and reacquired writer samples read 524,288 bytes on both sides. During release the candidate read 2,621,440 bytes, matching the independent reader sample, with all opened handles closed.
+- Native smoke at the same product checkpoint used codex-acp 2.14.1 and external ACP SDK 2.12.1 with a temporary Store. It completed with exit 0 and verified clarification, exact redelivery after reconnect, continuation, Stop followed by new input on the same Operation, and exact replay of a 68-byte PNG. Zed and wider N35 native acceptance remain UNVERIFIED. A283/A284 and C35-F05 remain open.
+- The follow-up comparative fixture adds baseline/candidate I/O measurements for a four-byte accepted user image. Final workflow evidence is tied to the published report SHA.
 
 
 ## C35-R7 — ACP exact response recovery and acceptance
