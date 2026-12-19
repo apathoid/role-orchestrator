@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { copyFile, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { withOwnedRun } from '../../scripts/owned-run.mjs';
 import { createOperationStateStore, operationDirectory, readInitialOperationId } from '../../src/adapters/state/operation-store.js';
@@ -952,6 +952,16 @@ test('C35-R8 scoped snapshot and artifacts remain readable during writer handle 
         await assert.rejects(store.acquireOperation(id,false,false),error=>error.code==='STATE_STORE_IN_USE');
         assert.deepEqual(await port(new Set()).fetch(receipt.ref),{kind:'unavailable',reason:'denied'});
         assert.deepEqual(await port(undefined,()=>false).fetch(receipt.ref),{kind:'unavailable',reason:'closed'});
+        const [snapshot]=await snapshotFiles(directory);
+        const moved=path+'.moved';
+        await copyFile(join(directory,snapshot),join(directory,basename(snapshot)));
+        await copyFile(artifactPath,join(directory,basename(artifactPath)));
+        await rename(path,moved);
+        try{
+          await assert.rejects(store.readArtifact(ref,bytes.length,id),error=>error.reason==='absent');
+        }finally{
+          await rename(moved,path);
+        }
         const duplicateRelease=store.releaseOperation(id);
         try{
           await checkFetch();

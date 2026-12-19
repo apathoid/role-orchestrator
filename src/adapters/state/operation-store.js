@@ -88,7 +88,7 @@ export function createOperationStateStore(directory,ownership={}){
     const local=owned.get(id);
     if(local&&!releasing.has(local))return read(local);
     const path=operationDirectory(root,id);
-    const sourcePath=await exists(path)?path:root;
+    const sourcePath=local||await exists(path)?path:root;
     // The absence of a new-format directory is not proof of a historical
     // Operation. Never use an unrelated historical blob by digest alone.
     if(!await readLocalOperation(sourcePath,id))return unavailable;
