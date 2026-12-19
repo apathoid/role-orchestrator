@@ -17,6 +17,8 @@ import { createAcpRelay } from '../../src/hosts/acp-relay.js';
 import { createActivityStream } from '../../src/application/activity.js';
 import { setup, final } from '../fixtures/application.js';
 import { createCatalog } from '../../src/application/configuration/catalog.js';
+import { createOperationStateStore } from '../../src/adapters/state/operation-store.js';
+import { bindContextAccess } from '../../src/application/context-access.js';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
 import { request } from '../fixtures/core.js';
 import { decodeDecision } from '../../src/core/contracts.js';
@@ -920,30 +922,60 @@ test('C18N.8 actual ACP SDK accepted native observation is discoverable in-turn 
 // C35-R6.4: one native execute wrapper carrying several RO requests plus an
 // independent action. Every reflected provider event is retained; direct port
 // calls add no provider records. No heuristic attribution is applied.
-test('C35-R6.4 mixed execute keeps every reflected provider event and separate port metrics', { ...linux, timeout: 30000 }, () =>
-  withOwnedRun('C35R6-mixed-execute', async cwd => {
-    const endpoint=provider(cwd,'c35r6-mixed-execute',{mcpBridge:true,controllerIntent:'prefer_mcp'});
-    const {api}=setup({provider:endpoint,profile,maxInvocations:1});
-    try{
-      const state=await (await api.submit(request({workspaceContext:{cwd}}))).completion;
-      assert.equal(state.status,'finished',JSON.stringify(state.events.slice(-4)));
-      assert.equal(state.assessment.answer,'Mixed execute retained');
-      const observations=state.events.flatMap(e=>e.kind==='attempt.outcome'?e.observations??[]:[]);
-      const mirrored=observations.filter(o=>o.native?.nativeToolCallId==='c35r6-mixed-execute');
-      assert.equal(mirrored.length,2);
-      assert.deepEqual(mirrored.map(o=>o.native.eventKind),['tool_call','tool_call_update']);
-      assert.ok(mirrored.every(o=>o.provenance.kind==='provider_tool'&&o.provenance.sourceId==='c35r6-mixed-execute'));
-      assert.notEqual(mirrored[0].ref,mirrored[1].ref);
-      assert.match(mirrored[0].ref,/^evidence:[a-f0-9]{64}$/);
-      const report=JSON.parse(await readFile(join(cwd,'c35r6-mixed-execute.json'),'utf8'));
-      assert.deepEqual(report.portCalls,{evidence_list:4,evidence_fetch:2,submit_decision:1});
-      assert.equal(report.providerEventNotifications.length,2);
-      assert.equal(report.uniqueSourceRefs.length,2);
-      assert.deepEqual(report.directoryTotals,{before:1,repeated:1,after:2,filtered:2});
-      assert.equal(report.independentActions,1);
-      assert.equal(await readFile(join(cwd,'c35r6-mixed-action.txt'),'utf8'),'independent action executed once');
-    }finally{await api.close();}
-  }));
+async function assertSingleExecuteEffect(cwd){
+  const effects=(await readFile(join(cwd,'c35r6-mixed-action.txt'),'utf8')).trimEnd().split('\n');
+  assert.equal(effects.length,1,'expected exactly one independent effect');
+  assert.equal(effects[0],'independent action');
+}
+
+for(const variant of ['', '-pure', '-double']){
+  test('C35-R7.4 execute evidence and effects ' + (variant||'mixed'), { ...linux, timeout: 30000 }, () =>
+    withOwnedRun('C35R7-execute', async cwd => {
+      const endpoint=provider(cwd,'c35r6-mixed-execute'+variant,{mcpBridge:true,controllerIntent:'prefer_mcp'});
+      const store=createOperationStateStore(join(cwd,'state'));
+      await store.open();
+      const {api}=setup({store,provider:endpoint,profile,maxInvocations:1});
+      try{
+        const state=await (await api.submit(request({workspaceContext:{cwd}}))).completion;
+        assert.equal(state.status,'finished',JSON.stringify(state.events.slice(-4)));
+        assert.equal(state.assessment.answer,'Mixed execute retained');
+        const observations=state.events.flatMap(e=>e.kind==='attempt.outcome'?e.observations??[]:[]);
+        const mirrored=observations.filter(o=>o.native?.nativeToolCallId==='c35r6-mixed-execute');
+        assert.equal(mirrored.length,3);
+        assert.deepEqual(mirrored.map(o=>o.native.status),['pending','in_progress','completed']);
+        assert.ok(mirrored.every(o=>o.provenance.kind==='provider_tool'&&o.provenance.sourceId==='c35r6-mixed-execute'));
+        assert.equal(new Set(mirrored.map(o=>o.ref)).size,3);
+        const report=JSON.parse(await readFile(join(cwd,'c35r6-mixed-execute.json'),'utf8'));
+        assert.deepEqual(report.portCalls,{evidence_list:8,evidence_fetch:2,submit_decision:1});
+        assert.equal(report.providerEventNotifications.length,3);
+        assert.deepEqual(report.uniqueSourceRefs,mirrored.map(o=>o.ref));
+        assert.deepEqual(report.directoryTotals,{before:1,repeated:2,after:3,filtered:3});
+        if(variant==='-double')await assert.rejects(assertSingleExecuteEffect(cwd),/exactly one independent effect/);
+        else if(variant==='-pure')await assert.rejects(access(join(cwd,'c35r6-mixed-action.txt')),{code:'ENOENT'});
+        else await assertSingleExecuteEffect(cwd);
+
+        const saved=await store.load(state.operationId);
+        const attemptId=saved.attempts[0].attemptId;
+        const history=bindContextAccess({state:saved,store,maxBytes:65536,profileId:'primary',attemptId,isActive:()=>true});
+        const query={attemptId,nativeToolCallId:'c35r6-mixed-execute',direction:'oldest',limit:1,previewBytes:64};
+        const refs=[];
+        let cursor=0;
+        do{
+          const page=history.list(cursor,query);
+          assert.equal(page.kind,'available',page.reason);
+          for(const row of page.items)refs.push(row.ref);
+          cursor=page.nextCursor;
+        }while(cursor);
+        assert.deepEqual(refs,report.uniqueSourceRefs);
+        for(const [index,ref] of refs.entries()){
+          const item=await history.fetch(ref);
+          assert.equal(item.kind,'available');
+          assert.equal(item.item.completeness,'complete');
+          assert.deepEqual(JSON.parse(item.item.value.json),report.providerEventNotifications[index]);
+        }
+      }finally{await api.close();await store.close();}
+    }));
+}
 
 // C35-R5.3: optional contentKinds metadata. Malformed wire content reaches the
 // adapter only as whatever the pinned SDK parser salvages, so this fixture
@@ -1242,47 +1274,88 @@ for(const mode of ['result-exact','result-over']){
       }finally{await api.close();}
     }));
 }
-test('C35-R6.2 completed capture truncation stays explicitly retrievable by the next Controller',{...linux,timeout:30000},()=>
-  withOwnedRun('C35R6-retrieval',async cwd=>{
+test('C35-R7.4 capture counters remain explicitly retrievable after disk reopen',{...linux,timeout:30000},()=>
+  withOwnedRun('C35R7-retrieval',async cwd=>{
+    const directory=join(cwd,'state');
     const endpoint=provider(cwd,'c20r-limit-over',{controllerIntent:'text'});
-    const invocations=[];
-    let probe;
-    let firstAttempt;
-    const wrapped={...endpoint,async invoke(handle,invocation,observe,activity){
-      invocations.push(invocation);
-      const running=endpoint.invoke(handle,invocation,observe,activity);
-      if(invocations.length===2){
-        // The Controller's own scoped ports are only active during its invocation.
-        const directory=invocation.contextAccess.list(0,{attemptId:firstAttempt});
-        const row=directory.kind==='available'?directory.items.find(item=>item.providerRef==='acp-stop'):undefined;
-        probe={
-          automatic:invocation.context.some(item=>item.providerRef==='acp-stop'),
-          directory,
-          record:row?await invocation.contextAccess.fetch(row.ref):undefined,
-        };
-      }
-      return running;
-    }};
-    const {api}=setup({provider:wrapped,profile,maxInvocations:4,invocationTimeoutMs:null});
+    let original=createOperationStateStore(directory);
+    await original.open();
+    const firstRuntime=setup({store:original,provider:endpoint,profile,maxInvocations:4,invocationTimeoutMs:null});
+    let first;
     try{
-      const first=await(await api.submit(request({workspaceContext:{cwd}}))).completion;
+      first=await(await firstRuntime.api.submit(request({workspaceContext:{cwd}}))).completion;
       assert.equal(first.status,'finished');
-      firstAttempt=first.attempts[0].attemptId;
-      const continued=await(await api.resume(first.operationId,{requestId:'next',text:'Continue.',
+      assert.equal(first.assessment.answer,c20rAnswer);
+    }finally{
+      await firstRuntime.api.close();
+      await original.close();
+    }
+    const omitted=JSON.parse(await readFile(join(cwd,'c35r7-omitted-events.json'),'utf8'));
+    const {operationId}=first;
+    const firstAttempt=first.attempts[0].attemptId;
+    first=undefined;
+    original=undefined;
+    const reopened=createOperationStateStore(directory);
+    await reopened.open();
+    const saved=await reopened.load(operationId);
+    const secondEndpoint=provider(cwd,'c20r-limit-reopen',{controllerIntent:'text'});
+    let port, automatic, probeError;
+    const wrapped={...secondEndpoint,async invoke(handle,invocation,observe,activity){
+      port=invocation.contextAccess;
+      automatic=JSON.stringify(invocation.context);
+      try{
+        const query={attemptId:firstAttempt,limit:19,previewBytes:32};
+        const rows=[];
+        let cursor=0;
+        do{
+          const page=port.list(cursor,query);
+          assert.equal(page.kind,'available',page.reason);
+          rows.push(...page.items);
+          cursor=page.nextCursor;
+        }while(cursor);
+        const marker=rows.find(item=>item.providerRef==='acp-output-limit');
+        const stop=rows.find(item=>item.providerRef==='acp-stop');
+        assert.ok(marker&&stop);
+        const capture=await port.fetch(marker.ref);
+        const ending=await port.fetch(stop.ref);
+        assert.equal(capture.kind,'available');
+        assert.equal(ending.kind,'available');
+        assert.equal(capture.item.provenance.kind,'host_transport');
+        assert.equal(capture.item.provenance.sourceId,firstAttempt);
+        assert.equal(ending.item.provenance.kind,'provider_report');
+        assert.equal(ending.item.source,'provider_reported');
+        assert.equal(capture.item.value.acceptedBytes,captureLimit);
+        assert.equal(ending.item.value.historyTruncated,true);
+        assert.equal(ending.item.value.historyOmittedEvents,omitted.length);
+        assert.equal(ending.item.value.historyBytes,captureLimit);
+        assert.equal(ending.item.value.resultTruncated,false);
+        for(const row of rows.filter(item=>item.providerRef?.startsWith('acp-update-'))){
+          const fetched=await port.fetch(row.ref);
+          assert.equal(fetched.kind,'available');
+          assert.equal(omitted.includes(JSON.parse(fetched.item.value.json).toolCallId),false);
+        }
+        const scoped=selected=>bindContextAccess({state:saved,store:reopened,maxBytes:1024*1024,
+          profileId:'primary',attemptId:firstAttempt,isActive:()=>true,selected:new Set(selected)});
+        assert.deepEqual(await scoped([]).fetch(marker.ref),{kind:'unavailable',reason:'denied'});
+        assert.equal((await scoped([marker.ref]).fetch(marker.ref)).kind,'available');
+        assert.deepEqual(await port.fetch(marker.ref,'unrelated'),{kind:'unavailable',reason:'denied'});
+      }catch(error){probeError=error;throw error;}
+      return secondEndpoint.invoke(handle,invocation,observe,activity);
+    }};
+    const {api}=setup({store:reopened,provider:wrapped,profile,idPrefix:'reopened-',maxInvocations:4,invocationTimeoutMs:null});
+    try{
+      const continued=await(await api.resume(operationId,{requestId:'next',text:'Continue.',
         workspaceContext:{cwd}})).completion;
-      assert.equal(continued.status,'finished');
-      assert.ok(probe);
-      // Automatic history does not deliver the provider capture counters.
-      assert.equal(probe.automatic,false);
-      // Explicit scoped retrieval finds and reads the durable counters.
-      assert.equal(probe.directory.kind,'available',probe.directory.reason);
-      const row=probe.directory.items.find(item=>item.providerRef==='acp-stop');
-      assert.ok(row,'acp-stop must remain discoverable by attempt');
-      assert.equal(probe.record.kind,'available');
-      assert.equal(probe.record.item.value.historyTruncated,true);
-      assert.equal(probe.record.item.value.historyOmittedEvents,3);
-      assert.equal(probe.record.item.value.historyBytes,captureLimit);
-    }finally{await api.close();}
+      assert.ifError(probeError);
+      assert.equal(continued.status,'finished',JSON.stringify(continued.attempts.at(-1)?.outcome));
+      assert.ok(port&&automatic);
+      const wire=await readFile(join(cwd,'c35r7-reopened-prompt.txt'),'utf8');
+      for(const delivered of [automatic,wire]){
+        assert.doesNotMatch(delivered,/acp-output-limit|acp-stop|historyOmittedEvents/);
+        assert.match(delivered,/historyBudget/);
+      }
+      assert.equal((await port.fetch('closed-probe')).reason,'closed');
+    }finally{await api.close();await reopened.close();}
   }));
 
 for(const [mode,expected] of [['worker-anonymous','first second 🧪'],['split-surrogate','x'.repeat(100)+'🧪']]){
@@ -2128,3 +2201,47 @@ for(const delivery of ['text','mcp'])test('C34R3 F07 ready native result survive
     assert.equal(decodeSnapshot(encodeSnapshot(saved)).kind,'accepted');
   }finally{unsub?.();await fx.api.close();await store.close();}
 }));
+
+for(const mode of ['error','cancel']){
+  test('C35-R7.4 recorded overflow survives '+mode+' without a normal ACP stop',{...linux,timeout:30000},()=>
+    withOwnedRun('C35R7-overflow-'+mode,async cwd=>{
+      const endpoint=provider(cwd,'c20r-limit-over-'+mode,{controllerIntent:'text'});
+      const directory=join(cwd,'state');
+      const original=createOperationStateStore(directory);
+      await original.open();
+      const marker=Promise.withResolvers();
+      let stop;
+      const wrapped={...endpoint,async invoke(handle,invocation,observe,activity){
+        stop=new AbortController();
+        return endpoint.invoke(handle,{...invocation,signal:AbortSignal.any([invocation.signal,stop.signal])},item=>{
+          observe(item);
+          if(item.ref==='acp-output-limit')marker.resolve();
+        },activity);
+      }};
+      const {api}=setup({store:original,provider:wrapped,profile,maxInvocations:1,invocationTimeoutMs:null});
+      let operationId;
+      try{
+        const submission=await api.submit(request({workspaceContext:{cwd}}));
+        operationId=submission.operation.operationId;
+        if(mode==='cancel'){
+          await marker.promise;
+          stop.abort('client');
+        }
+        const state=await submission.completion;
+        assert.notEqual(state.status,'finished');
+        assert.equal(state.assessment,undefined);
+      }finally{await api.close();await original.close();}
+      const reopened=createOperationStateStore(directory);
+      await reopened.open();
+      try{
+        const state=await reopened.load(operationId);
+        const observations=state.events.flatMap(event=>event.observations??[]);
+        const limit=observations.filter(item=>item.providerRef==='acp-output-limit');
+        assert.equal(limit.length,1);
+        assert.equal(limit[0].value.acceptedBytes,captureLimit);
+        assert.equal(limit[0].value.historyOmittedEvents,undefined);
+        const stopRecord=observations.find(item=>item.providerRef==='acp-stop');
+        if(stopRecord)assert.equal(stopRecord.value.stopReason,'cancelled');
+      }finally{await reopened.close();}
+    }));
+}

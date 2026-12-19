@@ -818,3 +818,45 @@ test('C34R1 A06 shutdown drains owned artifact preparation without admitting a l
     await peer.acquireOperation(id);await peer.releaseOperation(id);
   }finally{release.resolve();await fx.api.close();await Promise.all([store.close(),peer.close()]);}
 }));
+
+test('C35-R7 scoped snapshot remains readable during writer handle close',{timeout:10000},()=>
+  withOwnedRun('C35R7-read-during-release',async directory=>{
+    const {default:fs}=await import('node:fs');
+    const {syncBuiltinESMExports}=await import('node:module');
+    const originalOpen=fs.promises.open;
+    const store=createOperationStateStore(directory);
+    await store.open();
+    const {api}=setup({store,idPrefix:'release-'});
+    const entered=Promise.withResolvers(), proceed=Promise.withResolvers();
+    let released;
+    try{
+      const state=await(await api.submit(request())).completion;
+      const path=operationDirectory(directory,state.operationId);
+      const saved=await store.load(state.operationId);
+      fs.promises.open=async(file,...args)=>{
+        const handle=await originalOpen(file,...args);
+        if(String(file)===path){
+          const close=handle.close.bind(handle);
+          handle.close=async()=>{
+            entered.resolve();
+            await proceed.promise;
+            await close();
+          };
+        }
+        return handle;
+      };
+      syncBuiltinESMExports();
+      await store.acquireOperation(state.operationId,false,false);
+      released=store.releaseOperation(state.operationId);
+      await entered.promise;
+      assert.equal(store.ownsOperation(state.operationId),true);
+      assert.deepEqual(await store.load(state.operationId),saved);
+    }finally{
+      proceed.resolve();
+      fs.promises.open=originalOpen;
+      syncBuiltinESMExports();
+      await released;
+      await api.close();
+      await store.close();
+    }
+  }));

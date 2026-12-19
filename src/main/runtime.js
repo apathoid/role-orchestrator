@@ -187,10 +187,10 @@ export async function openRuntime(options, onStoreOpen) {
         }
       })();
     }
-    const { submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, closeOwnedOperation, subscribeActivity } = coordinator;
+    const { submit, resume, inspect, inspectFinding, findRequest, bindHistoricalResponse, cancel, settleOrphan, closeOwnedOperation, subscribeActivity } = coordinator;
     /** @param {string} operationId */
     const trace = async operationId => operationTrace(await inspect(operationId), redaction);
-    const api = Object.freeze({ submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, closeOwnedOperation, lifecycle, settings,
+    const api = Object.freeze({ submit, resume, inspect, inspectFinding, findRequest, bindHistoricalResponse, cancel, settleOrphan, closeOwnedOperation, lifecycle, settings,
       ownsOperation:store.ownsOperation,
       async inputCapabilities(){
         const entries=await catalog.list();

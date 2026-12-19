@@ -78,7 +78,7 @@ agent()
     if (scenario === 'init-exit') process.exit(1);
     if (scenario === 'c25-limit-before') return { protocolVersion: 1, _meta: { payload: c25OverLimit() } };
     return { protocolVersion: scenario === 'bad-version' ? 2 : 1,
-      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: ['c33r1-bridge-http','c33r1-correction-mcp'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c35r6-mixed-execute' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
+      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: ['c33r1-bridge-http','c33r1-correction-mcp'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario.startsWith('c35r6-mixed-execute') || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
   })
   .onRequest(a.session.new, async ({ params }) => {
     if (scenario === 'c20-silent-session-new') {
@@ -91,7 +91,7 @@ agent()
       mcpUrl=params.mcpServers[0]?.url;
     }
     if (scenario==='c18-text'||scenario==='c32-r1-worker') assert.deepEqual(params.mcpServers,[]);
-    if (scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario === 'c35r6-mixed-execute' || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
+    if (scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario.startsWith('c35r6-mixed-execute') || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
       assert.equal(params.mcpServers[0]?.type, 'http');
       mcpUrl = params.mcpServers[0].url;
     }
@@ -710,7 +710,7 @@ agent()
       await message('post-submission','Native final text is not ControllerIntent');
       return {stopReason:'end_turn'};
     }
-    if (scenario === 'c35r6-mixed-execute') {
+    if (scenario.startsWith('c35r6-mixed-execute')) {
       assert.equal(kind,'controller');
       const portCalls={}; let bytes=0;
       const call=async(id,name,args)=>{
@@ -725,7 +725,7 @@ agent()
         return JSON.parse(payload.result.content[0].text);
       };
       const wrapper='c35r6-mixed-execute';
-      const opened={sessionUpdate:'tool_call',toolCallId:wrapper,title:'execute',kind:'execute',status:'in_progress'};
+      const opened={sessionUpdate:'tool_call',toolCallId:wrapper,title:'execute',kind:'execute',status:'pending'};
       await client.notify(c.session.update,{sessionId,update:opened});
       // Inside one native execute wrapper: two RO reads, an independent local
       // action and a repeated read. None of the port calls publishes a provider
@@ -738,32 +738,43 @@ agent()
       const fetched=await call(2,'evidence_fetch',{ref:own.ref,representation:'value'});
       assert.equal(fetched.kind,'value');
       assert.deepEqual(JSON.parse(fetched.value.json),opened);
-      await writeFile('c35r6-mixed-action.txt','independent action executed once');
+      const progress={sessionUpdate:'tool_call_update',toolCallId:wrapper,status:'in_progress'};
+      await client.notify(c.session.update,{sessionId,update:progress});
+      const effect=()=>appendFile('c35r6-mixed-action.txt','independent action\n');
+      if(!scenario.endsWith('-pure'))await effect();
+      if(scenario.endsWith('-double'))await effect();
       const repeated=await call(3,'evidence_list',{});
-      assert.deepEqual(repeated.items,first.items,'a direct port read adds no provider record');
+      assert.deepEqual(repeated.items.slice(0,first.total),first.items,'direct reads preserve the saved prefix');
+      assert.equal(repeated.total,first.total+1);
+      const query={nativeToolCallId:wrapper,limit:1,previewBytes:64};
+      const firstPage=await call(31,'evidence_list',{query});
+      for(let index=0;index<2;index++)
+        assert.deepEqual(await call(32+index,'evidence_list',{query}),firstPage);
+      const secondPage=await call(34,'evidence_list',{query,cursor:firstPage.nextCursor});
+      assert.equal(firstPage.items[0].ref,own.ref);
+      assert.equal(secondPage.items[0].ref,repeated.items[1].ref);
       const completed={sessionUpdate:'tool_call_update',toolCallId:wrapper,status:'completed',
         content:[{type:'content',content:{type:'text',text:'mixed execute result'}}]};
       await client.notify(c.session.update,{sessionId,update:completed});
       const after=await call(4,'evidence_list',{});
-      assert.equal(after.total,first.total+1);
+      assert.equal(after.total,repeated.total+1);
       const filtered=await call(5,'evidence_list',{query:{nativeToolCallId:wrapper}});
-      assert.equal(filtered.total,2);
-      assert.deepEqual(filtered.items.map(item=>item.native.eventKind),['tool_call','tool_call_update']);
+      assert.equal(filtered.total,3);
+      assert.deepEqual(filtered.items.map(item=>item.native.eventKind),['tool_call','tool_call_update','tool_call_update']);
       assert.ok(filtered.items.every(item=>item.provenance.kind==='provider_tool'&&item.provenance.sourceId===wrapper));
-      const original=await call(6,'evidence_fetch',{ref:filtered.items[1].ref,representation:'value'});
+      const original=await call(6,'evidence_fetch',{ref:filtered.items[2].ref,representation:'value'});
       assert.equal(original.kind,'value');
       assert.deepEqual(JSON.parse(original.value.json),completed);
       const proposal=await call(7,'submit_decision',{intent:{finalAssessment:{
         overall:'complete',answer:'Mixed execute retained',requirements:[{
-          requirementId:'native',status:'fulfilled',observationRefs:[filtered.items[1].ref],
+          requirementId:'native',status:'fulfilled',observationRefs:[filtered.items[2].ref],
         }],
       }}});
       assert.equal(proposal.kind,'proposal_pending');
       await writeFile('c35r6-mixed-execute.json',JSON.stringify({
-        providerEventNotifications:[opened,completed],
-        portCalls,wireBytes:bytes,uniqueSourceRefs:[own.ref,filtered.items[1].ref],
+        providerEventNotifications:[opened,progress,completed],
+        portCalls,wireBytes:bytes,uniqueSourceRefs:filtered.items.map(item=>item.ref),
         directoryTotals:{before:first.total,repeated:repeated.total,after:after.total,filtered:filtered.total},
-        independentActions:1,
       }));
       await message('mixed-final','Native final text is not ControllerIntent');
       return {stopReason:'end_turn'};
@@ -783,6 +794,7 @@ agent()
     }
     if (scenario.startsWith('c20r-')) {
       const mode=scenario.slice('c20r-'.length);
+      if(mode==='limit-reopen')await writeFile('c35r7-reopened-prompt.txt',prompt);
       const answer='# Result\nПроверка 🧪\n{"value":"a\\b"}';
       const json=JSON.stringify({finalAssessment:{overall:'complete',answer}});
       const update=(toolCallId,title='tool',sessionUpdate='tool_call_update')=>client.notify(c.session.update,{sessionId,update:{
@@ -856,7 +868,17 @@ agent()
         await sendTool('pad-final',filler);
         total+=size('pad-final',filler);
         assert.equal(total,limit);
-        if(mode==='limit-over')for(const extra of ['over-1','over-2','over-3'])await sendTool(extra,'crossing');
+        if(mode.startsWith('limit-over')||mode==='limit-reopen'){
+          const omitted=['over-1','over-2','over-3'];
+          for(const extra of omitted)await sendTool(extra,'crossing');
+          await writeFile('c35r7-omitted-events.json',JSON.stringify(omitted));
+          if(mode==='limit-over-error')throw new Error('synthetic failure after overflow');
+          if(mode==='limit-over-cancel'){
+            await writeFile('c20r-ready','');
+            await stop.promise;
+            return {stopReason:'cancelled'};
+          }
+        }
       }else if(mode==='result-exact'||mode==='result-over'){
         // Exact 1 MiB current-result boundary with several native chunks.
         const limit=1024*1024;

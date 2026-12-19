@@ -200,8 +200,9 @@ export function createOperationStateStore(directory,ownership={}){
     },
     async load(id){
       requireOpen();
-      const local=owned.get(id);
-      return local?local.load(id):readScopedOperation(root,id);
+      // A published snapshot remains readable during writer teardown, when
+      // the local handle may already be closed but still registered as owned.
+      return owned.has(id)?readLocalOperation(operationDirectory(root,id),id):readScopedOperation(root,id);
     },
     async list(requestId,namespace){
       requireOpen();

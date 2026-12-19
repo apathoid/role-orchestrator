@@ -52,6 +52,12 @@ export function turnRange(operation,durableId){
   return {start,end:next<0?events.length:next,text,content,continuing};
 }
 
+/** @param {Event} event @param {number} index */
+function eventResponse(event,index){
+  const reply=eventReply(event);
+  return reply&&{index,eventId:event.eventId,reply};
+}
+
 /** @param {Event} event @returns {Reply|undefined} */
 function eventReply(event){
   if(event.kind==='operation.finished')return operationReply({operationId:event.operationId,status:'finished',assessment:event.assessment});
@@ -70,7 +76,7 @@ export function responseBoundary(operation,durableId){
   if(!kind)return;
   for(let i=range.end-1;i>=range.start;i--){
     const event=operation.events[i];
-    if(event.kind===kind)return event.eventId;
+    if(event.kind===kind)return eventResponse(event,i)?.eventId;
   }
 }
 
@@ -80,17 +86,18 @@ export function responseBoundary(operation,durableId){
 export function historicalReply(operation,durableId,responseEventId){
   const range=turnRange(operation,durableId);
   if(!range)return;
-  /** @type {{index:number,reply:Reply}|undefined} */
+  /** @type {{index:number,eventId:string,reply:Reply}|undefined} */
   let candidate;
   for(let i=range.start;i<range.end;i++){
-    const event=operation.events[i],reply=eventReply(event);
+    const event=operation.events[i];
     if(responseEventId!==undefined){
-      if(event.eventId===responseEventId&&reply)return {index:i,reply};
+      if(event.eventId===responseEventId)return eventResponse(event,i);
       continue;
     }
-    if(reply){
+    const response=eventResponse(event,i);
+    if(response){
       if(candidate)return;
-      candidate={index:i,reply};
+      candidate=response;
     }
   }
   return candidate;

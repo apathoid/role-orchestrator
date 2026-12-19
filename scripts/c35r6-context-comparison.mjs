@@ -47,15 +47,20 @@ await withOwnedRun('C35-comparison',async directory=>{
     }finally{await env.api.close();}
   }
   for(const turns of [1,10,25,50,100]){
-    const a=await measure(builds[0],turns),b=await measure(builds[1],turns);
-    for(const key of ['invocations','opens','closes','loads','commits','events'])assert.equal(b.metrics[key],a.metrics[key],key+' at '+turns);
-    assert.deepEqual(b.coverage,a.coverage);
-    assert.ok(b.metrics.contextBytes<=a.metrics.contextBytes);
-    // Charge actual guidance bytes separately; require the data projection gain
-    // to remain independently observable, including the short unused path.
-    assert.ok(b.metrics.promptBytes-b.metrics.instructionBytes<=a.metrics.promptBytes-a.metrics.instructionBytes);
-    if(turns===1){assert.equal(b.metrics.promptBytes-b.metrics.instructionBytes,a.metrics.promptBytes-a.metrics.instructionBytes);assert.equal(b.metrics.projectedAssessments,0);}
-    else assert.ok(b.metrics.projectedAssessments>0&&b.metrics.promptBytes<a.metrics.promptBytes);
-    console.log('C35_DELTA '+JSON.stringify({turns,promptBytes:b.metrics.promptBytes-a.metrics.promptBytes,contextBytes:b.metrics.contextBytes-a.metrics.contextBytes,snapshotWriteBytes:b.metrics.snapshotWriteBytes-a.metrics.snapshotWriteBytes,instructionBytes:b.metrics.instructionBytes-a.metrics.instructionBytes}));
+    const firstBaseline=await measure(builds[0],turns);
+    const firstCandidate=await measure(builds[1],turns);
+    const secondCandidate=await measure(builds[1],turns);
+    const secondBaseline=await measure(builds[0],turns);
+    for(const [a,b] of [[firstBaseline,firstCandidate],[secondBaseline,secondCandidate]]){
+      for(const key of ['invocations','opens','closes','loads','commits','events'])assert.equal(b.metrics[key],a.metrics[key],key+' at '+turns);
+      assert.deepEqual(b.coverage,a.coverage);
+      assert.ok(b.metrics.contextBytes<=a.metrics.contextBytes);
+      // Charge actual guidance bytes separately; require the data projection gain
+      // to remain independently observable, including the short unused path.
+      assert.ok(b.metrics.promptBytes-b.metrics.instructionBytes<=a.metrics.promptBytes-a.metrics.instructionBytes);
+      if(turns===1){assert.equal(b.metrics.promptBytes-b.metrics.instructionBytes,a.metrics.promptBytes-a.metrics.instructionBytes);assert.equal(b.metrics.projectedAssessments,0);}
+      else assert.ok(b.metrics.projectedAssessments>0&&b.metrics.promptBytes<a.metrics.promptBytes);
+      console.log('C35_DELTA '+JSON.stringify({turns,promptBytes:b.metrics.promptBytes-a.metrics.promptBytes,contextBytes:b.metrics.contextBytes-a.metrics.contextBytes,snapshotWriteBytes:b.metrics.snapshotWriteBytes-a.metrics.snapshotWriteBytes,instructionBytes:b.metrics.instructionBytes-a.metrics.instructionBytes}));
+    }
   }
 });

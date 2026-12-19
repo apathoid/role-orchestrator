@@ -425,6 +425,24 @@ export function createOrchestrator(deps) {
     try{return await task();}finally{await releaseIfIdle(operationId);}
   }
 
+  /** Read an exact historical response while excluding a competing producer.
+   * The callback may publish the binding in the session journal only. It must
+   * not call a Coordinator mutation or perform network delivery.
+   * @template T
+   * @param {string} operationId @param {string} requestId
+   * @param {(state:Operation)=>Promise<T>} bind
+   */
+  async function bindHistoricalResponse(operationId,requestId,bind){
+    return serialize(async()=>{
+      requireRunning();
+      if(hasLocalExecutionObligations(operationId))return;
+      return withOperation(operationId,async()=>{
+        const state=await findRequest(requestId,true,operationId);
+        if(state)return bind(state);
+      });
+    });
+  }
+
   /** @param {Operation} state @param {Execution | undefined} execution @param {boolean} [recover] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @param {boolean} [newInput] @returns {Submission} */
   function launch(state, execution, recover = false,workRequestId=state.request.requestId,admission,attachmentAdmission,newInput=false) {
     const signal = new AbortController();
@@ -2591,5 +2609,5 @@ export function createOrchestrator(deps) {
     return inspect(operationId);
   }
 
-  return { submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, closeOwnedOperation, subscribeActivity: activity.subscribe, close };
+  return { submit, resume, inspect, inspectFinding, findRequest, bindHistoricalResponse, cancel, settleOrphan, closeOwnedOperation, subscribeActivity: activity.subscribe, close };
 }

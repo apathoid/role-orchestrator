@@ -1330,7 +1330,7 @@ Actual R5 baseline `936f94b88cc380d133daec4e87547a7f88903c32`; implementation ch
 
 ## C35-R6 — Native acceptance corrections (2026-12-18; engineering verified locally)
 
-Baseline `b919b5f7fba90626e7d0378de5d5d888d40957a9`. R6 refines the C35 evidence for A255–A284 without retiring any earlier requirement. F01–F04 local acceptance numbering maps to C35R6-F01–F04; F04 here is the historical C35-F05 crosswalk. Native evidence from 18 December is user-reported for earlier builds and is recorded separately in NATIVE_ACCEPTANCE; it does not verify this SHA.
+Baseline `b919b5f7fba90626e7d0378de5d5d888d40957a9`. R6 refines the C35 evidence for A255–A284 without retiring any earlier requirement. F01–F04 local acceptance numbering maps to C35R6-F01–F04; R6.4 / C35R6-F03 maps to historical C35-F05. Recovery is R6.3 / C35R6-F04. Native evidence from 18 December is user-reported for earlier builds and is recorded separately in NATIVE_ACCEPTANCE; it does not verify this SHA.
 
 | Criterion | Actual C35-R6 acceptance requirement | Disposition and evidence |
 |---|---|---|
@@ -1344,14 +1344,14 @@ Baseline `b919b5f7fba90626e7d0378de5d5d888d40957a9`. R6 refines the C35 evidence
 | C35R6-E08 | Explicit requests, work page, correction, ranges and original Store content preserved | PASS: no projection in those modes; range fetch is a chunk of the original record; `encodeSnapshot(state)` equals the pre-projection snapshot. |
 | C35R6-E09 | Measured positive saving while small records, order and budget are preserved | PASS: each projection applies only on strictly positive UTF-8 JSON saving (equal size stays literal, one byte projects); order, coverage and budget unchanged; R6-only matched saving 0/88,389/596,319/1,906,073/4,535,973 B at 1/10/25/50/100 turns. |
 | C35R6-E10 | Exact ACP limit, over-limit, omitted counter and result preservation | PASS: actual ACP contract tests for exact-at-limit, multibyte, over-limit with `historyOmittedEvents`, exact and over-limit result, and no partially assembled answer. |
-| C35R6-E11 | Capture visibility, Host packing and result completeness checked separately after reopen | PASS with a stated limit: separate names/locations are asserted and the durable counters are retrievable by the next Controller; automatic delivery of history-truncation counters on a completed attempt remains explicit-retrieval only. |
+| C35R6-E11 | Capture visibility, Host packing and result completeness checked separately after reopen | PASS for the R6 same-runtime retrieval of completed capture counters. Actual disk reopen and rendered input are R7 E14–E15. |
 | C35R6-E12 | Scope, bounded memory and the ordinary path without truncation preserved | PASS: no production change; existing below-limit tests remain; discarded bodies are still not retained. A typed automatic capture summary is left as a separate contract decision. |
-| C35R6-E13 | Boundaries before and after writing the Decision and the answer reproduced for assessment and clarification | PASS: 34 cases at checkpoints a/b/c/d for both series in `tests/integration/c35r6-recovery.test.js`, using real Store refusals or published-without-ACK, no sleep or fabricated state. |
-| C35R6-E14 | Load, new prompt, redelivery and technical resume compared with exact attribution | PASS: same 34 cases, plus multi-turn attribution controls; requestId, responseEventId, questionId and generation are asserted. |
-| C35R6-E15 | No repeated effects, foreign ownership capture or false question matching | PASS: no new dispatch in load/redelivery, resume performs management-only local completion, generations and question identity are bound, and the journal is unchanged after passive paths. |
+| C35R6-E13 | Boundaries before and after writing the Decision and the answer reproduced for assessment and clarification | PASS: 32 checkpoint cases plus two multi-turn controls in `tests/integration/c35-r6-recovery.test.js`, using real Store refusals or published-without-ACK, no sleep or fabricated state. |
+| C35R6-E14 | Load, new prompt, redelivery and technical resume compared with exact attribution | PASS: 32 checkpoint cases and two multi-turn attribution controls; requestId, responseEventId, questionId and generation are asserted. |
+| C35R6-E15 | No repeated effects, foreign ownership capture or false question matching | PASS: no new dispatch in load/redelivery, resume performs management-only local completion, generations and question identity are bound, and the journal is unchanged on passive load. R7 E05–E11 extend cross-connection, exact-recovery and journal-publication coverage. |
 | C35R6-E16 | A decision on answer-loss risk with a contract reference and an executable check | PASS with open product questions: the reproduced behavior matches the ACP/recovery contract and is pinned; boundary healing (A1), ordinary-prompt restoration (A2), reserved Workers during a restored question wait (A3), durability terminology (A4) and redelivery racing live completion (A5) are recorded as unresolved, not closed. |
 | C35R6-E17 | Real requests, native events, primary data and repeated pages counted separately | PASS: the mixed-`execute` fixture reports port calls (`evidence_list` 4, `evidence_fetch` 2, `submit_decision` 1), two provider events, two unique source refs, directory totals and one independent action separately. |
-| C35R6-E18 | Mixed execute, collisions, errors and independent observations preserved | PASS with scope: both wrapper events are retained with distinct refs and provider provenance, direct port calls add no records, the independent action runs once; same-name external collision, error and permission cases remain covered by the existing C18N/ACP suites. |
+| C35R6-E18 | Mixed execute, collisions, errors and independent observations preserved | PASS with scope: both wrapper events are retained with distinct refs and provider provenance, direct port calls add no records, the R6 fixture reported one action and wrote one file. R7 E16 adds the negative control for duplicate effects. Same-name collisions, error and permission cases remain covered by existing suites. |
 | C35R6-E19 | Actual presence or absence of a provable correlation recorded for A283/A284 | PASS as a truthful report: no trusted protocol correlation exists; A283/A284 remain OPEN in the unproven part. No heuristic suppression was added. |
 | C35R6-E20 | Filters, live/history, preview, cursors, sparse pages and original fetch not broken | PASS: full regression plus the existing retrieval matrix (single structured filter, legacy rejection, combined filters, two relatedTo groups, previews, original fetch, cursor transfer, empty intermediate page, late match, historical prefix). |
 | C35R6-E21 | Native evidence reflected per scenario with limits and provenance | PASS for recording: the five 18 December observations are in NATIVE_ACCEPTANCE with their confirmed facts and open parts. They describe earlier builds; post-R6 native checks are UNVERIFIED. |
@@ -1359,7 +1359,37 @@ Baseline `b919b5f7fba90626e7d0378de5d5d888d40957a9`. R6 refines the C35 evidence
 | C35R6-E23 | Static checks, package, regression and Linux PTY pass | PASS locally: `npm run check`, `npm test` 1372/1372 root (14/32/152/1170/4), Linux PTY 16/16, `npm run check:package`, targeted C35 63/63, `git diff --check`. |
 | C35R6-E24 | Reproducible resource and quality comparison before/after, differences explained | PASS: all pinned comparison scripts and resource probes exit 0; the new R6-only matched comparison isolates F01 with identical invocation/Store/event/coverage counts. No token, cache or latency claim is made from the sampled memory and CPU data. |
 | C35R6-E25 | Independent RO Worker reviewed the final changes and material findings were addressed | PENDING in this document: the W4 review is delegated after the final diff; its result and dispositions are reported in the final Assessment. |
-| C35R6-E26 | All five workflows SUCCESS on one exact final SHA | PENDING: the exact final SHA is reported with its five workflow results in the final Assessment; no documentation-only loop records it here. |
+| C35R6-E26 | All five workflows SUCCESS on one exact final SHA | PASS at R6 HEAD `62be24593450bb02e007fd93383fff8fb476c0ad`: [Static](https://github.com/apathoid/role-orchestrator/actions/runs/50315798005), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/50315797965), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/50315798004), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/50315797972), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/50315797960). |
 | C35R6-E27 | Closed defects, limitations, open risks and missing native checks listed separately | PASS: F01 is the only fixed defect; F02/F03/F04 are NO CHANGE with limitations; A1–A5, C35-F05/A283/A284 and all post-R6 native checks are listed as open or UNVERIFIED. |
 
 **R6 evidence boundary:** local engineering verification at the candidate tree is PASS (1372 root tests, 16 Linux PTY, package and static checks, targeted C35 63/63, all pinned comparisons and resource probes, plus the new R6-only comparison). Exact-SHA CI, the independent W4 review and post-change native acceptance are separate obligations. Native evidence supplied on 18 December is retained as user-reported evidence for earlier builds and is not inherited by this SHA.
+
+## C35-R7 — ACP exact response recovery and acceptance
+
+Baseline `62be24593450bb02e007fd93383fff8fb476c0ad`. See [C35 roadmap](../docs/roadmap/C35_CONTEXT_EFFICIENCY_CONTINUITY.md#c35-r7--acp-exact-response-recovery-and-acceptance) and [STATUS](../docs/roadmap/STATUS.md) for run provenance. SDK and synthetic provider results do not imply native acceptance.
+
+| Criterion | Engineering evidence and limits |
+|---|---|
+| C35R7-E01 | Clean start on the requested branch and baseline. R6 CI and comparison baseline verified separately. |
+| C35R7-E02 | Pinned SDK, scoped disk Store, real Coordinator and session journal, independent connections and reopen in `c35-r6-recovery.test.js`. |
+| C35R7-E03 | 32 checkpoint cases plus two multi-turn controls. R7 sequences use separate names. |
+| C35R7-E04 | Baseline RED for F01 at b/c after cancellation and F02 in the owner-first order for both outcomes. Normal completion and reverse order are controls. |
+| C35R7-E05 | b/c/d exact replay, administrative cancellation and reopen preserve the original question with zero new invocations. |
+| C35R7-E06 | Journal compared in full for passive load, first confirmation and repeated delivery, with unchanged Operation snapshots. |
+| C35R7-E07 | Assessment after a later answer, plus replay of the continuation. |
+| C35R7-E08 | Earlier administrative cancellation, foreign-turn event, non-response event, missing ID and changed fingerprint. See existing ACP session-ownership and technical-wait scenarios for related cases. |
+| C35R7-E09 | Before/after-rename faults and EOF on the real journal. Writer guard excludes active producers. |
+| C35R7-E10 | Owner-first delivery uses exactly two readings of the addressed request. A later turn cannot substitute its response. |
+| C35R7-E11 | Direct and raced submission paths, reverse ordering, Stop during refresh, failed read and closed connection at publication. |
+| C35R7-E12 | Same connection with or without prior question delivery, and reopened load. Stored question ID correlates the literal next input without asserting receipt or intent. |
+| C35R7-E13 | Explicit independent new input and addressed continuation. Existing C30-R9/R9.1 tests cover Stop, supersession, orphan settlement, reserved Workers and unknown effects. |
+| C35R7-E14 | Disk reopen, scoped directory traversal, exact fetch, rendered ACP prompt and denied/available/closed access in the provider contracts. |
+| C35R7-E15 | Independent history/result limits, normal stop, provider failure and cancellation in the provider contracts. |
+| C35R7-E16 | Append-only fixture effect count with zero, one and a deliberate duplicate. |
+| C35R7-E17 | Real ACP wrapper notifications and actual MCP requests, repeated first page and cursor continuation. Existing C18N/C35 cases cover filter, collision and sparse-history controls. A283/A284 stay OPEN for unavailable correlation. |
+| C35R7-E18 | Recovery file covered by targeted C35 glob and R6 comparison wired to CI. Execution requires the corresponding workflow job evidence. |
+| C35R7-E19 | R6 crosswalk and 32 + 2 count corrected; ACP, recovery, roadmap and native limitations linked above. |
+| C35R7-E20 | Static, full regression, Linux PTY, package and diff results in STATUS. |
+| C35R7-E21 | Request/Store operation measurements and separate R6 projection and resource comparisons in STATUS. |
+| C35R7-E22 | Exact candidate SHA requires all five push workflows on the same revision. |
+| C35R7-E23 | SDK engineering results, real-client acceptance and PR readiness assessed independently. |

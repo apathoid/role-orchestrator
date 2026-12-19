@@ -479,3 +479,6 @@ The user supplied the observations below from runs made before C35-R6. They are 
 **Post-change native checks (R6):** UNVERIFIED. No matched real-model run at the R6 candidate SHA was performed in this iteration. The targeted checks requested by the brief (natural research plus a separate multi-Finding control, passive load with the same Store before sending a new message, long mixed dialogue, profile switch, rare empty intermediate page) require working native profiles and a client session; the fixture-level engineering results in the C35-R6 roadmap are not a substitute. A scenario that was not run stays UNVERIFIED rather than being inferred from an earlier green run.
 
 The evidence above supports only the named observed facts. It does not establish universal model behavior, complete effect termination, full capture completeness or a comparative efficiency gain.
+
+
+**Post-change native checks (R7):** UNVERIFIED. Repeat the clarification dialogue, Stop followed by a new input, and session load followed by continuation on the candidate build. A separate exact-redelivery run requires a client that sends the same RO request ID and fingerprint. Keep earlier user-reported observations attributed to their original builds. Run publication faults only in the synthetic SDK stand.

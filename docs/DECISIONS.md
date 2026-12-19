@@ -361,3 +361,10 @@ For an interruption after an accepted Decision, keep the existing lifecycle sema
 **Recorded alternatives / open questions:** healing a recoverable but unfixed response boundary from load/redelivery/resume (A1); restoring a missing final/waiting on an ordinary prompt before binding new input (A2); launching preserved reserved Workers during a restored question wait (A3); visible-versus-acknowledged durability terminology (A4); redelivery racing live completion (A5). These need a product decision; the current behavior is pinned by tests rather than declared closed.
 
 **Limits:** the projection optimizes only automatic post-packing presentation and does not change raw history, snapshots, canonical refs, explicit materializations or packing priorities. Native comprehension of a jointly projected Decision and Assessment remains a native-acceptance question, not established by byte tests.
+
+
+### C35-R7 · Confirm exact ACP redelivery in the existing session journal
+
+The accepted turn and its response events come from the Operation journal. The confirmed association belongs to the existing session journal and is written only on an explicit exact retry when there is one proved candidate. A later input seals its predecessor. Otherwise use the existing scoped writer without maintenance to exclude a competing producer while confirming the binding. A confirmed ID missing entirely from the already-read Operation permits one addressed reread. A visible journal rename is weaker than an acknowledged binding. Delivery and human visibility remain separate facts.
+
+Load stays passive and technical resume retains its management semantics. Confirming from load or resume would change their guarantees. Selecting the first or last event after multiple transitions could invent the original response. Waiting or polling for a producer would change duplicate admission semantics. This resolves the explicit-redelivery parts of R6 A1/A5. A2/A3 and any stronger delivery acknowledgement remain open.
