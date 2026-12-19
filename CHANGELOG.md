@@ -1,5 +1,7 @@
 # Changelog
 
+- C35-R8: confirm a response ID published during exact ACP redelivery and preserve authorized artifact and accepted attachment reads during scoped writer release.
+
 - C35-R7: confirm a uniquely recoverable ACP response on exact redelivery, preserve it across later cancellation and refresh a stale Operation snapshot once if a confirmed response ID is missing. Add SDK recovery races, disk-reopen capture checks, observable execute effects and the R6 comparison to CI.
 
 - C35-R6 native-acceptance corrections: compose automatic Controller history as Assessment projection first, then Finding projection, so one accepted Decision carrying both Findings and a final Assessment delivers a single complete Assessment body addressed to that Decision while preserving refs, provenance, positions, completeness, original fetch and legacy behavior. ACP capture boundaries (exact 1 MiB, multibyte, over-limit counters, independent result truncation, explicit next-Controller retrieval), the mixed native `execute` retrieval case and the post-Decision recovery boundaries are pinned by actual tests with NO CHANGE to the existing limits and lifecycle semantics. Retrieval mirror suppression remains unimplemented because no trusted protocol correlation exists. Native evidence from 18 December is recorded as user-reported for earlier builds; exact-SHA CI, independent review and post-change native checks are separate. No PR or merge.

@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C35-R8 — ACP recovery and artifact read stability
+
+- Branch `feature/context-efficiency-continuity`, baseline `a5b2f35932045a7ce12617726e96c70b76c5b3bd`. The two controlled baseline failures and their candidate checks are reproducible with `node scripts/c35r8-recovery-comparison.mjs` in the pinned Nix devShell. See the [sole acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c35-r8--acp-recovery-and-artifact-read-stability).
+- The initial SDK repeat returned refusal at R7 after the original producer confirmed the response ID and the Operation was administratively cancelled. R8 confirms that ID in the bounded recheck and returns the original question on the first repeat. The Store baseline reported closed for an otherwise valid typed artifact while its writer handle closed. R8 yields the same scoped bytes via the temporary reader, including accepted embedded content in an SDK session/load.
+- Exact final SHA workflow results and native coverage are tracked separately from baseline and local fixtures. A283/A284 and C35-F05 remain open.
+
 
 ## C35-R7 — ACP exact response recovery and acceptance
 

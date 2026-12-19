@@ -1393,3 +1393,30 @@ Baseline `62be24593450bb02e007fd93383fff8fb476c0ad`. See [C35 roadmap](../docs/r
 | C35R7-E21 | Request/Store operation measurements and separate R6 projection and resource comparisons in STATUS. |
 | C35R7-E22 | Exact candidate SHA requires all five push workflows on the same revision. |
 | C35R7-E23 | SDK engineering results, real-client acceptance and PR readiness assessed independently. |
+
+
+## C35-R8 — ACP recovery and artifact read stability
+
+| ID | Status | Evidence |
+| --- | --- | --- |
+| C35R8-E01 | PASS | Branch and remote baseline confirmed. Pinned Node 24.21.0 and ACP SDK 2.12.1. Lock files preserved. |
+| C35R8-E02 | PASS | `scripts/c35r8-recovery-comparison.mjs` compares both disk-backed RED races on R7 and GREEN on the candidate. |
+| C35R8-E03 | PASS | `c35-r6-recovery.test.js`, R8 late response ID on initial, continuation and busy paths. |
+| C35R8-E04 | PASS | R8 continuation plus R7 fixed response after a newer generation and R6 attribution controls. |
+| C35R8-E05 | PASS | R8 matched comparison and R7 recovery cost inventory, including stale snapshots and the fixed-ID path. |
+| C35R8-E06 | PASS | R7 ambiguity, corrupt ID, competing recovery and request identity controls. |
+| C35R8-E07 | PASS | R8 Stop at recheck and R7 existing journal publication faults, disconnect and cancellation controls. |
+| C35R8-E08 | PASS | R8 matched read/commit/Invocation counts, unchanged journal and cancelled Operation after reopening. |
+| C35R8-E09 | PASS | `operation-store.test.js`, R8 held writer handle close with original snapshot and typed artifact receipt. |
+| C35R8-E10 | PASS | R8 full and offset fetch with provenance and bytes. `context-chunks.test.js` covers multi-chunk paging. |
+| C35R8-E11 | PASS | R8 restricted/closed/budget controls, C30 scoped legacy and retention cases and context range integrity regression. |
+| C35R8-E12 | PASS | Held close, concurrent release, blocked peer acquisition and reacquisition in the R8 Store fixture. |
+| C35R8-E13 | PASS | `host-acp.test.js`, accepted embedded image and real SDK session/load during release, exact bytes and ordered blocks. |
+| C35R8-E14 | PASS | Held read across close, version change verification, matched writer cache I/O and existing cache integrity controls. |
+| C35R8-E15 | PASS | Matched R7/R8 comparison with logical ACP counts and artifact I/O, handle, elapsed and process-memory samples. |
+| C35R8-E16 | PASS | Full regression and pinned ACP capture, R6 projection and R4 retrieval comparisons. A283/A284 remain open. |
+| C35R8-E17 | PASS | SDK Stop after final send starts permits the already initiated response. Exact replay and Operation remain unchanged. |
+| C35R8-E18 | PASS | ACP and Store contract updates, changelog, roadmap, STATUS and this matrix. |
+| C35R8-E19 | UNVERIFIED | Final regression, static, PTY, package and comparison results tracked in STATUS. |
+| C35R8-E20 | UNVERIFIED | Requires all five successful workflows for the final pushed SHA. |
+| C35R8-E21 | OPEN | Native SDK evidence and its limits are tracked independently. Zed and broader N35 acceptance remain unverified. |

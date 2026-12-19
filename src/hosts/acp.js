@@ -179,7 +179,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   /** Short session-local mutation; callback is synchronous and operates on
    * the latest journal. No provider, discovery or replay under SQLite lock.
    * @param {string} sessionId @param {(current:Session)=>void} change
-   * @param {{create?:Session,confirm?:boolean,accepted?:boolean}} [options] @returns {Promise<Session>}
+   * @param {{create?:Session,confirm?:boolean|((current:Session)=>boolean),accepted?:boolean}} [options] @returns {Promise<Session>}
    */
   async function mutate(sessionId,change,options={}){
     const previous=sessionWrites.get(sessionId)??Promise.resolve();
@@ -195,7 +195,8 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         const before=JSON.stringify(current);
         change(current);
         if(connection.signal.aborted&&!options.accepted)throw invalid('ACP connection closed');
-        if(options.create||JSON.stringify(current)!==before||options.confirm){
+        if(options.create||JSON.stringify(current)!==before||
+          (typeof options.confirm==='function'?options.confirm(current):options.confirm)){
           try{
             await writeFile(temporary,JSON.stringify(current),{mode:0o600,flag:'wx',flush:true});
             await rename(temporary,file);
@@ -248,7 +249,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
    * Accepted association/boundary publication may finish after disconnect:
    * it does not admit work or require an open runtime Store.
    * @param {Session} session @param {Session['requests'][number]} request
-   * @param {{eventId:string,check:()=>void}} [recovery]
+   * @param {{eventId?:string,check:()=>void}} [recovery]
    */
   async function recordAccepted(session,request,recovery){
     recovery?.check();
@@ -259,6 +260,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       recovery?.check();
       if(recovery&&(existing.operationId!==request.operationId||!latest.operations.includes(request.operationId)))
         throw invalid('Historical response request membership changed');
+      if(recovery&&recovery.eventId===undefined)return;
       attach(latest,existing,request.operationId);
       if(existing.progressDisplay===undefined)existing.progressDisplay=request.progressDisplay;
       if(request.responseEventId!==undefined){
@@ -266,7 +268,9 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         existing.responseEventId=request.responseEventId;
       }
       if(recovery&&existing.responseEventId===undefined)existing.responseEventId=recovery.eventId;
-    },{confirm:true,accepted:!recovery});
+    },{confirm:recovery&&recovery.eventId===undefined
+      ? latest=>latest.requests.some(item=>item.requestId===request.requestId&&item.responseEventId!==undefined)
+      : true,accepted:!recovery});
     const confirmed=current.requests.find(item=>item.requestId===request.requestId);
     if(confirmed?.responseEventId!==undefined)request.responseEventId=confirmed.responseEventId;
   }
@@ -282,19 +286,25 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       throw invalid('Historical response request association is unavailable');
     await recordAccepted(session,request);
     check();
-    if(request.responseEventId!==undefined){
+    const fixedReply=async()=>{
+      const eventId=request.responseEventId;
+      if(eventId===undefined)return;
       // A newer session-journal acknowledgement can race a stale Operation
       // read. Refresh only when the exact ID is absent from the whole snapshot.
-      if(operation.events.some(event=>event.eventId===request.responseEventId))
-        return historicalReply(operation,durableId,request.responseEventId);
+      if(operation.events.some(event=>event.eventId===eventId))
+        return historicalReply(operation,durableId,eventId);
       const refreshed=await storedTurn(session.sessionId,request,session);
       check();
-      return refreshed&&historicalReply(refreshed,durableId,request.responseEventId);
-    }
+      return refreshed&&historicalReply(refreshed,durableId,eventId);
+    };
+    if(request.responseEventId!==undefined)return fixedReply();
     const candidate=historicalReply(operation,durableId);
-    if(!candidate||request.targetOperationId===undefined)return candidate;
+    if(request.targetOperationId===undefined)return candidate;
+    let enteredBind=false;
     /** @param {typeof operation} current */
     const bind=async current=>{
+      enteredBind=true;
+      operation=current;
       check();
       const range=turnRange(current,durableId);
       if(!range||range.continuing!==(request.targetOperationId!==null)||
@@ -312,12 +322,28 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       if(!exact)return;
       await recordAccepted(session,request,{eventId:exact.eventId,check});
       check();
-      return historicalReply(current,durableId,request.responseEventId);
     };
     // A later accepted input seals the historical range. The current turn
     // needs the scoped writer check to exclude an unfinished producer.
-    if(observedRange.end<operation.events.length)return bind(operation);
-    return api.bindHistoricalResponse?.(operation.operationId,durableId,bind);
+    let busy;
+    if(candidate){
+      try{
+        if(observedRange.end<operation.events.length)await bind(operation);
+        else await api.bindHistoricalResponse?.(operation.operationId,durableId,bind);
+      }catch(error){
+        if(enteredBind||journalIssue(error)!=='STATE_STORE_IN_USE')throw error;
+        busy=error;
+      }
+    }
+    check();
+    // The original producer may have pinned its reply since the first journal
+    // read. Confirm that exact binding without choosing a new candidate.
+    if(request.responseEventId===undefined)await recordAccepted(session,request,{check});
+    check();
+    if(request.responseEventId===undefined&&busy)throw busy;
+    const confirmed=await fixedReply();
+    if(!confirmed&&busy)throw busy;
+    return confirmed;
   }
 
   /** @param {import('../application/configuration/user-settings.js').UserSettingsView} view

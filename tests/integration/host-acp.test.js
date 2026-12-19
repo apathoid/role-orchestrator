@@ -5262,3 +5262,83 @@ test('C35-R2 pending ACP question survives a delayed original Worker receipt and
     },
   });
 });
+
+test('C35-R8 session/load renders accepted user payload while its writer closes',{timeout:30000},()=>
+  withOwnedRun('C35R8-user-payload-release',async cwd=>{
+    const {default:fs}=await import('node:fs');
+    const {syncBuiltinESMExports}=await import('node:module');
+    const {openRuntime}=await import('../../src/main/runtime.js');
+    const {renderOrderedTurn}=await import('../../src/adapters/acp/input.js');
+    const {serveAcp}=await import('../../src/hosts/acp.js');
+    const {userAttachments}=await import('../../src/application/user-content.js');
+    const agentPath=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+    const config=await fixture(cwd,{
+      providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[agentPath,'controller']}}},
+      plugins:[],storage:{directory:'state',artifactRetention:{maxAgeMs:0,maxBytes:0}},
+    });
+    const directory=join(cwd,'state'), closing=Promise.withResolvers(), proceed=Promise.withResolvers();
+    const runtime=await openRuntime({configuration:await readFile(config,'utf8'),stateDirectory:directory,configurationDirectory:cwd});
+    const original=fs.promises.open;
+    const links=[];
+    async function connect(){
+      const channel=new TransformStream(), input=new TransformStream(), messages=[];
+      const host=serveAcp(runtime.api,directory,ndJsonStream(channel.writable,input.readable),
+        'compact','inline',(id,turn,signal,onOmitted)=>
+          renderOrderedTurn(turn,ref=>runtime.api.readUserPayload(id,ref),undefined,signal,onOmitted),await runtime.api.inputCapabilities());
+      const remote=client().onNotification(c.session.update,({params})=>messages.push(params.update))
+        .connect(ndJsonStream(input.writable,channel.readable));
+      links.push({host,remote});
+      await initialize(remote.agent);
+      return {agent:remote.agent,messages};
+    }
+    let pending;
+    try{
+      let arm=true;
+      fs.promises.open=async(file,...args)=>{
+        const handle=await original(file,...args);
+        const path=String(file);
+        if(arm&&/^operations-v2\/[a-f0-9]{64}$/u.test(path.slice(directory.length+1))){
+          const close=handle.close.bind(handle);
+          handle.close=async()=>{
+            if(arm){
+              arm=false;
+              closing.resolve();
+              await proceed.promise;
+            }
+            await close();
+          };
+        }
+        return handle;
+      };
+      syncBuiltinESMExports();
+      const first=await connect();
+      const {sessionId}=await first.agent.request(a.session.new,{cwd,mcpServers:[]});
+      const bytes=Buffer.from([1,2,3,4]);
+      const blocks=[{type:'text',text:'before'},{type:'image',mimeType:'image/png',data:bytes.toString('base64')},{type:'text',text:'after'}];
+      pending=first.agent.request(a.session.prompt,{sessionId,prompt:blocks,_meta:{roleOrchestrator:{requestId:'image'}}});
+      void pending.catch(()=>{});
+      await Promise.race([closing.promise,pending.then(()=>assert.fail('Expected held operation close'))]);
+      const journalPath=join(directory,'sessions-v2',sessionId,'journal.json');
+      const journal=await readFile(journalPath,'utf8');
+      const id=JSON.parse(journal).requests[0].operationId;
+      const snapshot=await runtime.api.inspect(id);
+      assert.equal(snapshot.status,'finished',JSON.stringify(snapshot.waiting));
+      const image=userAttachments(snapshot).find(item=>item.kind==='image');
+      assert.ok(image?.payload);
+      assert.deepEqual(await runtime.api.readUserPayload(id,image.ref),bytes);
+      const second=await connect();
+      await second.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+      assert.deepEqual(second.messages.filter(item=>item.sessionUpdate==='user_message_chunk').map(item=>item.content),blocks);
+      assert.equal(await readFile(journalPath,'utf8'),journal);
+      proceed.resolve();
+      assert.equal((await pending).stopReason,'end_turn');
+    }finally{
+      proceed.resolve();
+      fs.promises.open=original;
+      syncBuiltinESMExports();
+      await Promise.allSettled([pending]);
+      for(const {host,remote} of links){remote.close();host.connection.close();}
+      await Promise.all(links.map(({host})=>host.drain()));
+      await runtime.close();
+    }
+  }));

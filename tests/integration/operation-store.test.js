@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { withOwnedRun } from '../../scripts/owned-run.mjs';
 import { createOperationStateStore, operationDirectory, readInitialOperationId } from '../../src/adapters/state/operation-store.js';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
+import { bindContextAccess } from '../../src/application/context-access.js';
 import { setup, final } from '../fixtures/application.js';
 import { request, outcome } from '../fixtures/core.js';
 import { snapshotFiles } from '../fixtures/state-layout.js';
@@ -819,23 +820,96 @@ test('C34R1 A06 shutdown drains owned artifact preparation without admitting a l
   }finally{release.resolve();await fx.api.close();await Promise.all([store.close(),peer.close()]);}
 }));
 
-test('C35-R7 scoped snapshot remains readable during writer handle close',{timeout:10000},()=>
+test('C35-R8 scoped snapshot and artifacts remain readable during writer handle close',{timeout:10000},()=>
   withOwnedRun('C35R7-read-during-release',async directory=>{
     const {default:fs}=await import('node:fs');
     const {syncBuiltinESMExports}=await import('node:module');
     const originalOpen=fs.promises.open;
-    const store=createOperationStateStore(directory);
-    await store.open();
-    const {api}=setup({store,idPrefix:'release-'});
+    const producer=createOperationStateStore(directory),store=createOperationStateStore(directory);
+    await Promise.all([producer.open(),store.open()]);
+    const bytes=Buffer.alloc(512*1024,7);
+    let ref;
+    const {api}=setup({store:producer,idPrefix:'release-',context:{captureMaxBytes:bytes.length},async respond(invocation){
+      ref=await invocation.contextAccess.captureArtifact(bytes);
+      assert.ok(ref);
+      return final(invocation);
+    }});
+    const peer=createOperationStateStore(directory);
+    await peer.open();
     const entered=Promise.withResolvers(), proceed=Promise.withResolvers();
-    let released;
+    let released, inFlight, pauseArtifact=false, captureWriterHandle=false;
+    const artifactEntered=Promise.withResolvers(), artifactProceed=Promise.withResolvers();
     try{
       const state=await(await api.submit(request())).completion;
+      await api.close();
+      await producer.close();
       const path=operationDirectory(directory,state.operationId);
       const saved=await store.load(state.operationId);
+      const receipt=saved.events.flatMap(event=>event.observations??[]).find(item=>item.ref===ref);
+      assert.ok(receipt?.artifact);
+      ref=receipt.artifact;
+      const id=state.operationId;
+      const port=(selected,isActive=()=>true,maxBytes=2*1024*1024)=>bindContextAccess({
+        state:saved,store,maxBytes,profileId:'primary',attemptId:'reader',selected,
+        isActive,newId:()=>'reader-item',now:()=>1,receive(){},
+      });
+      const checkFetch=async()=>{
+        const access=port();
+        const full=await access.fetch(receipt.ref);
+        assert.equal(full.kind,'available');
+        assert.deepEqual(full.bytes,bytes);
+        assert.deepEqual(full.item.provenance,receipt.provenance);
+        const range=await access.fetch(receipt.ref,undefined,{offset:2});
+        assert.equal(range.kind,'chunk');
+        assert.deepEqual(Buffer.from(range.base64,'base64'),bytes.subarray(2));
+        assert.deepEqual(range.item.provenance,receipt.provenance);
+        assert.equal(range.offset,2);
+        assert.equal(range.totalBytes,bytes.length);
+        assert.equal(range.nextOffset,undefined);
+      };
+      const checkArtifact=async reader=>{
+        assert.deepEqual(await reader.readArtifact(ref,bytes.length,id),{kind:'available',bytes});
+        assert.deepEqual(await reader.readArtifactSlice(ref,1,3,id),{kind:'available',bytes:bytes.subarray(1,4)});
+        assert.equal(await reader.artifactPresence(ref,id),'present');
+      };
+      const artifactPath=join(path,'artifact-'+ref.ref.slice(7)+'.blob');
+      const io={artifactOpens:0,artifactCloses:0,reads:0,bytesRead:0,directoriesOpened:0,directoriesClosed:0};
+      const measure=async(label,work)=>{
+        const start=performance.now(), before={...io};
+        const result=await Promise.allSettled([work()]);
+        const delta=Object.fromEntries(Object.keys(io).map(key=>[key,io[key]-before[key]]));
+        if(process.env.RO_C35R8_MEASURE)console.log('C35R8_STORE '+JSON.stringify({
+          phase:label,rssBytes:process.memoryUsage().rss,heapBytes:process.memoryUsage().heapUsed,result:result[0].reason?.reason??result[0].status,elapsedMs:performance.now()-start,...delta,
+        }));
+        assert.equal(delta.artifactOpens,delta.artifactCloses);
+        assert.equal(delta.directoriesOpened,delta.directoriesClosed);
+        return {error:result[0].reason,delta};
+      };
       fs.promises.open=async(file,...args)=>{
         const handle=await originalOpen(file,...args);
-        if(String(file)===path){
+        if(String(file)===artifactPath){
+          io.artifactOpens++;
+          const read=handle.read.bind(handle),close=handle.close.bind(handle);
+          handle.read=async(...parameters)=>{
+            if(pauseArtifact){
+              pauseArtifact=false;
+              artifactEntered.resolve();
+              await artifactProceed.promise;
+            }
+            const result=await read(...parameters);
+            io.reads++;
+            io.bytesRead+=result.bytesRead;
+            return result;
+          };
+          handle.close=async()=>{await close();io.artifactCloses++;};
+        }
+        if(String(file)===path&&released){
+          io.directoriesOpened++;
+          const close=handle.close.bind(handle);
+          handle.close=async()=>{await close();io.directoriesClosed++;};
+        }
+        if(String(file)===path&&captureWriterHandle){
+          captureWriterHandle=false;
           const close=handle.close.bind(handle);
           handle.close=async()=>{
             entered.resolve();
@@ -846,17 +920,74 @@ test('C35-R7 scoped snapshot remains readable during writer handle close',{timeo
         return handle;
       };
       syncBuiltinESMExports();
+      captureWriterHandle=true;
       await store.acquireOperation(state.operationId,false,false);
+      const sample=async reader=>{
+        await checkArtifact(reader);
+        for(const offset of [4,8,16]){
+          assert.deepEqual(await reader.readArtifactSlice(ref,offset,3,id),
+            {kind:'available',bytes:bytes.subarray(offset,offset+3)});
+        }
+      };
+      const open=await measure('open writer',()=>sample(store));
+      assert.ifError(open.error);
+      assert.equal(open.delta.bytesRead,bytes.length,'the second range hits the writer cache');
+      // An inode replacement forces verification even when bytes are unchanged.
+      const temporary=artifactPath+'.replacement';
+      await fs.promises.writeFile(temporary,bytes);
+      await fs.promises.rename(temporary,artifactPath);
+      pauseArtifact=true;
+      inFlight=store.readArtifactSlice(ref,1,3,id);
+      void inFlight.catch(()=>{});
+      await Promise.race([artifactEntered.promise,inFlight.then(()=>assert.fail('Expected full verification after inode replacement'))]);
       released=store.releaseOperation(state.operationId);
       await entered.promise;
       assert.equal(store.ownsOperation(state.operationId),true);
       assert.deepEqual(await store.load(state.operationId),saved);
+      await assert.rejects(peer.acquireOperation(id,false,false),error=>error.code==='STATE_STORE_IN_USE');
+      const historical=await measure('peer reader',()=>sample(peer));
+      assert.ifError(historical.error);
+      const during=await measure('held release',()=>sample(store));
+      if(!during.error){
+        await assert.rejects(store.acquireOperation(id,false,false),error=>error.code==='STATE_STORE_IN_USE');
+        assert.deepEqual(await port(new Set()).fetch(receipt.ref),{kind:'unavailable',reason:'denied'});
+        assert.deepEqual(await port(undefined,()=>false).fetch(receipt.ref),{kind:'unavailable',reason:'closed'});
+        const duplicateRelease=store.releaseOperation(id);
+        try{
+          await checkFetch();
+          assert.deepEqual(await port(undefined,()=>true,65536).fetch(receipt.ref),{kind:'unavailable',reason:'budget'});
+        }finally{
+          proceed.resolve();
+          await duplicateRelease;
+        }
+      }
+      proceed.resolve();
+      await released;
+      artifactProceed.resolve();
+      assert.deepEqual(await inFlight,{kind:'available',bytes:bytes.subarray(1,4)});
+      await checkArtifact(store);
+      assert.equal(store.ownsOperation(id),false);
+      await peer.acquireOperation(id,false,false);
+      await checkArtifact(peer);
+      await assert.rejects(store.acquireOperation(id,false,false),error=>error.code==='STATE_STORE_IN_USE');
+      await peer.releaseOperation(id);
+      await store.acquireOperation(id,false,false);
+      const reacquired=await measure('reacquired',()=>sample(store));
+      assert.ifError(reacquired.error);
+      assert.equal(reacquired.delta.bytesRead,bytes.length);
+      assert.ifError(during.error);
+      await store.close();
+      await assert.rejects(store.readArtifact(ref,bytes.length,id),error=>error.reason==='closed');
     }finally{
       proceed.resolve();
+      artifactProceed.resolve();
+      await Promise.allSettled([inFlight]);
       fs.promises.open=originalOpen;
       syncBuiltinESMExports();
       await released;
       await api.close();
+      await producer.close();
       await store.close();
+      await peer.close();
     }
   }));

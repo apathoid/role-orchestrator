@@ -24,3 +24,5 @@ Use deterministic fault/actual receiving-boundary tests, matched resource/compar
 
 
 **C35-R7 active correction:** R7.0–R7.6, C35R7-E01–E23. Baseline `62be24593450bb02e007fd93383fff8fb476c0ad`. Preserve the two existing journals, exact turn identity, provider authority and R6 joint history projection. Confirm unambiguous exact ACP redelivery, bound stale-snapshot recovery and verify capture after disk reopen. See the [C35 roadmap](C35_CONTEXT_EFFICIENCY_CONTINUITY.md#c35-r7--acp-exact-response-recovery-and-acceptance) and the acceptance matrix. No PR, merge, C36 or changes to `collect_codex_usage.py`.
+
+**C35-R8 correction:** R8.0–R8.5 on `a5b2f35932045a7ce12617726e96c70b76c5b3bd`. Confirm response IDs published during exact redelivery and allow scoped readers during writer release. See the [R8 roadmap](C35_CONTEXT_EFFICIENCY_CONTINUITY.md#c35-r8--acp-recovery-and-artifact-read-stability) and [acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c35-r8--acp-recovery-and-artifact-read-stability). No PR, merge, release or C36.

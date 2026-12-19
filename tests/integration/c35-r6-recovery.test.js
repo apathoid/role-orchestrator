@@ -40,7 +40,7 @@ const settings = async () => ({
  *   c - operation.finished/operation.waiting commit published, ACK withheld
  *   normal - no injection
  */
-async function createLink({ directory, cwd, kind, idPrefix, mode, sessionId, accepted, later, beforeReply, afterBoundary, configureApi }) {
+async function createLink({ directory, cwd, kind, idPrefix, mode, sessionId, accepted, later, beforeReply, afterBoundary, configureApi, outgoing }) {
   const store = createOperationStateStore(directory);
   await store.open();
   let fail = mode !== 'normal';
@@ -82,7 +82,7 @@ async function createLink({ directory, cwd, kind, idPrefix, mode, sessionId, acc
   });
   const api = { ...fx.api, configurationRef: 'test-config', settings };
   configureApi?.(api);
-  const out = new TransformStream();
+  const out = new TransformStream(outgoing);
   const input = new TransformStream();
   const messages = [];
   const host = serveAcp(api, directory, ndJsonStream(out.writable, input.readable), 'compact', 'inline');
@@ -847,4 +847,170 @@ test('C35-R7.1 two callers competing to pin the same unbound reply converge',{ti
     assert.deepEqual(await readJournal(sessionId),pinned);
     assert.deepEqual(await loadState(operationId),prefix);
     assert.equal(left.fx.invocations.length+right.fx.invocations.length,0);
+  }));
+
+for(const variant of ['initial','continuation','busy','stop']){
+test('C35-R8 late response ID during '+variant,{timeout:30000},()=>
+  withOwnedRun('C35R8-late-id',async cwd=>{
+    const directory=join(cwd,'state'), kind=kinds[1], links=[];
+    const open=async options=>{
+      const link=await createLink({directory,cwd,kind,accepted:kind.accepted,later:kind.later,mode:'normal',...options});
+      links.push(link);
+      return link;
+    };
+    const committed=Promise.withResolvers(), publish=Promise.withResolvers();
+    const binding=Promise.withResolvers(), verify=Promise.withResolvers();
+    let original, repeat, writer, journalConfirmations=0;
+    const {default:fs}=await import('node:fs');
+    const {syncBuiltinESMExports}=await import('node:module');
+    const originalOpen=fs.promises.open;
+    const continuation=variant==='continuation';
+    const input=continuation?'next input':'initial input';
+    try{
+      const first=await open({idPrefix:'first-',configureApi(api){
+        const method=continuation?'resume':'submit';
+        const invoke=api[method];
+        api[method]=async(...args)=>{
+          const submission=await invoke(...args);
+          return {...submission,completion:submission.completion.then(async state=>{
+            committed.resolve(state);
+            await publish.promise;
+            return state;
+          })};
+        };
+      }});
+      const {sessionId}=await first.remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+      const journal=async()=>JSON.parse(await readFile(join(directory,'sessions-v2',sessionId,'journal.json'),'utf8'));
+      if(continuation)assert.equal((await prompt(first.remote.agent,sessionId,'prior question')).stopReason,'end_turn');
+      original=prompt(first.remote.agent,sessionId,input,exact);
+      void original.catch(()=>{});
+      const waiting=await committed.promise;
+      const {operationId}=waiting;
+      assert.equal(waiting.status,'waiting');
+      const eventId=waiting.events.findLast(event=>event.kind===kind.boundary).eventId;
+      assert.equal((await journal()).requests.at(-1).responseEventId,undefined);
+      const second=await open({idPrefix:'second-',sessionId,configureApi(api){
+        const bind=api.bindHistoricalResponse;
+        api.bindHistoricalResponse=async(...args)=>{
+          binding.resolve();
+          await verify.promise;
+          return bind(...args);
+        };
+      }});
+      const mark=second.messages.length;
+      if(process.env.RO_C35R8_MEASURE&&variant==='initial'){
+        fs.promises.open=async(file,...args)=>{
+          const handle=await originalOpen(file,...args);
+          if(String(file)===join(directory,'sessions-v2',sessionId)&&args[0]==='r'){
+            const sync=handle.sync.bind(handle);
+            handle.sync=async()=>{await sync();journalConfirmations++;};
+          }
+          return handle;
+        };
+        syncBuiltinESMExports();
+      }
+      const counters={...second.counters};
+      repeat=prompt(second.remote.agent,sessionId,input,exact);
+      void repeat.catch(()=>{});
+      await binding.promise;
+      assert.equal((await journal()).requests.at(-1).responseEventId,undefined);
+      publish.resolve();
+      assert.equal((await original).stopReason,'end_turn');
+      assert.ok(texts(first.messages).includes(continuation?kind.later:kind.accepted));
+      const pinned=await journal();
+      assert.equal(pinned.requests.at(-1).responseEventId,eventId);
+      await first.fx.api.cancel(operationId);
+      const cancelled=await first.fx.api.inspect(operationId);
+      assert.equal(cancelled.status,'cancelled');
+      assert.ok(cancelled.events.some(event=>event.eventId===eventId));
+      if(variant==='busy'){
+        writer=createOperationStateStore(directory);
+        await writer.open();
+        await writer.acquireOperation(operationId,false,false);
+      }
+      if(variant==='stop')await second.remote.agent.notify(a.session.cancel,{sessionId});
+      verify.resolve();
+      const result=await repeat;
+      const delivered=texts(second.messages.slice(mark));
+      // The fixture includes one producer confirmation between the two reads.
+      if(process.env.RO_C35R8_MEASURE&&variant==='initial'){
+        console.log('C35R8_ACP '+JSON.stringify({
+          stopReason:result.stopReason,loads:second.counters.loads-counters.loads,
+          lists:second.counters.lists-counters.lists,commits:second.counters.commits-counters.commits,
+          providerCalls:second.counters.providerCalls,invocations:second.fx.invocations.length,
+          journalConfirmations,journalChanges:Number(JSON.stringify(await journal())!==JSON.stringify(pinned)),
+          replyBytes:Buffer.byteLength(delivered),
+        }));
+      }
+      // The fixed-ID control must work even when the first repeat fails.
+      assert.equal((await prompt(second.remote.agent,sessionId,input,exact)).stopReason,'end_turn');
+      assert.equal(result.stopReason,variant==='stop'?'cancelled':'end_turn');
+      assert.equal(delivered,variant==='stop'?'':continuation?kind.later:kind.accepted);
+      assert.equal(texts(second.messages.slice(mark)),delivered+(continuation?kind.later:kind.accepted));
+      assert.equal(second.counters.commits,counters.commits);
+      assert.equal(second.counters.providerCalls,0);
+      assert.equal(first.counters.providerCalls,continuation?2:1);
+      assert.deepEqual(await journal(),pinned);
+      await second.close();
+      const reopened=await open({idPrefix:'reopen-',sessionId});
+      const reopenMark=reopened.messages.length;
+      assert.equal((await prompt(reopened.remote.agent,sessionId,input,exact)).stopReason,'end_turn');
+      assert.equal(texts(reopened.messages.slice(reopenMark)),continuation?kind.later:kind.accepted);
+      assert.deepEqual(await reopened.fx.api.inspect(operationId),cancelled);
+      assert.deepEqual(await journal(),pinned);
+      assert.equal(reopened.counters.providerCalls,0);
+    }finally{
+      fs.promises.open=originalOpen;
+      syncBuiltinESMExports();
+      publish.resolve();
+      verify.resolve();
+      await Promise.allSettled([original,repeat]);
+      await writer?.close();
+      await Promise.all(links.map(link=>link.close()));
+    }
+  }));
+}
+
+
+test('C35-R8 Stop during SDK publication preserves an already accepted historical send',{timeout:30000},()=>
+  withOwnedRun('C35R8-stop-at-publication',async cwd=>{
+    const directory=join(cwd,'state'), kind=kinds[1];
+    const first=await createLink({directory,cwd,kind,idPrefix:'first-',accepted:kind.accepted,mode:'normal'});
+    const entered=Promise.withResolvers(), proceed=Promise.withResolvers();
+    let reader, pending, armed=false;
+    try{
+      const {sessionId}=await first.remote.agent.request(a.session.new,{cwd,mcpServers:[]});
+      assert.equal((await prompt(first.remote.agent,sessionId,'initial input',exact)).stopReason,'end_turn');
+      const journalPath=join(directory,'sessions-v2',sessionId,'journal.json');
+      const journal=await readFile(journalPath,'utf8');
+      const id=JSON.parse(journal).requests[0].operationId;
+      const before=await first.fx.api.inspect(id);
+      reader=await createLink({directory,cwd,kind,idPrefix:'reader-',mode:'normal',sessionId,outgoing:{
+        async transform(bytes,controller){
+          if(armed&&Buffer.from(bytes).toString().includes(kind.accepted)){
+            armed=false;
+            entered.resolve();
+            await proceed.promise;
+          }
+          controller.enqueue(bytes);
+        },
+      }});
+      const mark=reader.messages.length;
+      armed=true;
+      pending=prompt(reader.remote.agent,sessionId,'initial input',exact);
+      void pending.catch(()=>{});
+      await Promise.race([entered.promise,pending.then(()=>assert.fail('Expected final update to enter transport'))]);
+      assert.equal(texts(reader.messages.slice(mark)),'');
+      await reader.remote.agent.notify(a.session.cancel,{sessionId});
+      proceed.resolve();
+      assert.equal((await pending).stopReason,'end_turn');
+      assert.equal(texts(reader.messages.slice(mark)),kind.accepted);
+      assert.deepEqual(await reader.fx.api.inspect(id),before);
+      assert.equal(await readFile(journalPath,'utf8'),journal);
+      assert.equal(reader.counters.providerCalls+reader.counters.commits,0);
+    }finally{
+      proceed.resolve();
+      await Promise.allSettled([pending]);
+      await Promise.all([first.close(),reader?.close()]);
+    }
   }));
