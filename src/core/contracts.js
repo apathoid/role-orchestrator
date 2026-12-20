@@ -1,4 +1,5 @@
 import { findings } from './finding.js';
+import {contextPositionFields,historyDirectoryQuery,historyListCursor,historyCursorHint} from './directory-query.js';
 import { arrayOf, count, decode, id, invalid, jsonValue, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 
 /**
@@ -90,13 +91,11 @@ const followupFields = record({ requestId: id, text, content:optional(arrayOf(co
 /** @type {import('./decode.js').Decoder<ReturnType<typeof followupFields>>} */
 export const followup=(input,path)=>{const value=followupFields(input,path);validateSegments(value,path);return value;};
 /** A Controller continuation is an instruction for the next invocation, not a new Action kind. */
-const contextPositionFields = { revision: count, index: count };
 // These are annotations of the existing object-branch error, not new
 // rejection conditions. The position fields and their checks remain shared.
 const referenceForm = 'a non-empty reference string or an object {revision, index} (non-negative safe integers)';
 const referencePosition = record(contextPositionFields, 'A reference may be ' + referenceForm + '.');
-const cursorPosition = record(contextPositionFields,
-  'Omit the cursor where optional or use 0 for a fresh traversal; use {revision, index} (non-negative safe integers) for a journal-prefix traversal. Other non-negative safe integers decode for legacy Decisions but are not valid retrieval cursors.');
+const cursorPosition = record(contextPositionFields,historyCursorHint);
 const selectionPosition = record(contextPositionFields,
   'A selection may be ' + referenceForm + ', or an object {ref, offset} where ref has either reference form and offset is a non-negative safe integer.');
 /** Journal-prefix page cursor. Legacy nonzero numbers decode for persisted Decisions;
@@ -122,8 +121,11 @@ function contextSelectionKey(ref) {
 }
 /** @param {unknown} input @param {string} path */
 const contextRequest = (input, path) => {
-  const value = record({ refs: optional(contextReferences), cursor: optional(historyCursor), workCursor: optional(historyCursor) })(input, path);
-  if ((!value.refs || value.refs.length === 0) && value.cursor === undefined && value.workCursor === undefined) {
+  const value = record({ refs: optional(contextReferences), cursor: optional(historyListCursor), query:optional(historyDirectoryQuery),workCursor: optional(historyCursor) })(input, path);
+  const bound=typeof value.cursor==='object'&&'queryKey' in value.cursor;
+  if(bound&&!value.query)invalid(path+'.query','the original directory query for this cursor');
+  if(value.query&&value.cursor!==undefined&&value.cursor!==0&&!bound)invalid(path+'.cursor','0 or the returned query-bound cursor');
+  if ((!value.refs || value.refs.length === 0) && value.cursor === undefined && value.query===undefined && value.workCursor === undefined) {
     invalid(path, 'nonempty refs and/or cursor');
   }
   if (value.refs && new Set(value.refs.map(contextSelectionKey)).size !== value.refs.length) {

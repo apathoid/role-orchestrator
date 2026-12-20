@@ -5,7 +5,7 @@ import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, workerAuthorityWithdrawn } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
 import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory, publicationContextItems } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
@@ -253,12 +253,12 @@ export function createOrchestrator(deps) {
     }
   }
 
-  /** @param {Operation} state @param {EventData<Event>} data @param {readonly import('../core/ports.js').UserPayload[]} [payloads] */
-  async function transition(state, data,payloads) {
-    const event = /** @type {Event} */ ({
+  /** @param {Operation} state @param {EventData<Event>} data @param {readonly import('../core/ports.js').UserPayload[]} [payloads] @param {string} [finalSourceCandidate] */
+  async function transition(state, data,payloads,finalSourceCandidate) {
+    let event = /** @type {Event} */ ({
       ...data, operationId: state.operationId, eventId: ids.newId(), receivedAt: clock.now(),
     });
-    let result = applyEvent(state, event);
+    let result = applyEvent(state, event, finalSourceCandidate);
     if (result.kind === 'rejected') throw new OrchestrationError(result.reason.code, 'Invalid transition: ' + data.kind);
     if (result.kind === 'duplicate') {
       // A visible cancellation can follow a failed commit acknowledgement.
@@ -271,6 +271,12 @@ export function createOrchestrator(deps) {
         if(failure)throw failure.error;
       }
       return result.state;
+    }
+
+    // Retry/diagnostics must use the exact enriched event admitted by the reducer.
+    if (event.kind === 'operation.finished') {
+      const admitted = result.state.events.at(-1);
+      if (admitted?.kind === 'operation.finished') event = admitted;
     }
 
     // Only the authoritative reducer can admit a mutation. Retain the old
@@ -419,8 +425,26 @@ export function createOrchestrator(deps) {
     try{return await task();}finally{await releaseIfIdle(operationId);}
   }
 
-  /** @param {Operation} state @param {Execution | undefined} execution @param {boolean} [recover] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @returns {Submission} */
-  function launch(state, execution, recover = false,workRequestId=state.request.requestId,admission,attachmentAdmission) {
+  /** Read an exact historical response while excluding a competing producer.
+   * The callback may publish the binding in the session journal only. It must
+   * not call a Coordinator mutation or perform network delivery.
+   * @template T
+   * @param {string} operationId @param {string} requestId
+   * @param {(state:Operation)=>Promise<T>} bind
+   */
+  async function bindHistoricalResponse(operationId,requestId,bind){
+    return serialize(async()=>{
+      requireRunning();
+      if(hasLocalExecutionObligations(operationId))return;
+      return withOperation(operationId,async()=>{
+        const state=await findRequest(requestId,true,operationId);
+        if(state)return bind(state);
+      });
+    });
+  }
+
+  /** @param {Operation} state @param {Execution | undefined} execution @param {boolean} [recover] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @param {boolean} [newInput] @returns {Submission} */
+  function launch(state, execution, recover = false,workRequestId=state.request.requestId,admission,attachmentAdmission,newInput=false) {
     const signal = new AbortController();
     // The attachment fence survives foreground completion; the exact Turn
     // fence does not. Background Workers may still be authorized after it.
@@ -456,7 +480,7 @@ export function createOrchestrator(deps) {
           return finishAcceptedAssessment(await settleOrphans(current));
         });
       }
-      const lookups = recover ? await recoverAttempts(state.operationId, signal.signal, execution) : undefined;
+      const lookups = recover ? await recoverAttempts(state.operationId, signal.signal, execution,newInput) : undefined;
       if (recover && !signal.signal.aborted) {
         const restored = await serialize(async()=>{
           const current=await inspect(state.operationId);
@@ -570,8 +594,8 @@ export function createOrchestrator(deps) {
     });
   }
 
-  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @returns {Promise<Submission>} */
-  async function resume(operationId, input, accepted,ownedOnly=false,workRequestId,admission,attachmentAdmission) {
+  /** @param {string} operationId @param {unknown} [input] @param {(id: string) => void} [accepted] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] @param {AbortSignal} [admission] @param {AbortSignal} [attachmentAdmission] @param {number} [targetGeneration] @param {string|null} [targetCancellationId] @returns {Promise<Submission>} */
+  async function resume(operationId, input, accepted,ownedOnly=false,workRequestId,admission,attachmentAdmission,targetGeneration,targetCancellationId) {
     if (input === undefined) {
       return serialize(async () => {
         requireRunning();
@@ -668,17 +692,34 @@ export function createOrchestrator(deps) {
       // continuation before acquisition. No maintenance until checked again.
       const {duplicate,prepared,follow}=store.acquireOperation?await checkInput(state):checked;
       if(duplicate)return activeSubmission(state);
+      if(targetGeneration!==undefined&&state.generation!==targetGeneration)
+        throw new OrchestrationError('STORE_CONFLICT','Operation generation changed; send a new request');
+      if(targetCancellationId!==undefined&&targetCancellationId!==(state.events.findLast(event=>event.kind==='operation.cancelled')?.eventId??null))
+        throw new OrchestrationError('STORE_CONFLICT','Operation cancellation boundary changed; send a new request');
       const question = state.waiting?.kind === 'question' ? state.waiting : undefined;
       if (follow.questionId !== question?.questionId) {
         throw new OrchestrationError('INVALID_PROPOSAL', 'Question is missing, closed or belongs to another operation', '$.questionId');
+      }
+      if(state.status==='cancelled'){
+        authorizeOperationManagement(state);
+        // Old foreground/Worker callbacks must have passed their cancellation
+        // boundary before the pending map can be reused. Late receipt writers
+        // retain their original identities and do not by themselves block input.
+        if(running.has(operationId)||workers.get(operationId)?.size)
+          throw new OrchestrationError('STORE_UNAVAILABLE','Cancelled execution cleanup is not yet confirmed');
       }
       const execution = await resolveExecution(follow.workspaceContext ?? workspaceContextFor(state), follow.controllerProfile ?? controllerProfileFor(state), {
         explicit:follow.userSettings, inherited:follow.replaceSettings ? undefined : acceptedSettingsFor(state)?.overrides,
       });
       requireAdmission(admission);
+      if(state.status==='cancelled'){
+        requireAdmission(attachmentAdmission);
+        const allowed=authority.authorize(state.authorityRef,execution.profile.profileId);
+        if(allowed!=='ALLOWED')throw new OrchestrationError(allowed,'Continuation is outside the active grant');
+      }
       const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },prepared.payloads);
       notifyAccepted(accepted, operationId);
-      return launch(next,execution,true,workRequestId??follow.requestId,admission,attachmentAdmission);
+      return launch(next,execution,true,workRequestId??follow.requestId,admission,attachmentAdmission,true);
       },ownedOnly);
     });
   }
@@ -702,7 +743,7 @@ export function createOrchestrator(deps) {
       attempt.actionId !== attempt.attemptId && attempt.status === 'reserved' &&
       attempt.dispatchCertainty === 'not_sent' && !attempt.cancellation).map(attempt => attempt.attemptId));
     for (const event of state.events) {
-      if (event.kind === 'operation.finished') candidates.clear();
+      if (event.kind === 'operation.finished'||event.kind==='operation.cancelled') candidates.clear();
       // A current, unsent Worker reservation is already accepted execution
       // work, regardless of how the model selected it (including a dependency).
       // Its journal position must still belong to this execution lifecycle.
@@ -785,12 +826,7 @@ export function createOrchestrator(deps) {
    * the marked ordinary Controller stop. Do not rescan the history for each.
    * @param {Operation} state */
   function controllerBoundary(state){
-    const index=state.status==='active'?state.events.findLastIndex(event=>event.kind==='controller.responded'||
-      event.kind==='controller.invalid_proposal'||event.kind==='operation.continued'||
-      event.kind==='operation.waiting'||event.kind==='operation.finished'||event.kind==='operation.cancelled'||
-      (event.kind==='attempt.reserved'&&event.actionId===event.attemptId)||
-      (event.kind==='attempt.outcome'&&event.controllerStop)):-1;
-    return {index,last:index<0?undefined:state.events[index]};
+    return state.status==='active'?controllerJournalBoundary(state.events):{index:-1,last:undefined};
   }
 
   /** Derive only an applicable missing waiting transition. An old orphan
@@ -858,6 +894,9 @@ export function createOrchestrator(deps) {
         terminal.add(event.outcome.attemptId);
         const actionId=reserved.get(event.outcome.attemptId);
         if(actionId!==undefined)closed.add(actionId);
+      }else if(event.kind==='operation.cancelled'){
+        for(const id of known)closed.add(id);
+        relevant.clear();reserved.clear();terminal.clear();
       }else if(event.kind==='operation.finished'){
         // Finished work is not automatically restored. Keep historical
         // identity and closure facts for an explicit later selection.
@@ -873,11 +912,21 @@ export function createOrchestrator(deps) {
       return last.decision.finalAssessment;
   }
 
+  /** Record provenance only when the exact admitted source is demonstrable.
+   * Missing provenance is not a new finalization gate.
+   * @param {Operation} state @param {import('../core/contracts.js').Assessment} assessment
+   * @param {string | undefined} sourceDecisionId
+   */
+  function finishAssessment(state, assessment, sourceDecisionId) {
+    return transition(state,{kind:'operation.finished',assessment},undefined,sourceDecisionId);
+  }
+
   /** @param {Operation} state */
   async function finishAcceptedAssessment(state) {
-    const assessment = acceptedFinalAssessment(state);
+    const boundary = controllerBoundary(state);
+    const assessment = acceptedFinalAssessment(state,boundary);
     if (!assessment || state.attempts.some(attempt=>attempt.status!=='terminal') || workers.get(state.operationId)?.size) return state;
-    return transition(state,{kind:'operation.finished',assessment});
+    return finishAssessment(state,assessment,boundary.last?.kind==='controller.responded'?boundary.last.decision.decisionId:undefined);
   }
 
   /** @param {Operation} state @param {boolean} [recoverWorkers] @param {boolean} [prefixConfirmed] */
@@ -933,8 +982,19 @@ export function createOrchestrator(deps) {
     return current;
   }
 
-  /** @param {string} operationId @param {AbortSignal} stop @param {Execution} execution */
-  async function recoverAttempts(operationId, stop, { catalog }) {
+  /** Last generation whose execution authority ended at an Operation cancellation.
+   * @param {Operation} state */
+  function cancelledGeneration(state){
+    const boundary=state.events.findLastIndex(event=>event.kind==='operation.cancelled');
+    if(boundary<0)return -1;
+    let generation=state.generation;
+    for(let index=boundary+1;index<state.events.length;index++)
+      if(state.events[index].kind==='operation.continued'||state.events[index].kind==='operation.recovered')generation--;
+    return generation;
+  }
+
+  /** @param {string} operationId @param {AbortSignal} stop @param {Execution} execution @param {boolean} [newInput] */
+  async function recoverAttempts(operationId, stop, { catalog },newInput=false) {
     const state = await serialize(async () => {
       const current = await inspect(operationId);
       if(stop.aborted)return current;
@@ -946,9 +1006,20 @@ export function createOrchestrator(deps) {
       // is for continuing work, not a prerequisite for this local transition.
       return stop.aborted ? settled : finishAcceptedAssessment(settled);
     });
+    // A fresh input continues the journal, not cancelled execution. Do not
+    // repeatedly sweep unknowns from closed generations. Explicit recovery
+    // retains its original scope; explicit no-effect retry can check its own
+    // exact predecessor below.
+    const boundary=newInput?cancelledGeneration(state):-1;
+    const unknown=state.attempts.filter(attempt=>attempt.outcome?.terminal==='unknown'&&attempt.generation>boundary);
+    return enrichAttempts(state,stop,catalog,unknown);
+  }
+
+  /** @param {Operation} state @param {AbortSignal} stop @param {Execution['catalog']} catalog @param {readonly import('../core/operation.js').Attempt[]} unknown */
+  async function enrichAttempts(state,stop,catalog,unknown){
+    const operationId=state.operationId;
     /** @type {Map<string, LookupStatus>} */
     const lookups = new Map();
-    const unknown = state.attempts.filter(attempt => attempt.outcome?.terminal === 'unknown');
     if (state.status==='finished' || !unknown.length || stop.aborted) return lookups;
     const signal = AbortSignal.any([stop, shuttingDown.signal]);
     /** @type {PromiseWithResolvers<Lookup>} */
@@ -1033,6 +1104,7 @@ export function createOrchestrator(deps) {
         const state=await inspect(operationId);
         authorizeOperationManagement(state);
         if(state.status==='cancelled'&&state.cancellation==='orphaned'){
+          if(state.generation!==generation)throw new OrchestrationError('STORE_CONFLICT','Operation generation changed; send a new request');
           // Visible rename is not a durable acknowledgement. Confirm the
           // exact current revision under the writer without preparation,
           // maintenance, new events or execution authority.
@@ -1576,7 +1648,15 @@ export function createOrchestrator(deps) {
         ? workerRequestHash({handoff, action, context:workerContext,
           instructions:workerInstructions, skillInstructions, attachments,
           requiredCapabilities:[...requiredCapabilities],approvalMode}) : undefined;
-      retryKey(state, requestHash);
+      let retryState=state;
+      if(action?.retryBasis==='no_effect'&&action.retryOf){
+        const prior=state.attempts.find(item=>item.attemptId===action.retryOf);
+        if(prior?.outcome?.terminal==='unknown'&&prior.generation<=cancelledGeneration(state)){
+          await withinDeadline(enrichAttempts(state,signal,catalog,[prior]));
+          retryState=await serialize(()=>inspect(state.operationId));
+        }
+      }
+      retryKey(retryState, requestHash);
       if (requiredCapabilities.size) {
         signal.throwIfAborted();
         const capabilities = selectedProfile.capabilities ?? (await withinDeadline(executor.describe())).capabilities;
@@ -1837,7 +1917,7 @@ export function createOrchestrator(deps) {
         });
         // Both views borrow the existing accepted observation array. Neither
         // discovers native capabilities or writes a second evidence journal.
-        const evidenceAccess = bindLiveEvidenceAccess({observations, isActive});
+        const evidenceAccess = bindLiveEvidenceAccess({observations, isActive, scopeId:JSON.stringify([state.operationId,attemptId]),attemptId});
         const preflightIntent = !handoff
           ? bindControllerPreflight({
             requestId: dispatched.request.requestId, attachments: userAttachments(dispatched), events: dispatched.events,
@@ -2305,7 +2385,14 @@ export function createOrchestrator(deps) {
         code: 'INVALID_PROPOSAL', path: '$.cancellations', expected: 'ids of previously admitted actions',
       }) };
     }
-    const admissions = admitActions(known, decision.additions);
+    const attempted=new Set(state.attempts.map(attempt=>attempt.actionId));
+    const unavailable=new Set();
+    // Only dependencies actually proposed need a withdrawal proof; do not
+    // rescan the journal for every historically admitted Action.
+    const unattemptedDependencies=new Set(decision.additions.flatMap(action=>action.dependsOn.map(edge=>edge.actionId)).filter(id=>!attempted.has(id)));
+    for(const id of unattemptedDependencies)
+      if(workerAuthorityWithdrawn(state.events,id) || decision.cancellations.includes(id))unavailable.add(id);
+    const admissions = admitActions(known, decision.additions,unavailable);
     const newlyAdmitted = admissions.flatMap(item => item.kind === 'accepted' ? [item.action] : []);
     const actions = new Map([...known, ...newlyAdmitted].map(action => [action.actionId, action]));
     const rejected = new Set(admissions.flatMap(item => item.kind === 'rejected' ? [item.actionId] : []));
@@ -2322,7 +2409,14 @@ export function createOrchestrator(deps) {
         }) };
       }
       waitingFor.add(actionId);
-      if (action && !rejected.has(actionId)) selected.push(action);
+      if (action && !rejected.has(actionId)) {
+        // A terminal receipt is still a usable dependency/result. An
+        // unstarted withdrawn Action is not a pending execution target.
+        if(!terminals.has(actionId)&&(workerAuthorityWithdrawn(state.events,actionId)||
+          (decision.cancellations.includes(actionId)&&!attempted.has(actionId)&&!decision.finalAssessment)))
+          return {error:/** @type {FieldError} */({code:'INVALID_PROPOSAL',path:'$.waitPolicy.targets',expected:'a pending authorized action or a recorded terminal result'})};
+        selected.push(action);
+      }
     }
     const newResult = state.events.some((event, index) => index + 1 > decision.contextCursor && event.kind === 'attempt.outcome' &&
       state.attempts.some(attempt => attempt.attemptId === event.outcome.attemptId && waitingFor.has(attempt.actionId)));
@@ -2360,9 +2454,10 @@ export function createOrchestrator(deps) {
         });
       const next = await serialize(async () => {
         const current=await inspect(operationId);
-        const stopController=current.status==='active'&&response.outcome.terminal!=='completed';
+        const stale=stop.aborted||current.generation!==reserved.state.generation;
+        const stopController=!stale&&current.status==='active'&&response.outcome.terminal!=='completed';
         let state=await transition(current,{...ordinaryReceipt(current,response),...(stopController&&{controllerStop:/** @type {const} */(true)})});
-        if (state.status === 'active' && response.outcome.terminal !== 'completed') {
+        if (!stale && state.status === 'active' && response.outcome.terminal !== 'completed') {
           state = await technicalWait(state, {
             code: response.outcome.diagnostics[0]?.code ?? 'PROTOCOL_ERROR',
             operationId, attemptId, actionId: attemptId, effect: response.outcome.effect, dispatchCertainty: response.certainty,
@@ -2370,7 +2465,7 @@ export function createOrchestrator(deps) {
           });
         }
         state = await response.recordLate(state);
-        if (state.status !== 'active') return state;
+        if (stale||state.status !== 'active') return state;
         // Text parsing facts are supplied only by the adapter; structured
         // ProviderPort results still use the authoritative Decision decoder.
         /** @type {ReturnType<typeof decodeDecision>} */
@@ -2462,7 +2557,7 @@ export function createOrchestrator(deps) {
               // authority, but cannot settle any still-live Attempt.
               if (assessment && !live.size && (!value.waitPolicy || !round.selected.some(action =>
                 !state.attempts.some(attempt => attempt.actionId === action.actionId && attempt.status === 'terminal') &&
-                acceptedWorkerAllowed(state, action.actionId)))) return transition(state, { kind: 'operation.finished', assessment });
+                acceptedWorkerAllowed(state, action.actionId)))) return finishAssessment(state, assessment, value.decisionId);
               if (assessment && value.waitPolicy && acceptedFinalAssessment(state)) {
                 // All admitted attempts were terminal before the Decision.
                 // Any remaining task here is technical cleanup, not work the
@@ -2497,6 +2592,7 @@ export function createOrchestrator(deps) {
         const threshold = decisionRecovery(rejectedState).thresholdRejection;
         return threshold ? technicalWait(rejectedState, decisionRecoveryReason(rejectedState, threshold)) : rejectedState;
       }).finally(() => releaseAttempt(attemptId));
+      if(stop.aborted)return next;
       if (next.status !== 'active') {
         if (controllerFailureWaiting(next)) {
           await runRecoveredWorkers(next, pending, execution, lookups);
@@ -2513,5 +2609,5 @@ export function createOrchestrator(deps) {
     return inspect(operationId);
   }
 
-  return { submit, resume, inspect, inspectFinding, findRequest, cancel, settleOrphan, closeOwnedOperation, subscribeActivity: activity.subscribe, close };
+  return { submit, resume, inspect, inspectFinding, findRequest, bindHistoricalResponse, cancel, settleOrphan, closeOwnedOperation, subscribeActivity: activity.subscribe, close };
 }

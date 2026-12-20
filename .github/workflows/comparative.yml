@@ -44,6 +44,24 @@ jobs:
         run: nix develop --no-update-lock-file --command node scripts/c33r1-contract-comparison.mjs
       - name: C34-R1 matched knowledge, persistence and retrieval comparison
         run: nix develop --no-update-lock-file --command node --expose-gc scripts/c34r1-knowledge-comparison.mjs
+      - name: C35 matched ordinary continuation and context projection
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c35-context-comparison.mjs
+      - name: C35-R1 review baseline and retrieval wire comparison
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c35r1-review-comparison.mjs
+      - name: C35-R2 historical traversal review-baseline comparison
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c35r2-review-comparison.mjs
+      - name: C35-R3 matched pre-removal retrieval cost and functional equivalence
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c35r3-retrieval-comparison.mjs
+      - name: C35-R3 pinned pre-removal vs candidate schema and retrieval resource comparison
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c35r3-review-comparison.mjs
+      - name: C35-R4 matched full-request anchor and combined retrieval resources
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c35r4-resource-comparison.mjs
+      - name: C35-R6 matched Controller context comparison
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c35r6-context-comparison.mjs
+      - name: C35-R7 matched ACP recovery comparison
+        run: nix develop --no-update-lock-file --command node scripts/c35r7-acp-recovery-comparison.mjs
+      - name: C35-R8 matched ACP recovery and Store lifecycle comparison
+        run: nix develop --no-update-lock-file --command node scripts/c35r8-recovery-comparison.mjs
       - name: Verify committed lock files unchanged
         if: always()
         run: git diff --exit-code -- flake.lock package-lock.json

@@ -3,3 +3,4 @@ result
 result-*
 *.tgz
 release-artifacts/
+.direnv

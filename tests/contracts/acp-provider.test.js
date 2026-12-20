@@ -11,10 +11,14 @@ import { Readable, Writable } from 'node:stream';
 import { agent, client, methods, ndJsonStream, PROTOCOL_VERSION, DEFAULT_MAX_MESSAGE_BYTES } from '@agentclientprotocol/sdk';
 import { startCliProcess } from '../../src/adapters/cli/owned-process.js';
 import { createAcpProvider, createAuthorityGrant, createPermissionBroker } from '../../src/main/index.js';
+import { extractedContentKinds } from '../../src/adapters/acp/provider.js';
+import { receiveProviderObservation } from '../../src/core/observation.js';
 import { createAcpRelay } from '../../src/hosts/acp-relay.js';
 import { createActivityStream } from '../../src/application/activity.js';
 import { setup, final } from '../fixtures/application.js';
 import { createCatalog } from '../../src/application/configuration/catalog.js';
+import { createOperationStateStore } from '../../src/adapters/state/operation-store.js';
+import { bindContextAccess } from '../../src/application/context-access.js';
 import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
 import { request } from '../fixtures/core.js';
 import { decodeDecision } from '../../src/core/contracts.js';
@@ -905,11 +909,180 @@ test('C18N.8 actual ACP SDK accepted native observation is discoverable in-turn 
       assert.equal(native.native.kind,'read');
       assert.deepEqual(native.native.inheritedFields,['kind']);
       assert.equal(state.assessment.requirements[0].observationRefs[0],native.ref);
+      assert.deepEqual(native.native.contentKinds,['content']);
+      assert.equal(native.native.namespace,'native-fixture');
+      const retained=state.events.flatMap(e=>e.kind==='attempt.outcome'?e.observations??[]:[]);
+      for(const id of ['c35-echo-29','c35-echo-30','c35-same-name-external'])assert.ok(retained.some(o=>o.native?.nativeToolCallId===id));
       assert.ok(state.events.flatMap(e=>e.kind==='attempt.outcome'?e.observations??[]:[])
         .some(o=>o.provenance?.sourceId==='after-warning'),
         'native tools remain available after preflight warning');
     }finally{await api.close();}
   }));
+
+// C35-R6.4: one native execute wrapper carrying several RO requests plus an
+// independent action. Every reflected provider event is retained; direct port
+// calls add no provider records. No heuristic attribution is applied.
+async function assertSingleExecuteEffect(cwd){
+  const effects=(await readFile(join(cwd,'c35r6-mixed-action.txt'),'utf8')).trimEnd().split('\n');
+  assert.equal(effects.length,1,'expected exactly one independent effect');
+  assert.equal(effects[0],'independent action');
+}
+
+for(const variant of ['', '-pure', '-double']){
+  test('C35-R7.4 execute evidence and effects ' + (variant||'mixed'), { ...linux, timeout: 30000 }, () =>
+    withOwnedRun('C35R7-execute', async cwd => {
+      const endpoint=provider(cwd,'c35r6-mixed-execute'+variant,{mcpBridge:true,controllerIntent:'prefer_mcp'});
+      const store=createOperationStateStore(join(cwd,'state'));
+      await store.open();
+      const {api}=setup({store,provider:endpoint,profile,maxInvocations:1});
+      try{
+        const state=await (await api.submit(request({workspaceContext:{cwd}}))).completion;
+        assert.equal(state.status,'finished',JSON.stringify(state.events.slice(-4)));
+        assert.equal(state.assessment.answer,'Mixed execute retained');
+        const observations=state.events.flatMap(e=>e.kind==='attempt.outcome'?e.observations??[]:[]);
+        const mirrored=observations.filter(o=>o.native?.nativeToolCallId==='c35r6-mixed-execute');
+        assert.equal(mirrored.length,3);
+        assert.deepEqual(mirrored.map(o=>o.native.status),['pending','in_progress','completed']);
+        assert.ok(mirrored.every(o=>o.provenance.kind==='provider_tool'&&o.provenance.sourceId==='c35r6-mixed-execute'));
+        assert.equal(new Set(mirrored.map(o=>o.ref)).size,3);
+        const report=JSON.parse(await readFile(join(cwd,'c35r6-mixed-execute.json'),'utf8'));
+        assert.deepEqual(report.portCalls,{evidence_list:8,evidence_fetch:2,submit_decision:1});
+        assert.equal(report.providerEventNotifications.length,3);
+        assert.deepEqual(report.uniqueSourceRefs,mirrored.map(o=>o.ref));
+        assert.deepEqual(report.directoryTotals,{before:1,repeated:2,after:3,filtered:3});
+        if(variant==='-double')await assert.rejects(assertSingleExecuteEffect(cwd),/exactly one independent effect/);
+        else if(variant==='-pure')await assert.rejects(access(join(cwd,'c35r6-mixed-action.txt')),{code:'ENOENT'});
+        else await assertSingleExecuteEffect(cwd);
+
+        const saved=await store.load(state.operationId);
+        const attemptId=saved.attempts[0].attemptId;
+        const history=bindContextAccess({state:saved,store,maxBytes:65536,profileId:'primary',attemptId,isActive:()=>true});
+        const query={attemptId,nativeToolCallId:'c35r6-mixed-execute',direction:'oldest',limit:1,previewBytes:64};
+        const refs=[];
+        let cursor=0;
+        do{
+          const page=history.list(cursor,query);
+          assert.equal(page.kind,'available',page.reason);
+          for(const row of page.items)refs.push(row.ref);
+          cursor=page.nextCursor;
+        }while(cursor);
+        assert.deepEqual(refs,report.uniqueSourceRefs);
+        for(const [index,ref] of refs.entries()){
+          const item=await history.fetch(ref);
+          assert.equal(item.kind,'available');
+          assert.equal(item.item.completeness,'complete');
+          assert.deepEqual(JSON.parse(item.item.value.json),report.providerEventNotifications[index]);
+        }
+      }finally{await api.close();await store.close();}
+    }));
+}
+
+// C35-R5.3: optional contentKinds metadata. Malformed wire content reaches the
+// adapter only as whatever the pinned SDK parser salvages, so this fixture
+// sends raw NDJSON frames and asserts the original capture, not a repair.
+test('C35-R5.3 ACP raw-wire malformed content publishes every update and derives contentKinds from the captured event', linux, () =>
+  withOwnedRun('C35R5-metadata', async cwd => {
+    await using call = await invoke(provider(cwd, 'c35r5-metadata'), { timeoutMs: null });
+    const result = await call.completion;
+    assert.equal(result.outcome.terminal, 'completed', JSON.stringify(result));
+    assert.equal(result.dispatchCertainty, 'sent');
+    assert.equal(result.output, 'metadata matrix complete');
+    const pairs = call.observations.map((item, index) => ({ item, accepted: receiveProviderObservation(item, index + 1) }));
+    for (const { item, accepted } of pairs) {
+      assert.ok(accepted, 'receiver rejected ' + item.ref);
+      assert.deepEqual(accepted.value, item.value, item.ref + ' changed the captured value');
+      assert.equal(accepted.completeness, item.completeness, item.ref + ' changed capture completeness');
+    }
+    const tools = pairs.filter(({ item }) => item.kind === 'provider_tool').map(({ accepted }) => accepted);
+    assert.equal(tools.length, 20);
+    const byId = id => {
+      const matches = tools.filter(item => item.provenance.sourceId === id);
+      assert.equal(matches.length, 1, 'expected exactly one published update for ' + id);
+      const item = matches[0];
+      assert.ok(item.ref.startsWith('acp-update-'), id + ' was not published through the normal update path');
+      assert.equal(item.completeness, 'complete', id);
+      const captured = JSON.parse(item.value.json);
+      assert.equal(item.native.eventKind, captured.sessionUpdate, id);
+      assert.equal(item.native.nativeToolCallId, id);
+      assert.equal(item.native.namespace, 'native-fixture', id);
+      // No producer exists for this optional field; it must stay absent.
+      assert.equal(item.native.capturedValueBytes, undefined, id);
+      assert.equal(captured.toolCallId, id);
+      assert.equal(item.value.type, captured.sessionUpdate);
+      assert.equal(item.value.status, captured.status);
+      return { item, captured };
+    };
+    const malformed = ['M01', 'M02', 'M03', 'M04', 'M05', 'M06', 'M07', 'M08', 'M09'];
+    assert.equal(byId('M00-baseline').item.native.contentKinds, undefined);
+    // The pinned parser salvages every malformed element; nothing is dropped.
+    for (const id of ['M01', 'M03', 'M04', 'M05', 'M08']) {
+      assert.deepEqual(byId(id).item.native.contentKinds, [], id);
+      assert.deepEqual(byId(id).captured.content, [], id);
+    }
+    const missing = byId('M02');
+    assert.equal(missing.item.native.contentKinds, undefined);
+    assert.equal(Object.hasOwn(missing.captured, 'content'), false);
+    // An admissible oversized array stays skipped; no partial list, no marker.
+    const oversized = byId('M06');
+    assert.equal(oversized.item.native.contentKinds, undefined);
+    assert.equal(oversized.item.native.omittedFields, undefined);
+    assert.equal(oversized.captured.content.length, 9);
+    // Oversized strings stay in the original capture; only metadata is omitted.
+    const large = byId('M07');
+    assert.deepEqual(large.item.native.contentKinds, ['content']);
+    assert.deepEqual(large.item.native.omittedFields, ['title']);
+    assert.equal(large.item.native.title, undefined);
+    assert.equal(large.captured.title.length, 1025);
+    assert.equal(large.captured.content[0].content.text.length, 4096);
+    assert.deepEqual(byId('M09').item.native.contentKinds, ['content']);
+    const tags = byId('M10-valid-tags');
+    assert.deepEqual(tags.item.native.contentKinds, [...new Set(tags.captured.content.map(entry => entry.type))]);
+    assert.ok(['content', 'diff', 'terminal'].every(tag => tags.item.native.contentKinds.includes(tag)));
+    for (const id of ['M00-baseline', ...malformed, 'M10-valid-tags']) {
+      if (id !== 'M07') assert.equal(byId(id).item.native.omittedFields, undefined, id);
+    }
+    // A valid update immediately after each malformed one must still publish.
+    for (const id of malformed) {
+      const valid = byId(id + '-valid');
+      assert.deepEqual(valid.item.native.contentKinds, ['content'], id);
+      assert.equal(valid.captured.content[0].content.text, 'after-' + id);
+    }
+    const stop = pairs.find(({ item }) => item.ref === 'acp-stop').accepted;
+    assert.equal(stop.completeness, 'complete');
+    assert.equal(stop.value.stopReason, 'end_turn');
+    assert.equal(stop.value.historyTruncated, false);
+    assert.equal(stop.value.resultTruncated, false);
+    assert.equal(stop.value.historyOmittedEvents, 0);
+    assert.equal(call.observations.some(item => item.ref === 'acp-output-limit'), false);
+    const final = pairs.find(({ item }) => item.ref === result.outputObservationRef).accepted;
+    assert.equal(final.value, 'metadata matrix complete');
+    assert.equal(final.completeness, 'complete');
+  }));
+
+test('C35-R5.3 ACP contentKinds extraction reads only bounded own data properties', () => {
+  const tags = (count, type = 'content') => Array.from({ length: count }, () => ({ type }));
+  assert.deepEqual(extractedContentKinds([]), []);
+  assert.deepEqual(extractedContentKinds([{ type: 'content' }, { type: 'diff' }, { type: 'content' }]), ['content', 'diff']);
+  assert.deepEqual(extractedContentKinds(tags(8)), ['content']);
+  // Nonempty/128-unit bounds stay with the receiver, which names its own omission.
+  assert.deepEqual(extractedContentKinds([{ type: '' }, { type: 'x'.repeat(129) }]), ['', 'x'.repeat(129)]);
+  for (const content of [undefined, null, 'content', 7, { type: 'content' }, tags(9), [null], [undefined], [7], ['content'],
+    [[{ type: 'content' }]], [{}], [{ type: 7 }], [{ type: null }], [{ type: {} }], [{ type: ['content'] }],
+    [() => ({ type: 'content' })], [{ type: 'content' }, null], [Object.create({ type: 'content' })]]) {
+    assert.equal(extractedContentKinds(content), undefined, JSON.stringify(content));
+  }
+  const sparse = [];
+  sparse.length = 2;
+  sparse[1] = { type: 'content' };
+  assert.equal(extractedContentKinds(sparse), undefined);
+  let invoked = 0;
+  const accessorItem = { get type() { invoked++; return 'content'; } };
+  const accessorIndex = [];
+  Object.defineProperty(accessorIndex, 0, { get() { invoked++; return { type: 'content' }; }, enumerable: true });
+  assert.equal(extractedContentKinds([accessorItem]), undefined);
+  assert.equal(extractedContentKinds(accessorIndex), undefined);
+  assert.equal(invoked, 0, 'no getter may be invoked');
+});
 
 // C18R.0 RED: capture of ordinary ACP updates is not a proof of MCP
 // submission incompleteness. Preserve the independent truncation evidence.
@@ -1036,6 +1209,155 @@ for(const mode of ['mid-message','new-id','anonymous','oversized','anonymous-too
       }finally{await api.close();}
     }));
 }
+const captureLimit=1024*1024;
+for(const mode of ['limit-exact','limit-multibyte','limit-over']){
+  test('C35-R6.2 ACP capture boundary: '+mode,{...linux,timeout:30000},()=>
+    withOwnedRun('C35R6-'+mode,async cwd=>{
+      const endpoint=provider(cwd,'c20r-'+mode,{controllerIntent:'text'});
+      const {api}=setup({provider:endpoint,profile,maxInvocations:1,invocationTimeoutMs:null});
+      try{
+        const state=await(await api.submit(request({workspaceContext:{cwd}}))).completion;
+        const obs=state.events.flatMap(e=>e.observations??[]);
+        const stop=obs.find(o=>o.providerRef==='acp-stop')?.value;
+        assert.equal(state.status,'finished');
+        assert.equal(state.assessment.answer,c20rAnswer);
+        // The complete native result is independent of the history boundary.
+        assert.equal(stop.resultTruncated,false);
+        assert.equal(stop.historyBytes,captureLimit);
+        assert.equal(obs.filter(o=>o.providerRef==='acp-output-limit').length,mode==='limit-over'?1:0);
+        if(mode==='limit-over'){
+          assert.equal(stop.historyTruncated,true);
+          assert.equal(stop.historyOmittedEvents,3);
+          assert.equal(obs.find(o=>o.providerRef==='acp-output-limit').value.acceptedBytes,captureLimit);
+        }else{
+          assert.equal(stop.historyTruncated,false);
+          assert.equal(stop.historyOmittedEvents,0);
+        }
+        // Every retained history observation stays a complete JSON frame.
+        const updates=obs.filter(o=>o.providerRef?.startsWith('acp-update-'));
+        assert.ok(updates.length>0);
+        for(const update of updates)assert.deepEqual(JSON.parse(update.value.json).sessionUpdate,'tool_call');
+      }finally{await api.close();}
+    }));
+}
+for(const mode of ['result-exact','result-over']){
+  test('C35-R6.2 ACP current-result boundary: '+mode,{...linux,timeout:30000},()=>
+    withOwnedRun('C35R6-'+mode,async cwd=>{
+      const endpoint=provider(cwd,'c20r-'+mode,{controllerIntent:'text'});
+      const {api}=setup({provider:endpoint,profile,maxInvocations:1,invocationTimeoutMs:null});
+      try{
+        const state=await(await api.submit(request({workspaceContext:{cwd}}))).completion;
+        const obs=state.events.flatMap(e=>e.observations??[]);
+        const stop=obs.find(o=>o.providerRef==='acp-stop')?.value;
+        // History and result bounds are independent; history fills first here.
+        assert.equal(stop.historyTruncated,true);
+        assert.equal(stop.resultBytes,captureLimit);
+        if(mode==='result-exact'){
+          assert.equal(stop.resultTruncated,false);
+          assert.equal(state.status,'finished');
+          assert.equal(Buffer.byteLength(state.assessment.answer),captureLimit-Buffer.byteLength('{"finalAssessment":{"overall":"complete","answer":""}}'));
+          const native=obs.find(o=>o.providerRef==='acp-current-result');
+          assert.equal(native.completeness,'complete');
+          assert.equal(JSON.parse(native.value).finalAssessment.answer,state.assessment.answer);
+          assert.equal(obs.some(o=>o.providerRef==='acp-result-limit'),false);
+        }else{
+          assert.equal(stop.resultTruncated,true);
+          assert.equal(state.events.filter(e=>e.kind==='controller.responded').length,0);
+          assert.equal(state.attempts[0].outcome.diagnostics[0].code,'RESOURCE_LIMIT');
+          const limit=obs.find(o=>o.providerRef==='acp-result-limit');
+          assert.equal(limit.value.firstAcceptedBytes,captureLimit);
+          // No partially assembled result is presented as a complete answer.
+          assert.ok(!obs.some(o=>o.providerRef==='acp-current-result'&&o.completeness==='complete'));
+          for(const update of obs.filter(o=>o.providerRef?.startsWith('acp-update-')))
+            assert.doesNotThrow(()=>JSON.parse(update.value.json));
+        }
+      }finally{await api.close();}
+    }));
+}
+test('C35-R7.4 capture counters remain explicitly retrievable after disk reopen',{...linux,timeout:30000},()=>
+  withOwnedRun('C35R7-retrieval',async cwd=>{
+    const directory=join(cwd,'state');
+    const endpoint=provider(cwd,'c20r-limit-over',{controllerIntent:'text'});
+    let original=createOperationStateStore(directory);
+    await original.open();
+    const firstRuntime=setup({store:original,provider:endpoint,profile,maxInvocations:4,invocationTimeoutMs:null});
+    let first;
+    try{
+      first=await(await firstRuntime.api.submit(request({workspaceContext:{cwd}}))).completion;
+      assert.equal(first.status,'finished');
+      assert.equal(first.assessment.answer,c20rAnswer);
+    }finally{
+      await firstRuntime.api.close();
+      await original.close();
+    }
+    const omitted=JSON.parse(await readFile(join(cwd,'c35r7-omitted-events.json'),'utf8'));
+    const {operationId}=first;
+    const firstAttempt=first.attempts[0].attemptId;
+    first=undefined;
+    original=undefined;
+    const reopened=createOperationStateStore(directory);
+    await reopened.open();
+    const saved=await reopened.load(operationId);
+    const secondEndpoint=provider(cwd,'c20r-limit-reopen',{controllerIntent:'text'});
+    let port, automatic, probeError;
+    const wrapped={...secondEndpoint,async invoke(handle,invocation,observe,activity){
+      port=invocation.contextAccess;
+      automatic=JSON.stringify(invocation.context);
+      try{
+        const query={attemptId:firstAttempt,limit:19,previewBytes:32};
+        const rows=[];
+        let cursor=0;
+        do{
+          const page=port.list(cursor,query);
+          assert.equal(page.kind,'available',page.reason);
+          rows.push(...page.items);
+          cursor=page.nextCursor;
+        }while(cursor);
+        const marker=rows.find(item=>item.providerRef==='acp-output-limit');
+        const stop=rows.find(item=>item.providerRef==='acp-stop');
+        assert.ok(marker&&stop);
+        const capture=await port.fetch(marker.ref);
+        const ending=await port.fetch(stop.ref);
+        assert.equal(capture.kind,'available');
+        assert.equal(ending.kind,'available');
+        assert.equal(capture.item.provenance.kind,'host_transport');
+        assert.equal(capture.item.provenance.sourceId,firstAttempt);
+        assert.equal(ending.item.provenance.kind,'provider_report');
+        assert.equal(ending.item.source,'provider_reported');
+        assert.equal(capture.item.value.acceptedBytes,captureLimit);
+        assert.equal(ending.item.value.historyTruncated,true);
+        assert.equal(ending.item.value.historyOmittedEvents,omitted.length);
+        assert.equal(ending.item.value.historyBytes,captureLimit);
+        assert.equal(ending.item.value.resultTruncated,false);
+        for(const row of rows.filter(item=>item.providerRef?.startsWith('acp-update-'))){
+          const fetched=await port.fetch(row.ref);
+          assert.equal(fetched.kind,'available');
+          assert.equal(omitted.includes(JSON.parse(fetched.item.value.json).toolCallId),false);
+        }
+        const scoped=selected=>bindContextAccess({state:saved,store:reopened,maxBytes:1024*1024,
+          profileId:'primary',attemptId:firstAttempt,isActive:()=>true,selected:new Set(selected)});
+        assert.deepEqual(await scoped([]).fetch(marker.ref),{kind:'unavailable',reason:'denied'});
+        assert.equal((await scoped([marker.ref]).fetch(marker.ref)).kind,'available');
+        assert.deepEqual(await port.fetch(marker.ref,'unrelated'),{kind:'unavailable',reason:'denied'});
+      }catch(error){probeError=error;throw error;}
+      return secondEndpoint.invoke(handle,invocation,observe,activity);
+    }};
+    const {api}=setup({store:reopened,provider:wrapped,profile,idPrefix:'reopened-',maxInvocations:4,invocationTimeoutMs:null});
+    try{
+      const continued=await(await api.resume(operationId,{requestId:'next',text:'Continue.',
+        workspaceContext:{cwd}})).completion;
+      assert.ifError(probeError);
+      assert.equal(continued.status,'finished',JSON.stringify(continued.attempts.at(-1)?.outcome));
+      assert.ok(port&&automatic);
+      const wire=await readFile(join(cwd,'c35r7-reopened-prompt.txt'),'utf8');
+      for(const delivered of [automatic,wire]){
+        assert.doesNotMatch(delivered,/acp-output-limit|acp-stop|historyOmittedEvents/);
+        assert.match(delivered,/historyBudget/);
+      }
+      assert.equal((await port.fetch('closed-probe')).reason,'closed');
+    }finally{await api.close();await reopened.close();}
+  }));
+
 for(const [mode,expected] of [['worker-anonymous','first second 🧪'],['split-surrogate','x'.repeat(100)+'🧪']]){
   test('C20-R Worker preserves native chunks: '+mode,linux,()=>withOwnedRun('C20R-'+mode,async cwd=>{
     await using call=await invoke(provider(cwd,'c20r-'+mode),{timeoutMs:null});
@@ -1879,3 +2201,47 @@ for(const delivery of ['text','mcp'])test('C34R3 F07 ready native result survive
     assert.equal(decodeSnapshot(encodeSnapshot(saved)).kind,'accepted');
   }finally{unsub?.();await fx.api.close();await store.close();}
 }));
+
+for(const mode of ['error','cancel']){
+  test('C35-R7.4 recorded overflow survives '+mode+' without a normal ACP stop',{...linux,timeout:30000},()=>
+    withOwnedRun('C35R7-overflow-'+mode,async cwd=>{
+      const endpoint=provider(cwd,'c20r-limit-over-'+mode,{controllerIntent:'text'});
+      const directory=join(cwd,'state');
+      const original=createOperationStateStore(directory);
+      await original.open();
+      const marker=Promise.withResolvers();
+      let stop;
+      const wrapped={...endpoint,async invoke(handle,invocation,observe,activity){
+        stop=new AbortController();
+        return endpoint.invoke(handle,{...invocation,signal:AbortSignal.any([invocation.signal,stop.signal])},item=>{
+          observe(item);
+          if(item.ref==='acp-output-limit')marker.resolve();
+        },activity);
+      }};
+      const {api}=setup({store:original,provider:wrapped,profile,maxInvocations:1,invocationTimeoutMs:null});
+      let operationId;
+      try{
+        const submission=await api.submit(request({workspaceContext:{cwd}}));
+        operationId=submission.operation.operationId;
+        if(mode==='cancel'){
+          await marker.promise;
+          stop.abort('client');
+        }
+        const state=await submission.completion;
+        assert.notEqual(state.status,'finished');
+        assert.equal(state.assessment,undefined);
+      }finally{await api.close();await original.close();}
+      const reopened=createOperationStateStore(directory);
+      await reopened.open();
+      try{
+        const state=await reopened.load(operationId);
+        const observations=state.events.flatMap(event=>event.observations??[]);
+        const limit=observations.filter(item=>item.providerRef==='acp-output-limit');
+        assert.equal(limit.length,1);
+        assert.equal(limit[0].value.acceptedBytes,captureLimit);
+        assert.equal(limit[0].value.historyOmittedEvents,undefined);
+        const stopRecord=observations.find(item=>item.providerRef==='acp-stop');
+        if(stopRecord)assert.equal(stopRecord.value.stopReason,'cancelled');
+      }finally{await reopened.close();}
+    }));
+}

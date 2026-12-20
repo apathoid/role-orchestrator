@@ -3,7 +3,14 @@
 /** @import {LiveEvidencePort, LiveEvidenceUnavailableReason, LiveEvidenceItem, LiveEvidenceValue, LiveEvidenceChunk} from '../core/ports.js' */
 import { projectNativeMetadata } from './native-metadata.js';
 import { copyAcceptedJson } from './accepted-json.js';
+import {randomUUID} from 'node:crypto';
+import {decode} from '../core/decode.js';
+import {liveDirectoryQuery,liveQueryCursor} from '../core/directory-query.js';
+import {directoryQueryKey,directoryScanLimit,matchesDirectory,hasCallIdentity,addDirectoryPreviews} from './directory-projection.js';
 const pageRecords = 12;
+// Exact trusted native identity queries use a larger but finite measured scan window.
+// Ordinary structured queries retain the 512-position scan budget.
+const exactNativeScanLimit=4096;
 const pageBytes = 24 * 1024;
 const chunkBytes = 16 * 1024;
 const itemBytes = 1536;
@@ -80,19 +87,92 @@ export function liveEvidenceChunk(result,range) {
 }
 
 /**
- * @param {{observations: readonly Observation[], isActive: () => boolean}} scope
+ * @param {{observations: readonly Observation[], isActive: () => boolean,scopeId?:string,attemptId?:string}} scope
  * @returns {LiveEvidencePort}
  */
-export function bindLiveEvidenceAccess({observations, isActive}) {
+export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId}) {
   /** @param {LiveEvidenceUnavailableReason} reason */
   const unavailable = reason => ({kind: /** @type {const} */ ('unavailable'), reason});
+  // Lazy, bounded Invocation-local cache. Neither ordinary retrieval nor
+  // native-ID-only queries build an index or retain duplicate payloads.
+  // Missing refs remember the examined append-only prefix so later appends
+  // require inspecting only newly accepted observations.
+  /** @type {Map<string,{index?:number,scannedThrough:number}>} */
+  const anchors=new Map();
+  /** @param {string} ref @param {number} total */
+  function resolveAnchor(ref,total){
+    const cached=anchors.get(ref);
+    if(cached){
+      anchors.delete(ref);anchors.set(ref,cached);
+      if(cached.index!==undefined)return cached.index<total?observations[cached.index]:undefined;
+      if(cached.scannedThrough>=total)return undefined;
+    }
+    const start=cached?.scannedThrough??0;
+    for(let i=start;i<total;i++)if(observations[i].ref===ref){
+      const entry={index:i,scannedThrough:i+1};
+      anchors.set(ref,entry);
+      if(anchors.size>32){const oldest=anchors.keys().next().value;if(oldest!==undefined)anchors.delete(oldest);}
+      return observations[i];
+    }
+    anchors.set(ref,{scannedThrough:total});
+    if(anchors.size>32){const oldest=anchors.keys().next().value;if(oldest!==undefined)anchors.delete(oldest);}
+    return undefined;
+  }
   return {
-    list(cursor = 0, filter) {
+    list(cursor = 0, trusted,query) {
       if (!isActive()) return unavailable('closed');
       // Capture the append-only array length exactly once for this traversal.
       const total = observations.length;
-      if (cursor === 'tail' && filter) return unavailable('invalid_cursor');
-      if (filter && filter.invocationScoped !== true) return unavailable('native_identity_scope');
+      if(query!==undefined||typeof cursor==='object'){
+        if(!query||cursor==='tail')return unavailable('invalid_cursor');
+        const parsed=decode(liveDirectoryQuery,query);
+        if(parsed.kind!=='accepted')return unavailable('invalid_cursor');
+        const selection=parsed.value,scoped=trusted?.invocationScoped===true;
+        if(selection.nativeToolCallId!==undefined&&!scoped)return unavailable('native_identity_scope');
+        const scope=JSON.stringify([scopeId??=randomUUID(),scoped]);
+        /** @param {number} start @param {number} end @param {number} index */
+        const bound=(start,end,index)=>({start,total:end,index,queryKey:directoryQueryKey(scope,selection,[start,end])});
+        let position=bound(0,total,0);
+        if(typeof cursor==='object'){
+          const decoded=decode(liveQueryCursor,cursor);
+          if(decoded.kind!=='accepted')return unavailable('invalid_cursor');
+          const value=decoded.value;
+          if(value.start>value.total||value.total>total||value.index>value.total-value.start||
+             value.queryKey!==bound(value.start,value.total,value.index).queryKey)return unavailable('invalid_cursor');
+          position=value.index===value.total-value.start&&total>value.total?bound(value.total,total,0):value;
+        }else if(cursor!==0)return unavailable('invalid_cursor');
+        const address=selection.relatedTo;
+        let anchor;
+        if(typeof address==='object'){
+          if(address.index<position.total)anchor=observations[address.index];
+        }else if(typeof address==='string'){
+          anchor=resolveAnchor(address,position.total);
+        }
+        if(selection.relatedTo!==undefined&&(!anchor||!hasCallIdentity({...anchor,attemptId},scoped)))
+          return unavailable('unknown_correlation');
+        const related=anchor&&{...anchor,attemptId};
+        const items=/** @type {import('../core/ports.js').LiveEvidenceListItem[]} */([]);
+        const originals=/** @type {(Observation|undefined)[]} */([]);
+        let index=position.index;
+        const length=position.total-position.start;
+        const cap=Math.min(pageRecords,selection.limit??pageRecords);
+        const scanLimit=selection.nativeToolCallId!==undefined&&scoped?exactNativeScanLimit:directoryScanLimit;
+        /** @param {number} next */
+        const page=next=>({kind:/** @type {const} */('available'),cursor:position,total:position.total,items,
+          scanned:next-position.index,resumeCursor:{...position,index:next},
+          ...(next<length&&{nextCursor:{...position,index:next}})});
+        while(index<length&&index-position.index<scanLimit&&items.length<cap){
+          const absolute=selection.direction==='newest'?position.total-1-index:position.start+index;
+          const original=observations[absolute];
+          if(!matchesDirectory({...original,attemptId},selection,related,scoped)){index++;continue;}
+          const metadata=evidenceMetadata(original,absolute);
+          const entry=metadata?{...metadata,index:absolute}:{kind:/** @type {const} */('unavailable'),index:absolute,reason:/** @type {const} */('budget')};
+          if(Buffer.byteLength(JSON.stringify({...page(index+1),items:[...items,entry]}))>pageBytes)break;
+          items.push(entry);originals.push(metadata?original:undefined);index++;
+        }
+        if(index===position.index&&index<length)return unavailable('budget');
+        return addDirectoryPreviews(page(index),originals,selection.previewBytes,pageBytes,itemBytes);
+      }
       const start = cursor === 'tail' ? Math.max(0,total-pageRecords) : cursor;
       if (!Number.isSafeInteger(start) || start < 0 || start > total) return unavailable('invalid_cursor');
       /** @type {import('../core/ports.js').LiveEvidenceListItem[]} */
@@ -101,10 +181,6 @@ export function bindLiveEvidenceAccess({observations, isActive}) {
       while (next < total && items.length < pageRecords) {
         const item = observations[next];
         // Inspect accepted metadata, not the bounded directory projection.
-        if (filter && item.native?.nativeToolCallId !== filter.nativeToolCallId) {
-          next++;
-          continue;
-        }
         const metadata = evidenceMetadata(item,next);
         const entry = metadata ? {...metadata,index:next} :
           {kind:/** @type {const} */ ('unavailable'),index:next,reason:/** @type {const} */ ('budget')};

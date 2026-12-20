@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import * as fs from 'node:fs/promises';
+import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {root,withOwnedRun} from './owned-run.mjs';
+// R6-specific matched baseline: the exact pre-R6 HEAD. Do not attribute the
+// earlier C35 savings to R6.
+const baseline='b919b5f7fba90626e7d0378de5d5d888d40957a9';
+const bytes=value=>Buffer.byteLength(JSON.stringify(value));
+const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
+await withOwnedRun('C35-comparison',async directory=>{
+  const dir=join(directory,'baseline');
+  await fs.mkdir(dir);
+  execFileSync('tar',['-xf','-','-C',dir],{input:execFileSync('git',['archive',baseline],{maxBuffer:32*1024*1024})});
+  await fs.symlink(resolve(root,'node_modules'),join(dir,'node_modules'),'dir');
+  for(const lock of ['package-lock.json','flake.lock'])assert.deepEqual(await fs.readFile(join(dir,lock)),await fs.readFile(join(root,lock)));
+  const builds=[];
+  for(const [label,sha,source] of [['baseline',baseline,dir],['candidate',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),root]]){
+    builds.push({label,sha,fixture:await at(source,'tests/fixtures/application.js'),core:await at(source,'tests/fixtures/core.js'),
+      renderer:await at(source,'src/adapters/invocation-prompt.js'),snapshot:await at(source,'src/core/snapshot.js')});
+  }
+  async function measure(build,turns){
+    const {fixture,core,renderer,snapshot}=build,states=new Map();
+    const counts={invocations:0,opens:0,closes:0,loads:0,commits:0,snapshotWriteBytes:0,contextBytes:0,promptBytes:0,
+      sampledHeap:0,sampledRss:0,projectedAssessments:0,instructionBytes:0};
+    const coverage=[];
+    function sample(){const m=process.memoryUsage();counts.sampledHeap=Math.max(counts.sampledHeap,m.heapUsed);counts.sampledRss=Math.max(counts.sampledRss,m.rss);}
+    const store={async open(){},async close(){},async list(){return [...states.values()].map(s=>snapshot.decodeSnapshot(s).value);},
+      async load(id){counts.loads++;const s=states.get(id);return s===undefined?undefined:snapshot.decodeSnapshot(s).value;},
+      async commit(id,revision,next){counts.commits++;const old=states.get(id);if((old===undefined?null:snapshot.decodeSnapshot(old).value.revision)!==revision)return {kind:'conflict'};
+        const s=snapshot.encodeSnapshot(next);counts.snapshotWriteBytes+=Buffer.byteLength(s);states.set(id,s);sample();return {kind:'committed'};}};
+    const env=fixture.setup({store,maxInvocations:turns+2,idPrefix:'matched-',open(){counts.opens++;},close(){counts.closes++;},
+      respond(inv,n,observe){counts.invocations++;counts.contextBytes+=bytes(inv.context);counts.promptBytes+=Buffer.byteLength(renderer.renderInvocationPrompt(inv,'matched C35 fixture',parts=>{counts.instructionBytes+=parts.instructionBytes;}));
+        const items=inv.context.map(i=>[i.ref,i.completeness,i.excerpt!==undefined]);coverage.push(items);
+        for(const item of inv.context){const link=item.value?.sharedAssessmentBody;if(!link)continue;
+          counts.projectedAssessments++;const target=inv.context.find(i=>i.ref===link.ref);assert.ok(target&&target.completeness==='complete'&&target.value?.[link.field]);}
+        observe({ref:'record-'+n,kind:'provider_tool',sourceId:'native',completeness:'complete',value:'source '+n});
+        return fixture.final(inv,{contextCursor:inv.context.find(i=>i.ref==='host:invocation-context').value.contextCursor,findings:[{findingId:'f1-'+n,author:'primary',claim:'finding one '+n,subject:'s',supports:['request-1'],uncertainties:[]},{findingId:'f2-'+n,author:'primary',claim:'finding two '+'漢字 '.repeat(50),subject:'s',supports:['request-1'],uncertainties:[]}],finalAssessment:core.assessment({overall:'complete',answer:('Independent result '+n+' 漢字 🚀\n').repeat(60)})});}});
+    global.gc?.();sample();const cpu=process.cpuUsage(),start=performance.now();
+    try{
+      let state=await(await env.api.submit(core.request())).completion;
+      for(let n=1;n<turns;n++){assert.equal(state.status,'finished');state=await(await env.api.resume(state.operationId,{requestId:'follow-'+n,text:'Continue '+n})).completion;}
+      assert.equal(state.status,'finished');assert.deepEqual(env.respondErrors,[]);assert.equal(counts.invocations,turns);
+      const metrics={label:build.label,sha:build.sha,turns,...counts,events:state.events.length,finalSnapshotBytes:Buffer.byteLength(snapshot.encodeSnapshot(state)),elapsedMs:performance.now()-start,cpu:process.cpuUsage(cpu)};
+      console.log('C35_CONTEXT '+JSON.stringify(metrics));return {metrics,coverage};
+    }finally{await env.api.close();}
+  }
+  for(const turns of [1,10,25,50,100]){
+    const firstBaseline=await measure(builds[0],turns);
+    const firstCandidate=await measure(builds[1],turns);
+    const secondCandidate=await measure(builds[1],turns);
+    const secondBaseline=await measure(builds[0],turns);
+    for(const [a,b] of [[firstBaseline,firstCandidate],[secondBaseline,secondCandidate]]){
+      for(const key of ['invocations','opens','closes','loads','commits','events'])assert.equal(b.metrics[key],a.metrics[key],key+' at '+turns);
+      assert.deepEqual(b.coverage,a.coverage);
+      assert.ok(b.metrics.contextBytes<=a.metrics.contextBytes);
+      // Charge actual guidance bytes separately; require the data projection gain
+      // to remain independently observable, including the short unused path.
+      assert.ok(b.metrics.promptBytes-b.metrics.instructionBytes<=a.metrics.promptBytes-a.metrics.instructionBytes);
+      if(turns===1){assert.equal(b.metrics.promptBytes-b.metrics.instructionBytes,a.metrics.promptBytes-a.metrics.instructionBytes);assert.equal(b.metrics.projectedAssessments,0);}
+      else assert.ok(b.metrics.projectedAssessments>0&&b.metrics.promptBytes<a.metrics.promptBytes);
+      console.log('C35_DELTA '+JSON.stringify({turns,promptBytes:b.metrics.promptBytes-a.metrics.promptBytes,contextBytes:b.metrics.contextBytes-a.metrics.contextBytes,snapshotWriteBytes:b.metrics.snapshotWriteBytes-a.metrics.snapshotWriteBytes,instructionBytes:b.metrics.instructionBytes-a.metrics.instructionBytes}));
+    }
+  }
+});

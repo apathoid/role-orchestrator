@@ -60,6 +60,8 @@ export function createOperationStateStore(directory,ownership={}){
   const root=resolve(directory), operations=join(root,'operations-v2'), initial=initialDirectory(root);
   /** @type {Map<string,ReturnType<typeof createLocalStateStore>>} */
   const owned=new Map();
+  /** @type {Map<ReturnType<typeof createLocalStateStore>,Promise<void>>} */
+  const releasing=new Map();
   /** @type {Map<string,boolean>} */
   const prepared=new Map();
   let opened=false;
@@ -84,9 +86,9 @@ export function createOperationStateStore(directory,ownership={}){
     requireOpen();
     if(id===undefined)return unavailable;
     const local=owned.get(id);
-    if(local)return read(local);
+    if(local&&!releasing.has(local))return read(local);
     const path=operationDirectory(root,id);
-    const sourcePath=await exists(path)?path:root;
+    const sourcePath=local||await exists(path)?path:root;
     // The absence of a new-format directory is not proof of a historical
     // Operation. Never use an unrelated historical blob by digest alone.
     if(!await readLocalOperation(sourcePath,id))return unavailable;
@@ -104,11 +106,20 @@ export function createOperationStateStore(directory,ownership={}){
   async function release(id){
     const local=owned.get(id);
     if(!local)return;
+    const pending=releasing.get(local);
+    if(pending)return pending;
     const published=prepared.get(id);
     prepared.delete(id);
-    try{if(published)await ownership.released?.(id);}finally{
-      try{await local.close();}finally{owned.delete(id);}
-    }
+    const closing=Promise.resolve().then(async()=>{
+      try{if(published)await ownership.released?.(id);}finally{
+        try{await local.close();}finally{
+          owned.delete(id);
+          releasing.delete(local);
+        }
+      }
+    });
+    releasing.set(local,closing);
+    return closing;
   }
 
   /** @param {string} id */
@@ -157,8 +168,9 @@ export function createOperationStateStore(directory,ownership={}){
     },
     async acquireOperation(id,create=false,prepareNow=true){
       requireOpen();
-      if(owned.has(id)){
-        if(create)throw new LocalStoreError('in_use');
+      const existing=owned.get(id);
+      if(existing){
+        if(create||releasing.has(existing))throw new LocalStoreError('in_use');
         if(prepareNow)await prepare(id);
         return;
       }
@@ -200,8 +212,9 @@ export function createOperationStateStore(directory,ownership={}){
     },
     async load(id){
       requireOpen();
-      const local=owned.get(id);
-      return local?local.load(id):readScopedOperation(root,id);
+      // A published snapshot remains readable during writer teardown, when
+      // the local handle may already be closed but still registered as owned.
+      return owned.has(id)?readLocalOperation(operationDirectory(root,id),id):readScopedOperation(root,id);
     },
     async list(requestId,namespace){
       requireOpen();

@@ -14,7 +14,8 @@ Model-owned top-level fields (omit optional absent fields; never send null):
   clarification?: {question:string},
   nextController?: {reasoningLevel?:string,continue?:true,
     contextRequest?:{refs?:(string|{revision:number,index:number}|{ref:string|{revision:number,index:number},offset:number})[],
-      cursor?:0|{revision:number,index:number},workCursor?:0|{revision:number,index:number}}},
+      cursor?:0|{revision:number,index:number,queryKey?:string,viewKey?:string},workCursor?:0|{revision:number,index:number},
+      query?:{nativeToolCallId?:string,relatedTo?:string|{revision:number,index:number},nativeKind?:string,eventKind?:string,titleContains?:string,contentKinds?:string[],status?:string,completeness?:string,source?:string,attemptId?:string,recordKind?:string,direction?:"newest"|"oldest",limit?:number,previewBytes?:number}}},
   finalAssessment?: Assessment, findings?: Finding[].
 Action: {actionId:string,kind:"delegate",profileId:string,objective:string,expectedResult:string,
   roleId?:string,reasoningLevel?:string,skills?:string[],requiredCapabilities?:string[],
@@ -31,7 +32,7 @@ Assessment requirements/observationRefs/findingRefs/unresolvedQuestions and
 Requirement observationRefs/findingRefs default only to empty arrays when omitted.
 Explicit null is invalid. String IDs and string refs, clarification.question, Finding claim/subject and Requirement reason (if present) are non-empty strings. Revision, index and offset are non-negative safe integers. The model owns Action, Finding and requirement IDs, action semantics, references,
 overall/status/answer, uncertainty, dependencies and continuation. The Host does
-not invent a semantic default, resolve evidence relevance or choose a strategy.`;
+not invent a semantic default, resolve evidence relevance or choose a strategy. Optional contextRequest.query finds saved records by metadata (AND, contentKinds ANY), relatedTo selects the same native call, previewBytes requests a prefix.`;
 
 const controllerIntentReference = `${controllerIntentInputDescription}
 ${decisionCoordinationRules}

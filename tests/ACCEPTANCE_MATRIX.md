@@ -1,5 +1,3 @@
-# Матрица приёмки и регрессий
-
 **Матрица требований и сценариев — единственная действующая копия в исходном репозитории.** M01–M04 — условия инженерной миграции, не новый runtime scope. Результаты выполнения и native gaps ведутся в [STATUS](../docs/roadmap/STATUS.md).
 
 **Статусы реализации — в разделе наблюдений, [историческом отчёте C11R](https://github.com/apathoid/role-orchestrator/blob/cbd8e70baca3ab380a2ed3d43ae1fdd667616412/development/reports/C11R/INTEGRATION.md) и STATUS.md. A44–A53 покрыты автоматизированными тестами; A54 требует отдельной реальной native-приёмки и остаётся UNVERIFIED в native-части.** Foundation checks сами по себе не закрывают полные A41–A43. Эта матрица — задание для реализации тестов, не отчёт об успешном выполнении. Каждый будущий результат связывается с test path/run id и фактическим exit. Одно тестовое семейство может закрывать несколько строк.
@@ -646,6 +644,39 @@ Synthetic regression source: `tests/integration/c16-controller-reliability.test.
 | A253 | R02,R03,R04,R07,R08,R09,R11,R12,R13,R16,R18,R19,R20,R26,R27,R31 | C34: Separate real matched native N/B/C scenarios, including outside RO/coding, natural choice and explicit controls; no usage KPI or fixture substitution; gaps UNVERIFIED. | PARTIAL / reported cloud voluntary intermediate publication, supporting refs, continued work, 5/5 recent Controller Invocations; full matched A/B/N34 and R5 Guardian control UNVERIFIED |
 | A254 | R18,R19,R21,R24,R27,R31 | C34: Document actual contracts, narrow C32 successor, compatibility, architectural decisions, exact-SHA engineering/native evidence and limitations; prior native obligations unchanged. | DOCUMENTED to R5 candidate / see roadmap sections 15–17; B selected, known OPEN and UNVERIFIED obligations preserved |
 
+| A255 | R03,R11,R12,R16,R21,R24,R31 | C35: Baseline and reproducible matched measurements; RED confirmed defects; distinguish reported self-noise mentions from proven origin. | UNVERIFIED — B35 |
+| A256 | R03,R11,R12,R16,R24 | C35: Analyze eligible duplicates across entire authorized Operation, not fixed recent window; per-kind dispositions. | UNVERIFIED — D35 |
+| A257 | R11,R12,R15,R21,R24 | C35: Assessment provenance from actual accepted Decision or explicit validated relation, no inference from text alone. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (D35) |
+| A258 | R15,R21,R24,R28 | C35: Legacy snapshots/reopen without migration or invented provenance. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (D35) |
+| A259 | R04,R08,R11,R12,R24 | C35: Dedup preserves independent identity, provenance, journal positions and original fetch; no user-text changes. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (D35) |
+| A260 | R11,R12,R16,R24 | C35: Only exact full target in final delivery, no dangling/transitive/cyclic references or required extra fetch; comprehension separately tested. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (D35/N35) |
+| A261 | R04,R08,R11,R16,R20,R24 | C35: Existing packing priorities, scope, coverage, mandatory technical/user input, explicit selection and wire budgets preserved. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (D35) |
+| A262 | R03,R11,R16,R24,R31 | C35: Positive net serialized saving after marker/renderer overhead; A first, B only if warranted; fallback when unproven. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (D35) |
+| A263 | R14,R15,R23,R28 | C35: Ordinary ACP Stop and next input continue same Operation; new chat/newOperation remain independent. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (O35) |
+| A264 | R14,R15,R18,R23,R28 | C35: Disconnect/shutdown and new input permit safe continuation; read/load alone no execution. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (O35) |
+| A265 | R14,R15,R21,R23,R26,R28 | C35: Orphan settlement and ACK preserve Operation target, canonical request/membership and unknown effects. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (O35) |
+| A266 | R05,R08,R14,R15,R16,R23,R24 | C35: Cancelled Actions/Attempts cannot regain authority; ordinary question/technical continuation retains authorized Workers; old receipts stay attributable. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (O35) |
+| A267 | R05,R08,R14,R15,R16,R19,R21,R22,R23,R24,R26,R28 | C35: Ownership, exact request identity, late receipts, durability, stale Stop, resources and current trusted permission preserved; no external replay. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (O35) |
+| A268 | R11,R12,R18,R20,R24 | C35: Optional technical metadata only from actual structured events, bounded and attributable, no semantic classification or native gate. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35/R35) |
+| A269 | R04,R08,R11,R12,R18,R20,R24 | C35: Trusted native scope distinguishes one-to-many updates and repeated IDs across Attempts; no guessed relation. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35/R35) |
+| A270 | R04,R08,R11,R12,R16,R20,R24 | C35: Live list supports agreed optional metadata filters, original accepted metadata, legacy cursor and own scope. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35) |
+| A271 | R04,R08,R11,R12,R16,R20,R24 | C35: Historical list supports agreed filters through ContextPort; retain historical non-MCP fallback and no new forced continuation. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35) |
+| A272 | R04,R08,R11,R12,R20,R24 | C35: relatedTo resolves authorized anchor and trusted group; no foreign ref disclosure. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35) |
+| A273 | R04,R08,R11,R16,R20,R24 | C35: Stable positions/prefix, filter/order binding, sparse/empty progress, append/late data, limits and legacy cursor correctness. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35) |
+| A274 | R04,R11,R12,R16,R20,R24 | C35: Explicit optional bounded previews, metadata-only default, no costly extra materialization or reads, actual serialized limits. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35) |
+| A275 | R04,R11,R12,R16,R20,R24 | C35: Preview truncation vs capture distinction, original whole/range/batch fetch and page coverage preserved. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35) |
+| A276 | R04,R08,R11,R12,R18,R20,R24 | C35: No authority/disclosure expansion via filters, preview, counts or errors; closed scope and external tool collisions preserved. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (E35/R35) |
+| A277 | R02,R03,R07,R08,R09,R10,R13,R16,R18,R19,R20,R25,R31 | C35: Ordinary path no added inference/Store operations, no forced optional usage or native capabilities regression; provider and portability controls. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (B35/E35/N35) |
+| A278 | R03,R11,R15,R16,R21,R24,R31 | C35: Matched long-history and event-density resource measurements; conditional ControllerIntent investigation with no validation weakening. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (C35.6–7) |
+| A279 | R18,R19,R21,R24,R27,R31 | C35: Normative docs, roadmap and evidence traceability updated truthfully; prior obligations retained. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (C35.8) |
+| A280 | R25,R29,R30,R31 | C35: All five mandatory workflows SUCCESS on exact candidate SHA; native acceptance separate with observed/UNVERIFIED status. | PASS — five workflows at ff3593ba; native UNVERIFIED; documentation follow-up separate |
+| A281 | R04,R11,R12,R18,R20,R24 | C35: Audit actual model-visible refs; minimal supported native bridge only when proven, otherwise compact provider-independent scoped discovery; no synthetic native events/wrappers. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (R35/N35) |
+| A282 | R04,R08,R11,R12,R18,R20,R24 | C35: Correct identity and one-to-many correlation with no hook/metadata, aliases, legacy or repeated IDs; native work unaffected. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (R35) |
+| A283 | R04,R08,R11,R12,R16,R18,R20,R24 | C35: Reduce proven RO retrieval mirror self-noise in ordinary discovery/context without mandatory filters; no name/payload inference, preserve original records/ref/fetch/positions/diagnostics and explicit inclusion; ambiguous origin retained. | OPEN — no proven mirror correlation; positive discovery verified, native UNVERIFIED |
+| A284 | R02,R03,R07,R08,R11,R12,R16,R18,R19,R20,R24,R31 | C35: Self-noise reduction measured via repeated actual bridge calls; source records, external/native name collisions, errors, permissions and publication/decision receipts unaffected; no extra inference or ordinary I/O. | OPEN — no proven mirror correlation; positive discovery verified, native UNVERIFIED |
+
+C35 approved scope: [detailed plan](../docs/roadmap/C35_CONTEXT_EFFICIENCY_CONTINUITY.md). A255–A284 extend existing R traceability. B35/D35/O35/E35/R35 and N35 are verification families, not prescribed test counts or runtime stages. All C35 criteria initially UNVERIFIED. Intermediate engineering evidence: the C35 targeted suite passed at 72f9c8ec and matched renderer/Store comparison succeeded on the same SHA; provider-contracts passed at 156ce301. Candidate claims remain provisional until exact final SHA and remaining cases are verified; see the plan's continuation implementation evidence. Record exact test path, exit, run and candidate SHA; native evidence separate. C34 and earlier dispositions retained.
+
 C32 approved scope: [detailed plan](../docs/roadmap/C32_CAPABILITY_CLARITY.md). A206–A217 map to existing R requirements. Guidance/renderer changes, matched comparison, exact implementation SHA CI and C32.4 NO CHANGE source audit are recorded in STATUS and DECISIONS. A207–A212/A215/A216 engineering PASS at the implementation checkpoint; A214 research complete NO CHANGE; A206/A213 source/fixture audit with external native versions and availability UNVERIFIED. Evidence-only documentation follow-up requires separate CI. A217 remains separate native acceptance; no synthetic native PASS. Existing prior criteria and evidence remain unchanged.
 
 C33 engineering scope: [detailed plan](../docs/roadmap/C33_CONTRACT_RELIABILITY.md). A218–A234 map to existing R requirements; no new runtime requirements. T33-01–77 and R33-T01–09 are verification scenarios, not a prescribed test count. Observed evidence and remaining gaps are recorded in the [C33-R1 verification section](../docs/roadmap/C33_CONTRACT_RELIABILITY.md#c33-r1--review-remediation-and-engineering-evidence-2026-12-10), including supplemental C33R1-E01–E30 and F01–F14; [R2 verification and dispositions](../docs/roadmap/C33_CONTRACT_RELIABILITY.md#c33-r2--residual-finalization-and-recovery-boundaries-2026-12-10) cover R33R2-T01–T24; [R2.1 targeted verification](../docs/roadmap/C33_CONTRACT_RELIABILITY.md#c33-r21--final-targeted-contract-verification-2026-12-10) covers R33R21-T01–T03 with RED/GREEN (T01 has two variants); [R2.2 restart verification](../docs/roadmap/C33_CONTRACT_RELIABILITY.md#c33-r22--historical-action-recovery-consistency-2026-12-10) covers R33R22-T01–T02 with actual process restart RED/GREEN; [R2.3 recovery verification](../docs/roadmap/C33_CONTRACT_RELIABILITY.md#c33-r23--accepted-execution-obligations-recovery-2026-12-10) covers R33R23-T01–T02 with actual process restart RED/GREEN and the adjacent audit. [R3 semantic parity verification](../docs/roadmap/C33_CONTRACT_RELIABILITY.md#c33-r3--execution--recovery-semantic-parity-2026-12-11) covers R33R3-T01–T05, four RED/GREEN defects and adjacent controls. [R3.1 terminal dependency verification](../docs/roadmap/C33_CONTRACT_RELIABILITY.md#c33-r31--terminal-dependency-consistency--engineering-closure-2026-12-11) covers R33R31-T01–T03, including actual restart, shared and later-selected predecessor, and revision-acknowledgement failure. Engineering PASS reflects sufficient contract evidence, not every theoretical interleaving. No unexecuted scenario is PASS. Justified NO CHANGE for disproved hypotheses is valid; necessary unexecuted checks remain UNVERIFIED. Native N33 is separate; A217 remains PARTIAL / OPEN.
@@ -1035,3 +1066,357 @@ Applicable A180–A194. RED `eae48b90aaff16a8ddb399b3b9f07f0af154d8b3` [integrat
 
 A194 remains native UNVERIFIED. No new blocked-renderer fixture or broader C30 changes.
 
+
+
+## C35-R1 review corrections
+
+Review baseline cc1dff931cbbb65065816a39d5f0ed86b2c809ad. A255–A284 and earlier obligations remain in force. Intermediate PASS refers only to covered cases from the targeted 13/13 suite on 7a49624f; it is not final acceptance. See [scope and recorded evidence](../docs/roadmap/C35_CONTEXT_EFFICIENCY_CONTINUITY.md#c35-r1--review-correction-scope-active). Native scenarios remain UNVERIFIED.
+
+| ID | Required observation | Current disposition |
+| --- | --- | --- |
+| C35R1-E01 | Review baseline, RED/GREEN and exact final evidence | PASS — review baseline and matched RED/GREEN; implementation checkpoint ff3593ba |
+| C35R1-E02 | Fresh explicit input proceeds without historical cancelled status sweep | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E03 | Multiple historical unknown Attempts do not require a full recovery sweep | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E04 | Unknown effects remain unknown, no invented terminal or status receipt | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E05 | Closed generations never resume their withdrawn execution obligations | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E06 | Explicit no_effect retry may check only its named predecessor and retain authorization | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E07 | Question and technical continuations preserve authorized independent Workers | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E08 | Late reports and orphan settlement preserve exact provenance and ownership | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E09 | Pending continuation bound to target generation and cancellation event | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E10 | Exact accepted request redelivery does not launch a new invocation | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E11 | Session ownership, concurrent contenders and correlation retained | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E12 | Repeated Stop/continue and same-generation cancellation do not admit stale input | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E13 | Legacy pending identity and unavailable target fail closed without new operation | PARTIAL |
+| C35R1-E14 | Unrelated journal events do not invalidate a valid pending request | PARTIAL |
+| C35R1-E15 | WorkMap preserves first cancellation source | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E16 | Prior explicit rejection/cancellation dispositions are not overwritten | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E17 | Cancellation provenance survives snapshot reopen | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E18 | Withdrawn unstarted prerequisite is unavailable, not a terminal result | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E19 | Historical actual terminal predecessor remains eligible under normal dependency rules | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E20 | Dependent rejection does not block independent admission | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E21 | Trace actual provider/client/model-visible ref and identity capabilities | PARTIAL |
+| C35R1-E22 | Investigate direct native model-visible delivery, no invented hook | PARTIAL |
+| C35R1-E23 | Retain scoped positive discovery and canonical fetch | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E24 | Reproduce actual bridge retrieval and ambiguous native echo | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E25 | Reduce only proven retrieval mirrors; otherwise report unsupported correlation | OPEN / native UNVERIFIED |
+| C35R1-E26 | Preserve original bodies, canonical and positional access and journal facts | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E27 | External/native name collisions remain normal observations | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E28 | Preserve errors, permissions, publication and Decision receipts | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E29 | relatedTo supports canonical and positional live/historical anchors | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E30 | Anchor obeys visibility, invocation/Attempt scope and prefix | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E31 | Non-MCP history request supports granular query and previews | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E32 | Bound query cursor and partial-page scan progress are exact | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E33 | Measure and reduce repeated retrieval preparation overhead | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E34 | Legacy fetch/list, native metadata and normal execution remain compatible | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E35 | Expand matched comparative workloads and report actual cost/coverage | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E36 | Preserve projection savings, measure fixed instruction and retrieval overhead | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E37 | Audit old regressions and execute complete suite | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+| C35R1-E38 | Preserve native independence, legacy scope and ownership | PARTIAL |
+| C35R1-E39 | All five workflows SUCCESS at exact final HEAD | PASS — implementation checkpoint ff3593ba; documentation follow-up CI separate |
+| C35R1-E40 | Update contract/roadmap/status/matrix, native scenarios and limitations | PASS — engineering fixtures/comparison at ff3593ba; native separate |
+
+Exact intermediate `e6f51a2e95ff548330481513f6bcce6551aa52be`: Static, Resource, Distribution and [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49603772240) SUCCESS. Regression [49603772278](https://github.com/apathoid/role-orchestrator/actions/runs/49603772278) targeted C35 14/14 and focused ACP 83/83 PASS, full integration completed with four failures (Codex exact native thread metadata, stale recovered Controller response, earlier pending question conflict diagnostic, old blanket cancelled-resume prohibition). Fixtures corrected to retain original metadata/trace/identity/no-maintenance assertions and enforce new cancellation semantics. Full exact final regression still required.
+
+On `64ee9bc4e5f52dd706061d322425bde44133b6e2`, [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49604927441) reproduced review-baseline acceptance of the withdrawn prerequisite and stale pending technical turn; candidate rejects both (unavailable_dependency / STORE_CONFLICT, no second invocation). Static/Distribution/Resource SUCCESS; [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49604927326) focused 14/14 and 83/83, full 1075/1076 PASS. The remaining failure was the second earlier-question diagnostic in the same fault/reload fixture; updated its exact expected generation conflict without changing no-write or no-invocation assertions. Further matched WorkMap, short Worker, dense single-turn, mixed/reopen and repeated Stop/reopen workloads added; require exact candidate results.
+
+Implementation checkpoint `ff3593bae7106692134bc0b00632e7e52e234e2d`: [Static](https://github.com/apathoid/role-orchestrator/actions/runs/49605658203), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/49605658253), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/49605658280), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/49605658332) and [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/49605658311) all SUCCESS (push). Regression 1268/1268 root (14 Foundation, 31 Core, 143 provider contracts, 1076 integration, 4 acceptance) and 16/16 Linux PTY. Additional focused C35 14/14 and ACP 83/83 pass, not counted twice. This is exact implementation-checkpoint evidence; the documentation-only follow-up requires its own exact-HEAD CI. Independent review and native verification remain separate.
+
+See [R1 detailed verified comparison](../docs/roadmap/C35_CONTEXT_EFFICIENCY_CONTINUITY.md#verified-r1-implementation-checkpoint). E13/E14 remain PARTIAL where exact independent cases are not individually established; E21/E22 remain PARTIAL (real native capability); E25 OPEN. A283/A284 OPEN. No native scenario is closed by these results.
+
+## C35-R2 — Historical retrieval integrity and contract consolidation
+
+Review baseline `f2bdeb1e044d9ab1c471eb5eef8c9afdfd5b535b`. Existing A255–A284 and C35R1-E01–E40 retain their historical evidence and unresolved native requirements. Current R2 engineering evidence is provisional until exact final verification.
+
+| ID | Criterion | Evidence / disposition |
+| --- | --- | --- |
+| C35R2-E01 | Record exact review baseline and reproducible RED/GREEN | Comparative PASS at b399a004; final pending |
+| C35R2-E02 | Unambiguous traversal representation | Implemented; legacy unmarked partial cursor limitation documented |
+| C35R2-E03 | Independent publication cannot change existing traversal | Focused PASS at b399a004 |
+| C35R2-E04 | Portable cursor preserves membership across Invocations | Focused PASS at b399a004; full legacy recovery rerun |
+| C35R2-E05 | Both sort directions preserve traversal integrity | Focused PASS at b399a004 |
+| C35R2-E06 | Own publication visibility and durable ACK | Focused PASS at b399a004 |
+| C35R2-E07 | Worker selection and existing authorization | Focused PASS at b399a004 |
+| C35R2-E08 | Unavailable or ambiguous view is not silently reinterpreted | Focused PASS at b399a004; legacy caveat |
+| C35R2-E09 | Concurrent scoped lookup receipt correlation | Focused PASS at b399a004 |
+| C35R2-E10 | Late confirmed effect fences older no-effect result | Focused PASS at b399a004; prior late-receipt regression retained |
+| C35R2-E11 | Cancellation and deadline forbid stale dispatch | Focused PASS at b399a004 |
+| C35R2-E12 | Store refusal does not establish retry authority | Focused PASS at b399a004 |
+| C35R2-E13 | No new mandatory historical sweep | Comparative PASS at b399a004 |
+| C35R2-E14 | Positional anchor agrees with historical identity | Comparative RED/GREEN at b399a004 |
+| C35R2-E15 | Later metadata cannot alter older filtered prefix | Focused prefix tests; final pending |
+| C35R2-E16 | Ambiguous/unauthorized anchors conceal protected records | Focused PASS at b399a004 |
+| C35R2-E17 | Correlation requires no artifact reads | Existing retrieval comparison/fixtures PASS at b399a004 |
+| C35R2-E18 | 1024-byte row including scanIndex and preview | Comparative RED/GREEN at b399a004 |
+| C35R2-E19 | Actual multi-Invocation filtered traversal | Focused PASS at b399a004 |
+| C35R2-E20 | Partial and sparse empty pages retain exact progress | Focused PASS at b399a004 |
+| C35R2-E21 | Query, explicit refs, workMap and correction contracts compose | PARTIAL — existing regressions, combined path verification pending |
+| C35R2-E22 | Legacy pending and missing target do not start implicit new work | Focused ACP PASS at b399a004 |
+| C35R2-E23 | Unrelated journal events do not invalidate lifecycle identity | Focused ACP PASS at b399a004; additional exact late-receipt case open |
+| C35R2-E24 | Actual model-facing cursor descriptions agree | Implemented; full regression rerun pending |
+| C35R2-E25 | Expanded comparison preserves efficiency | Comparative PASS at b399a004; final pending |
+| C35R2-E26 | Applicable regression and legacy compatibility | Pending full exact candidate regression |
+| C35R2-E27 | All five mandatory workflows SUCCESS at exact final SHA | Pending |
+| C35R2-E28 | Consolidate docs, dispositions and native gaps | Implemented; review/native separate |
+
+Focused C35/ACP tests at `b399a004` passed 26/26 and 88/88, comparison SUCCESS (49618449442); full suite caught legacy cursor shape and optional wording differences corrected in `1a69ab51`. R1-E13: legacy pending/missing target deterministic coverage added; R1-E14: actual independent publication and terminal observation during pending question verified; exact late historical receipt case remains separate. R1-E21/E22 PARTIAL, E25 OPEN, E38 native PARTIAL; A283/A284 OPEN. All N35/N35R1 UNVERIFIED.
+
+
+## C35-R2.1 — Final contract corrections (historical candidate record)
+
+The rows below are the pre-verification engineering record, not the current status. R2.1 later passed its exact-HEAD five push workflows (Static 49645689340, Regression 49645689395, Comparative 49645689430, Resource 49645689465, Distribution 49645689358), 1291/1291 root and 16/16 Linux PTY, as recorded in the C35-R3 section of STATUS. Native N35/N35R1 obligations remain separately UNVERIFIED.
+
+| Criterion | Engineering disposition before exact-HEAD CI |
+| --- | --- |
+| C35R21-E01 | Baseline verified; reproducible patch regression fixtures added; RED baseline run not yet evidenced |
+| C35R21-E02 | Implemented: undelivered nonterminal sparse page not reported available; exact regression pending |
+| C35R21-E03 | Implemented: terminal and partial page semantics preserved; verification pending |
+| C35R21-E04 | Implemented: presented/omitted coverage checked against final bounded context; verification pending |
+| C35R21-E05 | Same-Decision unstarted cancellation/dependency integration test added; exact regression pending |
+| C35R21-E06 | Implemented: existing unavailable_dependency diagnostic reused; verification pending |
+| C35R21-E07 | Independent admission, terminal receipt and dispatch-authority regression pending |
+| C35R21-E08 | MCP guidance corrected for numeric vs structured cursors; actual transport test pending |
+| C35R21-E09 | Comparative efficiency and resource checks pending final SHA |
+| C35R21-E10 | Full regression, compatibility and Linux PTY pending final SHA |
+| C35R21-E11 | All five exact-final-SHA workflows pending |
+| C35R21-E12 | Candidate documentation consolidated, native gaps retained; final evidence pending |
+
+Pre-patch R2 baseline: 1288/1288 root, 16/16 Linux PTY, C35 28/28 and ACP 89/89 focused (not double counted), all five push workflows SUCCESS at `ad7cfe40`. Historical engineering success is not native verification. C35R1-E13/E14 legacy pending and publication checks are represented by previous regression, E21/E22 stay PARTIAL and E25 OPEN; E38 separates engineering/native verification. R2-E20/E21/R2-E23–E28 require new exact-HEAD proof where applicable. All N35/N35R1 remain UNVERIFIED.
+
+
+## C35-R3 — Retrieval Contract Consolidation (verified implementation checkpoint)
+
+All rows below are the **candidate requirements** recorded before verification; the "final candidate CI pending" phrase in each row is historical. The implementation checkpoint `e6cde6b0c08472c31f540a5506a6f6aa67948cbf` later passed all five push workflows and the full regression (see the verified evidence below). N35R3-01–06 and earlier native obligations remain UNVERIFIED. Historical R1/R2/R2.1 records and pinned comparison expectations are unchanged.
+
+| Criterion | Acceptance condition | Candidate evidence / remaining verification |
+|---|---|---|
+| C35R3-E01 | Exact R3 clean baseline and distinct pre-removal checkpoint | GitHub branch/ref and pinned comparison; final candidate CI pending |
+| C35R3-E02 | User-local ACP/provider debug changes untouched | Diff audit; local worktree cannot be certified remotely; final candidate CI pending |
+| C35R3-E03 | Previous R2.1 findings classified and same-Decision wait verified | C35 cancellation fixture; final candidate CI pending |
+| C35R3-E04 | Accessible accepted identities/refs/positions equivalent | W3-01–W3-12 plus source/transport fixtures; final candidate CI pending |
+| C35R3-E05 | 1024 UTF-16 code-unit boundary including surrogate pairs | C35 consolidation boundary test; final candidate CI pending |
+| C35R3-E06 | Sparse cost regression measured on pre-removal code | Comparative 49785515451; final candidate CI pending |
+| C35R3-E07 | Bounded cost trade-off justified by repeated comparisons | R3 comparator / no unbounded scan; final candidate CI pending |
+| C35R3-E08 | Legacy top-level field absent from actual schema | MCP tools/list fixture; final candidate CI pending |
+| C35R3-E09 | Legacy request rejected before retrieval | MCP counter fixture; final candidate CI pending |
+| C35R3-E10 | Legacy filter matching and pagination removed | Production diff review; final candidate CI pending |
+| C35R3-E11 | No hidden translation/dead fallback | Production diff and invalid input; final candidate CI pending |
+| C35R3-E12 | Trusted native identity authority preserved | MCP scoped fixture; final candidate CI pending |
+| C35R3-E13 | Actual ACP structured native identity retrieval | ACP contract fixture; final candidate CI pending |
+| C35R3-E14 | Ordinary {}, numeric, tail preserved | C18N/C35 tests; final candidate CI pending |
+| C35R3-E15 | Query-bound cursors and metadata filtering preserved | C35 directory query tests; final candidate CI pending |
+| C35R3-E16 | Sparse progress and resumeCursor preserved | C18N/C35 sparse/growth tests; final candidate CI pending |
+| C35R3-E17 | relatedTo, previews and original fetch preserved | C35 directory test / ACP fixture; final candidate CI pending |
+| C35R3-E18 | No legacy filter guidance | Actual tools/list description assertions; final candidate CI pending |
+| C35R3-E19 | Provenance, completeness, scope and omissions disclosed | MCP description checks; final candidate CI pending |
+| C35R3-E20 | Actual schema/description/tools-list bytes measured | C35R3_SCHEMA comparator; final candidate CI pending |
+| C35R3-E21 | context_list unchanged | Pinned actual schema comparison; final candidate CI pending |
+| C35R3-E22 | Historical snapshots and Decisions readable | Root core/integration regression; final candidate CI pending |
+| C35R3-E23 | Canonical refs, positions and metadata intact | Matched refs/positions and snapshot tests; final candidate CI pending |
+| C35R3-E24 | Native tools, skills/provider capabilities unchanged | Adapter untouched and ACP contracts; final candidate CI pending |
+| C35R3-E25 | No mandatory Store/provider/artifact operations | Source diff and matched scripts; final candidate CI pending |
+| C35R3-E26 | Comparative/resource verification and compromises documented | ABBA comparison and Resource workflow; final candidate CI pending |
+| C35R3-E27 | Root regression and actual transport successful | Regression workflow + Linux PTY; final candidate CI pending |
+| C35R3-E28 | All five workflows success on exact final SHA | GitHub Actions final SHA; final candidate CI pending |
+| C35R3-E29 | Normative docs and acceptance matrix updated | C35 R3 docs; final candidate CI pending |
+| C35R3-E30 | Native gaps not claimed proven | Native protocol UNVERIFIED / C35-F05 OPEN; final candidate CI pending |
+
+
+### C35-R3 verified implementation checkpoint evidence
+
+Verified implementation checkpoint `e6cde6b0c08472c31f540a5506a6f6aa67948cbf`: all five push workflows SUCCESS: Static 49789943150, Regression 49789943385, Comparative 49789943363, Resource 49789943337, Distribution 49789943299. Root regression 1297/1297 (1105 integration, 14 foundation, 31 core, 143 provider, 4 acceptance); Linux PTY 16/16; focused C35 36/36 and ACP 89/89 included in root. Repeated W3-08/09: 24→3 structured calls, 12000 positions unchanged, legacy 1 call. W3-08 request/response bytes 4328/10875→440/1482; W3-09 4328/10605→440/1212. Actual MCP schema 1646→1595 B, description 1651→1698 B, tools/list 14615→14611 B, tool count 7 unchanged; Controller/Worker guidance 418/467 B unchanged. All C33 withdrawal recovery tests pass after retaining final Decision withdrawal semantics; nonfinal impossible waits remain rejected. No provider adapter, local debug file or collect_codex_usage.py in branch diff. Local worktree state cannot be certified remotely. Native N35/N35R1/N35R3 remain UNVERIFIED; C35-F05 OPEN. These results apply to the implementation checkpoint, not automatically to subsequent documentation commits.
+
+E02 local preservation is limited to remote diff evidence; E04/E07/E25/E26 are bounded to the executed synthetic and transport workloads, not exhaustive native behavior. E28 is PASS at the implementation checkpoint only. Independent review and any unexecuted native scenarios remain open; do not convert the candidate matrix into blanket PASS.
+
+
+## C35-R4 — Retrieval Resource Bounds & Final Contract Reliability (engineering checkpoint)
+
+**Corrected source-of-truth alignment:** the E01–E36 numbering below follows the original C35-R4 review plan, not an earlier provisional mapping. Engineering PASS refers only to the named fixtures and exact implementation checkpoint; `PARTIAL` is not silently closed by a general CI success. Final documentation SHA workflows are checked separately.
+
+| Criterion | Actual C35-R4 acceptance requirement | Disposition and evidence |
+|---|---|---|
+| C35R4-E01 | Exact baseline and working-tree condition | PARTIAL: remote review SHA and clean CI checkout verified; user-local uncommitted state is not remotely observable. |
+| C35R4-E02 | All C35R3-F01–F07 classified by reproduction | PASS: R4 finding dispositions in roadmap; targeted/baseline workloads and regression logs. |
+| C35R4-E03 | User modifications preserved and excluded | PARTIAL: GitHub R4 diff excludes ACP debug/provider and collect_codex_usage.py; cannot inspect user-local tree. |
+| C35R4-E04 | Combined native-ID AND/ANY semantics | PASS: c35-r4-contract test plus R4 combined ABBA workload. |
+| C35R4-E05 | 512/513 and 4096/4097 scan boundaries | PASS: c35-r4-contract and R4 50k stress test. |
+| C35R4-E06 | Sparse traversal has no skipped/duplicated results | PASS: 50k stress with 13 pages, exact original late match; existing R3 cursor regression. |
+| C35R4-E07 | Frozen windows, nextCursor and resumeCursor | PASS: 50k append/resume, changed-query rejection, R3/R2 prefix fixtures. |
+| C35R4-E08 | Trusted scope combined with filters | PASS: MCP scoped native queries, cross-invocation cursor refusal. |
+| C35R4-E09 | Complete per-request cost measured | PASS for direct port + actual MCP loopback: reads, latency, request/response, heap/RSS, event-loop samples, including anchor pre-scan. |
+| C35R4-E10 | Max accepted metadata resource cost | PASS: 300-record maximal metadata and 1024-byte preview fixture; row/page budgets and original fetch preserved. |
+| C35R4-E11 | Event loop and concurrent Invocation effect | PARTIAL: two independently bound live scopes and queued event-loop probe; no full native simultaneous Invocation-resource benchmark. |
+| C35R4-E12 | Retrieval effect on cancellation responsiveness | PARTIAL: queued cancellation delayed until synchronous scan ends and post-abort rejection measured; no actual native concurrent cancellation latency distribution. |
+| C35R4-E13 | Chosen scan budgets justified by measured costs | PASS engineering trade-off: 512 ordinary / 4096 trusted native, 50k sparse 13 calls; first canonical pre-scan O(N) disclosed. |
+| C35R4-E14 | Existing lookup structures examined | PASS source audit: no existing safe ref→position index; D35-R4 alternatives. |
+| C35R4-E15 | Canonical and positional anchor lookup costs | PASS: ABBA canonical repeated/alternating, 50k direct positional reads <=513 (including 512-position traversal). |
+| C35R4-E16 | Repeated, alternating and missing anchors | PASS: 12 alternating 120036→20026; 5 misses 60000→12000; append 12003→3. |
+| C35R4-E17 | Minimal retrieval optimization chosen and justified | PASS: lazy bounded 32-entry positive/negative-prefix cache, O(N) first lookup acknowledged. |
+| C35R4-E18 | Frozen-window and authorized historical views | PASS: c35-r4-anchor + R2 historical prefix, selected scope and cross-scope cursor fixtures. |
+| C35R4-E19 | No false unknown_correlation due to technical cap | PASS: 50k full canonical lookup, missing-prefix caching and append; no partial-search negative. |
+| C35R4-E20 | No mandatory indexing in ordinary Invocation | PASS: 0 observation reads at bind, numeric/tail 12 reads/page, exact ID unchanged. |
+| C35R4-E21 | No persistent index, Store ops or payload clones | PASS production diff: only invocation-local Map and original references; no changed Store/adapter artifact paths. Global runtime I/O not measured here. |
+| C35R4-E22 | Unattempted withdrawn Action cannot create impossible wait | PASS: CW4-01/02 actual orchestrator tests. |
+| C35R4-E23 | Running Action retains actual settlement obligations | PASS: CW4-04/05 running Worker test plus C33 durable partial settlement, subject to exact SHA regression. |
+| C35R4-E24 | Terminal result accessible after cancellation | PASS: CW4-06/07 test and C33 final wait/terminal receipts, subject to exact SHA regression. |
+| C35R4-E25 | Same-Decision withdrawal respected for dependency admission | PASS: C35-R2.1 after_terminal and after_model_acceptance with independent Action. |
+| C35R4-E26 | C33 final Decision withdrawal semantics retained | PASS: CW4-03 final assessment plus C33 durable final and lost ACK tests. |
+| C35R4-E27 | Late receipts, unknown effects and cancellation fences | PASS: C34R2 late/confirmed, C34R21 unknown terminal and C35 scoped abort tests. |
+| C35R4-E28 | Recovery, continuation and exact redelivery | PASS inherited C33 recovery, duplicate reselect, stopped-operation resume and snapshot validation regression; see CW4 coverage. |
+| C35R4-E29 | Unicode runtime validation matches published contract | PASS: ASCII/BMP/supplementary 1024 UTF-16 boundary and actual MCP schema. |
+| C35R4-E30 | Previously accepted native IDs remain accessible | PASS: supplementary ID and original metadata retrieval fixture. |
+| C35R4-E31 | Fragile tools/list size gate removed without weakening assertions | PASS: pinned R3 comparator still asserts exact schema invariants, count 7, scope/fetch; only justified Unicode delta allowed. |
+| C35R4-E32 | No unjustified comparative/resource regression | PASS: matched ABBA deterministic identities and per-request 50k observation budget tests; latency/RSS are samples, not universal bounds. |
+| C35R4-E33 | Normative docs and acceptance dispositions updated | CANDIDATE until documentation final SHA CI; CONTRACTS, CONTEXT, EXTENSIONS, PROVIDERS, DECISIONS, roadmap, STATUS, matrix, NATIVE and CHANGELOG. |
+| C35R4-E34 | Full regression and actual transport checks successful | PASS on verified implementation checkpoint 899095ec; candidate stress/lifecycle exact SHA requires final run. |
+| C35R4-E35 | All five workflows SUCCESS on exact final SHA | PARTIAL: implementation SHA 770387d had 5/5 SUCCESS (Static 49813268915, Regression 49813268909, Comparative 49813268913, Resource 49813268937, Distribution 49813268847). The documentation-follow-up SHA must separately pass all five before sign-off. |
+| C35R4-E36 | Remaining native gaps/architecture limits explicit | PASS: C35-F05 OPEN, N35/N35R1/N35R3/N35R4 UNVERIFIED, first unknown anchor O(N). |
+
+**Resource evidence:** exact implementation checkpoint `899095ecfc5b2d9ddf813357f7cd201ca0693b83` passed five GitHub Actions workflows; 1119/1119 integration, 50/50 targeted C35, 89/89 focused ACP (focus included in integration), 16/16 Linux PTY. In repeated ABBA runs with 12,000 records, alternating anchor reads 120036→20026; repeated absent anchors 60000→12000; append-after-miss 12003→3; ordinary and exact/combined work unchanged. The 50k and lifecycle additions passed targeted 56/56 and full integration 1125/1125 at 770387d; the final documentation-follow-up SHA must still pass its own CI. Actual loopback MCP and per-request event-loop/heap/RSS samples were collected; no real native-model timing/token proof. User-local changes outside GitHub are not observable.
+
+**Native and independent review remain separate:** C35-F05 and direct native ref delivery OPEN; N35/N35R1/N35R3/N35R4 UNVERIFIED. Remote diff excludes unrelated provider adapters and collect_codex_usage.py. No PR or merge.
+
+## C35-R5 — Recovery Integrity & Final Verification (implementation checkpoint verified)
+
+Actual R5 baseline `936f94b88cc380d133daec4e87547a7f88903c32`; implementation checkpoint `3ac7f019a518b106021e94b10fe3801bb38b55ca` passed all five workflows (Static 50023622305, Regression 50023622473, Comparative 50023622201, Resource 50023622431, Distribution 50023622509) and the full local regression (1325 root, 16 Linux PTY, focused C35 57). Native rows stay UNVERIFIED except N35R5-01, which the user confirmed in real Zed at HEAD.
+
+| Criterion | Actual C35-R5 acceptance requirement | Disposition and evidence |
+|---|---|---|
+| C35R5-E01 | Actual implementation baseline established, later changes accounted for | PASS: actual R5 baseline `936f94b8`; implementation checkpoint `3ac7f01` contains the R5 changes; earlier checkpoints are historical. |
+| C35R5-E02 | Previous review findings combined and classified | PASS: F-01–F-10, H7, cache/eviction, nonfinal wait, ABBA, ACP Stop and scan-limit each have a recorded disposition; no finding is silently carried. |
+| C35R5-E03 | Confirmed defects reproduced or sufficient alternative evidence | PASS: F-01/F-02 snapshot RED→GREEN, F-03 actual adapter-boundary matrix, F-04 agreement test; H7 and nonfinal wait were investigated with REFUTED/NO CHANGE dispositions instead of manufactured REDs. |
+| C35R5-E04 | Decoder rejects invalid reservation of withdrawn Action | PASS: new snapshot test S01/S03 plus withdrawn-Action continuation generation. |
+| C35R5-E05 | Decoder rejects invalid dispatch of withdrawn Action | PASS with boundary: dispatch is rejected after `action.cancelled`, `attempt.cancel_requested` or Operation cancellation (S02/S04). A dispatch of an Attempt reserved before a Decision withdrawal is accepted as an explicit historical-B compatibility exception, not reducer parity. |
+| C35R5-E06 | Decision-level and Operation-level withdrawal consistent | PASS with documented difference: both levels are asserted. Operation cancellation and technical cancellation close dispatch; Decision withdrawal alone still permits an already-reserved legacy dispatch. Reservation after any withdrawal is rejected (S01/S03). |
+| C35R5-E07 | Correctly started Attempts keep settlement semantics | PASS: dispatched Attempt remains accepted; late unknown settlement preserved (S05/S06). |
+| C35R5-E08 | Snapshot status consistent with durable lifecycle invariants | PARTIAL: active-after-cancel and cancelled-after-continuation are rejected and waiting/cancellation identity is checked (S09/S10). Event-order legality beyond the final lifecycle fields (for example waiting after finished) is pre-existing and remains unvalidated to preserve legacy compatibility. |
+| C35R5-E09 | Repeated cancellation/continuation restored correctly | PASS: two generations accepted (S07/S08). |
+| C35R5-E10 | Legacy valid snapshots remain compatible | PARTIAL: the existing legacy observation-label fixture and the historical-B dispatch-after-Decision-withdrawal prefix are accepted; S11/S13 are same-format round trips, not stored legacy fixtures, and an exhaustive legacy corpus is not available. A crafted historical-B reservation after a Decision withdrawal would now be rejected by the required S01 rule, a deliberate compatibility limit recorded here. |
+| C35R5-E11 | Store reopen/recovery creates no unjustified phantom Attempts/effects | PARTIAL: integration recovery suite covers reopen; no new R5-specific reopen fixture. |
+| C35R5-E12 | Ordinary ACP prompt after completed Stop continues the same Operation | PASS engineering: new ACP-wire `session/cancel` test; user also confirmed real Zed at HEAD on 2026-12-17. |
+| C35R5-E13 | Operation ID, generation and durable continuation event checked | PASS: same test asserts unchanged ID, generation+1, `operation.continued` after `operation.cancelled`, target generation/cancellation ID. |
+| C35R5-E14 | Early prompt during cancellation creates no unexpected Operation | PARTIAL: existing refusal behavior; the R5 audit checked it synthetically, no new repo test. |
+| C35R5-E15 | Explicit newOperation, supersede and independent sessions keep semantics | PASS: inherited existing ACP tests unchanged. |
+| C35R5-E16 | Continuation preserves history and Findings | PASS: continuation is a durable same-Operation event and existing C35 lifecycle tests cover retained history; no new native test. |
+| C35R5-E17 | Withdrawn execution authority is not restored | PASS: inherited C35 authority-fence and cancelled-continuation tests. |
+| C35R5-E18 | Reconnect/reload verified within the current contract | PARTIAL: existing tests plus the R5 audit's synthetic A/B; native reconnect not verified. |
+| C35R5-E19 | User symptom cause investigated; native result or objective blocker recorded | PASS: the symptom is consistent with the installed pre-C35 build, while HEAD already continues cancelled targets; the user re-checked real Zed at HEAD on 2026-12-17 and confirmed the same Operation continues after Stop. Other native scenarios remain UNVERIFIED. |
+| C35R5-E20 | Optional contentKinds extraction does not throw on investigated malformed descriptors | PASS: bounded structural extractor; adapter-boundary cases. |
+| C35R5-E21 | Optional metadata does not lose an admissible original update | PASS: original value and completeness preserved; ACP contract suite 127/127. |
+| C35R5-E22 | Actual ACP adapter boundary checked | PASS: ACP subprocess fixture with pinned SDK 2.12.1. |
+| C35R5-E23 | Justified capturedValueBytes decision without extra serialization | PASS: NO CHANGE, optional field retained, no producer, no extra pass. |
+| C35R5-E24 | liveTotal semantics established and consistent with representation | PASS: contract is current map size; default and explicit page agree. |
+| C35R5-E25 | Withdrawn Actions not misrepresented as current work | PASS: rows retain cancelled/rejected/deferred status and cancellation source; `currentAction` stays the execution view. |
+| C35R5-E26 | Historical access, pagination and real pending Attempts preserved | PASS: new R5.4 test plus existing R4 pagination/reopen tests. |
+| C35R5-E27 | Cached resolution respects revision/view boundaries | PASS by source audit: revision change rebuilds the directory and clears anchors; scoped cursors bind view identity. |
+| C35R5-E28 | Positive, negative and ambiguous entries not reused outside their area | PARTIAL: R4 tests cover positive/negative prefix caches; ambiguous/unavailable are not cached; no new R5 test. |
+| C35R5-E29 | Eviction does not change retrieval semantics | PASS with scope: the improved post-eviction live-anchor test asserts the retained resolution is bounded and both queries return the exact refs, while an evicted anchor is re-resolved from the append-only source. Historical 32-entry cache eviction remains covered by source audit, not a dedicated test. |
+| C35R5-E30 | Frozen prefix, publication visibility and Worker scope preserved | PASS: existing R4 anchor/selected-scope tests. |
+| C35R5-E31 | Legacy cursor and scan-limit contracts not changed unjustifiably | PASS: legacy cursor untouched; limits unchanged; documentation now distinguishes historical 512 from live exact-ID 4096. |
+| C35R5-E32 | Nonfinal terminal wait investigated and fixed if necessary | PASS (NO CHANGE): admission rejects fully terminal waits without unseen results and unattempted withdrawn targets, while started Attempts settle through existing tasks; CW4-01–07 and same-Decision tests pass; no R5-specific defect reproduced. |
+| C35R5-E33 | Cancellation and settlement create no fake terminal outcomes | PASS: inherited C33/C35 lifecycle and settlement tests. |
+| C35R5-E34 | Actual delivery and sparse pagination contracts preserved | PASS: sparse empty pages, omitted pages and terminal coverage are covered by the R4 stress/contract tests and the full integration regression (1130/1130). |
+| C35R5-E35 | Retrieval, WorkMap, explicit references and correction combinations verified | PARTIAL: existing R4 combinations remain; no new R5 combination executed. |
+| C35R5-E36 | Baseline discrimination checked; missing RED evidence marked | PARTIAL: `publicationTraversal(localBinding=false)` is actually the C35-R2 baseline (premise refuted); existing R2 RED evidence; other missing REDs are marked in STATUS. |
+| C35R5-E37 | All intended ABBA runs participate in assertions | PASS: `c35r4-resource-comparison.mjs` compares every baseline with every candidate; the corrected script executed all four A/B/B/A phases locally and passed the deterministic identity and outcome assertions. |
+| C35R5-E38 | H7 investigated; optimization only if proven necessary | PASS (NO CHANGE): ordinary continuation does not repeat a lookup because the recovery sweep and the pre-retry check use complementary generation boundaries; the explicit-recovery pre-retry lookup is retained because provider state may change across the Controller turn. Cost is one optional lookup; no cache added. |
+| C35R5-E39 | No unjustified regression of context efficiency, Store I/O, provider calls or resources | PASS: C35 context comparison retains 0/88389/596319/2217429/5656529 context-byte savings at 1/10/25/50/100 turns; C35-R1 lookups 1→0 and live reads 6186→2067; C35-R3/R4 and other matched comparisons retain deterministic identities; no extra artifact reads. The +1454 prompt bytes at 1 turn come from the preserved Findings-guidance follow-up, not R5. |
+| C35R5-E40 | Documentation contradictions and acceptance matrix fixed | PASS: continuation statement, scan-limit distinction, matrix header/duplicate row, R2.1/R3 status headers and R5 dispositions reconciled. |
+| C35R5-E41 | Independent critical Worker review or documented objective blocker | PASS: two independent review Workers covered lifecycle/snapshot and contracts/docs at `3ac7f01`. Material findings were corrected (false reducer-parity claims, under-asserted eviction and liveTotal tests, stale R2.1/R3/SDK statements); residual limits (legacy reservation asymmetry, event-order legality, `currentAction` crash gap) are recorded in E08/E10 and the roadmap. |
+| C35R5-E42 | Full regression, comparative and resource verification complete | PASS local: `npm test` 1325/1325 root (14 foundation, 32 core, 145 contracts, 1130 integration, 4 acceptance), Linux PTY 16/16, C35 integration 57/57; the C35/C34/C33/C28/C17/C21 comparative scripts and the resource probes PASS. Exact-SHA CI is E43. |
+| C35R5-E43 | All five CI workflows SUCCESS on the exact final SHA | PENDING at this documentation SHA: the exact final SHA and the five workflow results are reported in the R5 final Assessment, following the repository checkpoint convention; no documentation-only loop records the SHA in this file. |
+| C35R5-E44 | Final engineering report with dispositions, evidence and native gaps | PASS: the R5 final engineering report (state, dispositions, architecture, Workers, verification, ACP, acceptance, assessment) is delivered as the R5 Assessment and summarized in STATUS and the C35 roadmap. |
+
+**R5 evidence boundary:** at implementation checkpoint `3ac7f01` the focused suites are snapshot 7/7, ACP provider contracts 127/127 (contracts suite 145/145) and C18n 32/32, plus the ACP-wire Stop/continuation and WorkMap agreement tests; the full local regression is 1325 root (14 foundation, 32 core, 145 contracts, 1130 integration, 4 acceptance) and 16 Linux PTY. All five push workflows succeeded on that SHA. The user confirmed N35R5-01 in real Zed at HEAD; N35R5-02–10 remain UNVERIFIED; C35-F05 and A283/A284 stay open. The final documentation SHA still requires its own five workflows.
+
+## C35-R6 — Native acceptance corrections (2026-12-18; engineering verified locally)
+
+Baseline `b919b5f7fba90626e7d0378de5d5d888d40957a9`. R6 refines the C35 evidence for A255–A284 without retiring any earlier requirement. F01–F04 local acceptance numbering maps to C35R6-F01–F04; R6.4 / C35R6-F03 maps to historical C35-F05. Recovery is R6.3 / C35R6-F04. Native evidence from 18 December is user-reported for earlier builds and is recorded separately in NATIVE_ACCEPTANCE; it does not verify this SHA.
+
+| Criterion | Actual C35-R6 acceptance requirement | Disposition and evidence |
+|---|---|---|
+| C35R6-E01 | Branch, baseline SHA, initial failures and preservation of local work confirmed | PASS: branch `feature/context-efficiency-continuity`, HEAD `b919b5f`; no unrelated local changes at start; `collect_codex_usage.py` untouched. The new joint-projection fixture failed 5/7 when executed from an archived `b919b5f` checkout. |
+| C35R6-E02 | Independent RO research performed with actual Attempts and checked results | PASS for W1–W3: Attempts `8c06162d-d5b5-43dc-8661-e54ded8ba1ea` (gemini-argon), `3b4518de-30a2-4549-b025-227804a777df` (muse-ember), `bef21745-3f46-41ba-b438-b047be3e1634` (qwen-max), all completed. Material conclusions were re-derived by the Controller (baseline RED executed, recovery pinned by tests, correlation checked against protocol fields). W4 is E25. |
+| C35R6-E03 | Cause of the double Assessment with seven Findings reproduced | PASS: `projectDeliveredFindings` allocated a new Decision value, so `projectDeliveredAssessments` failed `target.value !== source.decision` at `src/application/controller-context.js`. |
+| C35R6-E04 | One complete copy in the final automatic delivery and a correct addressed link | PASS: `sharedAssessmentBody` points to the delivered `decision:<sourceDecisionId>.finalAssessment`; the body is the exact accepted value. |
+| C35R6-E05 | Full Findings, identity, authorship, positions and original access preserved | PASS: seven complete Finding records with matching author, envelope metadata and receivedSequence; canonical, positional and range fetch return the originals. |
+| C35R6-E06 | Reopen, several generations, identical independent values and legacy | PASS: encode/decode reopen; two generations with identical Assessment bodies keep distinct Decisions and no cross-link; legacy events without `sourceDecisionId` stay literal while Findings still project. |
+| C35R6-E07 | No wrong link for incomplete, foreign, substituted or absent source | PASS: missing/truncated Decision, tampered `sourceDecisionId` (snapshot corrupt), budget sweep and partial Finding presentation are rejected; a projected Assessment always resolves to a complete unexcerpted Decision with the same body. |
+| C35R6-E08 | Explicit requests, work page, correction, ranges and original Store content preserved | PASS: no projection in those modes; range fetch is a chunk of the original record; `encodeSnapshot(state)` equals the pre-projection snapshot. |
+| C35R6-E09 | Measured positive saving while small records, order and budget are preserved | PASS: each projection applies only on strictly positive UTF-8 JSON saving (equal size stays literal, one byte projects); order, coverage and budget unchanged; R6-only matched saving 0/88,389/596,319/1,906,073/4,535,973 B at 1/10/25/50/100 turns. |
+| C35R6-E10 | Exact ACP limit, over-limit, omitted counter and result preservation | PASS: actual ACP contract tests for exact-at-limit, multibyte, over-limit with `historyOmittedEvents`, exact and over-limit result, and no partially assembled answer. |
+| C35R6-E11 | Capture visibility, Host packing and result completeness checked separately after reopen | PASS for the R6 same-runtime retrieval of completed capture counters. Actual disk reopen and rendered input are R7 E14–E15. |
+| C35R6-E12 | Scope, bounded memory and the ordinary path without truncation preserved | PASS: no production change; existing below-limit tests remain; discarded bodies are still not retained. A typed automatic capture summary is left as a separate contract decision. |
+| C35R6-E13 | Boundaries before and after writing the Decision and the answer reproduced for assessment and clarification | PASS: 32 checkpoint cases plus two multi-turn controls in `tests/integration/c35-r6-recovery.test.js`, using real Store refusals or published-without-ACK, no sleep or fabricated state. |
+| C35R6-E14 | Load, new prompt, redelivery and technical resume compared with exact attribution | PASS: 32 checkpoint cases and two multi-turn attribution controls; requestId, responseEventId, questionId and generation are asserted. |
+| C35R6-E15 | No repeated effects, foreign ownership capture or false question matching | PASS: no new dispatch in load/redelivery, resume performs management-only local completion, generations and question identity are bound, and the journal is unchanged on passive load. R7 E05–E11 extend cross-connection, exact-recovery and journal-publication coverage. |
+| C35R6-E16 | A decision on answer-loss risk with a contract reference and an executable check | PASS with open product questions: the reproduced behavior matches the ACP/recovery contract and is pinned; boundary healing (A1), ordinary-prompt restoration (A2), reserved Workers during a restored question wait (A3), durability terminology (A4) and redelivery racing live completion (A5) are recorded as unresolved, not closed. |
+| C35R6-E17 | Real requests, native events, primary data and repeated pages counted separately | PASS: the mixed-`execute` fixture reports port calls (`evidence_list` 4, `evidence_fetch` 2, `submit_decision` 1), two provider events, two unique source refs, directory totals and one independent action separately. |
+| C35R6-E18 | Mixed execute, collisions, errors and independent observations preserved | PASS with scope: both wrapper events are retained with distinct refs and provider provenance, direct port calls add no records, the R6 fixture reported one action and wrote one file. R7 E16 adds the negative control for duplicate effects. Same-name collisions, error and permission cases remain covered by existing suites. |
+| C35R6-E19 | Actual presence or absence of a provable correlation recorded for A283/A284 | PASS as a truthful report: no trusted protocol correlation exists; A283/A284 remain OPEN in the unproven part. No heuristic suppression was added. |
+| C35R6-E20 | Filters, live/history, preview, cursors, sparse pages and original fetch not broken | PASS: full regression plus the existing retrieval matrix (single structured filter, legacy rejection, combined filters, two relatedTo groups, previews, original fetch, cursor transfer, empty intermediate page, late match, historical prefix). |
+| C35R6-E21 | Native evidence reflected per scenario with limits and provenance | PASS for recording: the five 18 December observations are in NATIVE_ACCEPTANCE with their confirmed facts and open parts. They describe earlier builds; post-R6 native checks are UNVERIFIED. |
+| C35R6-E22 | Matrix, roadmap, STATUS and affected specifications consistent | PASS: C35-R6 roadmap, STATUS, NATIVE_ACCEPTANCE, `docs/CONTEXT_AND_RECOVERY.md` and this matrix record the same dispositions and open items. |
+| C35R6-E23 | Static checks, package, regression and Linux PTY pass | PASS locally: `npm run check`, `npm test` 1372/1372 root (14/32/152/1170/4), Linux PTY 16/16, `npm run check:package`, targeted C35 63/63, `git diff --check`. |
+| C35R6-E24 | Reproducible resource and quality comparison before/after, differences explained | PASS: all pinned comparison scripts and resource probes exit 0; the new R6-only matched comparison isolates F01 with identical invocation/Store/event/coverage counts. No token, cache or latency claim is made from the sampled memory and CPU data. |
+| C35R6-E25 | Independent RO Worker reviewed the final changes and material findings were addressed | PENDING in this document: the W4 review is delegated after the final diff; its result and dispositions are reported in the final Assessment. |
+| C35R6-E26 | All five workflows SUCCESS on one exact final SHA | PASS at R6 HEAD `62be24593450bb02e007fd93383fff8fb476c0ad`: [Static](https://github.com/apathoid/role-orchestrator/actions/runs/50315798005), [Regression](https://github.com/apathoid/role-orchestrator/actions/runs/50315797965), [Comparative](https://github.com/apathoid/role-orchestrator/actions/runs/50315798004), [Resource](https://github.com/apathoid/role-orchestrator/actions/runs/50315797972), [Distribution](https://github.com/apathoid/role-orchestrator/actions/runs/50315797960). |
+| C35R6-E27 | Closed defects, limitations, open risks and missing native checks listed separately | PASS: F01 is the only fixed defect; F02/F03/F04 are NO CHANGE with limitations; A1–A5, C35-F05/A283/A284 and all post-R6 native checks are listed as open or UNVERIFIED. |
+
+**R6 evidence boundary:** local engineering verification at the candidate tree is PASS (1372 root tests, 16 Linux PTY, package and static checks, targeted C35 63/63, all pinned comparisons and resource probes, plus the new R6-only comparison). Exact-SHA CI, the independent W4 review and post-change native acceptance are separate obligations. Native evidence supplied on 18 December is retained as user-reported evidence for earlier builds and is not inherited by this SHA.
+
+## C35-R7 — ACP exact response recovery and acceptance
+
+Baseline `62be24593450bb02e007fd93383fff8fb476c0ad`. See [C35 roadmap](../docs/roadmap/C35_CONTEXT_EFFICIENCY_CONTINUITY.md#c35-r7--acp-exact-response-recovery-and-acceptance) and [STATUS](../docs/roadmap/STATUS.md) for run provenance. SDK and synthetic provider results do not imply native acceptance.
+
+| Criterion | Engineering evidence and limits |
+|---|---|
+| C35R7-E01 | Clean start on the requested branch and baseline. R6 CI and comparison baseline verified separately. |
+| C35R7-E02 | Pinned SDK, scoped disk Store, real Coordinator and session journal, independent connections and reopen in `c35-r6-recovery.test.js`. |
+| C35R7-E03 | 32 checkpoint cases plus two multi-turn controls. R7 sequences use separate names. |
+| C35R7-E04 | Baseline RED for F01 at b/c after cancellation and F02 in the owner-first order for both outcomes. Normal completion and reverse order are controls. |
+| C35R7-E05 | b/c/d exact replay, administrative cancellation and reopen preserve the original question with zero new invocations. |
+| C35R7-E06 | Journal compared in full for passive load, first confirmation and repeated delivery, with unchanged Operation snapshots. |
+| C35R7-E07 | Assessment after a later answer, plus replay of the continuation. |
+| C35R7-E08 | Earlier administrative cancellation, foreign-turn event, non-response event, missing ID and changed fingerprint. See existing ACP session-ownership and technical-wait scenarios for related cases. |
+| C35R7-E09 | Before/after-rename faults and EOF on the real journal. Writer guard excludes active producers. |
+| C35R7-E10 | Owner-first delivery uses exactly two readings of the addressed request. A later turn cannot substitute its response. |
+| C35R7-E11 | Direct and raced submission paths, reverse ordering, Stop and EOF during refresh, failed read and closed connection at publication. Concurrent pinning is checked with a held writer and a second client. |
+| C35R7-E12 | Same connection with or without prior question delivery, and reopened load. Stored question ID correlates the literal next input without asserting receipt or intent. |
+| C35R7-E13 | Explicit independent new input and addressed continuation. Existing C30-R9/R9.1 tests cover Stop, supersession, orphan settlement, reserved Workers and unknown effects. |
+| C35R7-E14 | Disk reopen, scoped directory traversal, exact fetch, rendered ACP prompt and denied/available/closed access in the provider contracts. |
+| C35R7-E15 | Independent history/result limits, normal stop, provider failure and cancellation in the provider contracts. |
+| C35R7-E16 | Append-only fixture effect count with zero, one and a deliberate duplicate. |
+| C35R7-E17 | Real ACP wrapper notifications and actual MCP requests, repeated first page and cursor continuation. Existing C18N/C35 cases cover filter, collision and sparse-history controls. A283/A284 stay OPEN for unavailable correlation. |
+| C35R7-E18 | Recovery file covered by targeted C35 glob and R6 comparison wired to CI. Execution requires the corresponding workflow job evidence. |
+| C35R7-E19 | R6 crosswalk and 32 + 2 count corrected; ACP, recovery, roadmap and native limitations linked above. |
+| C35R7-E20 | Static, full regression, Linux PTY, package and diff results in STATUS. |
+| C35R7-E21 | Request/Store operation measurements and separate R6 projection and resource comparisons in STATUS. |
+| C35R7-E22 | Exact candidate SHA requires all five push workflows on the same revision. |
+| C35R7-E23 | SDK engineering results, real-client acceptance and PR readiness assessed independently. |
+
+
+## C35-R8 — ACP recovery and artifact read stability
+
+| ID | Status | Evidence |
+| --- | --- | --- |
+| C35R8-E01 | PASS | Branch and remote baseline confirmed. Pinned Node 24.21.0 and ACP SDK 2.12.1. Lock files preserved. |
+| C35R8-E02 | PASS | `scripts/c35r8-recovery-comparison.mjs` compares both disk-backed RED races on R7 and GREEN on the candidate. |
+| C35R8-E03 | PASS | `c35-r6-recovery.test.js`, R8 late response ID on initial, continuation and busy paths. |
+| C35R8-E04 | PASS | R8 continuation plus R7 fixed response after a newer generation and R6 attribution controls. |
+| C35R8-E05 | PASS | R8 matched comparison and R7 recovery cost inventory, including stale snapshots and the fixed-ID path. |
+| C35R8-E06 | PASS | R7 ambiguity, corrupt ID, competing recovery and request identity controls. |
+| C35R8-E07 | PASS | R8 Stop at recheck and R7 existing journal publication faults, disconnect and cancellation controls. |
+| C35R8-E08 | PASS | R8 matched read/commit/Invocation counts, unchanged journal and cancelled Operation after reopening. |
+| C35R8-E09 | PASS | `operation-store.test.js`, R8 held writer handle close with original snapshot and typed artifact receipt. |
+| C35R8-E10 | PASS | R8 full and offset fetch with provenance and bytes. `context-chunks.test.js` covers multi-chunk paging. |
+| C35R8-E11 | PASS | R8 restricted/closed/budget controls, C30 scoped legacy and retention cases and context range integrity regression. |
+| C35R8-E12 | PASS | Held close, concurrent release, blocked peer acquisition and reacquisition in the R8 Store fixture. |
+| C35R8-E13 | PASS | `host-acp.test.js`, accepted embedded image and real SDK session/load during release, exact bytes and ordered blocks. |
+| C35R8-E14 | PASS | Held read across close, version change verification, matched writer cache I/O and existing cache integrity controls. |
+| C35R8-E15 | PASS | Matched R7/R8 comparison with logical ACP counts and artifact I/O, handle, elapsed and process-memory samples. |
+| C35R8-E16 | PASS | Full regression and pinned ACP capture, R6 projection and R4 retrieval comparisons. A283/A284 remain open. |
+| C35R8-E17 | PASS | SDK Stop after final send starts permits the already initiated response. Exact replay and Operation remain unchanged. |
+| C35R8-E18 | PASS | ACP and Store contract updates, changelog, roadmap, STATUS and this matrix. |
+| C35R8-E19 | UNVERIFIED | Final regression, static, PTY, package and comparison results tracked in STATUS. |
+| C35R8-E20 | UNVERIFIED | Requires all five successful workflows for the final pushed SHA. |
+| C35R8-E21 | OPEN | Native SDK evidence and its limits are tracked independently. Zed and broader N35 acceptance remain unverified. |

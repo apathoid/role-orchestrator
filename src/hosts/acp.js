@@ -18,7 +18,7 @@ import { createBoundedDelivery } from '../application/delivery.js';
 /** @import {PresentationMode, ProgressDisplay} from './presentation.js' */
 /** @import {Session} from './acp-history.js' */
 /** @import {HostApi} from './commands.js' */
-/** @typedef {HostApi & {settleOrphan?:import('./commands.js').Coordinator['settleOrphan'],closeOwnedOperation?:import('./commands.js').Coordinator['closeOwnedOperation'],lifecycle?:(event:string,reason:string,level?:'info'|'error',details?:Readonly<Record<string,string|number|boolean|null>>)=>void,ownsOperation?:(id:string)=>boolean,settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
+/** @typedef {HostApi & {settleOrphan?:import('./commands.js').Coordinator['settleOrphan'],closeOwnedOperation?:import('./commands.js').Coordinator['closeOwnedOperation'],lifecycle?:(event:string,reason:string,level?:'info'|'error',details?:Readonly<Record<string,string|number|boolean|null>>)=>void,ownsOperation?:(id:string)=>boolean,settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], bindHistoricalResponse?: import('./commands.js').Coordinator['bindHistoricalResponse'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
 /** @typedef {{operationId?: string, requestId:string, cancelled: boolean, cancelRequested?:boolean, admission:AbortController, admitted:Promise<void>, failure?:unknown, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
 
 const a = methods.agent;
@@ -110,6 +110,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
     if(request.operationId!==undefined||request.targetOperationId!==undefined){
       const target=request.operationId!==undefined?request.operationId:request.targetOperationId;
       const operation=await api.findRequest(id,true,target,sessionId);
+      if(operation&&typeof target==='string'&&operation.operationId!==target)throw invalid('Stored turn belongs to a different Operation');
       if(operation&&request.targetOperationId!==undefined){
         const range=turnRange(operation,id);
         if(!range||range.continuing!==(request.targetOperationId!==null))throw invalid('Stored turn identity does not match its target');
@@ -165,6 +166,9 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       (request.operationId!==undefined&&!session.operations.includes(request.operationId))||
       (request.targetOperationId!==undefined&&request.targetOperationId!==null&&!session.operations.includes(request.targetOperationId))||
       (typeof request.targetOperationId==='string'&&request.operationId!==undefined&&request.operationId!==request.targetOperationId)||
+      (request.targetGeneration!==undefined&&(!Number.isSafeInteger(request.targetGeneration)||request.targetGeneration<0||typeof request.targetOperationId!=='string'))||
+      (request.targetCancellationId!==undefined&&(typeof request.targetOperationId!=='string'||request.targetGeneration===undefined||
+        (request.targetCancellationId!==null&&(typeof request.targetCancellationId!=='string'||!request.targetCancellationId))))||
       (request.questionId!==undefined&&request.questionId!==null&&
         (typeof request.questionId!=='string'||!request.questionId||typeof request.targetOperationId!=='string'))||
       (present&&request.targetOperationId===undefined)))throw invalid('Invalid stored session requests');
@@ -175,7 +179,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   /** Short session-local mutation; callback is synchronous and operates on
    * the latest journal. No provider, discovery or replay under SQLite lock.
    * @param {string} sessionId @param {(current:Session)=>void} change
-   * @param {{create?:Session,confirm?:boolean,accepted?:boolean}} [options] @returns {Promise<Session>}
+   * @param {{create?:Session,confirm?:boolean|((current:Session)=>boolean),accepted?:boolean}} [options] @returns {Promise<Session>}
    */
   async function mutate(sessionId,change,options={}){
     const previous=sessionWrites.get(sessionId)??Promise.resolve();
@@ -191,7 +195,8 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         const before=JSON.stringify(current);
         change(current);
         if(connection.signal.aborted&&!options.accepted)throw invalid('ACP connection closed');
-        if(options.create||JSON.stringify(current)!==before||options.confirm){
+        if(options.create||JSON.stringify(current)!==before||
+          (typeof options.confirm==='function'?options.confirm(current):options.confirm)){
           try{
             await writeFile(temporary,JSON.stringify(current),{mode:0o600,flag:'wx',flush:true});
             await rename(temporary,file);
@@ -236,7 +241,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
   }
 
   /** @param {Session['requests'][number]} request */
-  const pendingIdentity=request=>[request.requestId,request.fingerprint,request.targetOperationId,request.questionId,
+  const pendingIdentity=request=>[request.requestId,request.fingerprint,request.targetOperationId,request.questionId,request.targetGeneration,request.targetCancellationId,
     request.controllerProfile,request.userSettings,request.agentSkill];
 
   /** Only attach the named accepted request; unrelated concurrent turns and
@@ -244,21 +249,101 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
    * Accepted association/boundary publication may finish after disconnect:
    * it does not admit work or require an open runtime Store.
    * @param {Session} session @param {Session['requests'][number]} request
+   * @param {{eventId?:string,check:()=>void}} [recovery]
    */
-  async function recordAccepted(session,request){
+  async function recordAccepted(session,request,recovery){
+    recovery?.check();
     const current=await mutate(session.sessionId,latest=>{
       const existing=latest.requests.find(item=>item.requestId===request.requestId);
       if(!existing||!sameRecord(pendingIdentity(existing),pendingIdentity(request))||!request.operationId||
          (existing.operationId!==undefined&&existing.operationId!==request.operationId))throw invalid('Accepted request identity conflict');
+      recovery?.check();
+      if(recovery&&(existing.operationId!==request.operationId||!latest.operations.includes(request.operationId)))
+        throw invalid('Historical response request membership changed');
+      if(recovery&&recovery.eventId===undefined)return;
       attach(latest,existing,request.operationId);
       if(existing.progressDisplay===undefined)existing.progressDisplay=request.progressDisplay;
       if(request.responseEventId!==undefined){
         if(existing.responseEventId!==undefined&&existing.responseEventId!==request.responseEventId)throw invalid('Response boundary conflict');
         existing.responseEventId=request.responseEventId;
       }
-    },{confirm:true,accepted:true});
+      if(recovery&&existing.responseEventId===undefined)existing.responseEventId=recovery.eventId;
+    },{confirm:recovery&&recovery.eventId===undefined
+      ? latest=>latest.requests.some(item=>item.requestId===request.requestId&&item.responseEventId!==undefined)
+      : true,accepted:!recovery});
     const confirmed=current.requests.find(item=>item.requestId===request.requestId);
     if(confirmed?.responseEventId!==undefined)request.responseEventId=confirmed.responseEventId;
+  }
+
+  /** @param {NonNullable<Awaited<ReturnType<AcpApi['findRequest']>>>} operation
+   * @param {Session} session @param {Session['requests'][number]} request
+   * @param {string} durableId @param {()=>void} check
+   */
+  async function recoverReply(operation,session,request,durableId,check){
+    check();
+    const observedRange=turnRange(operation,durableId);
+    if(!observedRange||operation.operationId!==request.operationId)
+      throw invalid('Historical response request association is unavailable');
+    await recordAccepted(session,request);
+    check();
+    const fixedReply=async()=>{
+      const eventId=request.responseEventId;
+      if(eventId===undefined)return;
+      // A newer session-journal acknowledgement can race a stale Operation
+      // read. Refresh only when the exact ID is absent from the whole snapshot.
+      if(operation.events.some(event=>event.eventId===eventId))
+        return historicalReply(operation,durableId,eventId);
+      const refreshed=await storedTurn(session.sessionId,request,session);
+      check();
+      return refreshed&&historicalReply(refreshed,durableId,eventId);
+    };
+    if(request.responseEventId!==undefined)return fixedReply();
+    const candidate=historicalReply(operation,durableId);
+    if(request.targetOperationId===undefined)return candidate;
+    let enteredBind=false;
+    /** @param {typeof operation} current */
+    const bind=async current=>{
+      enteredBind=true;
+      operation=current;
+      check();
+      const range=turnRange(current,durableId);
+      if(!range||range.continuing!==(request.targetOperationId!==null)||
+        (range.end===current.events.length&&current.status==='active'))return;
+      if(range.continuing){
+        const admitted=current.events[range.start-1];
+        const preceding=current.events.slice(0,range.start-1);
+        const generation=preceding.filter(event=>event.kind==='operation.continued'||event.kind==='operation.recovered').length;
+        const cancellation=preceding.findLast(event=>event.kind==='operation.cancelled')?.eventId??null;
+        if(admitted.kind!=='operation.continued'||(request.questionId??undefined)!==admitted.input.questionId||
+          (request.targetGeneration!==undefined&&request.targetGeneration!==generation)||
+          (request.targetCancellationId!==undefined&&request.targetCancellationId!==cancellation))return;
+      }
+      const exact=historicalReply(current,durableId);
+      if(!exact)return;
+      await recordAccepted(session,request,{eventId:exact.eventId,check});
+      check();
+    };
+    // A later accepted input seals the historical range. The current turn
+    // needs the scoped writer check to exclude an unfinished producer.
+    let busy;
+    if(candidate){
+      try{
+        if(observedRange.end<operation.events.length)await bind(operation);
+        else await api.bindHistoricalResponse?.(operation.operationId,durableId,bind);
+      }catch(error){
+        if(enteredBind||journalIssue(error)!=='STATE_STORE_IN_USE')throw error;
+        busy=error;
+      }
+    }
+    check();
+    // The original producer may have pinned its reply since the first journal
+    // read. Confirm that exact binding without choosing a new candidate.
+    if(request.responseEventId===undefined)await recordAccepted(session,request,{check});
+    check();
+    if(request.responseEventId===undefined&&busy)throw busy;
+    const confirmed=await fixedReply();
+    if(!confirmed&&busy)throw busy;
+    return confirmed;
   }
 
   /** @param {import('../application/configuration/user-settings.js').UserSettingsView} view
@@ -683,7 +768,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               for(const id of current.operations)if(!session.operations.includes(id))session.operations.push(id);
             }else{
               const target=await defaultTarget(current);
-              if(target?.operation.operationId!==prior.operationId)
+              if(target?.operation.operationId!==prior.operationId||target.operation.generation!==prior.generation)
                 throw storageIssue('STORE_CONFLICT','Default Operation changed; send a new request');
               if(view.controllerProfile.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
               checkAdmission();
@@ -709,7 +794,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             }
           }
           if(!request){
-            const targetOperationId=prior&&(continueOperationId||prior.status==='waiting'||prior.status==='finished')?prior.operationId:null;
+            const targetOperationId=prior&&(continueOperationId||prior.status==='waiting'||prior.status==='finished'||prior.status==='cancelled')?prior.operationId:null;
             if(targetOperationId!==null&&selected&&selected.request.operationId===undefined){
               // A relevant initial turn already accepted by the Coordinator
               // may lack journal membership. Confirm that exact association
@@ -727,7 +812,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             const selection=view.controllerProfile;
             if(selection.current===undefined)throw invalid('Selected Controller profile is unavailable; choose an available profile');
             checkAdmission();
-            request={requestId,fingerprint,targetOperationId,questionId,controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
+            request={requestId,fingerprint,targetOperationId,questionId,...(targetOperationId!==null&&prior&&{targetGeneration:prior.generation,targetCancellationId:prior.events.findLast(event=>event.kind==='operation.cancelled')?.eventId??null}),controllerProfile:selection.current,userSettings:view.overrides,...(skill&&{agentSkill:{name:skill.name,path:skill.path,source:skill.source,selection:undefined}})};
             session.requests.push(request);
           }
         }
@@ -751,6 +836,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           if(typeof request.targetOperationId==='string'&&request.questionId===undefined)throw invalid('Pending continuation question correlation is unknown; send a new request');
           const target=request.targetOperationId;
           const prior=target?await api.inspect(target):undefined;
+          if(typeof target==='string'&&!prior)throw invalid('Pending continuation target is unavailable; send a new request');
           const workspaceContext = { cwd: session.cwd };
           const delivery = request;
           const continuing=Boolean(prior);
@@ -790,7 +876,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           checkAdmission();
           const submission = prior
             ? await api.resume(prior.operationId, { requestId: durableRequestId, ...userInput, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill, replaceSettings:true,
-              questionId: request.questionId??undefined }, accepted,false,undefined,admission,attachmentAdmission)
+              questionId: request.questionId??undefined }, accepted,false,undefined,admission,attachmentAdmission,request.targetGeneration,request.targetCancellationId??null)
             : await api.submit({
               schemaVersion: 1, requestId: durableRequestId, ...userInput, attachments: [], userConstraints: [],
               configurationRef: api.configurationRef, workspaceContext, controllerProfile: request.controllerProfile, userSettings:request.userSettings, agentSkill:request.agentSkill,
@@ -815,14 +901,13 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               {source:'history',reasonCode:code,operationId:submission.operation.operationId,requestId:durableRequestId});
             void sendUpdate(client,sessionId,update).catch(()=>{});
           };
-          try{await recordAccepted(session,delivery);}
+          try{if(!duplicate)await recordAccepted(session,delivery);}
           catch(error){
-            if(duplicate)throw error; // no local admission or cancellation authority
             membershipFailed=true;
             if(!recoverableJournalFailure(error))identityFailure=error;
             reportJournalFailure('Session membership not confirmed; accepted work may continue',error);
           }
-          operation=await submission.completion;
+          operation=duplicate?submission.operation:await submission.completion;
           // Identity/correlation errors are not transient storage failures.
           // Preserve the live Turn until completion but never repair a
           // contradictory identity or claim that its association succeeded.
@@ -838,7 +923,6 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           }
         } else {
           attach(session, request, operation.operationId);
-          await recordAccepted(session,request);
         }
         if (!turn.cancelled && !connection.signal.aborted) {
           const [activityLost,executionLost]=await Promise.all([unsubscribe.finish?.(),unsubscribeExecution.finish?.()]);
@@ -851,7 +935,23 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
           }
         }
         stopDisplay();
-        const recovered=duplicate?historicalReply(operation,durableRequestId,request.responseEventId):undefined;
+        let recovered;
+        if(duplicate){
+          const checkDelivery=()=>{
+            if(connection.signal.aborted||signal.aborted||closingSessions.has(sessionId)||
+              (historical&&turn.cancelRequested))throw new RequestError(-32800,'ACP historical delivery cancelled');
+          };
+          try{recovered=await recoverReply(operation,session,request,durableRequestId,checkDelivery);}
+          catch(error){
+            if(!recoverableJournalFailure(error))throw error;
+            checkDelivery();
+            const code=journalIssue(error);
+            await sendUpdate(client,sessionId,acpOwnMessage('Historical response boundary could not be confirmed; recovery may be incomplete',
+              {source:'history',reasonCode:code,operationId:operation.operationId,requestId:durableRequestId}));
+            throw error;
+          }
+          checkDelivery();
+        }
         if(duplicate&&!recovered){
           await sendUpdate(client,sessionId,acpOwnMessage('Historical response boundary unavailable; original work was not replayed',
             {source:'history',operationId:operation.operationId,requestId:durableRequestId},durableRequestId));
@@ -863,8 +963,6 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         // A raced submission that resolved to existing work retains its
         // established redelivery result (and no cancellation authority).
         // RPC abort and close retain their own presentation scope.
-        if(historical&&turn.cancelRequested&&!signal.aborted&&!closingSessions.has(sessionId))
-          return {stopReason:'cancelled'};
         const reply=recovered?.reply??operationReply(operation);
         if (reply.text !== undefined&&!closingSessions.has(sessionId)&&!signal.aborted&&!turn.cancelled) await message(client, sessionId, reply.text);
         return { stopReason: reply.stopReason };

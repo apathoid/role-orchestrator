@@ -2065,7 +2065,7 @@ test('C30-R3 T07-T13 pending question identity is retained across journal failur
     const q2=(await store.load(id)).waiting.questionId;
     assert.notEqual(q2,q1);
     const before=await store.load(id);
-    await assert.rejects(submit('A','stale'),/Question is missing, closed/);
+    await assert.rejects(submit('A','stale'),e=>e.data?.code==='STORE_CONFLICT'&&e.message==='Operation generation changed; send a new request');
     assert.deepEqual(await store.load(id),before);
     assert.equal(fixture.invocations.length,2);
     assert.equal(pending.requests.find(r=>r.requestId==='good').questionId,q1);
@@ -2095,7 +2095,7 @@ test('C30-R3 T07-T13 pending question identity is retained across journal failur
     await submit('create question','next');
     const next=await store.load(id);assert.equal(next.waiting.kind,'question');
     assert.equal((await read()).requests.find(r=>r.requestId==='none').questionId,null);
-    await assert.rejects(submit('ordinary continuation','none'),/Question is missing, closed/);
+    await assert.rejects(submit('ordinary continuation','none'),e=>e.data?.code==='STORE_CONFLICT'&&e.message==='Operation generation changed; send a new request');
     assert.deepEqual(await store.load(id),next);
     assert.equal(fixture.invocations.length,4);
   }finally{fs.promises.rename=rename;fs.promises.open=open;syncBuiltinESMExports();await link.close();await fixture.api.close();await store.close();}
@@ -2805,7 +2805,8 @@ test('C30-R7 T01 ordinary ACP EOF cancels admitted active work and preserves ind
     // submit after cancellation, without reload or takeover.
     assert.equal((await prompt(peer.agent,one,'hold unknown effect',meta)).stopReason,'cancelled');
     assert.equal((await prompt(peer.agent,one,'after disconnect')).stopReason,'end_turn');
-    assert.equal((await journal(one)).operations.length,2);
+    assert.equal((await journal(one)).operations.length,1);
+    assert.equal((await reader.load(a1.operationId)).status,'finished');
     await peer.agent.notify(a.session.cancel,{sessionId:other});
     for(let i=0;i<500&&(await reader.load(b.operationId)).status!=='cancelled';i++)await delay(10);
     assert.equal((await reader.load(b.operationId)).status,'cancelled');
@@ -2931,13 +2932,13 @@ test('C30-R8 T01 actual crashed ACP owner no longer blocks ordinary prompt after
       assert.deepEqual(await journal(sessionId),oldJournal,'redelivery does not rewrite journal');
       assert.equal((await prompt(first.agent,sessionId,'after crash '+round)).stopReason,'end_turn');
       const saved=await reader.load(before.operationId);
-      assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'orphaned');
-      assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
-      assert.equal(saved.attempts.length,before.attempts.length);
+      assert.equal(saved.status,'finished');assert.equal(saved.cancellation,undefined);
+      assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled'&&e.source==='orphaned').length,1);
+      assert.equal(saved.attempts.length,before.attempts.length+1);
       assert.ok(saved.attempts.every(a=>a.status==='terminal'));
       assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
       assert.deepEqual(saved.events.slice(0,before.events.length),before.events);
-      assert.equal((await journal(sessionId)).operations.length,oldJournal.operations.length+1);
+      assert.equal((await journal(sessionId)).operations.length,oldJournal.operations.length);
       await reader.assertOperationIdle(before.operationId);
       assert.deepEqual(await reader.load(unrelated.operationId),unrelated);
     }
@@ -3068,8 +3069,15 @@ for(const independent of [false,true])test('C30-R8.1 D02-D09 implicit admission 
       fail=false;
       assert.equal((await send(third,'next','new')).stopReason,'end_turn');
     }
-    assert.equal(renames,1);
-    assert.deepEqual(await third.store.load(id),visible);
+    if(independent){
+      assert.equal(renames,1);
+      assert.deepEqual(await third.store.load(id),visible);
+    }else{
+      const continued=await third.store.load(id);
+      assert.equal(continued.status,'finished');
+      assert.deepEqual(continued.events.slice(0,visible.events.length),visible.events);
+      assert.equal((await journal()).requests.at(-1).targetOperationId,id);
+    }
     assert.equal(third.fx.invocations.length,1);
     assert.equal((await journal()).requests.length,2);
   }finally{
@@ -3171,7 +3179,7 @@ for(const scenario of ['canonical-before','conflict-after','contenders','default
     assert.equal((await send(B,'different','next',{newOperation:true})).stopReason,'end_turn');
     const confirmed=await journal();
     barrier.release.resolve();
-    await assert.rejects(pending,e=>e.code===-32602&&e.message==='Accepted request identity conflict');
+    await assert.rejects(pending,e=>e.code===-32602&&e.message==='Request id reused');
     assert.equal(settlements,1);assert.equal(A.fx.invocations.length,0);assert.equal(B.fx.invocations.length,1);
     assert.deepEqual(await journal(),confirmed);
   }else if(scenario==='default-changed'){
@@ -3195,8 +3203,8 @@ for(const scenario of ['canonical-before','conflict-after','contenders','default
     assert.equal(A.fx.invocations.length+B.fx.invocations.length,count);
   }
   const saved=await A.store.load(id);
-  assert.equal(saved.status,'cancelled');assert.equal(saved.cancellation,'orphaned');
-  assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+  assert.equal(saved.status,scenario==='conflict-after'?'cancelled':'finished');
+  assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled'&&e.source==='orphaned').length,1);
   await B.store.assertOperationIdle(id);
 }));
 
@@ -3236,9 +3244,9 @@ for(const boundary of ['outcome','settled','pending'])test('C30-R8.1 C05-C06/T36
         if(armed&&boundary==='settled'){armed=false;barrier.entered.resolve();await barrier.release.promise;}
         return result;
       },
-      async submit(...args){
+      async resume(...args){
         if(armed&&boundary==='pending'){armed=false;barrier.entered.resolve();await barrier.release.promise;}
-        return api.submit(...args);
+        return api.resume(...args);
       },
     }),
   });
@@ -3269,7 +3277,10 @@ for(const boundary of ['outcome','settled','pending'])test('C30-R8.1 C05-C06/T36
     for(const key of ['fingerprint','targetOperationId','questionId','controllerProfile','userSettings'])
       assert.deepEqual(accepted.requests[1][key],journalAtBoundary.requests[1][key]);
   }
-  assert.deepEqual(await B.store.load(id),old);
+  const continued=await B.store.load(id);
+  assert.equal(continued.status,'finished');
+  assert.deepEqual(continued.events.slice(0,old.events.length),old.events);
+  assert.equal(accepted.requests[1].targetOperationId,id);
 },{dispatched:true}));
 
 test('C30-R8.1 unavailable selected Controller is checked before orphan mutation; durable notice uses existing capability',{timeout:15000},()=>orphanAcpCase('C30R81-settings',async({connect,send,journal,id,before,original,settings})=>{
@@ -3290,7 +3301,8 @@ test('C30-R8.1 unavailable selected Controller is checked before orphan mutation
   assert.equal(notices.length,1);
   assert.equal(notices[0].description,'Some external effects may remain unknown.');
   assert.equal(notices[0]._meta.roleOrchestratorSource.operationId,id);
-  assert.equal((await A.store.load(id)).cancellation,'orphaned');
+  assert.ok((await A.store.load(id)).events.some(e=>e.kind==='operation.cancelled'&&e.source==='orphaned'));
+  assert.equal((await A.store.load(id)).status,'finished');
   assert.equal(A.fx.invocations.length,1);
 },{dispatched:true}));
 
@@ -3322,11 +3334,11 @@ test('C30-R8.1 A01-A03/A08 actual ACP restart after retiring previous Controller
     await assert.rejects(prompt(second.agent,sessionId,'hold unknown effect',meta),e=>e.data?.code==='PERMISSION_DENIED');
     assert.equal((await prompt(second.agent,sessionId,'settings')).stopReason,'end_turn');
     const saved=await reader.load(id),current=await reader.load((await journal()).requests.at(-1).operationId);
-    assert.equal(saved.cancellation,'orphaned');
+    assert.ok(saved.events.some(e=>e.kind==='operation.cancelled'&&e.source==='orphaned'));
     assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
-    assert.notEqual(current.operationId,id);
-    assert.equal(current.attempts[0].route.profileId,'replacement');
-    assert.equal(current.attempts[0].route.providerId,'new-test');
+    assert.equal(current.operationId,id);
+    assert.equal(current.attempts.at(-1).route.profileId,'replacement');
+    assert.equal(current.attempts.at(-1).route.providerId,'new-test');
     assert.equal(current.status,'finished');
     await second.close();
   }finally{
@@ -3367,7 +3379,10 @@ for(const boundary of ['settled','pending'])test('C30-R8.1 C05-C06 SIGKILL after
         assert.deepEqual(accepted.requests[1][key],published.requests[1][key]);
     }
     assert.equal(B.fx.invocations.length,1);
-    assert.deepEqual(await B.store.load(id),saved);
+    const continued=await B.store.load(id);
+    assert.equal(continued.status,'finished');
+    assert.deepEqual(continued.events.slice(0,saved.events.length),saved.events);
+    assert.equal(accepted.requests[1].targetOperationId,id);
   }finally{
     remote.close();
     if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
@@ -3383,6 +3398,41 @@ test('C30-R8.1 D08 ordinary user-cancelled target has no orphan acknowledgement 
   assert.equal((await send(A,'next','next')).stopReason,'end_turn');
   assert.equal(probes,0);
   assert.equal(A.fx.invocations.length,1);
+  assert.equal((await A.store.load(id)).status,'finished');
+  assert.equal(A.fx.invocations[0].operationId,id);
+}));
+
+test('C35-R5.2 ACP wire Stop then ordinary prompt continues the same Operation',{timeout:15000},()=>orphanAcpCase('C35R5-acp-stop',async({connect,send,journal,final,sessionId})=>{
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  let turns=0;
+  const A=await connect('stop-wire-',{respond:async invocation=>{
+    if(++turns===1){entered.resolve(invocation.operationId);await release.promise;}
+    return final(invocation);
+  }});
+  const running=send(A,'hold','first',{newOperation:true});running.catch(()=>{});
+  const firstId=await entered.promise;
+  assert.equal((await A.store.load(firstId)).status,'active');
+  await A.remote.agent.notify(a.session.cancel,{sessionId});
+  release.resolve();
+  assert.equal((await running).stopReason,'cancelled');
+  const stopped=await A.store.load(firstId);
+  assert.equal(stopped.operationId,firstId);
+  assert.equal(stopped.status,'cancelled');
+  assert.equal(stopped.cancellation,'client');
+  const firstRecord=(await journal()).requests.find(item=>item.requestId==='first');
+  assert.equal(firstRecord.operationId,firstId);
+  assert.equal((await send(A,'next','next')).stopReason,'end_turn');
+  const continued=await A.store.load(firstId);
+  assert.equal(continued.operationId,firstId);
+  assert.equal(continued.generation,stopped.generation+1);
+  const cancelledAt=continued.events.findIndex(event=>event.kind==='operation.cancelled');
+  const continuedAt=continued.events.findIndex(event=>event.kind==='operation.continued');
+  assert.ok(cancelledAt>=0&&continuedAt>cancelledAt,'continuation is durable after the Stop');
+  const nextRecord=(await journal()).requests.find(item=>item.requestId==='next');
+  assert.equal(nextRecord.targetOperationId,firstId);
+  assert.equal(nextRecord.targetGeneration,stopped.generation);
+  assert.ok(nextRecord.targetCancellationId);
+  assert.equal(A.fx.invocations.length,2,'the Stop turn and its continuation only');
 }));
 
 test('C30-R8.1 confirmed orphan without unknown effects does not claim uncertainty',{timeout:10000},()=>orphanAcpCase('C30R81-notice-known',async({connect,send,id})=>{
@@ -3515,6 +3565,12 @@ test('C30-R9 T17-T19 closes actual background Worker but preserves idle waiting 
 }));
 
 // In-process SDK + real scoped Store, with deterministic test-side barriers.
+// Follow the Controller's explicit latest-user reference, not the initial objective.
+function latestControllerText(inv){
+  const latest=inv.context.find(item=>item.ref==='host:invocation-context')?.value?.userTurns?.latest?.ref;
+  return inv.context.find(item=>item.ref===latest)?.value;
+}
+
 async function sessionCloseCase(name,run,options={}){
   return withOwnedRun(name,async cwd=>{
     const {serveAcp}=await import('../../src/hosts/acp.js');
@@ -3523,7 +3579,7 @@ async function sessionCloseCase(name,run,options={}){
     await store.open();
     const gates=[],gate=()=>{const value={entered:Promise.withResolvers(),release:Promise.withResolvers()};gates.push(value);return value;};
     const enteredClose=Promise.withResolvers(),logs=[],messages=[];
-    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open,close:options.providerClose,lookupStatus:options.lookupStatus,capabilities:options.capabilities,maxInvocations:options.maxInvocations??3,maxConcurrentInvocations:options.maxConcurrentInvocations??3,invocationTimeoutMs:null,extraCatalog:options.extraCatalog,authority:options.authority});
+    const fx=setup({store:options.wrapStore?.(store)??store,idPrefix:'r9-',respond:options.respond,open:options.open,close:options.providerClose,lookupStatus:options.lookupStatus,capabilities:options.capabilities,maxInvocations:options.maxInvocations??3,maxConcurrentInvocations:options.maxConcurrentInvocations??3,invocationTimeoutMs:options.invocationTimeoutMs??null,schedule:options.schedule,extraCatalog:options.extraCatalog,authority:options.authority});
     const settings=async()=>({controllerProfile:{current:'primary',options:[{id:'primary',name:'Primary'}]},overrides:{}});
     const api={...fx.api,configurationRef:'test-config',settings,ownsOperation:store.ownsOperation,
       lifecycle(event,reason,level,details){logs.push({event,reason,level,details});if(event==='acp.session_close_received')enteredClose.resolve(details.sessionId);},
@@ -3534,7 +3590,7 @@ async function sessionCloseCase(name,run,options={}){
       frames.push(frame);controller.enqueue(frame);
     }}))});
     const remote=client().onNotification(c.session.update,({params})=>{messages.push(params);options.onUpdate?.(params);}).connect(ndJsonStream(input.writable,out.readable));
-    const send=(id,text,requestId,signal)=>remote.agent.request(a.session.prompt,{sessionId:id,prompt:[{type:'text',text}],_meta:{roleOrchestrator:{requestId}}},signal?{cancellationSignal:signal,stopWaitingOnCancel:false}:undefined);
+    const send=(id,text,requestId,signal,extra={})=>remote.agent.request(a.session.prompt,{sessionId:id,prompt:[{type:'text',text}],_meta:{roleOrchestrator:{requestId,...extra}}},signal?{cancellationSignal:signal,stopWaitingOnCancel:false}:undefined);
     const create=async()=> (await remote.agent.request(a.session.new,{cwd,mcpServers:[]})).sessionId;
     const load=id=>remote.agent.request(a.session.load,{sessionId:id,cwd,mcpServers:[]});
     const close=id=>remote.agent.request(a.session.close,{sessionId:id});
@@ -3625,7 +3681,9 @@ test('C30-R9 T25 close during orphan mutation preserves settled state and fences
   const B=await connect('r9-orphan-b-');
   assert.equal((await send(B,'next','next')).stopReason,'end_turn');
   assert.equal(B.fx.invocations.length,1);
-  assert.deepEqual(await B.store.load(id),saved);
+  const continued=await B.store.load(id);
+  assert.equal(continued.status,'finished');
+  assert.deepEqual(continued.events.slice(0,saved.events.length),saved.events);
 },{dispatched:true}));
 
 for(const fault of ['before','after'])test('C30-R9 T34-T35 failed cancellation '+fault+' publication is not close ACK and explicit retry confirms',{timeout:15000},async()=>{
@@ -3658,7 +3716,7 @@ for(const fault of ['before','after'])test('C30-R9 T34-T35 failed cancellation '
     await load(id);assert.equal((await send(id,'next','next')).stopReason,'end_turn');
   },{
     respond:async inv=>{
-      if(inv.context[0].value!=='hold')return (await import('../fixtures/application.js')).final(inv);
+      if(latestControllerText(inv)!=='hold')return (await import('../fixtures/application.js')).final(inv);
       held.resolve();
       await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
       return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
@@ -3720,7 +3778,7 @@ for(const mode of ['early','active','close-race'])test('C30-R9 T41-T45 native RP
         return settings(...args);
       }}),
       respond:async inv=>{
-        const text=inv.context[0].value;
+        const text=latestControllerText(inv);
         if(text==='peer'||text==='hold'){
           if(text==='peer')held.resolve();else gate.entered.resolve();
           await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
@@ -3876,7 +3934,7 @@ test('C30-R9 T22/T33 late provider reply cannot mutate a reloaded attachment or 
     const oldJournal=await journal(id),cancelled=await store.load(oldId);
     assert.equal(cancelled.cancellation,'client');
     await load(id);
-    assert.equal((await send(id,'fresh','new')).stopReason,'end_turn');
+    assert.equal((await send(id,'fresh','new',undefined,{newOperation:true})).stopReason,'end_turn');
     const newId=fx.invocations[1].operationId,saved=await store.load(newId),accepted=await journal(id);
     late.resolve();await returned.promise;
     // Drive another ordinary SDK request after the old callback is released.
@@ -3890,7 +3948,7 @@ test('C30-R9 T22/T33 late provider reply cannot mutate a reloaded attachment or 
     cleanup:()=>late.resolve(),
     respond:async inv=>{
       const {final}=await import('../fixtures/application.js');
-      if(inv.context[0].value!=='hold')return final(inv);
+      if(latestControllerText(inv)!=='hold')return final(inv);
       held.resolve();await late.promise;
       const {assessment}=await import('../fixtures/core.js');
       returned.resolve();
@@ -3920,11 +3978,11 @@ test('C30-R9 T36 SIGKILL during session close uses existing addressed orphan rec
     await load(sessionId);
     assert.equal((await send(sessionId,'next','next')).stopReason,'end_turn');
     const saved=await store.load(id);
-    assert.equal(saved.cancellation,'orphaned');
+    assert.equal(saved.status,'finished');
     assert.ok(saved.attempts.some(a=>a.outcome?.effect==='unknown'));
-    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled').length,1);
+    assert.equal(saved.events.filter(e=>e.kind==='operation.cancelled'&&e.source==='orphaned').length,1);
     assert.equal(fx.invocations.length,1);
-    assert.equal((await journal(sessionId)).operations.length,2);
+    assert.equal((await journal(sessionId)).operations.length,1);
     await close(sessionId);
   }finally{
     remote.close();
@@ -4061,8 +4119,8 @@ for(const fault of ['error','drain','both','eof'])test('C30-R9.1 M01-M10 accepte
         return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
       }
       if(inv.kind==='delegate')return {dispatchCertainty:'sent',outcome:coreOutcome(inv.attemptId),output:'fast done'};
-      if(inv.context[0].value==='first')return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
-      if(inv.context[0].value==='peer'){
+      if(latestControllerText(inv)==='first')return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
+      if(latestControllerText(inv)==='peer'){
         peerHeld.resolve(inv.operationId);
         await Promise.race([peerRelease.promise,new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}))]);
       }
@@ -4521,7 +4579,7 @@ for(const fault of ['before','after','twice','eof'])test('C30-R9.1 J01-J04/J06-J
         return result;
       }}),
       respond:async inv=>{
-        if(inv.context[0].value==='hold'){
+        if(latestControllerText(inv)==='hold'){
           held.resolve();await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
           return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
         }
@@ -4826,9 +4884,9 @@ for(const mode of ['finished','background','background-invoke','background-artif
     }}),
     respond:async inv=>{
       const {final}=await import('../fixtures/application.js');
-      if(inv.kind==='controller'&&inv.context[0].value==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
-      if(inv.kind==='controller'&&mode==='failed-cancel'&&inv.context[0].value==='work'){providerHeld.resolve();await providerRelease.promise;return final(inv);}
-      if(background&&inv.kind==='controller'&&inv.context[0].value==='work'){
+      if(inv.kind==='controller'&&latestControllerText(inv)==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
+      if(inv.kind==='controller'&&mode==='failed-cancel'&&latestControllerText(inv)==='work'){providerHeld.resolve();await providerRelease.promise;return final(inv);}
+      if(background&&inv.kind==='controller'&&latestControllerText(inv)==='work'){
         if(++controllerCount===1){
           const additions=['fast','slow'].map(actionId=>({kind:'delegate',actionId,profileId:actionId==='slow'?slowProfile.profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
           return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
@@ -4911,7 +4969,7 @@ test('C33-R1 stale foreground Stop preserves queued Worker on active continuatio
     async respond(inv){
       const {final}=await import('../fixtures/application.js');
       if(inv.kind==='controller'){
-        if(inv.context[0].value==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
+        if(latestControllerText(inv)==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
         if(++controllers===1)return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
         if(controllers===2){
           const additions=['first','slow'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',
@@ -5020,3 +5078,295 @@ for(const mode of ['inline','notices','unsupported'])test('C34R3 publication is 
     assert.equal(updates.filter(x=>x.content?.text==='R3 final').length,1);
   }finally{await reopened.close();}
 }));
+
+for(const technical of [false,true])test('C35-R1 pending ACP continuation cannot cross a newer cancellation event in the same generation: '+(technical?'technical':'question'),{timeout:15000},async()=>{
+  const held=Promise.withResolvers(),released=Promise.withResolvers();
+  let armed=false;
+  await sessionCloseCase('C35R1-pending-cancellation',async({store,fx,send,create,journal})=>{
+    const id=await create();
+    assert.equal((await send(id,'clarify','initial')).stopReason,technical?'refusal':'end_turn');
+    const op=(await journal(id)).operations[0],before=await store.load(op);
+    assert.equal(before.status,'waiting');
+    armed=true;
+    const pending=send(id,'answer','pending');pending.catch(()=>{});
+    await held.promise;
+    const saved=(await journal(id)).requests.at(-1);
+    assert.equal(saved.targetGeneration,before.generation);assert.equal(saved.targetCancellationId,null);
+    await fx.api.cancel(op,'user');
+    const stopped=await store.load(op);
+    assert.equal(stopped.generation,before.generation);assert.equal(stopped.status,'cancelled');
+    released.resolve();
+    await assert.rejects(pending,e=>e.data?.code==='STORE_CONFLICT');
+    assert.equal(fx.invocations.length,1);
+    await assert.rejects(send(id,'answer','pending'),e=>e.data?.code==='STORE_CONFLICT');
+    assert.equal((await send(id,'new task','fresh')).stopReason,'end_turn');
+    const after=await store.load(op);assert.equal(after.status,'finished');
+    assert.equal(after.events.filter(e=>e.kind==='operation.continued').length,1);
+    assert.equal((await send(id,'new task','fresh')).stopReason,'end_turn');
+    assert.equal(fx.invocations.length,2);
+  },{
+    cleanup:()=>released.resolve(),
+    wrapApi:api=>({async resume(...args){if(armed){armed=false;held.resolve();await released.promise;}return api.resume(...args);}}),
+    respond:(inv,count)=>import('../fixtures/application.js').then(({final})=>count===1?(technical?{dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})}:final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}})):final(inv)),
+  });
+});
+
+for(const mode of ['legacy-valid','legacy-cancelled','missing','unavailable'])test('C35-R2 pending ACP identity: '+mode,{timeout:15000},async()=>{
+  let fail=false,unavailable=false,operationId;
+  await sessionCloseCase('C35R2-pending-'+mode,async({directory,store,fx,send,create,journal})=>{
+    const id=await create(),path=join(directory,'sessions-v2',id,'journal.json');
+    assert.equal((await send(id,'clarify','initial')).stopReason,'end_turn');
+    operationId=(await journal(id)).operations[0];const waiting=await store.load(operationId);
+    assert.equal(waiting.waiting.kind,'question');
+    fail=true;await assert.rejects(send(id,'answer','pending'));
+    const record=await journal(id),pending=record.requests.find(r=>r.requestId==='pending');
+    assert.equal(pending.targetOperationId,operationId);
+    if(mode.startsWith('legacy')){
+      delete pending.targetGeneration;delete pending.targetCancellationId;
+      await writeFile(path,JSON.stringify(record));
+    }
+    if(mode==='legacy-valid'){
+      assert.equal((await send(id,'answer','pending')).stopReason,'end_turn');
+      const accepted=await store.load(operationId);
+      assert.equal(accepted.status,'finished');
+      assert.equal(accepted.events.filter(e=>e.kind==='operation.continued').length,1);
+      assert.equal((await send(id,'answer','pending')).stopReason,'end_turn');
+      assert.deepEqual(await store.load(operationId),accepted);assert.equal(fx.invocations.length,2);
+    }else{
+      if(mode==='legacy-cancelled')await fx.api.cancel(operationId,'user');
+      else unavailable=true;
+      const before=await store.load(operationId),journalBefore=await journal(id);
+      if(mode==='legacy-cancelled')await assert.rejects(send(id,'answer','pending'),e=>e.data?.code==='STORE_CONFLICT');
+      else if(mode==='missing')await assert.rejects(send(id,'answer','pending'),/Pending continuation target is unavailable/);
+      else await assert.rejects(send(id,'answer','pending'));
+      unavailable=false;
+      assert.deepEqual(await store.load(operationId),before);
+      assert.deepEqual((await journal(id)).operations,journalBefore.operations);
+      assert.equal(fx.invocations.length,1);
+      assert.equal((await journal(id)).requests.find(r=>r.requestId==='pending').operationId,undefined);
+    }
+  },{
+    wrapApi:api=>({
+      async resume(...args){if(fail){fail=false;throw Error('fixture admission failure');}return api.resume(...args);},
+      async inspect(id){if(unavailable&&id===operationId){if(mode==='missing')return undefined;throw Error('fixture unavailable target');}return api.inspect(id);},
+    }),
+    respond:(inv,count)=>import('../fixtures/application.js').then(({final})=>count===1?final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}}):final(inv)),
+  });
+});
+
+test('C35-R2 pending ACP question survives independent Worker publication and terminal observations',{timeout:15000},async()=>{
+  const background=Promise.withResolvers(),workerStarted=Promise.withResolvers(),pendingEntered=Promise.withResolvers(),pendingRelease=Promise.withResolvers(),workerCommitted=Promise.withResolvers();
+  let armed=false,turn=0,workerAttempt;
+  await sessionCloseCase('C35R2-pending-independent',async({store,fx,send,create,journal})=>{
+    const id=await create();
+    assert.equal((await send(id,'initial','initial')).stopReason,'end_turn');
+    const op=(await journal(id)).operations[0],before=await store.load(op);
+    assert.equal(before.waiting.kind,'question');
+    armed=true;
+    const answer=send(id,'answer','pending');answer.catch(()=>{});
+    await pendingEntered.promise;
+    const identity=(await journal(id)).requests.at(-1);
+    assert.equal(identity.targetGeneration,before.generation);assert.equal(identity.targetCancellationId,null);
+    background.resolve();await workerCommitted.promise;
+    const after=await store.load(op);
+    assert.ok(after.revision>before.revision);assert.equal(after.generation,before.generation);
+    assert.ok(after.events.some(e=>e.kind==='findings.published'&&e.attemptId===workerAttempt));
+    assert.ok(after.events.some(e=>e.kind==='attempt.outcome'&&e.outcome.attemptId===workerAttempt&&e.observations?.length));
+    pendingRelease.resolve();
+    assert.equal((await answer).stopReason,'end_turn');
+    const completed=await store.load(op);assert.equal(completed.status,'finished');
+    assert.equal(completed.events.filter(e=>e.kind==='operation.continued').length,1);
+    assert.equal((await send(id,'answer','pending')).stopReason,'end_turn');
+    assert.deepEqual(await store.load(op),completed);
+    assert.equal(fx.invocations.length,5);assert.deepEqual(fx.respondErrors,[]);
+  },{
+    maxInvocations:8,maxConcurrentInvocations:3,
+    cleanup(){background.resolve();workerStarted.resolve();pendingRelease.resolve();workerCommitted.resolve();},
+    wrapApi:api=>({async resume(...args){if(armed){armed=false;pendingEntered.resolve();await pendingRelease.promise;}return api.resume(...args);}}),
+    wrapStore:store=>({...store,async commit(id,revision,next,...rest){
+      const result=await store.commit(id,revision,next,...rest);
+      const event=next.events.at(-1);
+      if(result.kind==='committed'&&event?.kind==='attempt.outcome'&&event.outcome.attemptId===workerAttempt)workerCommitted.resolve();
+      return result;
+    }}),
+    async respond(inv,_count,observe){
+      const {final}=await import('../fixtures/application.js');
+      if(inv.kind==='delegate'){
+        if(inv.actionId==='fast')await workerStarted.promise;
+        else{
+          workerAttempt=inv.attemptId;workerStarted.resolve();await background.promise;
+          const ref=observe({ref:'worker-evidence',kind:'provider_tool',sourceId:'native',completeness:'complete',value:'Observed'});
+          assert.equal((await inv.publishFindings({findings:[{findingId:'independent',subject:'fixture',claim:'Worker found evidence',supports:[ref]}]})).kind,'committed');
+          observe({ref:'worker-terminal',kind:'provider_tool',sourceId:'native',completeness:'complete',value:'Terminal evidence'});
+        }
+        return {dispatchCertainty:'sent',outcome:coreOutcome(inv.attemptId),output:'worker'};
+      }
+      if(++turn===1)return final(inv,{finalAssessment:undefined,
+        additions:['fast','background'].map(actionId=>({actionId,kind:'delegate',profileId:'primary',objective:actionId,expectedResult:'report',contextRefs:[],dependsOn:[]})),
+        waitPolicy:{kind:'next_completion',targets:['fast','background'].map(id=>({kind:'action',id}))}});
+      if(turn===2)return final(inv,{finalAssessment:undefined,clarification:{question:'Proceed?'}});
+      return final(inv);
+    },
+  });
+});
+
+test('C35-R2 pending ACP question survives a delayed original Worker receipt and detach',{timeout:15000},async()=>{
+  const ready=Promise.withResolvers(),reply=Promise.withResolvers(),closing=Promise.withResolvers(),grace=Promise.withResolvers(),
+    detached=Promise.withResolvers(),pendingEntered=Promise.withResolvers(),pendingRelease=Promise.withResolvers(),lateCommitted=Promise.withResolvers();
+  let deadline,holding=false,holdClose=false,original,turn=0,armed=false;
+  await sessionCloseCase('C35R2-pending-late',async({store,fx,send,create,journal})=>{
+    const id=await create(),initial=send(id,'start','initial');initial.catch(()=>{});
+    await ready.promise;deadline();await closing.promise;(await grace.promise)();holding=false;
+    assert.equal((await initial).stopReason,'end_turn');
+    const op=(await journal(id)).operations[0],before=await store.load(op);
+    assert.equal(before.waiting.kind,'question');
+    assert.equal(before.attempts.find(a=>a.attemptId===original).outcome.effect,'unknown');
+    armed=true;
+    const pending=send(id,'answer','pending');pending.catch(()=>{});
+    await pendingEntered.promise;
+    const identity=(await journal(id)).requests.at(-1);
+    assert.equal(identity.targetGeneration,before.generation);assert.equal(identity.targetCancellationId,null);
+    reply.resolve();await lateCommitted.promise;detached.resolve();
+    const after=await store.load(op);
+    assert.ok(after.revision>before.revision);assert.equal(after.generation,before.generation);
+    assert.ok(after.events.some(e=>e.kind==='attempt.outcome'&&e.late&&e.outcome.attemptId===original&&e.outcome.effect==='confirmed'));
+    pendingRelease.resolve();
+    assert.equal((await pending).stopReason,'end_turn');
+    const completed=await store.load(op);assert.equal(completed.status,'finished');
+    assert.equal(completed.events.filter(e=>e.kind==='operation.continued').length,1);
+    assert.equal((await send(id,'answer','pending')).stopReason,'end_turn');
+    assert.equal(fx.invocations.length,4);assert.deepEqual(fx.respondErrors,[]);
+  },{
+    maxInvocations:8,maxConcurrentInvocations:3,invocationTimeoutMs:10000,
+    schedule(ms,callback){if(ms===2000){if(holding)grace.resolve(callback);}else deadline=callback;return()=>{};},
+    providerClose(){if(holdClose){holdClose=false;closing.resolve();return detached.promise;}},
+    cleanup(){ready.resolve();reply.resolve();detached.resolve();pendingRelease.resolve();lateCommitted.resolve();},
+    wrapApi:api=>({async resume(...args){if(armed){armed=false;pendingEntered.resolve();await pendingRelease.promise;}return api.resume(...args);}}),
+    wrapStore:store=>({...store,async commit(id,revision,next,...rest){
+      const result=await store.commit(id,revision,next,...rest),e=next.events.at(-1);
+      if(result.kind==='committed'&&e?.kind==='attempt.outcome'&&e.late&&e.outcome.attemptId===original&&e.outcome.effect==='confirmed')lateCommitted.resolve();
+      return result;
+    }}),
+    async respond(inv,_n,observe){
+      const {final}=await import('../fixtures/application.js');
+      if(inv.kind==='delegate'){
+        original=inv.attemptId;holding=true;holdClose=true;ready.resolve();await reply.promise;
+        observe({ref:'late-native',kind:'provider_tool',sourceId:'native',completeness:'complete',value:'Late evidence'});
+        return {dispatchCertainty:'sent',outcome:coreOutcome(original,{effect:'confirmed'})};
+      }
+      if(++turn===1)return final(inv,{finalAssessment:undefined,
+        additions:[{actionId:'original',kind:'delegate',profileId:'primary',objective:'Original Worker',expectedResult:'report',contextRefs:[],dependsOn:[]}],
+        waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'original'}]}});
+      if(turn===2)return final(inv,{finalAssessment:undefined,clarification:{question:'Proceed?'}});
+      return final(inv);
+    },
+  });
+});
+
+test('C35-R8 session/load renders accepted user payload while its writer closes',{timeout:30000},()=>
+  withOwnedRun('C35R8-user-payload-release',async cwd=>{
+    const {default:fs}=await import('node:fs');
+    const {syncBuiltinESMExports}=await import('node:module');
+    const {openRuntime}=await import('../../src/main/runtime.js');
+    const {renderOrderedTurn}=await import('../../src/adapters/acp/input.js');
+    const {serveAcp}=await import('../../src/hosts/acp.js');
+    const {userAttachments}=await import('../../src/application/user-content.js');
+    const agentPath=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
+    const config=await fixture(cwd,{
+      providers:{test:{adapter:'acp',launch:{command:process.execPath,args:[agentPath,'controller']}}},
+      plugins:[],storage:{directory:'state',artifactRetention:{maxAgeMs:0,maxBytes:0}},
+    });
+    const directory=join(cwd,'state'), closing=Promise.withResolvers(), proceed=Promise.withResolvers();
+    const runtime=await openRuntime({configuration:await readFile(config,'utf8'),stateDirectory:directory,configurationDirectory:cwd});
+    const original=fs.promises.open;
+    const links=[];
+    async function connect(){
+      const channel=new TransformStream(), input=new TransformStream(), messages=[];
+      const host=serveAcp(runtime.api,directory,ndJsonStream(channel.writable,input.readable),
+        'compact','inline',(id,turn,signal,onOmitted)=>
+          renderOrderedTurn(turn,ref=>runtime.api.readUserPayload(id,ref),undefined,signal,onOmitted),await runtime.api.inputCapabilities());
+      const remote=client().onNotification(c.session.update,({params})=>messages.push(params.update))
+        .connect(ndJsonStream(input.writable,channel.readable));
+      links.push({host,remote});
+      await initialize(remote.agent);
+      return {agent:remote.agent,messages};
+    }
+    let pending;
+    try{
+      let arm=true;
+      const io={opens:0,closes:0,reads:0,bytesRead:0};
+      fs.promises.open=async(file,...args)=>{
+        const handle=await original(file,...args);
+        const path=String(file);
+        if(/^operations-v2\/[a-f0-9]{64}\/artifact-[a-f0-9]{64}\.blob$/u.test(path.slice(directory.length+1))&&args[0]==='r'){
+          io.opens++;
+          const read=handle.read.bind(handle),close=handle.close.bind(handle);
+          handle.read=async(...parameters)=>{
+            const result=await read(...parameters);
+            io.reads++;
+            io.bytesRead+=result.bytesRead;
+            return result;
+          };
+          handle.close=async()=>{await close();io.closes++;};
+        }
+        if(arm&&/^operations-v2\/[a-f0-9]{64}$/u.test(path.slice(directory.length+1))){
+          const close=handle.close.bind(handle);
+          handle.close=async()=>{
+            if(arm){
+              arm=false;
+              closing.resolve();
+              await proceed.promise;
+            }
+            await close();
+          };
+        }
+        return handle;
+      };
+      syncBuiltinESMExports();
+      const first=await connect();
+      const {sessionId}=await first.agent.request(a.session.new,{cwd,mcpServers:[]});
+      const bytes=Buffer.from([1,2,3,4]);
+      const blocks=[{type:'text',text:'before'},{type:'image',mimeType:'image/png',data:bytes.toString('base64')},{type:'text',text:'after'}];
+      pending=first.agent.request(a.session.prompt,{sessionId,prompt:blocks,_meta:{roleOrchestrator:{requestId:'image'}}});
+      void pending.catch(()=>{});
+      await Promise.race([closing.promise,pending.then(()=>assert.fail('Expected held operation close'))]);
+      const journalPath=join(directory,'sessions-v2',sessionId,'journal.json');
+      const journal=await readFile(journalPath,'utf8');
+      const id=JSON.parse(journal).requests[0].operationId;
+      const snapshot=await runtime.api.inspect(id);
+      assert.equal(snapshot.status,'finished',JSON.stringify(snapshot.waiting));
+      const image=userAttachments(snapshot).find(item=>item.kind==='image');
+      assert.ok(image?.payload);
+      const sample=async phase=>{
+        const before={...io};
+        const [result]=await Promise.allSettled([runtime.api.readUserPayload(id,image.ref)]);
+        const available=result.status==='fulfilled'&&Buffer.isBuffer(result.value);
+        if(process.env.RO_C35R8_MEASURE)console.log('C35R8_USER_PAYLOAD '+JSON.stringify({
+          phase,available,payloadBytes:available?result.value.length:0,
+          opens:io.opens-before.opens,closes:io.closes-before.closes,
+          reads:io.reads-before.reads,bytesRead:io.bytesRead-before.bytesRead,
+        }));
+        assert.equal(io.opens-before.opens,io.closes-before.closes);
+        return result;
+      };
+      const held=await sample('user payload held release');
+      const second=await connect();
+      const [replay]=await Promise.allSettled([second.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]})]);
+      const journalDuringRelease=await readFile(journalPath,'utf8');
+      proceed.resolve();
+      assert.equal((await pending).stopReason,'end_turn');
+      assert.deepEqual(await sample('user payload after release'),{status:'fulfilled',value:bytes});
+      assert.deepEqual(held,{status:'fulfilled',value:bytes});
+      assert.equal(replay.status,'fulfilled');
+      assert.deepEqual(second.messages.filter(item=>item.sessionUpdate==='user_message_chunk').map(item=>item.content),blocks);
+      assert.equal(journalDuringRelease,journal);
+    }finally{
+      proceed.resolve();
+      fs.promises.open=original;
+      syncBuiltinESMExports();
+      await Promise.allSettled([pending]);
+      for(const {host,remote} of links){remote.close();host.connection.close();}
+      await Promise.all(links.map(({host})=>host.drain()));
+      await runtime.close();
+    }
+  }));
