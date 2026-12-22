@@ -645,9 +645,8 @@ test('C22-R2 context_fetch description and actual cross-operation scope, includi
   }finally{stop.abort();for(const bridge of bridges)bridge.close();}
 });
 
-// Exercise the real nextController materialization path, not a prebuilt
-// ContextItem. A fresh Controller must retain accepted user input even when
-// the optional retrieval of the same source is partial or unavailable.
+// First delivery remains complete. A later explicit selection uses the
+// requested representation and keeps the canonical historical identity.
 for(const [name,fetchMaxBytes,selection,expected] of [
   ['T30 byte range',4096,{ref:'literal-followup',offset:4096},'chunk'],
   ['T31 excerpt',1024,'literal-followup','excerpt'],
@@ -655,13 +654,16 @@ for(const [name,fetchMaxBytes,selection,expected] of [
   ['T30 complete record',64*1024,'literal-followup','complete'],
   ['T30 invalid range',4096,{ref:'literal-followup',offset:1000000},'invalid_offset'],
 ]){
-  test('C24 final '+name+' never replaces the complete literal follow-up',async()=>{
+  test('C36.6 '+name+' preserves first delivery and the requested reread',async()=>{
     const body='Keep this instruction verbatim. '+('Ǎ🧪-'.repeat(90)+'\n').repeat(45);
     const {api,invocations,respondErrors}=setup({maxInvocations:4,
       context:{controllerMaxBytes:64*1024,fetchMaxBytes},
       async respond(invocation,count){
         if(count===1)return final(invocation,{finalAssessment:undefined,clarification:{question:'Next?'}});
         if(count===2){
+          const primary = invocation.context.find(item=>item.ref==='literal-followup');
+          assert.equal(primary?.completeness,'complete');
+          assert.equal(primary?.value,body);
           const result=await invocation.contextAccess.fetch('literal-followup');
           if(expected==='excerpt'){assert.equal(result.kind,'available');assert.equal(result.item.completeness,'truncated');assert.ok(result.item.excerpt);}
           if(expected==='budget')assert.deepEqual(result,{kind:'unavailable',reason:'budget'});
@@ -670,9 +672,12 @@ for(const [name,fetchMaxBytes,selection,expected] of [
         }
         assert.equal(count,3);
         const records=invocation.context.filter(item=>item.ref==='literal-followup');
-        assert.equal(records.length,1,'one canonical literal user record');
-        assert.equal(records[0].completeness,'complete');
-        assert.equal(records[0].value,body);
+        const range = typeof selection === 'object';
+        assert.equal(records.length,range ? 0 : 1);
+        if(!range){
+          assert.equal(records[0].completeness,'complete');
+          assert.equal(records[0].value,body);
+        }
         if(expected==='invalid_offset'){
           const marker=invocation.context.find(item=>item.ref==='host:history-chunk:0');
           assert.equal(marker.completeness,'unavailable');
@@ -684,7 +689,7 @@ for(const [name,fetchMaxBytes,selection,expected] of [
           assert.ok(chunk);
           assert.equal(chunk.value.requestedRef,'literal-followup');
           assert.equal(chunk.value.offset,4096);
-          assert.deepEqual(chunk.receivedSequence,records[0].receivedSequence);
+          assert.deepEqual(chunk.receivedSequence,invocations[1].context.find(item=>item.ref==='literal-followup').receivedSequence);
           const bytes=Buffer.from(chunk.value.base64,'base64');
           assert.ok(bytes.length>0);
           assert.deepEqual(bytes,Buffer.from(body).subarray(4096,4096+bytes.length));

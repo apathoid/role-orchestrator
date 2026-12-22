@@ -1,3 +1,4 @@
+import {catalogListRequest} from './catalog-query.js';
 import { findings } from './finding.js';
 import {contextPositionFields,historyDirectoryQuery,historyListCursor,historyCursorHint} from './directory-query.js';
 import { arrayOf, count, decode, id, invalid, jsonValue, measurement, nullable, oneOf, optional, record, text } from './decode.js';
@@ -63,7 +64,7 @@ export const request=(input,path)=>validateOrderedContent(requestFields(input,pa
 
 const actionFields = record({
   actionId: id, kind: oneOf('delegate'), objective: text, profileId: id,
-  roleId: optional(id), reasoningLevel: optional(id), skills: optional(ids), contextRefs: ids, requiredCapabilities: optional(ids),
+  roleId: optional(id), reasoningLevel: optional(id), skills: optional(ids), contextRefs: ids, accessibleRefs: optional(ids), requiredCapabilities: optional(ids),
   dependsOn: arrayOf(record({ actionId: id, kind: oneOf('after_terminal', 'after_model_acceptance') })),
   expectedResult: text, continuationReference: optional(id),
   retryOf: optional(id), retryBasis: optional(oneOf('no_effect', 'provider_idempotency', 'user_approval')),
@@ -121,12 +122,12 @@ function contextSelectionKey(ref) {
 }
 /** @param {unknown} input @param {string} path */
 const contextRequest = (input, path) => {
-  const value = record({ refs: optional(contextReferences), cursor: optional(historyListCursor), query:optional(historyDirectoryQuery),workCursor: optional(historyCursor) })(input, path);
+  const value = record({ refs: optional(contextReferences), cursor: optional(historyListCursor), query:optional(historyDirectoryQuery),workCursor: optional(historyCursor), catalog: optional(catalogListRequest) })(input, path);
   const bound=typeof value.cursor==='object'&&'queryKey' in value.cursor;
   if(bound&&!value.query)invalid(path+'.query','the original directory query for this cursor');
   if(value.query&&value.cursor!==undefined&&value.cursor!==0&&!bound)invalid(path+'.cursor','0 or the returned query-bound cursor');
-  if ((!value.refs || value.refs.length === 0) && value.cursor === undefined && value.query===undefined && value.workCursor === undefined) {
-    invalid(path, 'nonempty refs and/or cursor');
+  if ((!value.refs || value.refs.length === 0) && value.cursor === undefined && value.query===undefined && value.workCursor === undefined && value.catalog === undefined) {
+    invalid(path, 'a history, work map or catalog selection');
   }
   if (value.refs && new Set(value.refs.map(contextSelectionKey)).size !== value.refs.length) {
     invalid(path + '.refs', 'unique references');
@@ -137,8 +138,9 @@ const contextRequest = (input, path) => {
 const nextController = (input, path) => {
   const value = record({ reasoningLevel: optional(id), continue: optional((value, at) =>
     value === true ? true : invalid(at, 'true')), contextRequest: optional(contextRequest) })(input, path);
-  if (!value.continue && value.contextRequest) invalid(path + '.continue', 'true for a context request');
-  if (!value.continue && !value.reasoningLevel) invalid(path, 'a reasoningLevel or continue: true');
+  if (!value.continue && !value.reasoningLevel && !value.contextRequest) {
+    invalid(path, 'a reasoningLevel, contextRequest or continue: true');
+  }
   return value;
 };
 const proposal = record({
@@ -195,6 +197,9 @@ export const decision = (value, path) => {
   }
   if (decision.nextController?.continue && decision.waitPolicy) {
     invalid(path + '.nextController.continue', 'no simultaneous wait policy');
+  }
+  if (decision.nextController?.contextRequest && !decision.nextController.continue && !decision.waitPolicy) {
+    invalid(path + '.nextController.continue', 'true or a wait policy for a context request');
   }
   if (decision.nextController?.reasoningLevel && !decision.nextController.continue &&
       !decision.additions.length && !decision.cancellations.length && !decision.waitPolicy) {

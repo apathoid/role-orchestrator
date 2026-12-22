@@ -6,7 +6,7 @@ import {decodeSnapshot,encodeSnapshot} from '../../src/core/snapshot.js';
 import {operationHistory,operationWorkMap} from '../../src/application/controller-context.js';
 import {materializeControllerHistory} from '../../src/application/context-access.js';
 
-const action=id=>({actionId:id,kind:'delegate',profileId:'primary',objective:id,
+const action=id=>({actionId:id,kind:'delegate',roleId:'fixture-worker',profileId:'primary',objective:id,
   expectedResult:'ordinary report',dependsOn:[],contextRefs:[]});
 
 test('C28: ordinary result links retain exact native and synthetic identity across snapshot decoding',async()=>{
@@ -149,9 +149,9 @@ test('C28: recent ordinary report competes successfully with old completed uncer
   }finally{await fx.api.close();}
 });
 
-test('C28: selected historical range does not replace an ordinary whole result',async()=>{
+test('C28/C36.5: explicit historical range preserves the ordinary result address',async()=>{
   let turn=0,ref,original;
-  const fx=setup({maxInvocations:6,context:{controllerMaxBytes:65536,fetchMaxBytes:65536},respond(invocation,_,observe){
+  const fx=setup({maxInvocations:6,context:{controllerMaxBytes:65536,fetchMaxBytes:65536},async respond(invocation,_,observe){
     if(invocation.kind==='delegate'){
       original='Report 🧪 '+ 'x'.repeat(200);
       ref=observe({ref:'ordinary',kind:'model',sourceId:'final',completeness:'complete',value:original});
@@ -159,11 +159,15 @@ test('C28: selected historical range does not replace an ordinary whole result',
     }
     if(++turn===1)return final(invocation,{finalAssessment:undefined,additions:[action('worker')],
       waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'worker'}]}});
-    if(turn===2)return final(invocation,{finalAssessment:undefined,nextController:{continue:true,contextRequest:{refs:[{ref,offset:7}],workCursor:0}}});
+    if(turn===2){
+      assert.equal(invocation.context.find(item=>item.ref===ref)?.value,original);
+      return final(invocation,{finalAssessment:undefined,nextController:{continue:true,contextRequest:{refs:[{ref,offset:7}],workCursor:0}}});
+    }
     const chunk=invocation.context.find(item=>item.ref.startsWith('host:history-chunk:'));
     assert.equal(chunk.value.requestedRef,ref);
     assert.deepEqual(Buffer.from(chunk.value.base64,'base64'),Buffer.from(original).subarray(7));
-    assert.equal(invocation.context.find(item=>item.ref===ref)?.value,original);
+    assert.equal(invocation.context.some(item=>item.ref===ref&&item.value===original),false);
+    assert.equal((await invocation.contextAccess.fetch(ref)).item.value,original);
     assert.deepEqual(invocation.context[1].value.workMap.entries.find(item=>item.actionId==='worker').resultRefs,[ref]);
     return final(invocation);
   }});
@@ -378,7 +382,8 @@ async function aliasBudgetFixture(value, budget) {
       row.ref===record.ref && JSON.stringify(row.receivedSequence)===JSON.stringify(record.receivedSequence))).length);
     assert.equal(delivered.context.some(item=>item.ref===other),false,
       'unselected equal-body source is not implicitly delivered under C28');
-    assert.ok(delivered.context.some(item=>item.provenance?.kind==='user'&&item.value===request().text));
+    assert.equal(host.userTurns.initial.ref,request().requestId);
+    assert.equal(delivered.context.some(item=>item.provenance?.kind==='user'&&item.value===request().text),false);
     assert.equal(host.operationId,state.operationId);
     assert.equal(host.technicalBudget.maxBytes,budget);
     assert.equal(host.technicalBudget.mandatoryBytes,size([hostItem]));

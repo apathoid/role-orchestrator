@@ -18,12 +18,12 @@ const pageBytes = 8192;
 function directoryEntry(item, includeNative = true,scanIndex) {
   const { ref, source, completeness, attemptId, receivedSequence, kind, outputKind } = item;
   const progress=scanIndex===undefined?{}:{scanIndex};
-  const entry = { ref, source, completeness, attemptId, receivedSequence, kind, outputKind,...progress,
+  const entry = { ref, source, completeness, attemptId, receivedSequence, kind, outputKind,...(item.captureState&&{captureState:item.captureState}),...progress,
     unavailableReason: item.unavailableReason,
     providerRef: item.providerRef?.slice(0, 96).toWellFormed(),
     reportedLocation: item.reportedContext?.location?.slice(0, 96).toWellFormed() };
   const base = Buffer.byteLength(JSON.stringify(entry)) <= 1024 || !receivedSequence ? entry :
-    { ref: { ...receivedSequence }, source, completeness, unavailableReason: item.unavailableReason, receivedSequence: { ...receivedSequence },...progress };
+    { ref: { ...receivedSequence }, source, completeness, ...(item.captureState&&{captureState:item.captureState}), unavailableReason: item.unavailableReason, receivedSequence: { ...receivedSequence },...progress };
   return structuredClone(includeNative ? projectNativeMetadata(base, item.native, 1024) : base);
 }
 
@@ -235,7 +235,7 @@ export function bindContextAccess(scope) {
       if (range) {
         if (item.completeness === 'unavailable') {
           return unavailable(item.unavailableReason === 'duplicate_inline' ? 'payload' :
-            item.unavailableReason ?? 'payload');
+            item.unavailableReason ?? item.captureState ?? 'payload');
         }
         /** @type {'utf8' | 'json' | 'binary'} */
         const format = item.artifact ? 'binary' :
@@ -321,7 +321,7 @@ export function bindContextAccess(scope) {
           return unavailable(permission === 'allowed' ? 'payload' : permission);
         }
       }
-      if (item.completeness === 'unavailable') return unavailable(item.unavailableReason === 'duplicate_inline' ? 'payload' : item.unavailableReason ?? 'payload');
+      if (item.completeness === 'unavailable') return unavailable(item.unavailableReason === 'duplicate_inline' ? 'payload' : item.unavailableReason ?? item.captureState ?? 'payload');
       // A positional lookup can address an opaque reference too long to echo
       // within fetchMaxBytes. Its receivedSequence remains the original identity.
       // New optional metadata must not itself trigger the historical positional
@@ -364,22 +364,40 @@ export function bindContextAccess(scope) {
  * @param {{refs?: readonly (string | import('../core/ports.js').ContextPosition |
  *     {ref: string | import('../core/ports.js').ContextPosition, offset: number})[], cursor?: import('../core/directory-query.js').HistoryListCursor,query?:import('../core/directory-query.js').DirectoryQuery}} request
  * @param {number} maxBytes
+ * @param {Operation} [state] trusted Controller dispatch snapshot
  * @returns {Promise<ContextItem[]>}
  */
-export async function materializeControllerHistory(port, request, maxBytes) {
+export async function materializeControllerHistory(port, request, maxBytes, state) {
   /** @type {ContextItem[]} */
   const delivered = [];
   let bytes = 0;
   // An explicitly named raw result wins over a directory preview.
   // The latter retains the original journal-prefix cursor when shortened.
   const refs = request.refs ?? [];
+  const originals = state && refs.length ? [
+    { input: state.request, revision: 0, receivedAt: state.acceptedAt },
+    ...state.events.flatMap((event, index) => event.kind === 'operation.continued'
+      ? [{ input: event.input, revision: index + 1, receivedAt: event.receivedAt }] : []),
+  ] : [];
+  const originalsByRef = new Map(originals.map(row => [row.input.requestId, row]));
+  const originalsByRevision = new Map(originals.map(row => [row.revision, row]));
   let represented = 0;
   for (const ref of refs) {
     if (bytes >= maxBytes) break;
     const selection = typeof ref === 'object' && 'ref' in ref ? ref.ref : ref;
-    const offset = typeof ref === 'object' && 'ref' in ref ? ref.offset : undefined;
-    const result = await port.fetch(selection, undefined, offset === undefined ? undefined :
-      {offset, maxBytes: Math.max(0, maxBytes - bytes)});
+    let offset = typeof ref === 'object' && 'ref' in ref ? ref.offset : undefined;
+    const original = offset === undefined ? typeof selection === 'string' ? originalsByRef.get(selection)
+      : selection.index === 0 ? originalsByRevision.get(selection.revision) : undefined : undefined;
+    const literal = original && {
+      ...observation({ ref: original.input.requestId, completeness: 'complete', value: original.input.text },
+        { kind: 'user', sourceId: original.input.requestId, receivedAt: original.receivedAt }),
+      receivedSequence: { revision: original.revision, index: 0 },
+    };
+    if (literal && Buffer.byteLength(JSON.stringify(literal)) > maxBytes - bytes) offset = 0;
+    /** @type {ContextFetch} */
+    const result = literal && offset === undefined ? {kind: 'available', item: literal} :
+      await port.fetch(selection, undefined, offset === undefined ? undefined :
+        {offset, maxBytes: Math.max(0, maxBytes - bytes)});
     const positionRef = typeof selection === 'string' ? selection :
       'host:history-position:' + selection.revision + ':' + selection.index;
     // A failed range is still a range request, not the source record.

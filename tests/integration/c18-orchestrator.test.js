@@ -124,7 +124,7 @@ test('C18R.4 same durable receipt is duplicate, altered content or provenance is
  apply({kind:'attempt.dispatched',attemptId,route:{configurationRef:'test-config',
    profileId:'primary',providerId:'fixture',model:'fake'}});
  apply({kind:'attempt.outcome',dispatchCertainty:'sent',outcome:outcome(attemptId)});
- const action={actionId:'action-once',kind:'delegate',profileId:'primary',
+ const action={actionId:'action-once',kind:'delegate',roleId:'fixture-worker',profileId:'primary',
    objective:'Run once',expectedResult:'One outcome'};
  const material=materializeControllerIntent({additions:[action],
    waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:action.actionId}]}},
@@ -220,7 +220,7 @@ test('C18R.4 persisted Controller admission before Worker reservation resumes on
      return {kind:'committed'};
    },
  };
- const action={actionId:'restart-worker',kind:'delegate',profileId:'primary',
+ const action={actionId:'restart-worker',kind:'delegate',roleId:'fixture-worker',profileId:'primary',
    objective:'Do it once',expectedResult:'One worker output'};
  const semantic={additions:[action],
    waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:action.actionId}]}};
@@ -389,7 +389,7 @@ test('C22-R2 actual MCP advisory attachment refs match resolved Worker handoff a
       completeness:'complete',value:'observed alias'});
     assert.ok(canonical.startsWith('evidence:'));
     const bridge=await startMcpBridge({...invocation,controllerDelivery:'intent_mcp'});
-    const action={actionId:'with-attachments',kind:'delegate',profileId:'primary',objective:'Read selected attachments',
+    const action={actionId:'with-attachments',kind:'delegate',roleId:'fixture-worker',profileId:'primary',objective:'Read selected attachments',
       expectedResult:'result',contextRefs:['document','request-attachment','provider-alias','finding:local']};
     const candidate={additions:[action],findings:[{findingId:'local',claim:'observed',subject:'context',supports:[canonical]}],
       waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:action.actionId}]}};

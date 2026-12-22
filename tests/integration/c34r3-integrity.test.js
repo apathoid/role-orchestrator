@@ -13,7 +13,7 @@ import {runActionRound} from '../../src/application/action-round.js';
 
 const limits={maxInvocations:8,maxConcurrentInvocations:3};
 const target=()=>createOperation('target',request(),'fixture-authority',limits);
-const action=(id,dependsOn=[])=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,expectedResult:'result',contextRefs:[],dependsOn:dependsOn.map(actionId=>({actionId,kind:'after_terminal'}))});
+const action=(id,dependsOn=[])=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,expectedResult:'result',contextRefs:[],dependsOn:dependsOn.map(actionId=>({actionId,kind:'after_terminal'}))});
 
 for(const mode of ['failure','revoked','closed'])test('C34R3 F09 rejected shared snapshot load: '+mode,async()=>{
   const entered=Promise.withResolvers(),release=Promise.withResolvers();

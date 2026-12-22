@@ -103,7 +103,9 @@ export function createCodexProvider({ providerId, configuration, environment = p
         /** @type {Record<string,number>} */
         let componentSizes={};
         const controllerDelivery = request.kind === 'controller' && configuration.controllerIntent ? 'intent_text' : undefined;
-        const promptedRequest = {...request, controllerDelivery: /** @type {'intent_text' | undefined} */ (controllerDelivery)};
+        // The child has not advertised discovery before its first prompt.
+        const context = request.catalogDiscovery?.prepareContext(request.context) ?? request.context;
+        const promptedRequest = {...request, context, controllerDelivery: /** @type {'intent_text' | undefined} */ (controllerDelivery)};
         const prompt = renderCodexPrompt(promptedRequest, interactiveApprovalDetail, Boolean(mcp?.contextListToolName),
           promptReporter?sizes=>{componentSizes=sizes;}:undefined, mcp);
         reportPrompt(promptReporter,request,'prepared',{transport:'codex-cli',preparationMs:performance.now()-preparationStarted,...componentSizes},prompt);

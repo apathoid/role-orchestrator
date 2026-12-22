@@ -267,8 +267,8 @@ test('C31-R1 Worker namespace, bounded result path and optional native-independe
       const parsed=readInvocationPrompt(prompt);
       const guidance=parsed.instructions.join('\n');
       assert.match(guidance,/delegate Action in additions requests a separate RO Worker Invocation/);
-      assert.match(guidance,/profileId comes from a Catalog profile's value\.profileId, optional roleId from a role's value\.id/);
-      assert.match(guidance,/contextRefs selects its context/);
+      assert.match(guidance,/select a roleId and a profileId granted to that role by the Catalog/);
+      assert.match(guidance,/contextRefs selects inline context and allows retrieval/);
       assert.match(guidance,/Worker reports follow bounded Controller history and scoped retrieval contracts/);
       assert.match(guidance,/Action:.*kind:\s*"delegate"/);
       assert.match(guidance,/expectedResult:\s*string/);
@@ -276,7 +276,7 @@ test('C31-R1 Worker namespace, bounded result path and optional native-independe
       assert.match(guidance,/A direct answer is valid/);
       assert.match(guidance,/Retrieval of live observations, history and workMap is optional/);
       assert.ok(host(parsed).catalog.some(i=>i.kind==='profile'&&i.value.profileId==='primary'));
-      assert.deepEqual(host(parsed).catalog.find(i=>i.kind==='role'),role);
+      assert.deepEqual(host(parsed).catalog.find(i=>i.kind==='role'&&i.value.id===role.value.id),role);
       if(controllerDelivery==='intent_mcp')assert.match(prompt,/fixture_submit_decision\(\{intent,replaces\?\}\)/);
     }
   }finally{await fx.api.close();}

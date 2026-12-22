@@ -86,6 +86,40 @@ export function createCatalog(configuration, descriptions = [], skills, tools = 
 
 
 /**
+ * The single technical predicate for RO Worker eligibility. A registered role's
+ * `preferredProfiles` is the allowed set for a Worker assignment: an absent role,
+ * an unregistered role, a role with an absent or empty grant, an unregistered
+ * profile and a disallowed pair are all ineligible. Order implies no priority and
+ * a profile may appear in several roles. This predicate decides only RO Worker
+ * assignments; it never restricts the Controller or native delegation.
+ *
+ * The refusal keeps the existing `resource`/`category` shape of an action
+ * refusal. An unregistered role or profile is identified by its own id; the
+ * remaining conditions carry an explicit reason token with the ids they name.
+ *
+ * @param {readonly CatalogEntry[]} entries Current catalog entries.
+ * @param {{roleId?: string, profileId: string}} action
+ * @returns {{kind: 'eligible', role: Extract<CatalogEntry, {kind: 'role'}>['value'], profile: Extract<CatalogEntry, {kind: 'profile'}>['value']} |
+ *   {kind: 'ineligible', category: 'role' | 'profile', resource: string}}
+ */
+export function workerEligibility(entries, { roleId, profileId }) {
+  if (roleId === undefined) return { kind: 'ineligible', category: 'role', resource: 'missing_role' };
+  const role = entries.find(item => item.kind === 'role' && item.value.id === roleId);
+  if (role?.kind !== 'role') return { kind: 'ineligible', category: 'role', resource: roleId };
+  const allowed = role.value.preferredProfiles;
+  // An absent grant is not a wildcard and a malformed entry grants nothing.
+  if (!Array.isArray(allowed) || allowed.length === 0) {
+    return { kind: 'ineligible', category: 'role', resource: 'no_allowed_profiles:' + roleId };
+  }
+  const profile = entries.find(item => item.kind === 'profile' && item.value.profileId === profileId);
+  if (profile?.kind !== 'profile') return { kind: 'ineligible', category: 'profile', resource: profileId };
+  if (!allowed.includes(profileId)) {
+    return { kind: 'ineligible', category: 'role', resource: 'disallowed_pair:' + roleId + ':' + profileId };
+  }
+  return { kind: 'eligible', role: role.value, profile: profile.value };
+}
+
+/**
  * Resolve only explicit requirements. An absent declaration has unknown support.
  * @param {Readonly<Record<string, Capability>>} capabilities
  * @param {Iterable<string>} required

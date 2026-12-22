@@ -675,8 +675,8 @@ Synthetic regression source: `tests/integration/c16-controller-reliability.test.
 | A283 | R04,R08,R11,R12,R16,R18,R20,R24 | C35: Reduce proven RO retrieval mirror self-noise in ordinary discovery/context without mandatory filters; no name/payload inference, preserve original records/ref/fetch/positions/diagnostics and explicit inclusion; ambiguous origin retained. | OPEN — no proven mirror correlation; positive discovery verified, native UNVERIFIED |
 | A284 | R02,R03,R07,R08,R11,R12,R16,R18,R19,R20,R24,R31 | C35: Self-noise reduction measured via repeated actual bridge calls; source records, external/native name collisions, errors, permissions and publication/decision receipts unaffected; no extra inference or ordinary I/O. | OPEN — no proven mirror correlation; positive discovery verified, native UNVERIFIED |
 | A285 | R11,R16,R21,R31 | C36 — Baseline and candidate use identical inputs and receiving boundaries. F36-01–12 have provenance, actual results and explicit reproduction gaps. | I/E UNVERIFIED |
-| A286 | R11,R16,R24,R27 | C36 — The next Controller sees known history loss after capture saturation. No completeness claim for unobserved data. | C/I/E UNVERIFIED |
-| A287 | R11,R12,R24 | C36 — Distinguish missing capture, eviction, partial capture, excerpt, omitted delivery and unavailable original in list and fetch. | U/C UNVERIFIED |
+| A286 | R11,R16,R24,R27 | C36 — The next Controller sees known history loss after capture saturation. No completeness claim for unobserved data. | C: ACP SDK FIFO receiver fixture. I/E UNVERIFIED |
+| A287 | R11,R12,R24 | C36 — Distinguish missing capture, eviction, partial capture, excerpt, omitted delivery and unavailable original in list and fetch. | C: ACP SDK fixture for eviction and uncaptured payloads. Other cases UNVERIFIED |
 | A288 | R08,R11,R12,R20 | C36 — Historical and live coverage remain scoped and bounded across eviction, page continuation, stable refs and in-flight publication. | C/I UNVERIFIED |
 | A289 | R08,R11,R14,R19,R23 | C36 — History pressure preserves the independent final result, permissions, cancellation, progress and repeated-call correlation. | C/I UNVERIFIED |
 | A290 | R11,R16,R22,R23,R31 | C36 — Compare equal-budget retention variants and artifact trade-offs. FIFO retains recent eligible payloads without flushing for an impossible item, mutating committed refs or hiding retained buffers. | I/E UNVERIFIED |
@@ -697,18 +697,18 @@ Synthetic regression source: `tests/integration/c16-controller-reliability.test.
 | A305 | R04,R05,R15 | C36 — Retry and duplicate identities distinguish changed assignments, selection and effective scope while respecting canonical aliases. | I/E UNVERIFIED |
 | A306 | R04,R06,R11 | C36 — Next eligible Controller receives new Worker results within budget, with status, provenance and explicit gaps. | I/E UNVERIFIED |
 | A307 | R04,R11,R16 | C36 — Repeated turns omit previously delivered full report bodies unless explicitly selected or technically due. Compare actual payload bytes. | I/E UNVERIFIED |
-| A308 | R06,R11,R12,R15 | C36 — Late, partial and skipped reports stay discoverable via WorkMap and history across later receipts, restart and session loss. | I/E UNVERIFIED |
+| A308 | R06,R11,R12,R15 | C36 — Late, partial and skipped reports stay discoverable via WorkMap and history across later receipts, restart and session loss. | I: `tests/integration/c36-incremental-results.test.js` covers an excerpted body across turns and snapshot round-trip. Skipped bodies, process restart and E UNVERIFIED. |
 | A309 | R01,R11,R28 | C36 — Initial user body appears once across objective, history, ordered blocks and actual wire presentation. | C/E UNVERIFIED |
 | A310 | R01,R11,R28 | C36 — Each new message reaches the first handling Controller intact. Earlier originals are addressable and identical inputs remain distinct. | C/E UNVERIFIED |
 | A311 | R01,R05,R08,R19 | C36 — Chronology, request identity, selected skills, ordered attachment provenance and permissions survive repeated selection and recovery. | I/E UNVERIFIED |
 | A312 | R03,R07,R20,R33 | C36 — ro_help gives current role- and capability-specific guidance. Core completion remains possible without help. | C/E UNVERIFIED |
 | A313 | R08,R16,R20 | C36 — Multi-topic read is bounded and side-effect free. Test unknown topics, collisions, pagination and no implicit publication. | C/I UNVERIFIED |
 | A314 | R03,R20,R29 | C36 — Prompt, tool descriptions and help share contract fragments and stay consistent with schemas and runtime availability. | U/C UNVERIFIED |
-| A315 | R11,R18,R23 | C36 — Supported successive Controller Invocations in one Operation reuse one compatible native session across separate processes. | C/I/N UNVERIFIED |
-| A316 | R15,R18,R23 | C36 — Restart restores the authorized binding when supported. A fresh-only provider still works. | I/N UNVERIFIED |
-| A317 | R05,R08,R11,R19,R24 | C36 — Replay cannot cause live evidence, Activity, final output, Decisions, grants, Findings or repeated tool effects. | C/I UNVERIFIED |
-| A318 | R08,R18,R20,R23 | C36 — A fresh MCP endpoint works for the current Invocation only. Old credentials, pending requests and stale tool sets confer no access. | C/I/N UNVERIFIED |
-| A319 | R08,R17,R18,R32,R33 | C36 — Model, mode and reasoning changes take effect or report specific refusal. No silent execution under old settings. | C/E/N UNVERIFIED |
+| A315 | R11,R18,R23 | C36 — Supported successive Controller Invocations in one Operation reuse one compatible native session across separate processes. | PARTIAL — ACP SDK subprocess reuse after close passes on the worktree; native RO path UNVERIFIED. |
+| A316 | R15,R18,R23 | C36 — Restart restores the authorized binding when supported. A fresh-only provider still works. | PARTIAL — ACP SDK fixture disk reopen and fresh-only execution pass on the worktree; native restart UNVERIFIED. |
+| A317 | R05,R08,R11,R19,R24 | C36 — Replay cannot cause live evidence, Activity, final output, Decisions, grants, Findings or repeated tool effects. | PARTIAL — SDK fixture fences resume/load message replay, including reuse of a historical message ID, and blocks pre-prompt MCP calls; other replay channels UNVERIFIED. |
+| A318 | R08,R18,R20,R23 | C36 — A fresh MCP endpoint works for the current Invocation only. Old credentials, pending requests and stale tool sets confer no access. | PARTIAL — ACP SDK fixture observes current MCP discovery, rejects old endpoint and permits active current calls; cached descriptors and native RO path UNVERIFIED. |
+| A319 | R08,R17,R18,R32,R33 | C36 — Model, mode and reasoning changes take effect or report specific refusal. No silent execution under old settings. | PARTIAL — ACP SDK subprocess reselects current model after resume; combined mode and reasoning changes after resume UNVERIFIED. |
 | A320 | R11,R12,R15,R18 | C36 — Native session loss preserves scoped knowledge and the ability to continue safely from RO history. | E/N UNVERIFIED |
 | A321 | R11,R19,R21,R23 | C36 — Reused native session IDs remain correlated with their own Operation, attempt and provider scope. | C/I UNVERIFIED |
 | A322 | R11,R15,R24 | C36 — Delivery decisions use confirmed technical facts. Reservation, packing, resume and model cursor cannot independently establish transmission. | U/I UNVERIFIED |
@@ -716,9 +716,9 @@ Synthetic regression source: `tests/integration/c16-controller-reliability.test.
 | A324 | R02,R03,R16,R20,R31 | C36 — Compare full, deduplicated and help-based instructions for correct completion, discovery and end-to-end cost. Reject unsupported reductions. | E/N UNVERIFIED |
 | A325 | R16,R23,R25,R29,R30,R31 | C36 — Report exact regression, resource, comparative, package, PTY and Nix results with limitations. | I/E UNVERIFIED |
 | A326 | R18,R19,R27,R31 | C36 — Record N36-01–21 by version and evidence. Verify five successful push workflows on the exact final implementation SHA. | E/N UNVERIFIED |
-| A327 | R11,R18,R19 | C36 — Handle supported ACP compaction notifications with attributed lifecycle and optional summary. | C/I/N UNVERIFIED |
+| A327 | R11,R18,R19 | C36 — Handle supported ACP compaction notifications with attributed lifecycle and optional summary. | PARTIAL — SDK fixture verifies ordered chunks, patches, replacement, clears, missing summary, unknown status and unfinished compaction. Full native RO path UNVERIFIED. |
 | A328 | R07,R11,R18 | C36 — Absence of compaction capability or events leaves ordinary execution and retrieval usable. | C/E UNVERIFIED |
-| A329 | R05,R11,R19 | C36 — Loaded historical events cannot generate new compaction activity for the current Invocation. | C/I UNVERIFIED |
+| A329 | R05,R11,R19 | C36 — Loaded historical events cannot generate new compaction activity for the current Invocation. | PARTIAL — SDK fixture verifies a historical compaction notification during load produces no live capture. Outer ACP multiplexing and native RO replay UNVERIFIED. |
 | A330 | R01,R05,R15,R28 | C36 — Automatic user delivery occurs once in normal execution. Proven not_sent remains due and ambiguous sends are never blindly replayed. | I/E UNVERIFIED |
 | A331 | R01,R11,R12,R18 | C36 — After loss, compaction, restart or provider switch the original remains explicitly retrievable without automatic full repetition. | E/N UNVERIFIED |
 | A332 | R01,R08,R11 | C36 — Historical recordKind=user selects original messages only, preserving source filters, query binding, current scope and existing live semantics. | C/I UNVERIFIED |

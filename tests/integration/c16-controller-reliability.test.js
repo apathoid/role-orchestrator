@@ -15,10 +15,13 @@ import { join } from 'node:path';
 const hostOf = invocation => invocation.context.find(item => item.ref === 'host:invocation-context')?.value;
 const userOf = (invocation, ref) => invocation.context.find(item => item.ref === ref);
 
-test('C16.0 RED: A→B after finished retains initial objective and identifies latest accepted user turn', async () => {
+test('C16.0/C36.6: A→B after finished retains the original by ref and delivers the latest user turn', async () => {
   const seen = [];
-  const { api, respondErrors } = setup({ maxInvocations: 3, respond(invocation) {
+  const { api, respondErrors } = setup({ maxInvocations: 3, async respond(invocation) {
     seen.push(invocation);
+    if (seen.length === 2) {
+      assert.equal((await invocation.contextAccess.fetch('request-1')).item.value, 'Investigate the latest commit');
+    }
     return final(invocation);
   } });
   try {
@@ -29,8 +32,10 @@ test('C16.0 RED: A→B after finished retains initial objective and identifies l
     })).completion;
     assert.equal(second.status, 'finished', respondErrors.map(String).join('\n'));
     assert.equal(seen.length, 2);
-    assert.equal(seen[1].objective, 'Investigate the latest commit');
-    assert.equal(userOf(seen[1], 'request-1')?.value, 'Investigate the latest commit');
+    assert.equal(seen[0].objective, 'Investigate the latest commit');
+    assert.match(seen[1].objective, /request-1/);
+    assert.notEqual(userOf(seen[1], 'request-1')?.value, 'Investigate the latest commit');
+    assert.deepEqual(respondErrors, []);
     assert.equal(userOf(seen[1], 'undo-redo-focus')?.value, 'Investigate an unrelated Undo/Redo focus defect');
     assert.deepEqual(hostOf(seen[1]).userTurns.initial, {
       ref: 'request-1', receivedSequence: { revision: 0, index: 0 },
@@ -289,7 +294,7 @@ test('C16.5: Controller reaching the rejection threshold does not cancel indepen
   const started = Promise.withResolvers();
   const release = Promise.withResolvers();
   const waiting = Promise.withResolvers();
-  const action = { actionId:'independent', kind:'delegate', profileId:'primary',
+  const action = { actionId:'independent', kind:'delegate', roleId: 'fixture-worker', profileId:'primary',
     objective:'Complete independent work', contextRefs:[], dependsOn:[], expectedResult:'Report' };
   let controllers = 0;
   const { api, invocations, cancellations } = setup({maxInvocations:12,maxConcurrentInvocations:2,
@@ -356,7 +361,7 @@ async function seedC16RejectedControllerWithWorker(store, dispatched) {
     state = transition.state;
   };
   const route = {configurationRef:'test-config',profileId:'primary',providerId:'fixture',model:'fake'};
-  const worker = {kind:'delegate', actionId:'independent-worker', profileId:'primary',
+  const worker = {kind:'delegate', roleId: 'fixture-worker', actionId:'independent-worker', profileId:'primary',
     objective:'Complete independent work', contextRefs:[], dependsOn:[], expectedResult:'Worker report'};
   const initial = 'controller-initial';
   await append({kind:'attempt.reserved',attemptId:initial,actionId:initial});

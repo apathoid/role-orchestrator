@@ -446,7 +446,7 @@ test('C30-R2 T34-T35 background Worker finding after Controller clarification re
   await Promise.all([a.open(),b.open()]);
   const both=Promise.withResolvers(),release=Promise.withResolvers(),findingCommitted=Promise.withResolvers();
   let starts=0,turns=0,workerId,evidenceRef;
-  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,expectedResult:'Worker evidence',contextRefs:[],dependsOn:[]});
+  const action=id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,expectedResult:'Worker evidence',contextRefs:[],dependsOn:[]});
   const first=setup({store:a,idPrefix:'finding-',maxInvocations:8,maxConcurrentInvocations:3,
     emit(event){if(workerId&&event.attemptId===workerId&&event.eventName==='attempt.outcome')findingCommitted.resolve();},
     async respond(invocation,_count,observe){
@@ -638,7 +638,7 @@ test('C34R1 L02-L08/L10 late Worker result reuses published native observation a
     close(){if(holding){closing.resolve();return detached.promise;}},
     async respond(inv,_count,observe){
       if(inv.kind==='controller')return final(inv,{finalAssessment:undefined,
-        additions:[{kind:'delegate',actionId:'slow',profileId:'primary',objective:'Slow work',expectedResult:'report',contextRefs:[],dependsOn:[]}],
+        additions:[{kind:'delegate',roleId:'fixture-worker',actionId:'slow',profileId:'primary',objective:'Slow work',expectedResult:'report',contextRefs:[],dependsOn:[]}],
         waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'slow'}]}});
       workerId=inv.attemptId;
       const model={ref:'native-output',kind:'model',sourceId:'native-worker',completeness:'complete',value:'Exact native report'};

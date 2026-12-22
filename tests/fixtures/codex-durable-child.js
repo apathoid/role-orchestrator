@@ -30,11 +30,11 @@ if (kind === 'delegate') {
   await emit({ type: 'item.completed', item: { id: 'tool', type: 'command_execution',
     command: 'synthetic external action', status: 'completed', exit_code: 0 } });
   await message('worker', 'external effect was recorded');
-} else if (objective === 'recover-worker') {
+} else if (facts.outcomes.length || objective === 'recover-worker') {
   if (facts.outcomes.length === 0) {
     await message('plan', decision({
       additions: [{ actionId: 'worker', kind: 'delegate', objective: 'record one external effect',
-        profileId, expectedResult: 'report the effect', contextRefs: [], dependsOn: [] }],
+        profileId, roleId: 'fixture-worker', expectedResult: 'report the effect', contextRefs: [], dependsOn: [] }],
       waitPolicy: { kind: 'all_requested', targets: [{ kind: 'action', id: 'worker' }] },
     }));
   } else {

@@ -355,7 +355,7 @@ test('an invalid worker finding preserves the worker outcome and raw output', as
   const { api, events, invocations } = setup({ maxInvocations: 3, respond(invocation, count) {
     if (count === 1) return final(invocation, {
       additions: [{
-        actionId: 'inspect', kind: 'delegate', profileId: 'primary', objective: 'Inspect', expectedResult: 'Finding',
+        actionId: 'inspect', kind: 'delegate', roleId: 'fixture-worker', profileId: 'primary', objective: 'Inspect', expectedResult: 'Finding',
         contextRefs: [], dependsOn: [],
       }],
       finalAssessment: undefined, waitPolicy: { kind: 'all_requested', targets: [{ kind: 'action', id: 'inspect' }] },

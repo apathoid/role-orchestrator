@@ -75,7 +75,7 @@ test('C11R.9 changed mapping denies old idempotency key; unrelated worker runs',
     return result.kind==='selected'&&result.selection.mode==='selectable'
       ? {kind:'selected',selection:Object.freeze({...result.selection,nativeValue})} : result;
   }};
-  const action=(id,objective,rest={})=>({actionId:id,kind:'delegate',profileId:'primary',reasoningLevel:'fast',
+  const action=(id,objective,rest={})=>({actionId:id,kind:'delegate',roleId:'fixture-worker',profileId:'primary',reasoningLevel:'fast',
     objective,expectedResult:'Evidence',contextRefs:[],dependsOn:[],...rest});
   const proposal=(invocation,...actions)=>final(invocation,{finalAssessment:undefined,additions:actions,
     waitPolicy:{kind:'all_requested',targets:actions.map(item=>({kind:'action',id:item.actionId}))}});

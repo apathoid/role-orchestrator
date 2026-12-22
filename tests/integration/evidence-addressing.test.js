@@ -13,7 +13,7 @@ import { assessment, outcome, request } from '../fixtures/core.js';
 
 const delegate = (invocation, actionId, contextRefs = []) => final(invocation, {
   finalAssessment: undefined,
-  additions: [{ actionId, contextRefs, kind: 'delegate', profileId: 'primary', objective: actionId,
+  additions: [{ actionId, contextRefs, kind: 'delegate', roleId: 'fixture-worker', profileId: 'primary', objective: actionId,
     expectedResult: 'Evidence', dependsOn: [] }],
   waitPolicy: { kind: 'all_requested', targets: [{ kind: 'action', id: actionId }] },
 });

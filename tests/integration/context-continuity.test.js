@@ -119,7 +119,7 @@ test('C12R.9.3: work ledger is a derived map and records completed effect uncert
 
 test('C12R.9.4: optional history request arrives next turn without MCP or reexecuting Worker', async () => {
   const { setup, final } = await import('../fixtures/application.js');
-  const task = { actionId:'worker', kind:'delegate', profileId:'primary',
+  const task = { actionId:'worker', kind:'delegate', profileId:'primary', roleId:'fixture-worker',
     objective:'Create synthetic observations', expectedResult:'report',
     dependsOn:[], contextRefs:[] };
   let controllers = 0;
@@ -374,7 +374,7 @@ test('C12R.9: real Controller continuation traverses a growing workMap without d
   let controllers=0;
   let initialTotal=0;
   const seen=[];
-  const {api,respondErrors}=setup({maxInvocations:30,context:{controllerMaxBytes:2300},
+  const {api,respondErrors}=setup({maxInvocations:30,context:{controllerMaxBytes:2800},
     respond(invocation) {
       controllers++;
       const map=invocation.context.find(item=>item.ref==='host:invocation-context').value.workMap;
@@ -564,7 +564,7 @@ test('C12R.9: cancelled accepted-only row remains truthful even without cancella
 
 test('C12R.9: one-row Controller pages survive new retry Worker and growing journal',async()=>{
   const {final}=await import('../fixtures/application.js');
-  const original={actionId:'original-worker',kind:'delegate',profileId:'primary',
+  const original={actionId:'original-worker',kind:'delegate',profileId:'primary',roleId:'fixture-worker',
     objective:'Produce a report',expectedResult:'report',dependsOn:[],contextRefs:[]};
   let expected, chosenBudget;
   async function execute(calibrate) {
@@ -688,3 +688,63 @@ test('C12R.9: accepted workMap cursor survives file-store restart and real Contr
       await api.close();
     } finally {await store.close();}
   }));
+
+test('C36 applies a history selection on the Controller turn after a Worker wait', async () => {
+  const { final } = await import('../fixtures/application.js');
+  const ref = 'selected-after-wait';
+  const env = setup({ maxInvocations: 5, respond(invocation, count) {
+    if (invocation.kind === 'delegate') return {
+      dispatchCertainty: 'sent', outcome: outcome(invocation.attemptId), output: 'Worker finished',
+    };
+    if (count === 1) return final(invocation, {
+      contextCursor: invocation.context[1].value.contextCursor,
+      finalAssessment: undefined,
+      nextController: { continue: true },
+      findings: [{ findingId: ref, author: 'primary', claim: 'Saved claim', subject: 'Wait selection' }],
+    });
+    if (count === 2) return final(invocation, {
+      contextCursor: invocation.context[1].value.contextCursor,
+      finalAssessment: undefined,
+      additions: [{ kind: 'delegate', actionId: 'wait-worker', profileId: 'primary', roleId: 'test-worker',
+        objective: 'Return a report', expectedResult: 'A report', contextRefs: [], dependsOn: [] }],
+      waitPolicy: { kind: 'all_requested', targets: [{ kind: 'action', id: 'wait-worker' }] },
+      nextController: { contextRequest: { refs: ['finding:' + ref], workCursor: 0 } },
+    });
+    assert.equal(count, 4);
+    assert.ok(invocation.context.some(item => item.ref === 'finding:' + ref));
+    assert.equal(invocation.context[1].value.workMap.entries[0].actionId, 'wait-worker');
+    return final(invocation);
+  }, extraCatalog: [{ kind: 'role', value: { id: 'test-worker', instructions: 'Return a report', preferredProfiles: ['primary'] } }] });
+  const result = await (await env.api.submit(request())).completion;
+  assert.equal(result.status, 'finished', env.respondErrors.map(error => error.stack).join('\n'));
+  assert.deepEqual(env.respondErrors, []);
+  assert.equal(env.invocations.length, 4);
+});
+
+test('C36.6 delivers a 70,000-byte original once and rereads it in one explicit turn without MCP', async () => {
+  const { final } = await import('../fixtures/application.js');
+  const original = 'Z'.repeat(69992) + '🌍"\\\n!';
+  assert.equal(Buffer.byteLength(original), 70000);
+  const { api, invocations, respondErrors } = setup({
+    context: { controllerMaxBytes: 262144, fetchMaxBytes: 65536 },
+    respond(invocation, count) {
+      if (count === 1) {
+        return final(invocation, { finalAssessment: undefined, nextController: { continue: true } });
+      }
+      if (count === 2) {
+        assert.ok(!JSON.stringify(invocation.context).includes('Z'.repeat(40)));
+        assert.ok(!invocation.objective.includes('Z'.repeat(40)));
+        return final(invocation, { finalAssessment: undefined,
+          nextController: { continue: true, contextRequest: { refs: [{ revision: 0, index: 0 }] } } });
+      }
+      assert.equal(invocation.context.filter(item => item.value === original).length, 1);
+      assert.ok(!invocation.objective.includes('Z'.repeat(40)));
+      return final(invocation);
+    },
+  });
+  const done = await (await api.submit(request({ text: original }))).completion;
+  assert.deepEqual(respondErrors, []);
+  assert.equal(done.status, 'finished');
+  assert.equal(invocations.length, 3);
+  assert.equal(invocations[0].objective, original);
+});

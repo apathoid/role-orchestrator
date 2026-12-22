@@ -78,7 +78,7 @@ test('C34R2 status resolution fills terminal certainty but preserves confirmed e
 });
 
 
-const action=(id,extra={})=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,expectedResult:'report',contextRefs:[],dependsOn:[],...extra});
+const action=(id,extra={})=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,expectedResult:'report',contextRefs:[],dependsOn:[],...extra});
 const cursor=inv=>inv.context.find(i=>i.ref==='host:invocation-context').value.contextCursor;
 const propose=(inv,...actions)=>final(inv,{contextCursor:cursor(inv),finalAssessment:undefined,additions:actions,
   waitPolicy:{kind:'all_requested',targets:actions.map(a=>({kind:'action',id:a.actionId}))}});

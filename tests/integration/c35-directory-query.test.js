@@ -324,3 +324,27 @@ test('C35-R2 ControllerIntent combines explicit ranges, workMap and query, then 
     assert.ok(done);assert.deepEqual(env.respondErrors,[]);
   }finally{await env.api.close();}
 });
+
+test('C36 user history query finds original turns within the current scope', async () => {
+  const state = createOperation('op', request({ requestId: 'initial', text: 'Same text' }), 'auth',
+    { maxInvocations: 10, maxConcurrentInvocations: 2 });
+  state.events = [
+    { kind: 'operation.continued', eventId: 'e1', operationId: 'op', receivedAt: 1,
+      input: request({ requestId: 'later', text: 'Same text' }) },
+    { kind: 'attempt.outcome', eventId: 'e2', operationId: 'op', receivedAt: 2,
+      outcome: outcome('worker'), dispatchCertainty: 'sent', observations: [row('model-copy', 'call', 'Copied text',
+        { source: 'model_claim', value: 'Same text', provenance: { kind: 'model', sourceId: 'worker' } })] },
+  ];
+  state.revision = 2;
+  const make = selected => bindContextAccess({ state, store: {}, maxBytes: 65536,
+    profileId: 'primary', attemptId: 'next', selected, isActive: () => true,
+    newId: () => 'new', now: () => 1, receive() {} });
+  const query = { recordKind: 'user', direction: 'oldest', limit: 1 };
+  const port = make(undefined);
+  const first = port.list(0, query);
+  assert.equal(first.kind, 'available');
+  assert.deepEqual(first.items.map(item => item.ref), ['initial']);
+  assert.deepEqual(port.list(first.nextCursor, query).items.map(item => item.ref), ['later']);
+  assert.deepEqual(make(new Set(['later'])).list(0, query).items.map(item => item.ref), ['later']);
+  assert.deepEqual(port.list(0, { ...query, source: 'model_claim' }).items, []);
+});

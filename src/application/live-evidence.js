@@ -40,7 +40,7 @@ function boundedMetadata(field, value) {
 /** @param {Observation} item @param {number} [index] @returns {(LiveEvidenceItem & {index?:number}) | undefined} */
 function evidenceMetadata(item,index) {
   /** @type {LiveEvidenceItem & {index?:number}} */
-  const entry = {ref:item.ref,source:item.source,completeness:item.completeness,...(index !== undefined && {index})};
+  const entry = {ref:item.ref,source:item.source,completeness:item.completeness,...(item.captureState&&{captureState:item.captureState}),...(index !== undefined && {index})};
   // An extreme canonical ref itself might not fit. Caller returns an
   // explicit positional gap and still advances, never a fabricated ref.
   if (item.ref.length > itemBytes - 160 ||
@@ -205,7 +205,7 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
       const index = typeof ref === 'string' ? observations.findIndex(item => item.ref === ref) : ref.index;
       const item = observations[index];
       if (!item) return unavailable('missing');
-      if (item.value === undefined) return unavailable('payload');
+      if (item.value === undefined) return unavailable(item.captureState ?? 'payload');
       // Only a directory row carries an index. Both fetch addresses use the
       // same actual metadata budget and return detached metadata.
       const metadata = evidenceMetadata(item);

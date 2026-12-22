@@ -123,7 +123,7 @@ for(const budget of [256*1024,6000]) {
           assert.deepEqual(page.nextCursor,{revision,index:seen.length});
           if(page.items.length<32) partial=true;
           const additions=workers===0 && cursors.length===1?[{
-            actionId:'new-worker',kind:'delegate',profileId:'primary',objective:'Produce new evidence',
+            actionId:'new-worker',kind:'delegate',roleId:'fixture-worker',profileId:'primary',objective:'Produce new evidence',
             expectedResult:'report',dependsOn:[],contextRefs:[],
           }]:[];
           return next(page.nextCursor,additions);

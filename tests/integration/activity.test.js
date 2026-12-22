@@ -115,7 +115,7 @@ test('C13 delivery consumers preserve parallel execution and mutable workspace u
             activity({ kind: 'reasoning', payload: 'x'.repeat(4096), nativeId: 'same' });
           }
           if (count === 1) return final(invocation, { finalAssessment: undefined,
-            additions: ['a','b'].map(actionId => ({ actionId, kind: 'delegate', objective: actionId,
+            additions: ['a','b'].map(actionId => ({ actionId, kind: 'delegate', roleId: 'fixture-worker', objective: actionId,
               profileId: 'primary', expectedResult: 'read file', contextRefs: ['request-1'], dependsOn: [] })),
             waitPolicy: { kind: 'all_requested', targets: ['a','b'].map(id => ({kind:'action', id})) } });
           if (invocation.kind === 'controller') return final(invocation);
@@ -194,7 +194,7 @@ test('C15.6 actual committed fact and native renderer modes preserve full determ
             payload:{sessionUpdate:'tool_call',toolCallId:'tool-'+i,title:'Read '+i,status:'completed'}});
         }
         if(count===1)return final(invocation,{finalAssessment:undefined,
-          additions:['a','b'].map(actionId=>({actionId,kind:'delegate',profileId:'primary',
+          additions:['a','b'].map(actionId=>({actionId,kind:'delegate',roleId:'fixture-worker',profileId:'primary',
             objective:'Inspect '+actionId+' '+ 'x'.repeat(8192),expectedResult:'Read fixture',contextRefs:['request-1'],dependsOn:[]})),
           waitPolicy:{kind:'all_requested',targets:['a','b'].map(id=>({kind:'action',id}))}});
         if(invocation.kind==='controller')return final(invocation);
@@ -234,7 +234,7 @@ test('C15.6 actual committed fact and native renderer modes preserve full determ
       assert.equal(state.events.flatMap(e=>e.findings??[]).length,2);
       if(!['headless','disconnected'].includes(mode))assert.ok(rendered>0);
       t.diagnostic('C15_MODES '+JSON.stringify({mode,firstMs,completionMs,rendered,bytes}));
-      return {state,events,invocations:invocations.map(({signal,isActive,contextAccess,evidenceAccess,publishFindings,preflightIntent,externalTools,permissions,interactions,...stable})=>stable)};
+      return {state,events,invocations:invocations.map(({signal,isActive,contextAccess,catalogDiscovery,evidenceAccess,evictObservationPayload,publishFindings,preflightIntent,externalTools,permissions,interactions,...stable})=>stable)};
     }finally{gate.resolve();execution?.();activity?.();cli?.close();stream.close();await api.close();}
   }
   const expected=await run('headless');

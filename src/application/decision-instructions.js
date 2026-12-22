@@ -17,7 +17,7 @@ Do not combine finalAssessment with additions, clarification or nextController. 
 Do not combine waitPolicy with nextController.continue:true. A reasoningLevel alone needs a separate reason for the next turn.
 Wait targets must be nonempty. acceptedActionIds must name terminal Actions.
 retryOf and retryBasis appear together; a new Action uses a fresh actionId.
-contextRequest needs continue:true plus refs, cursor/workCursor or query. Requested refs must be unique.
+contextRequest needs continue:true or a wait policy, plus refs, cursor/workCursor, query or catalog. Requested refs must be unique. Use contextRequest.catalog for a bounded Catalog page, including when MCP is unavailable. Copy the returned Catalog cursor with the same selection.
 Copy nextCursor and the same query. Page offsets are not record positions. A local: viewKey cannot transfer to another invocation; use 0 for a fresh traversal.`;
 
 // The legacy Decision reference retains its original standalone guidance.
@@ -34,10 +34,11 @@ Optional fields (omit when absent; do not use null): acceptedActionIds: string[]
   nextController: {reasoningLevel?: string, continue?: true,
     contextRequest?: {refs?: (string|{revision:number,index:number}|{ref:string|{revision:number,index:number},offset:number})[],
       cursor?:0|{revision:number,index:number,queryKey?:string,viewKey?:string}, workCursor?:0|{revision:number,index:number},
+      catalog?:{categories?:string[],ids?:{kind:"profile"|"role"|"skill"|"tool",id:string}[],detail?:"summary"|"full",limit?:number,cursor?:{index:number,key:string}},
       query?:{nativeToolCallId?:string,relatedTo?:string|{revision:number,index:number},nativeKind?:string,eventKind?:string,titleContains?:string,contentKinds?:string[],status?:string,completeness?:string,source?:string,attemptId?:string,recordKind?:string,direction?:"newest"|"oldest",limit?:number,previewBytes?:number}}}.
-Optional contextRequest.query filters saved records by metadata (AND, contentKinds ANY), relatedTo selects the same native call, previewBytes requests a prefix.
+Optional contextRequest.query filters saved records by metadata (AND, contentKinds ANY), relatedTo selects the same native call, previewBytes requests a prefix, and recordKind "user" selects original user turns.
 Action: {actionId: fresh string, kind: "delegate", objective: string, profileId: string,
-  contextRefs: string[], dependsOn: {actionId: string, kind: "after_terminal" | "after_model_acceptance"}[],
+  contextRefs: string[], accessibleRefs?: string[], dependsOn: {actionId: string, kind: "after_terminal" | "after_model_acceptance"}[],
   expectedResult: string, roleId?: string, reasoningLevel?: string, skills?: string[],
   requiredCapabilities?: string[], continuationReference?: string,
   retryOf?: string, retryBasis?: "no_effect" | "provider_idempotency" | "user_approval"}.

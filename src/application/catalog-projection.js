@@ -1,0 +1,402 @@
+import {createHash} from 'node:crypto';
+import {decode} from '../core/decode.js';
+import {catalogKinds, catalogListRequest, sortTypedIds} from '../core/catalog-query.js';
+import {workerEligibility} from './configuration/catalog.js';
+
+/** @import {CatalogEntry, Capability, ReasoningCatalog} from '../core/ports.js' */
+/** @import {CatalogKind, CatalogListRequest} from '../core/catalog-query.js' */
+
+/**
+ * C36.3 — bounded read-only `catalog_list` projection over the existing
+ * Catalog list contract. One `catalog.list()` snapshot answers category
+ * scans and typed ID lookups together; the projection never calls
+ * `loadSkill`, `selectReasoning`, tool invocation or any other executable
+ * Catalog surface, and never changes authority. Registration is not a
+ * guarantee of successful execution; only recorded metadata is projected.
+ *
+ * Model-facing details are whitelisted per kind, never spread from raw
+ * entries: launch commands, environment references, private settings and
+ * skill bodies cannot appear even if a legacy Catalog implementation
+ * attaches extra fields. Usable role/profile pairs reuse the single C36.2
+ * technical predicate (`workerEligibility`).
+ */
+
+/**
+ * @typedef {{kind: 'profile', id: string, providerId: string, model: string, unavailable?: string,
+ *   reasoning?: ReasoningCatalog, capabilities?: Readonly<Record<string, Capability>>} |
+ *  {kind: 'role', id: string, purpose?: string, eligibleProfiles: readonly string[],
+ *   instructions?: string, preferredProfiles?: readonly string[]} |
+ *  {kind: 'skill', id: string, description?: string, unavailable?: string, version?: string,
+ *   resources?: readonly string[]} |
+ *  {kind: 'tool', id: string, description: string, effect: 'read' | 'write', resource: string} |
+ *  {kind: 'oversized', entryKind: CatalogKind, id: string, bytes: number}} CatalogListItem
+ * @typedef {{kind: 'available', detail: 'summary' | 'full', total: number, represented: number,
+ *   omitted: number, oversized: number, items: readonly CatalogListItem[],
+ *   counts: {profile: number, role: number, skill: number, tool: number}, eligiblePairs: number,
+ *   duplicates: number, excluded: number,
+ *   unknown?: readonly {kind: CatalogKind, id: string, status: 'unknown' | 'denied'}[],
+ *   nextCursor?: {index: number, key: string}}} CatalogListPage
+ * @typedef {CatalogListPage | {kind: 'unavailable', reason: 'invalid_cursor' | 'budget'}} CatalogListResult
+ * @typedef {{kind: 'available', roles: {id: string, profiles: readonly string[]}[],
+ *   profiles: string[], skills: string[], tools: string[],
+ *   omitted?: {roles?: number, profiles?: number, skills?: number, tools?: number}} |
+ *  {kind: 'unavailable', reason: 'budget'}} CatalogDirectoryResult
+ */
+
+/** @param {unknown} value @returns {value is string} */
+const nonEmpty = value => typeof value === 'string' && value.trim().length > 0;
+
+/** The id a well-formed entry of each kind carries.
+ * @param {CatalogEntry} entry */
+function idOf(entry) {
+  return entry.kind === 'profile' ? entry.value.profileId : entry.value.id;
+}
+
+/** Structural projectability: an entry must carry the model-facing identity
+ * its kind requires. Anything else is excluded without echoing its content.
+ * @param {CatalogEntry} entry @returns {string | undefined} */
+function projectableId(entry) {
+  if (!entry || typeof entry !== 'object' || !entry.value || typeof entry.value !== 'object') return undefined;
+  switch (entry.kind) {
+    case 'profile': {
+      const value = entry.value;
+      return nonEmpty(value.profileId) && nonEmpty(value.providerId) && nonEmpty(value.model) ? value.profileId : undefined;
+    }
+    case 'role': {
+      const value = entry.value;
+      return nonEmpty(value.id) && typeof value.instructions === 'string' ? value.id : undefined;
+    }
+    case 'skill':
+      return nonEmpty(entry.value.id) ? entry.value.id : undefined;
+    case 'tool': {
+      const value = entry.value;
+      return nonEmpty(value.id) && typeof value.description === 'string' && nonEmpty(value.resource) &&
+        (value.effect === 'read' || value.effect === 'write') ? value.id : undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * One bounded snapshot: canonical order (kind order, then id code-unit
+ * order), first-occurrence duplicate removal and structural exclusion.
+ * The same id in different kinds is a distinct entry.
+ * @param {readonly CatalogEntry[]} listed
+ */
+function indexEntries(listed) {
+  /** @type {Map<CatalogKind, Map<string, CatalogEntry>>} */
+  const byKind = new Map(catalogKinds.map(kind => [kind, new Map()]));
+  let duplicates = 0;
+  let excluded = 0;
+  for (const entry of listed) {
+    const entryId = projectableId(entry);
+    const bucket = entry && byKind.get(entry.kind);
+    if (entryId === undefined || !bucket) { excluded += 1; continue; }
+    if (bucket.has(entryId)) { duplicates += 1; continue; }
+    bucket.set(entryId, entry);
+  }
+  /** @type {CatalogEntry[]} */
+  const entries = [];
+  for (const kind of catalogKinds) {
+    const bucket = /** @type {Map<string, CatalogEntry>} */ (byKind.get(kind));
+    for (const entryId of [...bucket.keys()].sort()) entries.push(/** @type {CatalogEntry} */ (bucket.get(entryId)));
+  }
+  return {byKind, entries, duplicates, excluded};
+}
+
+/**
+ * Usable profiles for one role, decided only by the single C36.2 technical
+ * predicate against the current snapshot. Order implies no priority; the
+ * result is sorted for deterministic presentation.
+ * @param {readonly CatalogEntry[]} entries
+ * @param {Extract<CatalogEntry, {kind: 'role'}>} role
+ * @returns {string[]}
+ */
+function eligibleProfiles(entries, role) {
+  const grant = role.value.preferredProfiles;
+  if (!Array.isArray(grant)) return [];
+  /** @type {Set<string>} */
+  const eligible = new Set();
+  for (const profileId of grant) {
+    if (typeof profileId !== 'string') continue;
+    if (workerEligibility(entries, {roleId: role.value.id, profileId}).kind === 'eligible') eligible.add(profileId);
+  }
+  return [...eligible].sort();
+}
+
+/**
+ * Whitelisted model-facing projection. Summary keeps identity and discovery
+ * metadata; full adds the remaining permitted detail. Skill instructions
+ * (bodies) are never included at either detail level.
+ * @param {CatalogEntry} entry
+ * @param {'summary' | 'full'} detail
+ * @param {ReadonlyMap<string, readonly string[]>} eligible
+ * @returns {CatalogListItem}
+ */
+function projectEntry(entry, detail, eligible) {
+  switch (entry.kind) {
+    case 'profile': {
+      const value = entry.value;
+      return {kind: 'profile', id: value.profileId, providerId: value.providerId, model: value.model,
+        ...(typeof value.unavailable === 'string' && {unavailable: value.unavailable}),
+        ...(detail === 'full' && value.reasoning && {reasoning: value.reasoning}),
+        ...(detail === 'full' && value.capabilities && {capabilities: value.capabilities})};
+    }
+    case 'role': {
+      const value = entry.value;
+      return {kind: 'role', id: value.id,
+        ...(typeof value.purpose === 'string' && {purpose: value.purpose}),
+        eligibleProfiles: eligible.get(value.id) ?? [],
+        ...(detail === 'full' && {instructions: value.instructions})};
+    }
+    case 'skill': {
+      const value = entry.value;
+      return {kind: 'skill', id: value.id,
+        ...(typeof value.description === 'string' && {description: value.description}),
+        ...(typeof value.unavailable === 'string' && {unavailable: value.unavailable}),
+        ...(detail === 'full' && typeof value.version === 'string' && {version: value.version}),
+        ...(detail === 'full' && Array.isArray(value.resources) && {resources: [...value.resources]})};
+    }
+    case 'tool': {
+      const value = entry.value;
+      return {kind: 'tool', id: value.id, description: value.description, effect: value.effect, resource: value.resource};
+    }
+  }
+}
+
+/** JSON Schema matching the decoder, for transport wiring. Runtime UTF-16
+ * length validation stays authoritative; no misleading code-point maxLength.
+ * @type {Record<string, unknown>} */
+export const catalogListInputSchema = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    categories: {type: 'array', minItems: 1, maxItems: 4,
+      items: {type: 'string', enum: ['profile', 'role', 'skill', 'tool']}},
+    ids: {type: 'array', minItems: 1, maxItems: 32, items: {
+      type: 'object', additionalProperties: false, required: ['kind', 'id'],
+      properties: {kind: {type: 'string', enum: ['profile', 'role', 'skill', 'tool']},
+        id: {type: 'string', minLength: 1}}}},
+    detail: {type: 'string', enum: ['summary', 'full']},
+    limit: {type: 'integer', minimum: 1, maximum: 64},
+    cursor: {type: 'object', additionalProperties: false, required: ['index', 'key'],
+      properties: {index: {type: 'integer', minimum: 0}, key: {type: 'string', pattern: '^[a-f0-9]{64}$'}}},
+  },
+};
+
+/** @param {unknown} value */
+const byteLength = value => Buffer.byteLength(JSON.stringify(value), 'utf8');
+
+/**
+ * Read-only `catalog_list` over one `catalog.list()` snapshot. Category scans
+ * and typed ID lookups are answered from the same snapshot (the port's
+ * `resolve(kind, id)` contract names the same entries); nothing is executed,
+ * no skill body is loaded and no authority changes.
+ *
+ * Selection: `categories` omitted with `ids` present selects only those IDs;
+ * `categories` present unions the category scan with the typed IDs; neither
+ * selects the whole catalog. Order is canonical (kind order, then id code-unit
+ * order), duplicates are removed first-occurrence, and the same id in different
+ * kinds stays distinct. `counts` and `eligiblePairs` describe the whole current
+ * catalog, not the page.
+ *
+ * Continuation: copy `nextCursor` exactly. Its key binds both the normalized
+ * selection and the catalog's canonical identity sequence, so a changed
+ * request or catalog yields `invalid_cursor`; restart without a cursor.
+ * `omitted` counts selection entries still pending after this page.
+ *
+ * Paging: `limit` (request, 1–64, default 32) caps entries; host-owned
+ * `maxBytes` (default 16 KiB) caps the serialized page including its envelope.
+ * A single entry larger than the page is represented by a bounded
+ * `{kind: 'oversized', entryKind, id, bytes}` descriptor and pagination
+ * advances past it; if even that descriptor cannot fit, the page is an
+ * explicit `budget` refusal. Requested IDs that are absent are reported as
+ * `unknown`; IDs present but structurally unprojectable are `denied`.
+ *
+ * @param {readonly CatalogEntry[]} listed
+ * @param {CatalogListRequest} [request]
+ * @param {{maxBytes?: number}} [options]
+ * @returns {CatalogListResult}
+ */
+export function projectCatalogList(listed, request = {}, {maxBytes = 16 * 1024} = {}) {
+  const detail = request.detail ?? 'summary';
+  const limit = request.limit ?? 32;
+  const {byKind, entries, duplicates, excluded} = indexEntries(listed);
+  const eligible = eligibleByRole(entries);
+  const eligiblePairs = [...eligible.values()].reduce((sum, profiles) => sum + profiles.length, 0);
+  const ids = sortTypedIds(request.ids ?? []);
+  const categories = request.categories
+    ? catalogKinds.filter(kind => request.categories?.includes(kind))
+    : ids.length ? [] : [...catalogKinds];
+  /** @type {Set<string>} */
+  const chosen = new Set();
+  for (const entry of entries) if (categories.includes(entry.kind)) chosen.add(entry.kind + ':' + idOf(entry));
+  for (const item of ids) if (byKind.get(item.kind)?.has(item.id)) chosen.add(item.kind + ':' + item.id);
+  const selection = entries.filter(entry => chosen.has(entry.kind + ':' + idOf(entry)));
+  const total = selection.length;
+  /** @type {{kind: CatalogKind, id: string, status: 'unknown' | 'denied'}[]} */
+  const unknown = [];
+  for (const item of ids) {
+    if (byKind.get(item.kind)?.has(item.id)) continue;
+    const present = listed.some(entry => entry?.kind === item.kind &&
+      (entry.kind === 'profile' ? entry.value?.profileId : entry.value?.id) === item.id);
+    unknown.push({...item, status: present ? 'denied' : 'unknown'});
+  }
+  const key = createHash('sha256')
+    .update(JSON.stringify([{categories, ids, detail}, entries.map(entry => [entry.kind, idOf(entry)])]))
+    .digest('hex');
+  if (request.cursor && (request.cursor.key !== key || request.cursor.index > total)) {
+    return {kind: 'unavailable', reason: 'invalid_cursor'};
+  }
+  const counts = {profile: byKind.get('profile')?.size ?? 0, role: byKind.get('role')?.size ?? 0,
+    skill: byKind.get('skill')?.size ?? 0, tool: byKind.get('tool')?.size ?? 0};
+  /** @type {Omit<CatalogListPage, 'items' | 'represented' | 'omitted' | 'oversized' | 'nextCursor'>} */
+  const base = {kind: 'available', detail, total, counts, eligiblePairs, duplicates, excluded,
+    ...(unknown.length && {unknown})};
+  /** @type {CatalogListItem[]} */
+  const items = [];
+  let oversized = 0;
+  let position = request.cursor?.index ?? 0;
+  while (position < total && items.length < limit) {
+    const entry = /** @type {CatalogEntry} */ (selection[position]);
+    const item = projectEntry(entry, detail, eligible);
+    const candidate = [...items, item];
+    const probe = {...base, items: candidate, represented: candidate.length,
+      omitted: total - (position + 1), oversized,
+      ...(position + 1 < total && {nextCursor: {index: position + 1, key}})};
+    if (byteLength(probe) <= maxBytes) {
+      items.push(item);
+      position += 1;
+      continue;
+    }
+    if (items.length === 0) {
+      // One impossible entry must not stall the traversal: keep a bounded
+      // descriptor and advance, or refuse the page explicitly.
+      /** @type {CatalogListItem} */
+      const descriptor = {kind: 'oversized', entryKind: entry.kind, id: idOf(entry), bytes: byteLength(item)};
+      const descriptorProbe = {...base, items: [descriptor], represented: 1,
+        omitted: total - (position + 1), oversized: oversized + 1,
+        ...(position + 1 < total && {nextCursor: {index: position + 1, key}})};
+      if (byteLength(descriptorProbe) <= maxBytes) {
+        items.push(descriptor);
+        oversized += 1;
+        position += 1;
+        continue;
+      }
+      return {kind: 'unavailable', reason: 'budget'};
+    }
+    break;
+  }
+  const page = {...base, items, represented: items.length, omitted: total - position, oversized,
+    ...(position < total && {nextCursor: {index: position, key}})};
+  return byteLength(page) <= maxBytes ? page : {kind:'unavailable', reason:'budget'};
+}
+
+/** @param {readonly CatalogEntry[]} entries */
+function eligibleByRole(entries) {
+  /** @type {Map<string, readonly string[]>} */
+  const eligible = new Map();
+  for (const entry of entries) {
+    if (entry.kind === 'role') eligible.set(entry.value.id, eligibleProfiles(entries, entry));
+  }
+  return eligible;
+}
+
+/**
+ * Compact actionable directory for a first prompt without a usable bridge:
+ * roles with at least one usable profile (valid pairs), then available
+ * profile/skill/tool identifiers. Pure bounded projection in canonical order;
+ * when the budget cannot hold everything, fitting entries are kept and
+ * `omitted` names the remaining count per category so the model can request
+ * them explicitly later. No execution, no skill bodies, no authority change.
+ * @param {readonly CatalogEntry[]} entries
+ * @param {number} maxBytes
+ * @returns {CatalogDirectoryResult}
+ */
+export function catalogDirectory(entries, maxBytes) {
+  const {entries: indexed} = indexEntries(entries);
+  const eligible = eligibleByRole(indexed);
+  const roles = indexed.flatMap(entry => entry.kind === 'role'
+    ? [{id: entry.value.id, profiles: eligible.get(entry.value.id) ?? []}] : []).filter(row => row.profiles.length > 0);
+  const profiles = indexed.flatMap(entry => entry.kind === 'profile' ? [entry.value.profileId] : []);
+  const skills = indexed.flatMap(entry => entry.kind === 'skill' ? [entry.value.id] : []);
+  const tools = indexed.flatMap(entry => entry.kind === 'tool' ? [entry.value.id] : []);
+  const full = {kind: /** @type {const} */ ('available'), roles, profiles, skills, tools};
+  if (byteLength(full) <= maxBytes) return full;
+  /** @typedef {{kind: 'available', roles: {id: string, profiles: readonly string[]}[],
+   *   profiles: string[], skills: string[], tools: string[],
+   *   omitted: {roles: number, profiles: number, skills: number, tools: number}}} PackedDirectory */
+  /** @type {PackedDirectory} */
+  let packed = {kind: 'available', roles: [], profiles: [], skills: [], tools: [],
+    omitted: {roles: roles.length, profiles: profiles.length, skills: skills.length, tools: tools.length}};
+  // Consider every role before filling the remaining space with identifiers.
+  for (const row of roles) {
+    const candidate = {...packed, roles: [...packed.roles, row],
+      omitted: {...packed.omitted, roles: packed.omitted.roles - 1}};
+    if (byteLength(candidate) > maxBytes) continue;
+    packed = candidate;
+  }
+  for (const profileId of profiles) {
+    const candidate = {...packed, profiles: [...packed.profiles, profileId],
+      omitted: {...packed.omitted, profiles: packed.omitted.profiles - 1}};
+    if (byteLength(candidate) > maxBytes) break;
+    packed = candidate;
+  }
+  for (const skillId of skills) {
+    const candidate = {...packed, skills: [...packed.skills, skillId],
+      omitted: {...packed.omitted, skills: packed.omitted.skills - 1}};
+    if (byteLength(candidate) > maxBytes) break;
+    packed = candidate;
+  }
+  for (const toolId of tools) {
+    const candidate = {...packed, tools: [...packed.tools, toolId],
+      omitted: {...packed.omitted, tools: packed.omitted.tools - 1}};
+    if (byteLength(candidate) > maxBytes) break;
+    packed = candidate;
+  }
+  const omitted = {
+    ...(packed.omitted.roles > 0 && {roles: packed.omitted.roles}),
+    ...(packed.omitted.profiles > 0 && {profiles: packed.omitted.profiles}),
+    ...(packed.omitted.skills > 0 && {skills: packed.omitted.skills}),
+    ...(packed.omitted.tools > 0 && {tools: packed.omitted.tools}),
+  };
+  const bounded = {kind: /** @type {const} */ ('available'), roles: packed.roles, profiles: packed.profiles,
+    skills: packed.skills, tools: packed.tools, ...(Object.keys(omitted).length && {omitted})};
+  if (byteLength(bounded) > maxBytes) return {kind: 'unavailable', reason: 'budget'};
+  return bounded;
+}
+
+/**
+ * Bind discovery to the dispatch Catalog snapshot. Apply live visibility
+ * checks before each projection.
+ * @param {readonly CatalogEntry[]} entries
+ * @param {(entry: CatalogEntry) => boolean} visible
+ * @param {() => boolean} isActive
+ * @param {(directory: unknown) => readonly import('../core/observation.js').ContextItem[]} [pack]
+ * @param {CatalogListRequest} [selection]
+ * @returns {import('../core/ports.js').CatalogDiscovery}
+ */
+export function bindCatalogDiscovery(entries, visible, isActive, pack, selection) {
+  const permitted = () => entries.filter(visible);
+  return {
+    inputSchema: catalogListInputSchema,
+    list(input) {
+      if (!isActive()) return {kind:'unavailable', reason:'closed'};
+      const parsed = decode(catalogListRequest, input);
+      return parsed.kind === 'accepted'
+        ? projectCatalogList(permitted(), parsed.value)
+        : {kind:'rejected', reason:'invalid_input', diagnostic:parsed.reason};
+    },
+    prepareContext(context, discoveredTool) {
+      if (!isActive()) return context;
+      const catalog = permitted();
+      const directory = selection ? {selection: projectCatalogList(catalog, selection, {maxBytes: 8 * 1024}),
+        ...(discoveredTool && {lookup: discoveredTool})} : discoveredTool ? {
+        lookup:discoveredTool,
+        counts:Object.fromEntries(catalogKinds.map(kind => [kind, catalog.filter(entry => entry.kind === kind).length])),
+        purpose:'Discover eligible Role Orchestrator Workers and catalog resources. Delegation is optional and consumes invocation resources. Native capabilities are independent.',
+      } : catalogDirectory(catalog, 8 * 1024);
+      return pack?.(directory) ?? context;
+    },
+  };
+}

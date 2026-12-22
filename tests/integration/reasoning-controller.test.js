@@ -49,7 +49,7 @@ test('C11R.5 continue with no explicit level uses default, no sticky selection',
 });
 
 test('C12R.1 single slot serves ready Workers and repeated independent Controller turns', async () => {
-  const worker=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,
+  const worker=id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,
     contextRefs:[],dependsOn:[],expectedResult:'Result'});
   let turns=0;
   const {api,invocations}=setup({maxInvocations:12,maxConcurrentInvocations:1,respond(i){

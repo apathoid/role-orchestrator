@@ -29,7 +29,8 @@ const liveAnchor=(input,path)=>typeof input==='string'?name(input,path):livePosi
 /** @param {unknown} input @param {string} path */
 const historyAnchor=(input,path)=>typeof input==='string'?name(input,path):historicalPosition(input,path);
 export const liveDirectoryQuery=record({...fields,relatedTo:optional(liveAnchor)});
-export const historyDirectoryQuery=record({...fields,relatedTo:optional(historyAnchor)});
+export const historyDirectoryQuery=record({...fields,
+  recordKind:optional(oneOf('finding','output','record','user')),relatedTo:optional(historyAnchor)});
 /** @typedef {Partial<ReturnType<typeof liveDirectoryQuery>|ReturnType<typeof historyDirectoryQuery>>} DirectoryQuery */
 /** @param {unknown} value @param {string} path */
 const key=(value,path)=>typeof value==='string'&&/^[a-f0-9]{64}$/u.test(value)?value:invalid(path,'a returned query key');

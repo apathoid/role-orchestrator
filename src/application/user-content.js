@@ -92,14 +92,16 @@ export function userAttachments(operation){
  * @param {readonly OrderedTurn[]} turns @param {string} latestId
  * @param {ReadonlySet<string>} represented @param {number} limit @param {boolean} supported
  * @param {ReadonlySet<string>} [requested] exact model-selected content refs from the existing history request
+ * @param {ReadonlySet<string>} [due] accepted turns due for primary delivery
  */
-export function projectOrderedTurns(turns,latestId,represented,limit,supported,requested=new Set()) {
+export function projectOrderedTurns(turns,latestId,represented,limit,supported,requested=new Set(),due) {
   /** @type {{requestId:string,refs:string[],reason:string}[]} */ const omitted=[];
   /** @type {OrderedTurn[]} */ const selected=[];
   let remaining=limit;
   /** @param {OrderedTurn} turn */
   const size=turn=>turn.content.reduce((total,item)=>total+segmentBodyBytes(turn.text,item)+metadataBytes(item.metadata),0);
   const explicit=turns.flatMap(turn=>{
+    if (due?.has(turn.requestId)) return [];
     const content=turn.content.filter(item=>item.kind!=='text'&&requested.has(item.ref));
     return content.length?[{...turn,text:'',content,required:false}]:[];
   });
@@ -114,7 +116,7 @@ export function projectOrderedTurns(turns,latestId,represented,limit,supported,r
   }
   if(supported&&explicitSize<=remaining)remaining-=explicitSize;
   for(const turn of [...turns].reverse()){
-    const required=explicit.length===0&&turn.requestId===latestId;
+    const required=due ? due.has(turn.requestId) : explicit.length===0&&turn.requestId===latestId;
     if(explicitTurns.has(turn.requestId))continue;
     const bytes=size(turn);
     const reason=!supported?'adapter_unsupported':!required&&!represented.has(turn.requestId)?'not_projected':

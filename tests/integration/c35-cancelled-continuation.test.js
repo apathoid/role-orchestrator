@@ -8,7 +8,7 @@ import {decision,request,outcome} from '../fixtures/core.js';
 import {setup,final} from '../fixtures/application.js';
 
 const route={configurationRef:'test-config',profileId:'primary',providerId:'fixture',model:'fake'};
-const action={actionId:'old-work',kind:'delegate',profileId:'primary',objective:'Old work',expectedResult:'Report',contextRefs:[],dependsOn:[]};
+const action={actionId:'old-work',kind:'delegate',roleId:'fixture-worker',profileId:'primary',objective:'Old work',expectedResult:'Report',contextRefs:[],dependsOn:[]};
 test('C35: cancellation closes historical admitted work while continuation preserves original history',()=>{
   let state=createOperation('op-1',request(),'fixture-authority',{maxInvocations:12,maxConcurrentInvocations:4});
   let n=0;
@@ -297,7 +297,8 @@ for(const mode of ['stop-held','deadline-held','stop-commit','revoked'])test('C3
   const env=setup({store,maxInvocations:10,maxConcurrentInvocations:2,invocationTimeoutMs:10000,
     schedule(ms,callback){if(ms===10000)deadline=callback;else if(ms===2000)queueMicrotask(callback);return()=>{};},
     authority:{reference:'fixture-authority',authorize(_ref,profile){return revoked&&profile==='worker'?'REVOKED':'ALLOWED';},authorizeOperationManagement(){return 'ALLOWED';}},
-    extraCatalog:[{kind:'profile',value:{profileId:'worker',providerId:'fixture',model:'fake'}}],
+    extraCatalog:[{kind:'profile',value:{profileId:'worker',providerId:'fixture',model:'fake'}},
+      {kind:'role',value:{id:'lookup-worker',instructions:'Run the approved lookup fixture.',preferredProfiles:['worker']}}],
     capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
     async lookupStatus({attemptId,signal}){
       assert.equal(attemptId,original);lookups++;lookupSignal=signal;entered.resolve();
@@ -312,7 +313,7 @@ for(const mode of ['stop-held','deadline-held','stop-commit','revoked'])test('C3
         return {dispatchCertainty:'unknown',outcome:outcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
       }
       if(turn===2){
-        const retry={...action,profileId:'worker',actionId:'retry',retryOf:original,retryBasis:'no_effect'};
+        const retry={...action,roleId:'lookup-worker',profileId:'worker',actionId:'retry',retryOf:original,retryBasis:'no_effect'};
         return final(inv,{finalAssessment:undefined,additions:[retry],waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'retry'}]}});
       }
       return final(inv);

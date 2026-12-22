@@ -2,7 +2,7 @@ import { admitFindings, admitPublication, eventFindings, evidenceRefs, findingRe
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, acceptedAssessmentSource } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, acceptedAssessmentSource } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, Operation} from './operation.js' */
@@ -91,6 +91,7 @@ const event = tagged('kind', {
     ...eventFields, kind: oneOf('attempt.outcome'), outcome, dispatchCertainty: certainty,
     observations: optional(arrayOf(contextItem)), registeredObservationRefs:optional(arrayOf(id)), findings: optional(findings), resultRef: optional(id), late: optional((input, path) => input === true ? /** @type {const} */ (true) : invalid(path, 'true')),
     statusLookup:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
+    controllerBinding: optional(id),
     controllerStop:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
   }),
   'findings.published':record({...eventFields,kind:oneOf('findings.published'),attemptId:id,findings,observations:optional(arrayOf(contextItem))}),
@@ -200,6 +201,10 @@ function validateSnapshot(value,path,onOutcome) {
     if (events.has(item.eventId)) invalid(at + '.eventId', 'a unique event id');
     events.add(item.eventId);
     if (item.kind === 'attempt.outcome') {
+      const boundAttempt = ledger.get(item.outcome.attemptId);
+      if (item.controllerBinding !== undefined && (!boundAttempt || !validControllerBinding(boundAttempt,item,generation))) {
+        invalid(at+'.controllerBinding','a completed detached Controller binding');
+      }
       if (!validRegisteredObservationRefs(value.events,item,index)) invalid(at+'.registeredObservationRefs','unique previously published observations of this attempt');
       if (!validModelResult(value.events,item,index)) invalid(at+'.resultRef','a correlated model result in this attempt');
       for (const [index, pointer] of item.outcome.outputRefs.entries()) {

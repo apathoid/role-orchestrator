@@ -58,16 +58,19 @@ test('Codex Controller delegates to a real child Worker and uses separate model,
       assert.equal(invocation.objective, ${JSON.stringify(task)});
       assert.ok(prompt.startsWith('Return exactly one JSON object'));
       assert.ok(!Object.hasOwn(invocation,'skillInstructions'));
-      assert.ok(!Object.hasOwn(host.catalog.find(item => item.kind === 'skill').value,'instructions'));
+      assert.equal(host.catalog, undefined);
+      assert.deepEqual(host.catalogDirectory.roles, [{id:'fixture-worker',profiles:['primary']}]);
+      assert.deepEqual(host.catalogDirectory.skills, ['checks']);
+      assert.ok(!prompt.includes('Selected CLI skill'));
       message('I will delegate.', 'progress');
       message(JSON.stringify(decision({
-        additions: [{actionId: 'worker', kind: 'delegate', objective: 'Run check', profileId: 'primary',
+        additions: [{actionId: 'worker', kind: 'delegate', objective: 'Run check', roleId:'fixture-worker', profileId: 'primary',
           contextRefs: [], dependsOn: [], skills:['checks'], expectedResult: 'Report command outcome'}],
         waitPolicy: {kind: 'all_requested', targets: [{kind: 'action', id: 'worker'}]},
       })));
     } else {
       const tool = invocation.context.find(item => item.provenance?.exit?.kind === 'tool_exit');
-      assert.equal(invocation.context.filter(item => item.value === 'Build failed' && item.source === 'model_claim').length, 1);
+      assert.equal(invocation.context.filter(item => item.value === 'Build failed' && item.source === 'model_claim').length, host.workerResultCoverage.due ? 1 : 0);
       assert.ok(!invocation.context.some(item => item.ref.startsWith('attempt-output:')));
       if(tool){
         assert.equal(tool.provenance.exit.code,9);
@@ -216,7 +219,7 @@ test('an unavailable approval requirement is observable to the Controller withou
     assert.equal(invocation.kind, 'controller');
     if (host.outcomes.length === 0) {
       message(JSON.stringify(decision({
-        additions: [{actionId: 'interactive', kind: 'delegate', objective: 'Use the approval channel',
+        additions: [{actionId: 'interactive', kind: 'delegate', objective: 'Use the approval channel', roleId:'fixture-worker',
           profileId: 'primary', contextRefs: [], dependsOn: [], expectedResult: 'Report',
           requiredCapabilities: ['permissions.interactive']}],
         waitPolicy: {kind: 'all_requested', targets: [{kind: 'action', id: 'interactive'}]},
@@ -266,7 +269,7 @@ for (const declined of [false, true]) {
       complete();
     `, {
       nativeSettings: { profile: 'operator-profile' },
-      extraCatalog: [{ kind: 'role', value: { id: 'reviewer', instructions: 'Review and follow operator settings' } }],
+      extraCatalog: [{ kind: 'role', value: { id: 'reviewer', instructions: 'Review and follow operator settings', preferredProfiles:['primary'] } }],
       permissions: { bind: () => ({ close() {}, async request() { permissionRequests++; return { kind: 'denied' }; } }) },
     });
     const state = await (await api.submit(request())).completion;
@@ -369,7 +372,7 @@ for (const mode of ['a', 'b', 'invalid', 'progress-b', 'only', 'prior-id']) {
       } else {
 
         const proposal = suffix => decision({ decisionId: invocation.attemptId + '-' + suffix,
-          additions: [{actionId:'worker-' + suffix,kind:'delegate',profileId:invocation.profileId,
+          additions: [{actionId:'worker-' + suffix,kind:'delegate',profileId:invocation.profileId, roleId:'fixture-worker',
             objective:'Native fixture work',contextRefs:[],dependsOn:[],expectedResult:'Report'}],
           waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'worker-' + suffix}]} });
         const error = invocation.context.find(x => x.ref === 'host:decision-error')?.value;
@@ -564,7 +567,7 @@ test('C13R.4R small subprocess evidence survives journal, output refs and contex
       }
       assert.ok(bytes<1024*1024-4096);message('worker final','last');
     }else if(!host.outcomes.length){
-      message(JSON.stringify(decision({additions:[{actionId:'many',kind:'delegate',objective:'many results',profileId:'primary',contextRefs:[],dependsOn:[],expectedResult:'facts'}],waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'many'}]}})));
+      message(JSON.stringify(decision({additions:[{actionId:'many',kind:'delegate',objective:'many results', roleId:'fixture-worker',profileId:'primary',contextRefs:[],dependsOn:[],expectedResult:'facts'}],waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'many'}]}})));
     }else{
       message(JSON.stringify(decision({finalAssessment:assessment({answer:'done'})})));
     }
@@ -645,7 +648,7 @@ test('C32-R1 actual Codex CLI text Intent and selected Worker guidance preserve 
       assert.doesNotMatch(prompt,/submit_decision|nextController\\.contextRequest/);
       message('{"ordinary":true}');
     }else{
-      assert.equal(invocation.objective,literal);
+      assert.equal(invocation.objective,host.outcomes.length === 0 ? literal : 'Original user objective is available by reference request-1');
       assert.deepEqual(invocation.instructions,controllerInstructions.map(i=>i===decisionContract?controllerIntentContract:i));
       assert.match(prompt,/Return exactly one model-owned ControllerIntent JSON object/);
       assert.doesNotMatch(prompt,/author: current profileId|Use the invocation-scoped MCP/);
@@ -661,7 +664,7 @@ test('C32-R1 actual Codex CLI text Intent and selected Worker guidance preserve 
       }
     }
     complete();
-  `,{controllerIntent:'text',maxInvocations:3,extraCatalog:[{kind:'role',value:{id:'literal',instructions:literal}}]});
+  `,{controllerIntent:'text',maxInvocations:3,extraCatalog:[{kind:'role',value:{id:'literal',instructions:literal,preferredProfiles:['primary']}}]});
   try{
     const state=await(await api.submit(request({text:literal,userConstraints:[literal,literal]}))).completion;
     assert.equal(state.status,'finished');
@@ -678,10 +681,13 @@ test('C33-R1 actual CLI stdin correction survives Application ordered content pr
   const {api}=codexSetup(`
     const correction=invocation.context.filter(i=>i.ref==='host:decision-error');
     assert.equal(prompt.split('\\n\\n## Active technical correction\\n').length,correction.length?2:1);
-    assert.ok(invocation.context.some(i=>i.ref==='host:user-content-projection'));
-    assert.equal(invocation.objective,'Ordered literal\\nSecond literal');
-    if(!correction.length)message('not JSON');
-    else{
+    if(!correction.length){
+      assert.ok(invocation.context.some(i=>i.ref==='host:user-content-projection'));
+      assert.equal(invocation.objective,'Ordered literal\\nSecond literal');
+      message('not JSON');
+    }else{
+      assert.equal(invocation.objective,'Original user objective is available by reference request-1');
+      assert.ok(!prompt.includes('Ordered literal\\nSecond literal'));
       assert.equal(correction.length,1);
       assert.equal(correction[0].value.expected,'valid JSON');
       assert.equal(correction[0].source,'host_observed');

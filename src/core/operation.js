@@ -34,7 +34,7 @@ import { admitPublication, evidenceRefs } from './finding.js';
  *   {kind: 'attempt.reserved', actionId: string, attemptId: string, reasoningDecisionId?: string} |
  *   {kind: 'attempt.dispatched', attemptId: string, route?: DispatchRoute} |
  *   {kind: 'attempt.cancel_requested', attemptId: string, source: CancellationSource} |
- *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true, statusLookup?: true, controllerStop?: true} |
+ *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true, statusLookup?: true, controllerStop?: true, controllerBinding?: string} |
  *   {kind:'findings.published',attemptId:string,findings:readonly Finding[],observations?:readonly Observation[]} |
  *   {kind: 'controller.responded', decision: Decision, attemptId?: string, admissions?: readonly Admission[]} |
  *   {kind: 'controller.invalid_proposal', attemptId: string, decisionId?: string, reason: FieldError,
@@ -329,6 +329,16 @@ export function validOutcomeOrigin(prior,event){
   if(event.controllerStop&&(event.late||prior.status==='terminal'||prior.actionId!==prior.attemptId||
     event.outcome.terminal==='completed'))return false;
   return true;
+}
+
+/** @param {Attempt} attempt @param {Extract<Event, {kind:'attempt.outcome'}>} event @param {number} generation */
+export function validControllerBinding(attempt, event, generation) {
+  return typeof event.controllerBinding === 'string' && event.controllerBinding.length > 0 &&
+    Buffer.byteLength(event.controllerBinding) <= 4096 &&
+    attempt.actionId === attempt.attemptId && attempt.status === 'dispatched' &&
+    attempt.generation === generation && !attempt.cancellation &&
+    event.dispatchCertainty === 'sent' && event.outcome.terminal === 'completed' &&
+    !event.late && !event.statusLookup && !event.controllerStop;
 }
 
 /** Shared technical classification of a report against its actual prior Attempt.
@@ -634,9 +644,10 @@ export function applyEvent(state, event, finalSourceCandidate) {
         const recorded = state.events.some(item => item.kind === 'attempt.outcome' &&
           item.dispatchCertainty === event.dispatchCertainty && sameRecord(item.outcome, event.outcome) &&
           sameRecord(item.observations, event.observations) && sameRecord(item.registeredObservationRefs,event.registeredObservationRefs) && sameRecord(item.findings, event.findings) &&
-          item.resultRef===event.resultRef && item.statusLookup===event.statusLookup && item.controllerStop===event.controllerStop);
+          item.resultRef===event.resultRef && item.statusLookup===event.statusLookup && item.controllerStop===event.controllerStop && item.controllerBinding===event.controllerBinding);
         if (recorded) return duplicate;
       }
+      if (event.controllerBinding !== undefined && !validControllerBinding(attempt,event,state.generation)) return reject('INVALID_PROPOSAL');
       const report=classifyOutcomeReport(attempt,event,state.status==='cancelled',state.generation);
       if(report.kind==='duplicate')return duplicate;
       if(report.kind!=='resolved')return apply({},report.reasonCode,[],report.eventName);

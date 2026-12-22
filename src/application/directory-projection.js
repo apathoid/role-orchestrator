@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {isLiteralUserMessage} from './context-bundle.js';
 /** @import {ContextItem} from '../core/observation.js' */
 /** @import {DirectoryQuery,DirectoryPreview} from '../core/directory-query.js' */
 export const directoryScanLimit=512;
@@ -29,7 +30,9 @@ export function matchesDirectory(item,q,anchor,liveScoped=false){
     (q.contentKinds===undefined||q.contentKinds.some(k=>n?.contentKinds?.includes(k)))&&
     (q.status===undefined||n?.status===q.status)&&(q.completeness===undefined||item.completeness===q.completeness)&&
     (q.source===undefined||item.source===q.source)&&(q.attemptId===undefined||item.attemptId===q.attemptId)&&
-    (q.recordKind===undefined||kind===q.recordKind);
+    (q.recordKind===undefined||(q.recordKind==='user'
+      ? item.source==='user'&&isLiteralUserMessage(item)
+      : kind===q.recordKind));
 }
 /** Bounded structural probe, not general streaming JSON or full serialization of large bodies.
  * @param {unknown} value */

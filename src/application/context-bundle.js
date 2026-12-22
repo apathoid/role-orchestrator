@@ -186,8 +186,9 @@ export function unavailableContext(ref, unavailableReason) {
  * reselected, reordered, enlarged, or given a separate quota.
  * @param {readonly ContextItem[]} items @param {number} maxBytes @param {boolean} keepRefs
  * @param {readonly number[]} [priorityEnds] existing group boundaries (exclusive indexes)
+ * @param {boolean} [keepLiteral] whether literal user turns are mandatory here
  */
-export function compactContext(items, maxBytes, keepRefs, priorityEnds=[]) {
+export function compactContext(items, maxBytes, keepRefs, priorityEnds=[], keepLiteral=true) {
   /** @type {ContextItem[]} */
   const context = [];
   let remaining = Math.max(0, maxBytes - 2);
@@ -208,7 +209,7 @@ export function compactContext(items, maxBytes, keepRefs, priorityEnds=[]) {
   for (const [index,item] of items.entries()) {
     if(boundaries.has(index))enrich();
     // Literal user instructions are not optional, even under a tiny budget.
-    if (isLiteralUserMessage(item)) {
+    if (keepLiteral && isLiteralUserMessage(item)) {
       context.push(item);
       continue;
     }

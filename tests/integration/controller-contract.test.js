@@ -79,7 +79,7 @@ test('C12R.10 text parse distinguishes malformed, non-object and bounded depth w
 });
 
 test('C12R.10 missing explicit Catalog skill is addressed without blocking independent native or configured skill Workers', async()=>{
-  const action=(actionId,skills)=>({actionId,kind:'delegate',profileId:'primary',objective:'Use available tools',
+  const action=(actionId,skills)=>({actionId,kind:'delegate',profileId:'primary',roleId:'fixture-worker',objective:'Use available tools',
     contextRefs:[],dependsOn:[],expectedResult:'Report',...(skills?{skills}:{})});
   const actions=[action('missing',['native-not-in-catalog']),action('native'),action('registered',['registered'])];
   let controllers=0;
@@ -112,7 +112,7 @@ test('C12R.10 missing explicit Catalog skill is addressed without blocking indep
 
 test('C12R.10 invalid proposal leaves accepted independent Worker and observed native effects intact', {timeout:5000}, async()=>{
   const started=Promise.withResolvers(), release=Promise.withResolvers();
-  const action=actionId=>({actionId,kind:'delegate',profileId:'primary',objective:'Independent work',
+  const action=actionId=>({actionId,kind:'delegate',profileId:'primary',roleId:'fixture-worker',objective:'Independent work',
     contextRefs:[],dependsOn:[],expectedResult:'Report'});
   let controllers=0, workers=0;
   const {api,invocations}=setup({maxInvocations:5,maxConcurrentInvocations:2,
@@ -198,8 +198,10 @@ test('C17.1 Controller sections preserve every delivered field and literal delim
       skillInstructions:[{id:'fixture',status:'complete',instructions:original}]};
     const {kind, operationId, attemptId, actionId, profile:{profileId}, objective, instructions,
       skillInstructions, userConstraints, context, expectedResult, continuationReference} = enriched;
+    const projected = records => records.map(item => item === invocation.context[0]
+      ? {...item, value:{literalTextAt:'Invocation.objective'}} : item);
     const expected = JSON.parse(JSON.stringify({kind, operationId, attemptId, actionId, profileId, objective,
-      instructions, skillInstructions, userConstraints, context, expectedResult, continuationReference}));
+      instructions, skillInstructions, userConstraints, context:projected(context), expectedResult, continuationReference}));
     const prompt = renderInvocationPrompt(enriched, 'fixture');
     assert.ok(prompt.includes('\n\n## Active technical correction\n'));
     assert.equal(prompt.split(decisionContract).length, 2);
@@ -216,7 +218,7 @@ test('C17.1 Controller sections preserve every delivered field and literal delim
       const records=[...invocation.context,historical,providerLookalike,escaped,correction,...metadata];
       const actual=renderInvocationPrompt({...enriched,context:records,controllerDelivery},'fixture',value=>{sizes=value;});
       assert.equal(actual.split('\n\n## Active technical correction\n').length,2);
-      assert.deepEqual(readInvocationPrompt(actual).context,JSON.parse(JSON.stringify([...invocation.context,historical,providerLookalike,escaped,...metadata,correction])));
+      assert.deepEqual(readInvocationPrompt(actual).context,JSON.parse(JSON.stringify(projected([...invocation.context,historical,providerLookalike,escaped,...metadata,correction]))));
       assert.equal(Object.values(sizes).reduce((sum,size)=>sum+size,0),Buffer.byteLength(actual));
       assert.ok(!renderInvocationPrompt({...enriched,context:records.filter(item=>item!==correction),controllerDelivery},'fixture')
         .includes('\n\n## Active technical correction\n'));
@@ -369,7 +371,7 @@ test('C32 final with optional findings needs no additional Invocation', async ()
 });
 
 test('C32 selected Worker knowledge uses shared guidance without changing ordinary output or scope', async () => {
-  const role = {kind:'role',value:{id:'fixture-role',instructions:'Literal role: author (your profileId), Set the assessment author to your profileId.'}};
+  const role = {kind:'role',value:{id:'fixture-role',preferredProfiles:['primary'],instructions:'Literal role: author (your profileId), Set the assessment author to your profileId.'}};
   const skill = {kind:'skill',value:{id:'fixture-skill',instructions:'Literal skill instructions'}};
   const known = {findingId:'known',author:'primary',claim:'Reusable claim',subject:'fixture',supports:[],uncertainties:['May change'],supersedes:undefined};
   const other = {...known,findingId:'other',claim:'Unselected claim'};
@@ -429,8 +431,12 @@ test('C32 selected Worker knowledge uses shared guidance without changing ordina
 });
 
 for(const [boundary,budget] of [['reserve',65536],['open',65536],['open',1024],['open',1]]){
-  test('C32-R1 actual late Finding at '+boundary+' budget '+budget,{timeout:15000},async()=>{
+  test((budget === 1 ? 'C32-R1/C36.4 impossible Worker budget ' : 'C32-R1 actual late Finding at ')+boundary+' budget '+budget,{timeout:15000},async()=>{
     const result=await lateFindingFixture(undefined,boundary,budget);
+    if (budget === 1) {
+      assert.equal(result.invocations, 2);
+      return;
+    }
     assert.ok(result.instructions.includes(findingUseGuidance));
     assert.equal(result.instructions.filter(i=>i===findingUseGuidance).length,1);
     assert.equal(result.invocations,4);
@@ -440,7 +446,7 @@ for(const [boundary,budget] of [['reserve',65536],['open',65536],['open',1024],[
 
 test('C32-R1 cancelling an Operation while a Worker waits for a slot never dispatches that Worker',{timeout:15000},async()=>{
   const waiting=Promise.withResolvers();
-  const actions=['source','queued'].map(actionId=>({actionId,kind:'delegate',profileId:'primary',
+  const actions=['source','queued'].map(actionId=>({actionId,kind:'delegate',profileId:'primary',roleId:'fixture-worker',
     objective:actionId,expectedResult:'ordinary report',contextRefs:['finding:future'],dependsOn:[]}));
   const fx=setup({maxConcurrentInvocations:1,maxInvocations:4,
     emit(event){if(event.eventName==='action.deferred'&&event.actionId==='queued')waiting.resolve();},

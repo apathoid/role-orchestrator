@@ -38,6 +38,19 @@ function provider(cwd, scenario, { nativeSettings, mcpBridge, controllerIntent, 
     ...options });
 }
 
+// Keep the exact prefix comparator exercised for clients that implement only
+// the original observation callback. The normal Host path uses C36 retention.
+function prefixCapture(endpoint) {
+  return {...endpoint,invoke(handle,request,observe,activity){
+    return endpoint.invoke(handle,{...request,evictObservationPayload:undefined},observe,activity);
+  }};
+}
+
+const prefixProvider=(cwd,scenario,options)=>prefixCapture(provider(cwd,scenario,options));
+
+const hasCaptureLoss=observations=>observations.some(item=>item.providerRef==='acp-output-limit' ||
+  item.value?.kind==='native_capture_coverage');
+
 async function ready(cwd, file) {
   const deadline = performance.now() + 4_000;
   while (performance.now() < deadline) {
@@ -508,7 +521,7 @@ test('C12R.9 review P1: ACP Worker final message reaches Controller once without
             diagnostics: [], outputRefs: [], usage: {inputTokens:null,outputTokens:null,cost:null} },
           output: {schemaVersion:1,decisionId:'start',operationId:invocation.operationId,
             contextCursor:invocation.context[1].value.contextCursor,additions:[{
-              actionId:'worker',kind:'delegate',profileId:'acp-worker',objective:'produce native output',
+              actionId:'worker',kind:'delegate',roleId:'acp-result-worker',profileId:'acp-worker',objective:'produce native output',
               expectedResult:'report',dependsOn:[],contextRefs:['finding:acp-selected'],
             }],cancellations:[],findings:[{findingId:'acp-selected',author:invocation.profile.profileId,claim:'Selected ACP knowledge',subject:'fixture',supports:[],uncertainties:[]},
               {findingId:'acp-private',author:invocation.profile.profileId,claim:'Unselected ACP knowledge',subject:'fixture',supports:[],uncertainties:[]}],
@@ -531,7 +544,8 @@ test('C12R.9 review P1: ACP Worker final message reaches Controller once without
     const {api} = setup({profile:controller,provider:fakeController,
       authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',
         profileIds:['primary','acp-worker']}),
-      extraCatalog:[{kind:'profile',value:worker}],maxInvocations:4,
+      extraCatalog:[{kind:'profile',value:worker}, {kind:'role',value:{id:'acp-result-worker',
+        instructions:'Produce the fixture result.',preferredProfiles:['acp-worker']}}],maxInvocations:4,
       providerFor: profile => profile.profileId === 'acp-worker' ? endpoint : fakeController});
     const result=await (await api.submit(request())).completion;
     assert.equal(result.status,'finished');
@@ -582,7 +596,8 @@ for (const mode of ['a', 'b', 'invalid', 'progress-b', 'only', 'prior-id', 'prio
           return reply;
         });
       } };
-      const { api } = setup({ provider: wrapped, profile, maxInvocations: 3 });
+      const { api } = setup({ provider: wrapped, profile, maxInvocations: 3, extraCatalog:[{kind:'role',
+        value:{id:'fixture-worker',instructions:'Produce the fixture result.',preferredProfiles:[profile.profileId]}}] });
       try {
         const handle = await api.submit(request({ workspaceContext: { cwd } }));
         const { item, ref } = await Promise.race([observed.promise, handle.completion.then(() =>
@@ -705,7 +720,8 @@ test('F1 actual ACP reasoning and process facts keep Host source across journal,
     const catalog = createCatalog({schemaVersion:1, providers:{'synthetic-controller':{adapter:'fixture'}, acp:{adapter:'acp'}},
       features:{reasoningEffort:{workerEffort:{default:'high',options:[{id:'high',nativeValue:'high-native'}]}}},
       profiles:{primary:{provider:'synthetic-controller',model:'fixture'}, worker:{provider:'acp',model:'fixture',
-        features:{reasoningEffort:'workerEffort'}}},controllerProfile:'primary'});
+        features:{reasoningEffort:'workerEffort'}}},roles:{'fixture-worker':{instructions:'Produce evidence.',
+        preferredProfiles:['worker']}},controllerProfile:'primary'});
     await mkdir(join(cwd, 'state'));
     const store = createLocalStateStore(join(cwd, 'state'));
     await store.open();
@@ -717,7 +733,7 @@ test('F1 actual ACP reasoning and process facts keep Host source across journal,
       async invoke(_session, invocation) {
         if (++turns === 1) return final(invocation, {
           contextCursor: invocation.context[1].value.contextCursor, finalAssessment: undefined,
-          additions: [{kind:'delegate',actionId:'worker',profileId:'worker',reasoningLevel:'high',
+          additions: [{kind:'delegate',actionId:'worker',roleId:'fixture-worker',profileId:'worker',reasoningLevel:'high',
             objective:'Produce evidence',expectedResult:'Report',dependsOn:[],contextRefs:[]}],
           waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'worker'}]},
         });
@@ -1104,7 +1120,7 @@ for(const [scenario,valid] of [
           assert.equal(state.status,'finished');
         }
         const observed=state.events.flatMap(e=>e.kind==='attempt.outcome'?e.observations??[]:[]);
-        assert.ok(observed.some(o=>o.providerRef==='acp-output-limit'));
+        assert.ok(hasCaptureLoss(observed));
         assert.ok(observed.some(o=>o.value?.truncated===true&&o.value?.stopReason));
         assert.equal(observed.some(o=>o.value==='ordinary native final message'&&o.completeness==='complete'),
           ['c18-overflow-valid','c18-overflow-missing'].includes(scenario));
@@ -1152,7 +1168,7 @@ for(const mode of ['intent-mcp','intent-text','legacy']){
       try{
         const state=await(await api.submit(request({workspaceContext:{cwd}}))).completion;
         const observations=state.events.flatMap(e=>e.observations??[]);
-        assert.ok(observations.some(o=>o.providerRef==='acp-output-limit'));
+        assert.ok(hasCaptureLoss(observations));
         assert.ok(observations.some(o=>o.value?.truncated===true&&o.value?.stopReason==='end_turn'));
         assert.equal(state.status,'finished');
         assert.equal(state.assessment.answer,'late final after capture');
@@ -1179,11 +1195,40 @@ test('C20-R: ACP Worker late final survives history overflow',{...linux,timeout:
     assert.equal(native?.sourceId,'native-last');
   }));
 
+test('C36.1 ACP FIFO preserves canonical addresses, published bodies and independent final results',linux,()=>
+  withOwnedRun('C36-hybrid',async cwd=>{
+    const endpoint=provider(cwd,'c36-hybrid-capture',{mcpBridge:true,controllerIntent:'text'});
+    const {api,store}=setup({provider:endpoint,profile,maxInvocations:2,invocationTimeoutMs:null});
+    try{
+      const state=await(await api.submit(request({workspaceContext:{cwd}}))).completion;
+      assert.equal(state.status,'finished',JSON.stringify(state.events.flatMap(event=>event.observations??[]).filter(item=>item.providerRef==='acp-error')));
+      assert.equal(state.assessment.answer,'Independent final result');
+      const saved=state.events.flatMap(event=>event.observations??[]);
+      const old=saved.find(item=>item.native?.nativeToolCallId==='old');
+      const published=saved.filter(item=>item.native?.nativeToolCallId==='published');
+      assert.equal(published.length,1);
+      assert.equal(published[0].completeness,'complete');
+      assert.equal(old.captureState,'evicted');
+      assert.equal(old.value,undefined);
+      const coverage=saved.find(item=>item.value?.kind==='native_capture_coverage');
+      assert.equal(coverage.value.observedToolUpdates,163);
+      assert.equal(coverage.value.observedTerminalUpdates,163);
+      assert.ok(coverage.value.evictedUpdates>0);
+      assert.equal(coverage.value.uncapturedPayloads,1);
+      const access=bindContextAccess({state,store,maxBytes:1024*1024,
+        profileId:'primary',attemptId:state.attempts[0].attemptId,isActive:()=>true});
+      assert.deepEqual(await access.fetch(old.ref),{kind:'unavailable',reason:'evicted'});
+      const continued=await(await api.resume(state.operationId,{requestId:'c36-hybrid-next',text:'Continue.',
+        workspaceContext:{cwd}})).completion;
+      assert.equal(continued.assessment?.answer,'Coverage delivered');
+    }finally{await api.close();}
+  }));
+
 const c20rAnswer='# Result\nПроверка 🧪\n{"value":"a\\b"}';
 for(const mode of ['mid-message','new-id','anonymous','oversized','anonymous-too-large','anonymous-identity-limit']){
   test('C20-R native result identity and completeness: '+mode,{...linux,timeout:15000},()=>
     withOwnedRun('C20R-'+mode,async cwd=>{
-      const endpoint=provider(cwd,'c20r-'+mode,{controllerIntent:'text'});
+      const endpoint=prefixProvider(cwd,'c20r-'+mode,{controllerIntent:'text'});
       const {api}=setup({provider:endpoint,profile,maxInvocations:1,invocationTimeoutMs:null});
       try{
         const state=await(await api.submit(request({workspaceContext:{cwd}}))).completion;
@@ -1213,7 +1258,7 @@ const captureLimit=1024*1024;
 for(const mode of ['limit-exact','limit-multibyte','limit-over']){
   test('C35-R6.2 ACP capture boundary: '+mode,{...linux,timeout:30000},()=>
     withOwnedRun('C35R6-'+mode,async cwd=>{
-      const endpoint=provider(cwd,'c20r-'+mode,{controllerIntent:'text'});
+      const endpoint=prefixProvider(cwd,'c20r-'+mode,{controllerIntent:'text'});
       const {api}=setup({provider:endpoint,profile,maxInvocations:1,invocationTimeoutMs:null});
       try{
         const state=await(await api.submit(request({workspaceContext:{cwd}}))).completion;
@@ -1243,7 +1288,7 @@ for(const mode of ['limit-exact','limit-multibyte','limit-over']){
 for(const mode of ['result-exact','result-over']){
   test('C35-R6.2 ACP current-result boundary: '+mode,{...linux,timeout:30000},()=>
     withOwnedRun('C35R6-'+mode,async cwd=>{
-      const endpoint=provider(cwd,'c20r-'+mode,{controllerIntent:'text'});
+      const endpoint=prefixProvider(cwd,'c20r-'+mode,{controllerIntent:'text'});
       const {api}=setup({provider:endpoint,profile,maxInvocations:1,invocationTimeoutMs:null});
       try{
         const state=await(await api.submit(request({workspaceContext:{cwd}}))).completion;
@@ -1277,7 +1322,7 @@ for(const mode of ['result-exact','result-over']){
 test('C35-R7.4 capture counters remain explicitly retrievable after disk reopen',{...linux,timeout:30000},()=>
   withOwnedRun('C35R7-retrieval',async cwd=>{
     const directory=join(cwd,'state');
-    const endpoint=provider(cwd,'c20r-limit-over',{controllerIntent:'text'});
+    const endpoint=prefixProvider(cwd,'c20r-limit-over',{controllerIntent:'text'});
     let original=createOperationStateStore(directory);
     await original.open();
     const firstRuntime=setup({store:original,provider:endpoint,profile,maxInvocations:4,invocationTimeoutMs:null});
@@ -1390,7 +1435,7 @@ for(const mode of ['cancel','deadline','disconnect','refusal']){
 
 test('C20-R rejected text after overflow references exact current native message and supports correction',linux,()=>
   withOwnedRun('C20R-correction',async cwd=>{
-    const {api}=setup({provider:provider(cwd,'c20r-correction',{controllerIntent:'text'}),profile,maxInvocations:2,invocationTimeoutMs:null});
+    const {api}=setup({provider:prefixProvider(cwd,'c20r-correction',{controllerIntent:'text'}),profile,maxInvocations:2,invocationTimeoutMs:null});
     try{
       const state=await(await api.submit(request({workspaceContext:{cwd}}))).completion;
       assert.equal(state.status,'finished');
@@ -1411,7 +1456,8 @@ test('C20-R actual Worker result survives Controller retrieval and durable reope
     const endpoint=provider(cwd,'c20-overflow-worker');
     const controller={profileId:'primary',providerId:'synthetic-controller',model:'fixture'};
     const catalog=createCatalog({schemaVersion:1,providers:{'synthetic-controller':{adapter:'fixture'},acp:{adapter:'acp'}},
-      profiles:{primary:{provider:'synthetic-controller',model:'fixture'},worker:{provider:'acp',model:'fixture'}},controllerProfile:'primary'});
+      profiles:{primary:{provider:'synthetic-controller',model:'fixture'},worker:{provider:'acp',model:'fixture'}},
+      roles:{'fixture-worker':{instructions:'Produce evidence.',preferredProfiles:['worker']}},controllerProfile:'primary'});
     const store=createLocalStateStore(join(cwd,'state'));
     await mkdir(join(cwd,'state'));
     await store.open();
@@ -1421,14 +1467,14 @@ test('C20-R actual Worker result survives Controller retrieval and durable reope
       async invoke(_session,invocation){
         const contextCursor=invocation.context[1].value.contextCursor;
         if(++turns===1)return final(invocation,{contextCursor,finalAssessment:undefined,
-          additions:[{kind:'delegate',actionId:'worker',profileId:'worker',objective:'Produce evidence',
+          additions:[{kind:'delegate',actionId:'worker',roleId:'fixture-worker',profileId:'worker',objective:'Produce evidence',
             expectedResult:'Report',dependsOn:[],contextRefs:[]}],
           waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'worker'}]}});
         let cursor=0;
         do{
           const page=invocation.contextAccess.list(cursor);
           assert.equal(page.kind,'available');
-          const entry=page.items.find(item=>item.providerRef==='acp-current-result');
+          const entry=page.items.find(item=>(item.providerRef?.startsWith('acp-message-')||item.providerRef==='acp-current-result')&&item.source==='model_claim');
           if(entry){
             const detail=await invocation.contextAccess.fetch(entry.ref);
             assert.equal(detail.kind,'available');
@@ -1605,7 +1651,7 @@ for(const scenario of ['c25-large-mcp','c25-large-text','c25-large-incomplete'])
         }
         const state=await submission.completion;
         const observations=state.events.flatMap(e=>e.observations??[]);
-        assert.ok(observations.some(o=>o.providerRef==='acp-output-limit'));
+        assert.ok(hasCaptureLoss(observations));
         assert.ok((await c25FrameBytes(cwd))>1024*1024);
         const complete=scenario!=='c25-large-incomplete';
         assert.equal(state.events.filter(e=>e.kind==='controller.responded').length,complete?1:0);
@@ -2050,7 +2096,8 @@ test('C25-R2 OJ01–04 actual SDK direct / previous RO / current RO opaque JSON 
 for(const mode of ['single','schema','admission','valid','invalid-json','overflow','truncated']){
   test('C28-R3 ACP intent_text exact correction identity: '+mode,{...linux,timeout:20000},()=>
     withOwnedRun('C28R3-'+mode,async cwd=>{
-      const f=await fragmentedCorrection({createAcpProvider,createLocalStateStore,setup},cwd,{mode});
+      const createProvider=mode==='overflow'?(...args)=>prefixCapture(createAcpProvider(...args)):createAcpProvider;
+      const f=await fragmentedCorrection({createAcpProvider:createProvider,createLocalStateStore,setup},cwd,{mode});
       assertCorrectionIdentity(f,mode);
     }));
 }
@@ -2205,7 +2252,7 @@ for(const delivery of ['text','mcp'])test('C34R3 F07 ready native result survive
 for(const mode of ['error','cancel']){
   test('C35-R7.4 recorded overflow survives '+mode+' without a normal ACP stop',{...linux,timeout:30000},()=>
     withOwnedRun('C35R7-overflow-'+mode,async cwd=>{
-      const endpoint=provider(cwd,'c20r-limit-over-'+mode,{controllerIntent:'text'});
+      const endpoint=prefixProvider(cwd,'c20r-limit-over-'+mode,{controllerIntent:'text'});
       const directory=join(cwd,'state');
       const original=createOperationStateStore(directory);
       await original.open();
@@ -2245,3 +2292,144 @@ for(const mode of ['error','cancel']){
       }finally{await reopened.close();}
     }));
 }
+
+test('C36.9 ACP resumes only a detached binding and excludes replay across owned processes', linux, () =>
+  withOwnedRun('C36-resume', async cwd => {
+    const initial = await invoke(provider(cwd,'c36-continuity'), {kind:'controller'});
+    assert.equal((await initial.completion).dispatchCertainty,'sent');
+    const receipt = await initial.close();
+    assert.ok(receipt.controllerBinding);
+
+    const resumed = await invoke(provider(cwd,'c36-continuity'), {kind:'controller', controllerBinding:receipt.controllerBinding});
+    assert.equal((await resumed.completion).output,'Current native turn');
+    assert.ok((await resumed.close()).controllerBinding);
+    await access(join(cwd,'c36-resumed'));
+    assert.equal(await readFile(join(cwd,'c36-prompt'),'utf8'),'fixture');
+    assert.ok(!JSON.stringify(resumed.observations).includes('Historical replay'));
+  }));
+
+for (const [scenario, expected] of [['unsupported','sent'],['rejected','not_sent']]) {
+  test('C36.9 ACP resume ' + scenario + ' has a definitive prompt boundary', linux, () =>
+    withOwnedRun('C36-resume-' + scenario, async cwd => {
+      const call = await invoke(provider(cwd,'c36-continuity-' + scenario), {
+        kind:'controller', controllerBinding:JSON.stringify([cwd,'native-fixture']),
+      });
+      assert.equal((await call.completion).dispatchCertainty,expected);
+      assert.equal(await call.close(),undefined);
+      await access(join(cwd,'c36-resumed'));
+      if (expected === 'not_sent') {
+        await assert.rejects(access(join(cwd,'c36-new')),{code:'ENOENT'});
+        await assert.rejects(access(join(cwd,'c36-prompt')),{code:'ENOENT'});
+      } else {
+        await access(join(cwd,'c36-new'));
+        await access(join(cwd,'c36-prompt'));
+      }
+    }));
+}
+
+for (const mode of ['only','fallback','rejected']) {
+  test('C36.9 ACP negotiated load ' + mode + ' fences replay and checks definitive errors', linux, () =>
+    withOwnedRun('C36-load-' + mode, async cwd => {
+      const call = await invoke(provider(cwd,'c36-continuity-load-' + mode), {
+        kind:'controller', controllerBinding:JSON.stringify([cwd,'native-fixture']),
+      });
+      const result = await call.completion;
+      const receipt = await call.close();
+      await assert.rejects(access(join(cwd,'c36-new')),{code:'ENOENT'});
+      if (mode === 'only') await assert.rejects(access(join(cwd,'c36-resumed')),{code:'ENOENT'});
+      else await access(join(cwd,'c36-resumed'));
+      if (mode === 'rejected') {
+        assert.equal(result.dispatchCertainty,'not_sent');
+        await assert.rejects(access(join(cwd,'c36-loaded')),{code:'ENOENT'});
+        await assert.rejects(access(join(cwd,'c36-prompt')),{code:'ENOENT'});
+        return;
+      }
+      await access(join(cwd,'c36-loaded'));
+      assert.equal(result.output,'Current native turn');
+      assert.ok(receipt.controllerBinding);
+      assert.ok(!JSON.stringify(call.observations).includes('Historical replay'));
+      assert.ok(!call.observations.some(item=>item.ref.startsWith('acp-compaction-')));
+      assert.equal(call.observations.find(item=>item.ref==='acp-controller-resumed')?.value.method,'load');
+    }));
+}
+
+test('C36.9 ACP close rejection withholds the binding and preserves the completed result', linux, () =>
+  withOwnedRun('C36-close', async cwd => {
+    const call = await invoke(provider(cwd,'c36-continuity-close-failed'), {kind:'controller'});
+    assert.equal((await call.completion).output,'Current native turn');
+    assert.equal(await call.close(),undefined);
+  }));
+
+test('C36.10 ACP compaction keeps ordered native patches independent of the answer', linux, () =>
+  withOwnedRun('C36-compaction', async cwd => {
+    const call = await invoke(provider(cwd,'c36-continuity-compaction'), {kind:'controller'});
+    assert.equal((await call.completion).output,'Current native turn');
+    await call.close();
+    const values = call.observations.filter(item=>/^acp-compaction-\d+$/.test(item.ref)).map(item=>item.value);
+    assert.deepEqual(values,[
+      {kind:'compaction_update',compactionId:'one',status:'in_progress',error:'earlier warning',_meta:{sequence:1}},
+      {kind:'compaction_summary_chunk',compactionId:'one',content:{type:'text',text:'first'}},
+      {kind:'compaction_summary_chunk',compactionId:'one',content:{type:'text',text:'second'}},
+      {kind:'compaction_update',compactionId:'one',status:'in_progress',summary:[{type:'text',text:'replacement'}],error:null},
+      {kind:'compaction_update',compactionId:'one',status:'completed',summary:[],_meta:null},
+      {kind:'compaction_update',compactionId:'two',status:'completed'},
+      {kind:'compaction_summary_chunk',compactionId:'three',content:{type:'text',text:'partial'}},
+      {kind:'compaction_update',compactionId:'four',status:'future_status'},
+    ]);
+    assert.deepEqual(call.observations.find(item=>item.ref==='acp-compaction-coverage')?.value,
+      {kind:'native_compaction_coverage',interrupted:['three'],omittedUpdates:0,interruptionCoverage:'unknown'});
+  }));
+
+test('C36.9 ACP carries the detached binding through the Operation journal', linux, () =>
+  withOwnedRun('C36-binding', async cwd => {
+    const endpoint = provider(cwd,'c36-continuity-operation',{controllerIntent:'text',mcpBridge:true});
+    const {api} = setup({provider:endpoint,profile,maxInvocations:2,
+      context:{controllerMaxBytes:16 * 1024}, extraCatalog:[{kind:'role',value:{id:'large-role',
+        preferredProfiles:[profile.profileId],instructions:'Catalog entry body '.repeat(1500)}}]});
+    try {
+      const state = await (await api.submit(request({text:'Original text selected after native resume',workspaceContext:{cwd}}))).completion;
+      assert.equal(state.assessment?.answer,'Resumed Controller');
+      const restored = decodeSnapshot(encodeSnapshot(state));
+      assert.equal(restored.kind,'accepted');
+      const receipts = restored.value.events.filter(item => item.kind === 'attempt.outcome');
+      assert.equal(receipts.length,2);
+      assert.ok(receipts[0].controllerBinding);
+      assert.equal(receipts[1].controllerBinding,receipts[0].controllerBinding);
+      assert.equal(receipts[1].observations.find(item => item.providerRef === 'acp-controller-resumed')
+        ?.value.bridgeDiscovery,'list_observed');
+      assert.ok(!JSON.stringify(receipts.flatMap(item => item.observations)).includes('Historical replay'));
+    } finally {
+      await api.close();
+    }
+  }));
+
+test('C36.9 ACP reuses a detached binding after reopening the Operation store', linux, () =>
+  withOwnedRun('C36-reopen', async cwd => {
+    const directory = join(cwd,'state');
+    const endpoint = () => provider(cwd,'c36-continuity-reopen',{controllerIntent:'text'});
+    const original = createOperationStateStore(directory);
+    await original.open();
+    const first = setup({store:original,provider:endpoint(),profile,maxInvocations:2});
+    let waiting;
+    try {
+      waiting = await (await first.api.submit(request({workspaceContext:{cwd}}))).completion;
+      assert.equal(waiting.waiting?.kind,'question');
+    } finally {
+      await first.api.close();
+      await original.close();
+    }
+
+    const reopened = createOperationStateStore(directory);
+    await reopened.open();
+    const second = setup({store:reopened,provider:endpoint(),profile,maxInvocations:2,idPrefix:'reopened-'});
+    try {
+      const state = await (await second.api.resume(waiting.operationId,{
+        requestId:'c36-reopen-answer',questionId:waiting.waiting.questionId,text:'Next input',
+      })).completion;
+      assert.equal(state.assessment?.answer,'Resumed Controller');
+      await access(join(cwd,'c36-resumed'));
+    } finally {
+      await second.api.close();
+      await reopened.close();
+    }
+  }));

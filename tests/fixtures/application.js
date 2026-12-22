@@ -1,6 +1,10 @@
 import { createAuthorityGrant, createOrchestrator } from '../../src/main/index.js';
 import { assessment, decision, outcome } from './core.js';
 
+export function workerRole(...preferredProfiles) {
+  return { kind: 'role', value: { id: 'fixture-worker', instructions: 'Perform the delegated fixture work.', preferredProfiles } };
+}
+
 export function final(invocation, overrides = {}) {
   return {
     dispatchCertainty: 'sent',
@@ -44,7 +48,7 @@ export function setup({ respond = invocation => final(invocation), open, cancel,
     ids: { newId: newId ?? (() => idPrefix + ++sequence) },
     limits: { maxInvocations, maxConcurrentInvocations },
     invocationTimeoutMs, schedule,
-    catalog: catalog ?? { async list() { return [{ kind: 'profile', value: profile }, ...extraCatalog]; }, async resolve() {} },
+    catalog: catalog ?? { async list() { return [{ kind: 'profile', value: profile }, workerRole(profile.profileId), ...extraCatalog]; }, async resolve() {} },
     provider: injectedProvider ?? {
       lookupStatus, supportsIdempotency, supportsReasoningSelection: true,
       async describe() { return { providerId: profile.providerId, maxConcurrency: maxConcurrentInvocations, capabilities }; },

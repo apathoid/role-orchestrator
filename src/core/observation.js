@@ -5,6 +5,7 @@ import { arrayOf, count, decode, id, invalid, jsonValue, measurement, oneOf, opt
 const exitCode = (value, path) => typeof value === 'number' && Number.isSafeInteger(value)
   ? value : invalid(path, 'an integer exit code');
 const completeness = oneOf('complete', 'truncated', 'unavailable');
+const captureState = optional(oneOf('evicted', 'never_captured'));
 const source = oneOf('user', 'host_observed', 'provider_reported', 'model_claim');
 const sourceKind = oneOf('user', 'model', 'provider_tool', 'provider_report', 'host_transport');
 const exit = record({ kind: oneOf('agent_exit', 'tool_exit'), code: exitCode });
@@ -132,7 +133,7 @@ const adapterNative = input => readNativeMetadata(input, false);
 const storedNative = input => readNativeMetadata(input, true);
 
 const itemFields = record({
-  ref: id, source, completeness, value: optional(jsonValue), provenance: optional(provenance), providerRef: optional(id),
+  ref: id, source, completeness, captureState, value: optional(jsonValue), provenance: optional(provenance), providerRef: optional(id),
   artifact: optional(artifact), summary: optional(summary), reportedContext, native: storedNative,
 });
 
@@ -140,13 +141,13 @@ const itemFields = record({
  * @typedef {{kind: 'user' | 'model' | 'provider_tool' | 'provider_report' | 'host_transport',
  *   sourceId: string, receivedAt?: number, exit?: {kind: 'agent_exit' | 'tool_exit', code: number}}} Provenance
  * @typedef {{ref: string, source: ReturnType<typeof source>, completeness: ReturnType<typeof completeness>,
- *   value?: unknown, provenance?: Provenance, providerRef?: string, artifact?: ArtifactReference, summary?: ReturnType<typeof summary>,
+ *   captureState?: ReturnType<typeof captureState>, value?: unknown, provenance?: Provenance, providerRef?: string, artifact?: ArtifactReference, summary?: ReturnType<typeof summary>,
  *   reportedContext?: ReturnType<typeof reportedContext>, native?: NativeMetadata}} Observation
  * @typedef {Observation & {receivedSequence?: {revision: number, index: number}, attemptId?: string,
- *   kind?: 'finding', excerpt?: string, unavailableReason?: 'missing' | 'budget' | 'payload' | 'ambiguous' | 'duplicate_inline' | 'retention' | 'integrity_error' | 'denied' | 'closed' | 'invalid_offset', duplicateOf?: string,
+ *   kind?: 'finding', excerpt?: string, unavailableReason?: 'missing' | 'budget' | 'payload' | 'ambiguous' | 'duplicate_inline' | 'evicted' | 'never_captured' | 'retention' | 'integrity_error' | 'denied' | 'closed' | 'invalid_offset', duplicateOf?: string,
  *   outputKind?: Outcome['outputRefs'][number]['kind'], omittedMetadataFields?: string[],
  *   resultAttribution?: {actionId: string, profileId?: string, reports: readonly {eventId: string, terminal: Outcome['terminal'], effect: Outcome['effect'], dispatchCertainty: import('./operation.js').DispatchCertainty, late?: true}[], reportsTotal?: number}}} ContextItem
- * @typedef {{ref: string, sourceId: string, completeness: Observation['completeness'], value?: unknown, reportedContext?: Observation['reportedContext'], native?: Omit<NativeMetadata, 'omittedFields'>} & (
+ * @typedef {{ref: string, sourceId: string, completeness: Observation['completeness'], captureState?: Observation['captureState'], value?: unknown, reportedContext?: Observation['reportedContext'], native?: Omit<NativeMetadata, 'omittedFields'>} & (
  *   {kind: 'agent_exit', exitCode: number} |
  *   {kind: 'provider_tool', exitCode?: number} |
  *   {kind: 'model' | 'provider_report' | 'host_transport'}
@@ -158,6 +159,10 @@ const itemFields = record({
 export const contextItem = (input, path) => {
   const value = itemFields(input, path);
   const origin = value.provenance;
+  if (value.captureState && (value.completeness !== 'unavailable' || value.value !== undefined ||
+      value.artifact || origin?.kind !== 'provider_tool')) {
+    invalid(path + '.captureState', 'an unavailable provider tool payload');
+  }
   if (origin && sources[origin.kind] !== value.source) invalid(path + '.source', 'the source for the provenance kind');
   if (origin?.exit && origin.kind !== (origin.exit.kind === 'agent_exit' ? 'host_transport' : 'provider_tool')) {
     invalid(path + '.provenance.exit.kind', 'an exit scoped to the observed process or reported tool');
@@ -171,7 +176,8 @@ export const contextItem = (input, path) => {
       !validCoverage(value.summary.coveredObservationRefs))) {
     invalid(path + '.summary', 'an attributed model summary with unique observation references');
   }
-  const { native, ...fields } = value;
+  const { native, captureState: capture, ...rest } = value;
+  const fields = capture ? {...rest,captureState:capture} : rest;
   return native && (origin?.kind === 'provider_tool' || origin?.kind === 'provider_report')
     ? { ...fields, native } : fields;
 };
@@ -192,7 +198,7 @@ export function observation(item, origin) {
   return { ...item, source: sources[origin.kind], provenance: origin };
 }
 
-const adapterFields = { ref: id, sourceId: id, completeness, value: optional(jsonValue), reportedContext, native: adapterNative };
+const adapterFields = { ref: id, sourceId: id, completeness, captureState, value: optional(jsonValue), reportedContext, native: adapterNative };
 const adapterObservation = record({
   ...adapterFields, kind: oneOf('agent_exit', 'provider_tool', 'model', 'provider_report', 'host_transport'), exitCode: optional(exitCode),
 });
@@ -203,8 +209,8 @@ export function receiveProviderObservation(input, receivedAt) {
   if (input && Object.hasOwn(input, 'kind')) {
     const parsed = decode(adapterObservation, input);
     if (parsed.kind === 'rejected') return undefined;
-    const { kind, sourceId, exitCode, reportedContext, native, ...fields } = parsed.value;
-    const item = { ...fields, ...(reportedContext && { reportedContext }),
+    const { kind, sourceId, exitCode, reportedContext, native, captureState: capture, ...fields } = parsed.value;
+    const item = { ...fields, ...(capture && {captureState:capture}), ...(reportedContext && { reportedContext }),
       ...(native && (kind === 'provider_tool' || kind === 'provider_report') && { native }) };
     if (kind === 'agent_exit') {
       return exitCode === undefined ? undefined : observation(item, {
@@ -212,6 +218,8 @@ export function receiveProviderObservation(input, receivedAt) {
       });
     }
     if (exitCode !== undefined && kind !== 'provider_tool') return undefined;
+    if (capture && (kind !== 'provider_tool' || capture === 'evicted' ||
+        fields.completeness !== 'unavailable' || fields.value !== undefined)) return undefined;
     return observation(item, {
       kind, sourceId, receivedAt,
       ...(exitCode === undefined ? {} : { exit: { kind: 'tool_exit', code: exitCode } }),

@@ -13,7 +13,7 @@ import {operationHistory} from '../../src/application/controller-context.js';
 
 export const bytes=value=>Buffer.byteLength(JSON.stringify(value),'utf8');
 export const host=inv=>inv.context.find(i=>i.ref==='host:invocation-context').value;
-export const action=(id,contextRefs=[])=>({actionId:id,kind:'delegate',profileId:'primary',
+export const action=(id,contextRefs=[])=>({actionId:id,kind:'delegate',roleId:'fixture-worker',profileId:'primary',
   objective:id,expectedResult:'ordinary report',dependsOn:[],contextRefs});
 export const wait=id=>({kind:'all_requested',targets:[{kind:'action',id}]});
 const bare=inv=>({dispatchCertainty:'sent',outcome:outcome(inv.attemptId),

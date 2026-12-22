@@ -103,7 +103,7 @@ test('C12R.1 a local unsupported Controller choice preserves all previously acce
   const catalog=createCatalog({schemaVersion:1,providers:{fixture:{adapter:'fixture'}},
     features:{reasoningEffort:{reasoning3:{default:'low',options:[{id:'low',nativeValue:'native-low'}]}}},
     profiles:{primary:{provider:'fixture',model:'same',features:{reasoningEffort:'reasoning3'}}},controllerProfile:'primary'});
-  const worker=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,
+  const worker=id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,
     expectedResult:'Result',contextRefs:[],dependsOn:[]});
   const {api,invocations}=setup({profile,catalog,maxInvocations:8,maxConcurrentInvocations:1,
     respond(i){

@@ -11,7 +11,7 @@ import { withOwnedRun } from '../../scripts/owned-run.mjs';
 
 const subject = 'target.txt';
 const action = (actionId, profileId, contextRefs = []) => ({
-  actionId, kind: 'delegate', profileId, objective: actionId, expectedResult: 'Report evidence', contextRefs, dependsOn: [],
+  actionId, kind: 'delegate', profileId, roleId: 'investigator', objective: actionId, expectedResult: 'Report evidence', contextRefs, dependsOn: [],
 });
 const propose = (invocation, additions) => final(invocation, {
   additions, finalAssessment: undefined,
@@ -42,6 +42,8 @@ test('reopened context supports a targeted check and partial assessment without 
       const extraCatalog = profileIds.slice(1).map(profileId => ({
         kind: 'profile', value: { profileId, providerId: 'fixture', model: 'model-' + profileId },
       }));
+      extraCatalog.push({kind: 'role', value: {id: 'investigator', instructions: 'Check the requested file.',
+        preferredProfiles: ['left', 'right']}});
       function checkFile(version) {
         const result = run(process.execPath, ['-e',
           'const text = require("node:fs").readFileSync("target.txt", "utf8"); if (text !== process.argv[1]) process.exit(1)',

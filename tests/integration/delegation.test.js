@@ -4,7 +4,7 @@ import { abortOnly, final, setup } from '../fixtures/application.js';
 import { assessment, outcome, request } from '../fixtures/core.js';
 
 const delegate = (actionId, dependencies = [], overrides) => ({
-  actionId, kind: 'delegate', objective: 'Inspect ' + actionId, profileId: 'primary',
+  actionId, kind: 'delegate', roleId: 'fixture-worker', objective: 'Inspect ' + actionId, profileId: 'primary',
   expectedResult: 'A finding', contextRefs: ['request-1'], dependsOn: dependencies, ...overrides,
 });
 const wait = (...ids) => ({ kind: 'all_requested', targets: ids.map(id => ({ kind: 'action', id })) });

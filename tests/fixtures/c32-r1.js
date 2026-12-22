@@ -11,12 +11,13 @@ export async function lateFindingFixture(version={setup,final},boundary='open',b
   const invocations=[],errors=[];
   const primary={profileId:'primary',providerId:'fixture',model:'fake'};
   const reader={...primary,profileId:'reader'};
-  const role={kind:'role',value:{id:'literal',instructions:'author (your profileId),\nSet the assessment author to your profileId. 🧪'}};
+  const role={kind:'role',value:{id:'literal',preferredProfiles:['reader'],instructions:'author (your profileId),\nSet the assessment author to your profileId. 🧪'}};
+  const sourceRole={kind:'role',value:{id:'source',preferredProfiles:['primary'],instructions:'Produce evidence.'}};
   const skill={kind:'skill',value:{id:'checks',instructions:'Literal skill 🧪'}};
   const claim={findingId:'late',author:'primary',claim:'Reusable knowledge '+ 'x'.repeat(3000),subject:'fixture',
     supports:['request-1'],uncertainties:['May change']};
   const actions=[
-    {actionId:'source',kind:'delegate',profileId:'primary',objective:'Source',expectedResult:'ordinary report',contextRefs:[],dependsOn:[]},
+    {actionId:'source',kind:'delegate',profileId:'primary',roleId:'source',objective:'Source',expectedResult:'ordinary report',contextRefs:[],dependsOn:[]},
     {actionId:'reader',kind:'delegate',profileId:'reader',objective:'Read',expectedResult:'ordinary report',
       roleId:'literal',skills:['checks'],contextRefs:['finding:late','finding:missing'],dependsOn:[]},
   ];
@@ -41,8 +42,10 @@ export async function lateFindingFixture(version={setup,final},boundary='open',b
           const cursor=inv.context.find(i=>i.ref==='host:invocation-context').value.contextCursor;
           if(++turns===1)return version.final(inv,{contextCursor:cursor,finalAssessment:undefined,additions:actions,
             waitPolicy:{kind:'all_requested',targets:actions.map(a=>({kind:'action',id:a.actionId}))}});
-          assert.ok(inv.context.some(i=>i.value==='Source report'));
-          assert.ok(inv.context.some(i=>i.value==='Reader report'));
+          if (budget !== 1) {
+            assert.ok(inv.context.some(i=>i.value==='Source report'));
+            assert.ok(inv.context.some(i=>i.value==='Reader report'));
+          }
           return version.final(inv,{contextCursor:cursor});
         }
         if(inv.actionId==='source'){
@@ -81,7 +84,7 @@ export async function lateFindingFixture(version={setup,final},boundary='open',b
   let operationId;
   const fx=version.setup({profile:primary,provider,
     authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary','reader']}),
-    extraCatalog:[{kind:'profile',value:reader},role,skill],
+    extraCatalog:[{kind:'profile',value:reader},sourceRole,role,skill],
     maxConcurrentInvocations:boundary==='reserve'?1:2,maxInvocations:4,
     context:{handoffMaxBytes:budget,fetchMaxBytes:65536},
     emit(event){
@@ -95,6 +98,16 @@ export async function lateFindingFixture(version={setup,final},boundary='open',b
     assert.deepEqual(errors,[]);
     assert.equal(state.status,'finished');
     assert.equal(turns,2);
+    if (budget === 1) {
+      const workers = state.attempts.filter(attempt => attempt.attemptId !== attempt.actionId);
+      assert.equal(workers.length, 2);
+      for (const worker of workers) {
+        assert.equal(worker.dispatchCertainty, 'not_sent');
+        assert.equal(worker.outcome.effect, 'none');
+        assert.equal(worker.outcome.diagnostics[0].code, 'RESOURCE_LIMIT');
+      }
+      return {invocations:invocations.length};
+    }
     assert.equal(invocations.length,4);
     assert.ok(before&&!before.events.some(e=>e.findings?.some(f=>f.findingId==='late')));
     assert.ok(atDispatch.events.some(e=>e.findings?.some(f=>f.findingId==='late')));

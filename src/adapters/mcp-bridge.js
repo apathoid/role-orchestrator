@@ -66,10 +66,12 @@ const directoryQuerySchema={type:'object',additionalProperties:false,properties:
 const liveDirectoryQuerySchema={...directoryQuerySchema,properties:{...directoryQuerySchema.properties,
   relatedTo:{anyOf:[directoryString,{type:'object',properties:{index:countSchema},required:['index'],additionalProperties:false}]}}};
 const historyDirectoryQuerySchema={...directoryQuerySchema,properties:{...directoryQuerySchema.properties,
+  recordKind:{type:'string',enum:['finding','output','record','user']},
   relatedTo:{anyOf:[directoryString,{type:'object',properties:{revision:countSchema,index:countSchema},required:['revision','index'],additionalProperties:false}]}}};
 const directoryQueryDescription=' Optional query uses accepted metadata only (AND; contentKinds ANY; titleContains literal case-sensitive). Nonempty query strings accept at most 1024 UTF-16 code units (runtime validated). relatedTo selects the same reliably scoped native call as a visible canonical ref or position from this directory. previewBytes requests a bounded inline prefix; fetch reads original. Copy returned cursor with the identical query; scanned counts examined positions, not matches. Missing metadata is not evidence that native work did not occur.';
+const historyListSummary = 'List visible historical records by page.';
 const listTool = {
-  name:'context_list',description:'Optionally list visible historical records by page. Copy nextCursor exactly with the same query. A local: viewKey is invocation-local; scope: requires the same selection. Omit cursor or use 0 for a fresh traversal, including after invalid_cursor. Page index is not a record position. Capture completeness is independent of projection omissions. Historical nativeToolCallId requires attemptId or relatedTo.'+directoryQueryDescription,
+  name:'context_list',description:historyListSummary + ' Copy nextCursor exactly with the same query. A local: viewKey is invocation-local; scope: requires the same selection. Omit cursor or use 0 for a fresh traversal, including after invalid_cursor. Page index is not a record position. Capture completeness is independent of projection omissions. Historical nativeToolCallId requires attemptId or relatedTo.'+directoryQueryDescription,
   inputSchema:{type:'object',properties:{cursor:{anyOf:[{type:'integer',enum:[0]},{type:'object',properties:{revision:countSchema,index:countSchema,queryKey:queryKeySchema,viewKey:{type:'string',pattern:'^(local|scope):[a-f0-9]{64}$'}},required:['revision','index'],additionalProperties:false}]},query:historyDirectoryQuerySchema},additionalProperties:false},
 };
 const decisionShortDescription = 'Register a ControllerIntent proposal; replaces must identify a registered ref in this invocation. Receipt is not admission or native turn completion; finalAssessment.answer need not be repeated.';
@@ -122,16 +124,32 @@ const evidenceBatchTool = {
     required:['requests'],additionalProperties:false},
 };
 
+const publicationSummary = 'Record useful working knowledge as it emerges and continue working.';
 const publicationTool={
-  name:'publish_findings',description:'Record useful working knowledge as it emerges and continue working. Use this tool throughout non-trivial work to preserve discoveries, intermediate conclusions, hypotheses, constraints, partial results, uncertainties and open questions independently of your final result.\n\nPublish when you obtain knowledge that may help your subsequent reasoning, another stage of work, or another authorized consumer. You do not need to wait for a completed investigation, a final conclusion, or a specific future need. Both individual notes and batches are useful.\n\nCommitted Findings are durably saved independently of Invocation completion and receive canonical finding:<id> references. A new findingId "note-1" yields ref "finding:note-1"; use returned refs for saved notes. They can support continuity even if the current Invocation or context is lost. Retrieval depends on scope and available interfaces. Publishing does not end your Invocation. Findings are model-authored claims, not Host-verified facts; author is bound to this profile.\n\nSubmit 1–32 Findings. Required: findingId, subject, claim. Optional: supports (existing recorded observation or Finding references), uncertainties, supersedes (revising earlier Findings with a fresh findingId). Supports provide optional traceability; there is no need to retrieve additional records solely to populate them.\n\ncommitted and previously_committed acknowledge durable persistence; uncertain is not an acknowledgment. Exact retries reuse IDs and content. Conflicting content for the same findingId is rejected.\n\nFindings may also accompany your final result where supported when that is the natural point to record them. Avoid postponing useful working notes solely because they could be included in the final result.',
+  name:'publish_findings',description:publicationSummary + ' Use this tool throughout non-trivial work to preserve discoveries, intermediate conclusions, hypotheses, constraints, partial results, uncertainties and open questions independently of your final result.\n\nPublish when you obtain knowledge that may help your subsequent reasoning, another stage of work, or another authorized consumer. You do not need to wait for a completed investigation, a final conclusion, or a specific future need. Both individual notes and batches are useful.\n\nCommitted Findings are durably saved independently of Invocation completion and receive canonical finding:<id> references. A new findingId "note-1" yields ref "finding:note-1"; use returned refs for saved notes. They can support continuity even if the current Invocation or context is lost. Retrieval depends on scope and available interfaces. Publishing does not end your Invocation. Findings are model-authored claims, not Host-verified facts; author is bound to this profile.\n\nSubmit 1–32 Findings. Required: findingId, subject, claim. Optional: supports (existing recorded observation or Finding references), uncertainties, supersedes (revising earlier Findings with a fresh findingId). Supports provide optional traceability; there is no need to retrieve additional records solely to populate them.\n\ncommitted and previously_committed acknowledge durable persistence; uncertain is not an acknowledgment. Exact retries reuse IDs and content. Conflicting content for the same findingId is rejected.\n\nFindings may also accompany your final result where supported when that is the natural point to record them. Avoid postponing useful working notes solely because they could be included in the final result.',
   inputSchema:{type:'object',properties:{findings:{type:'array',minItems:1,maxItems:32,items:{type:'object',properties:{
     findingId:{type:'string'},subject:{type:'string'},claim:{type:'string'},supports:{type:'array',items:{type:'string'}},
     uncertainties:{type:'array',items:{type:'string'}},supersedes:{type:'string'},author:{type:'string'}},
     required:['findingId','subject','claim'],additionalProperties:false}}},required:['findings'],additionalProperties:false},
 };
 
+const helpTopics = ['completion', 'history', 'findings', 'evidence', 'original_input', 'worker_selection', 'effort', 'context', 'catalog'];
+const helpSummary = 'Read brief guidance for the current invocation. Copy nextCursor with the same topics to continue.';
+/** @type {import('../core/decode.js').Decoder<string[]>} */
+const helpTopicSelection = (input, path) => Array.isArray(input) && input.length > 0 && input.length <= helpTopics.length &&
+  input.every(topic => typeof topic === 'string' && topic.length > 0 && topic.length <= 64)
+  ? input : invalid(path, '1–9 topic strings of 1–64 UTF-16 code units');
+const helpArgs = record({topics:optional(helpTopicSelection),cursor:optional(count)});
+const helpTool = {
+  name:'ro_help',description:helpSummary,
+  inputSchema:{type:'object',properties:{
+    topics:{type:'array',minItems:1,maxItems:helpTopics.length,items:{type:'string',minLength:1}},cursor:countSchema,
+  },additionalProperties:false},
+  annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false},
+};
+
 /** @param {boolean} enabled
- *  @param {{contextListToolName?:string,contextFetchToolName?:string,evidenceListToolName?:string,evidenceFetchToolName?:string,contextBatchToolName?:string,evidenceBatchToolName?:string,publicationToolName?:string}} [names]
+ *  @param {{contextListToolName?:string,contextFetchToolName?:string,evidenceListToolName?:string,evidenceFetchToolName?:string,contextBatchToolName?:string,evidenceBatchToolName?:string,publicationToolName?:string,helpToolName?:string}} [names]
  *  @param {Invocation['kind']} [kind] */
 export function retrievalDetail(enabled, names = {}, kind = 'controller') {
   const list = names.contextListToolName ?? 'context_list';
@@ -147,7 +165,8 @@ export function retrievalDetail(enabled, names = {}, kind = 'controller') {
       ' locate relevant accepted observations and canonical refs, and retrieve selected recorded results when needed. Use known refs directly. Live observations are not durable until committed.'
     : '') + (names.contextBatchToolName ? '\n' + names.contextBatchToolName + ' retrieves several chosen historical records in one bounded call to reduce separate calls.' : '') +
     (names.evidenceBatchToolName ? '\n' + names.evidenceBatchToolName + ' retrieves several chosen current observations in one bounded call to reduce separate calls.' : '') +
-    (names.publicationToolName ? '\n' + names.publicationToolName + ': preserve useful discoveries as working notes while your investigation continues, without ending this Invocation.' : '');
+    (names.publicationToolName ? '\n' + names.publicationToolName + ' — ' + publicationSummary : '') +
+    (names.helpToolName ? '\n' + names.helpToolName + ' — ' + helpSummary : '');
 }
 
 /** @param {unknown} value @returns {Record<string, unknown> | undefined} */
@@ -247,12 +266,14 @@ async function readRequest(request, limit) {
 /**
  * Stateless Streamable HTTP endpoint for one invocation. It binds only loopback,
  * uses an unguessable attempt URL and exposes only the supplied live ports.
- * @param {Pick<Invocation, 'contextAccess' | 'evidenceAccess' | 'publishFindings' | 'preflightIntent' | 'externalTools' | 'signal' | 'controllerDelivery' | 'isActive'> & {attemptId?: string,nativeToolCallIdsScoped?:true}} invocation
+ * @param {Pick<Invocation, 'contextAccess' | 'catalogDiscovery' | 'evidenceAccess' | 'publishFindings' | 'preflightIntent' | 'externalTools' | 'signal' | 'controllerDelivery' | 'isActive'> & {attemptId?: string,callsActive?:()=>boolean, nativeToolCallIdsScoped?:true}} invocation
  */
-export async function startMcpBridge({ contextAccess, evidenceAccess, publishFindings, preflightIntent, externalTools, signal, attemptId, controllerDelivery, isActive, nativeToolCallIdsScoped }) {
+export async function startMcpBridge({ contextAccess, catalogDiscovery, evidenceAccess, publishFindings, preflightIntent, externalTools, signal, attemptId, controllerDelivery, isActive, nativeToolCallIdsScoped, callsActive }) {
   signal.throwIfAborted();
   const path = '/' + randomUUID();
   let closed = false;
+  let discoveredThrough = 0;
+  let discoveryComplete = false;
   const pendingDecision = controllerDelivery === 'intent_mcp' && attemptId
     ? createPendingControllerDecisions({ signal, attemptId, isActive, preflight:preflightIntent }) : undefined;
   // External tools share the MCP namespace. Use an unambiguous name for
@@ -284,6 +305,44 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
   const contextBatchToolName = contextAccess ? builtinName(contextBatchTool.name) : undefined;
   const evidenceBatchToolName = evidenceAccess ? builtinName(evidenceBatchTool.name) : undefined;
   const publicationToolName=publishFindings?builtinName(publicationTool.name):undefined;
+  const catalogToolName = catalogDiscovery ? builtinName('catalog_list') : undefined;
+  const helpEnabled = Boolean(decisionToolName || contextListToolName || evidenceListToolName || publicationToolName || catalogToolName);
+  const helpToolName = helpEnabled ? builtinName(helpTool.name) : undefined;
+  /** @type {Map<string,string>} */
+  const help = new Map();
+  if (decisionToolName) {
+    help.set('completion', decisionToolName + ' — ' + decisionShortDescription);
+    help.set('original_input', 'Use the initial/latest user refs in host:invocation-context to select accepted originals. Historical recordKind user selects original messages.');
+    help.set('worker_selection', 'Worker delegation is optional. Select an eligible role and profile using the supplied Catalog information. Native capabilities are independent of the Catalog.');
+    help.set('effort', 'Select reasoningLevel using the profile’s supported logical levels. Effort alone does not trigger a call.');
+    help.set('context', 'contextRefs selects inline and retrievable Worker records. accessibleRefs adds retrieval-only access. For the next Controller, pair contextRequest with a valid trigger.');
+    help.set('catalog', 'Consult the supplied Catalog projection for available role/profile pairs, skills and tools.');
+  }
+  if (contextListToolName && contextFetchToolName) {
+    help.set('history', contextListToolName + ' — ' + historyListSummary + ' ' + contextFetchToolName + ' — ' + fetchShortDescription);
+  }
+  if (evidenceListToolName && evidenceFetchToolName) {
+    help.set('evidence', evidenceListToolName + ' — ' + evidenceListShortDescription + ' ' + evidenceFetchToolName + ' — ' + evidenceFetchShortDescription);
+  }
+  if (publicationToolName) help.set('findings', publicationToolName + ' — ' + publicationSummary);
+
+  /** @param {unknown} args */
+  function readHelp(args) {
+    const parsed = decode(helpArgs, args);
+    if (parsed.kind !== 'accepted') return invalidInput(parsed.reason);
+    const topics = [...new Set(parsed.value.topics ?? help.keys())];
+    const cursor = parsed.value.cursor ?? 0;
+    if (cursor > topics.length) return {kind:'unavailable',reason:'invalid_cursor'};
+    const end = Math.min(cursor + 3, topics.length);
+    const items = topics.slice(cursor, end).map(topic => {
+      const description = help.get(topic);
+      return description === undefined
+        ? {topic,status:helpTopics.includes(topic) ? 'unavailable' : 'unknown'}
+        : {topic,status:'available',description};
+    });
+    return {kind:'available',items,...(end < topics.length && {nextCursor:end})};
+  }
+
   let decisionCalls = 0;
   // Ordinary correlation exists only while a call is in flight. A completed
   // request id may be delivered again and run anew: no transport exactly-once.
@@ -407,11 +466,13 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
   /** @param {string} name @param {unknown} args @param {string|number} [requestId] */
   async function callTool(name, args, requestId = 0) {
     if (closed || signal.aborted) return { kind: 'unavailable', reason: 'closed' };
+    if (name === helpToolName) return (isActive?.() ?? true) ? readHelp(args) : {kind:'unavailable',reason:'closed'};
     // Controller submission is a separate bounded control plane, never one
     // of the ordinary concurrent native tool slots.
     if (name === decisionToolName && pendingDecision) return pendingDecision.register(args);
     active++;
     try {
+      if (name === catalogToolName && catalogDiscovery) return catalogDiscovery.list(args);
       if (name === contextListToolName && contextAccess) {
         const parsed = decode(listArgs, args);
         return parsed.kind === 'accepted' ? contextAccess.list(parsed.value.cursor,parsed.value.query) : invalidInput(parsed.reason);
@@ -483,6 +544,8 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
     const params = object(message.params);
     /** @type {unknown} */
     let result;
+    /** @type {{cursor:number,count:number,complete:boolean} | undefined} */
+    let toolPage;
     /** @type {{code: number, message: string} | undefined} */
     let error;
     switch (message.method) {
@@ -509,6 +572,11 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
         if (contextBatchToolName) tools.push({...contextBatchTool,name:contextBatchToolName});
         if (evidenceBatchToolName) tools.push({...evidenceBatchTool,name:evidenceBatchToolName});
         if(publicationToolName)tools.push({...publicationTool,name:publicationToolName,annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}});
+        if (catalogToolName && catalogDiscovery) tools.push({name:catalogToolName,
+          description:'List permitted Role Orchestrator catalog entries and eligible Worker pairs. Copy nextCursor with the same selection.',
+          inputSchema:catalogDiscovery.inputSchema,
+          annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}});
+        if (helpToolName) tools.push({...helpTool,name:helpToolName});
         const cursor = params?.cursor === undefined ? 0 :
           typeof params.cursor === 'string' && /^[0-9]+$/.test(params.cursor) ? Number(params.cursor) : -1;
         if (cursor < 0 || cursor > tools.length) { error = { code: -32602, message: 'Invalid cursor' }; break; }
@@ -554,10 +622,12 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
           if (Buffer.byteLength(JSON.stringify({jsonrpc:'2.0',id:requestId,
             result:{...page,tools:annotated}})) <= maxResponseBytes) page.tools = annotated;
         }
+        toolPage = {cursor,count:page.tools.length,complete:page.nextCursor === undefined};
         result = page;
         break;
       }
       case 'tools/call': {
+        if (callsActive?.() === false) { error = {code:-32000,message:'Native prompt is inactive'}; break; }
         if (typeof params?.name !== 'string') { error = { code: -32602, message: 'Invalid tool name' }; break; }
         const args = params.arguments ?? {};
         const control = params.name === decisionToolName && pendingDecision !== undefined;
@@ -626,6 +696,10 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
     }
     const body = JSON.stringify({ jsonrpc: '2.0', id: requestId, ...(error ? { error } : { result }) });
     if (Buffer.byteLength(body) > maxResponseBytes) { response.writeHead(413).end(); return; }
+    if (toolPage?.cursor === discoveredThrough) {
+      discoveredThrough += toolPage.count;
+      discoveryComplete = toolPage.complete;
+    }
     response.writeHead(200, { 'Content-Type': 'application/json' }).end(body);
   }
 
@@ -652,7 +726,8 @@ export async function startMcpBridge({ contextAccess, evidenceAccess, publishFin
   return {
     url: 'http://127.0.0.1:' + port + path,
     hasExternalTools: externalNames.size > 0,
-    decisionToolName,contextListToolName,contextFetchToolName,evidenceListToolName,evidenceFetchToolName,contextBatchToolName,evidenceBatchToolName,publicationToolName,
+    toolsDiscovered: () => discoveryComplete,
+    decisionToolName,contextListToolName,contextFetchToolName,evidenceListToolName,evidenceFetchToolName,contextBatchToolName,evidenceBatchToolName,publicationToolName,helpToolName,catalogToolName,
     finalizeDecision: pendingDecision ? () => pendingDecision.finalize() : undefined,
     close() {
       if (closed) return;

@@ -12,11 +12,13 @@ test('C12R.6 model selects scoped skills and effort, revises delegation from opp
   const catalog = createCatalog({schemaVersion:1,providers:{fixture:{adapter:'fixture'}},
     features:{reasoningEffort:{reasoning1:{default:'low',options:[{id:'low',nativeValue:'lite'},{id:'high',nativeValue:'deep'}]}}},
     profiles:{primary:{provider:'fixture',model:'same',
-      features:{reasoningEffort:'reasoning1'}}},controllerProfile:'primary'}, [],
+      features:{reasoningEffort:'reasoning1'}}},
+    roles:{'fixture-worker':{instructions:'Inspect the assigned check.',preferredProfiles:['primary']}},
+    controllerProfile:'primary'}, [],
     {records:[{id:'checks',version:'v1',description:'Review checks',instructions:instruction}],
       async loadSkill(){loads++;throw new Error('Inline source must not be reloaded');}});
   const worker = (actionId, reasoningLevel, contextRefs=[], skills=['checks']) => ({
-    actionId, kind:'delegate', objective:'Inspect '+actionId, profileId:'primary', reasoningLevel,
+    actionId, kind:'delegate', roleId: 'fixture-worker', objective:'Inspect '+actionId, profileId:'primary', reasoningLevel,
     expectedResult:'Finding', contextRefs, dependsOn:[], skills,
   });
   const wait = actions => ({kind:'all_requested',targets:actions.map(a=>({kind:'action',id:a.actionId}))});

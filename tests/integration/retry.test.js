@@ -4,7 +4,7 @@ import { final, setup } from '../fixtures/application.js';
 import { outcome, request } from '../fixtures/core.js';
 
 const delegate = (actionId, objective, overrides) => ({
-  actionId, kind: 'delegate', objective, expectedResult: 'Outcome', profileId: 'primary',
+  actionId, kind: 'delegate', roleId: 'fixture-worker', objective, expectedResult: 'Outcome', profileId: 'primary',
   contextRefs: ['request-1'], dependsOn: [], ...overrides,
 });
 

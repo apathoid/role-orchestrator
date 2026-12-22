@@ -35,7 +35,7 @@ export function bindControllerPreflight({requestId, attachments = [], events, ob
       const assessment = value.finalAssessment;
       const requirements = assessment?.requirements ?? [];
       const count = (value.findings ?? []).reduce((sum, item) => sum + item.supports.length + (item.supersedes ? 1 : 0), 0) +
-        value.additions.reduce((sum, item) => sum + item.contextRefs.length, 0) +
+        value.additions.reduce((sum, item) => sum + item.contextRefs.length + (item.accessibleRefs?.length ?? 0), 0) +
         (assessment?.observationRefs.length ?? 0) + (assessment?.findingRefs.length ?? 0) +
         requirements.reduce((sum,item)=>sum + item.observationRefs.length + item.findingRefs.length,0);
       // The advisory check cannot impose an independent model-action quota.
@@ -69,7 +69,7 @@ export function bindControllerPreflight({requestId, attachments = [], events, ob
         ...bindAssessmentEvidence(assessment,resolve),author:profileId,
       };
       const actions = value.additions.map(item => ({
-        ...item,contextRefs:item.contextRefs.map(resolve),
+        refs: [...item.contextRefs, ...(item.accessibleRefs ?? [])].map(resolve),
       }));
       // admitFindings mutates its passed sets. Materialize only the canonical
       // refs that this Intent can possibly read or collide with.
@@ -83,7 +83,7 @@ export function bindControllerPreflight({requestId, attachments = [], events, ob
         for (const ref of entry.observationRefs) relevant.add(ref);
         for (const ref of entry.findingRefs) relevant.add(ref);
       }
-      for (const action of actions) for (const ref of action.contextRefs) relevant.add(ref);
+      for (const action of actions) for (const ref of action.refs) relevant.add(ref);
       /** @type {import('../core/finding.js').EvidenceRefs} */
       const refs = {observations:new Set(),rawObservations:new Set(),findings:new Set(),findingOutputs:new Set()};
       for (const ref of relevant) {
@@ -108,7 +108,7 @@ export function bindControllerPreflight({requestId, attachments = [], events, ob
       // An unknown reference here may be a valid user skill or another
       // context projection. Preserve evidence feedback, but do not claim
       // absence without a complete invocation-scoped identity source.
-      if (!issues.length && !ambiguous && actions.some(action=>action.contextRefs.some(ref=>
+      if (!issues.length && !ambiguous && actions.some(action=>action.refs.some(ref=>
         !refs.observations.has(ref) && !refs.findings.has(ref) && !attachmentRefs.has(ref)))) {
         return {kind:'unchecked',reason:'unavailable',advisory:true};
       }

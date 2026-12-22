@@ -12,7 +12,7 @@ import {decodeSnapshot,encodeSnapshot} from '../../src/core/snapshot.js';
 
 const note=(id,supports=[])=>({findingId:id,subject:'fixture',claim:'Claim '+id,supports});
 const cursor=inv=>inv.context.find(i=>i.ref==='host:invocation-context').value.contextCursor;
-const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,expectedResult:'report',contextRefs:[],dependsOn:[]});
+const action=id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,expectedResult:'report',contextRefs:[],dependsOn:[]});
 const wait=(ids,kind='all_requested')=>({kind,targets:ids.map(id=>({kind:'action',id}))});
 async function call(bridge,name,args){
   const res=await fetch(bridge.url,{method:'POST',headers:{'content-type':'application/json'},

@@ -1,7 +1,8 @@
 import { userAttachments } from './user-content.js';
+import { workerEligibility } from './configuration/catalog.js';
 import { workspaceContextFor } from '../core/operation.js';
 import { compactContext, unavailableContext } from './context-bundle.js';
-import { coordinationFacts, operationHistory, resultAttribution, findingUseGuidance } from './controller-context.js';
+import { coordinationFactWindow, operationHistory, resultAttribution, findingUseGuidance } from './controller-context.js';
 /** @import {LookupStatus} from './recovery.js' */
 /** @import {ContextItem} from '../core/observation.js' */
 /** @import {Action} from '../core/contracts.js' */
@@ -13,6 +14,8 @@ import { coordinationFacts, operationHistory, resultAttribution, findingUseGuida
 /**
  * The catalog and authority reference are supplied by the Host. Role and skill
  * instructions travel separately and cannot change the selected profile or grant.
+ * Worker eligibility is decided here, before any reservation or provider call,
+ * against the current catalog entries through the one shared predicate.
  * @param {Operation} operation
  * @param {Action} action
  * @param {readonly CatalogEntry[]} catalog
@@ -27,14 +30,9 @@ export function prepareHandoff(operation, action, catalog) {
     },
   });
 
-  const profile = catalog.find(item => item.kind === 'profile' && item.value.profileId === action.profileId);
-  if (profile?.kind !== 'profile') return missing(action.profileId, 'profile');
-  const instructions = [];
-  if (action.roleId) {
-    const role = catalog.find(item => item.kind === 'role' && item.value.id === action.roleId);
-    if (role?.kind !== 'role') return missing(action.roleId, 'role');
-    instructions.push(role.value.instructions);
-  }
+  const eligibility = workerEligibility(catalog, action);
+  if (eligibility.kind === 'ineligible') return missing(eligibility.resource, eligibility.category);
+  const instructions = [eligibility.role.instructions];
   // Describe knowledge independently of history, packing and transport.
   // This same literal instruction participates in the existing request hash.
   instructions.push(findingUseGuidance);
@@ -58,7 +56,7 @@ export function prepareHandoff(operation, action, catalog) {
     kind: 'accepted', handoff: {
       kind: 'delegate', operationId: operation.operationId, actionId: action.actionId,
       objective: action.objective, instructions, ...(skillInstructions.length ? { skillInstructions } : {}),
-      profile: profile.value, workspaceContext: workspaceContextFor(operation),
+      profile: eligibility.profile, workspaceContext: workspaceContextFor(operation),
       userConstraints: operation.request.userConstraints, authorityRef: operation.authorityRef,
       attachments: userAttachments(operation).filter(attachment => action.contextRefs.includes(attachment.ref)),
       requiredCapabilities: action.requiredCapabilities,
@@ -132,14 +130,31 @@ export async function materializeSkillInstructions(selected, catalog, maxBytes, 
 
 /**
  * @param {Operation} operation @param {readonly string[]} refs @param {number} maxBytes
- * @param {ReadonlyMap<string, LookupStatus>} [lookups] @param {boolean} [projectText] @returns {ContextItem[]}
+ * @param {ReadonlyMap<string, LookupStatus>} [lookups] @param {boolean} [projectText] @returns {ContextItem[] | undefined}
  */
 export function handoffContext(operation, refs, maxBytes, lookups,projectText=false) {
   const selected = new Set(refs);
-  const facts = coordinationFacts(operation, lookups);
+  const { facts, totals } = coordinationFactWindow(operation, lookups, 32);
   const includeFacts = facts.unresolvedAttempts.length || facts.cancellations.length || facts.effectUncertainties.length;
   const factsRef = 'host:operation-state';
   if (includeFacts) selected.delete(factsRef);
+  /** @type {ContextItem | undefined} */
+  let factsItem;
+  if (includeFacts) {
+    const capped = totals.unresolvedAttempts > facts.unresolvedAttempts.length ||
+      totals.cancellations > facts.cancellations.length || totals.effectUncertainties > facts.effectUncertainties.length;
+    factsItem = { ref: factsRef, source: 'host_observed', completeness: capped ? 'truncated' : 'complete',
+      value: capped ? { totals, ...facts } : facts };
+    if (Buffer.byteLength(JSON.stringify([factsItem])) > maxBytes) {
+      factsItem = { ...factsItem, completeness: 'truncated', value: { totals } };
+    }
+  }
+  const factsBytes = factsItem ? Buffer.byteLength(JSON.stringify(factsItem)) + 1 : 0;
+  const contextBytes = maxBytes - factsBytes;
+  if (!selected.size) {
+    const minimum = factsItem ? [factsItem] : [];
+    return Buffer.byteLength(JSON.stringify(minimum)) <= maxBytes ? minimum : undefined;
+  }
   /** @type {Map<string, ContextItem>} */
   const found = new Map();
   for (const item of operationHistory(operation,operation.events.length,projectText)) {
@@ -153,7 +168,12 @@ export function handoffContext(operation, refs, maxBytes, lookups,projectText=fa
       const report=attribution.get(ref);
       return report&&item.attemptId?{...item,resultAttribution:report}:item;
     });
-  let bounded = compactContext(records, maxBytes, true);
+  if (!records.length) {
+    const minimum = factsItem ? [factsItem] : [];
+    return Buffer.byteLength(JSON.stringify(minimum)) <= maxBytes ? minimum : undefined;
+  }
+  if (contextBytes < 2) return undefined;
+  let bounded = compactContext(records, contextBytes, true, [], false);
   if (bounded.unrepresented > 0) {
     // Reserve room for a single constant-size technical summary and compact
     // again. Use the maximal possible count to reserve enough decimal digits.
@@ -161,12 +181,11 @@ export function handoffContext(operation, refs, maxBytes, lookups,projectText=fa
     const summary = count => ({ ref: 'host:context-budget', source: 'host_observed',
       completeness: 'complete', value: { omitted: count, selected: records.length, maxBytes } });
     const summaryBytes = Buffer.byteLength(JSON.stringify(summary(records.length))) + 1;
-    bounded = compactContext(records, Math.max(0, maxBytes - summaryBytes), true);
+    if (contextBytes - summaryBytes < 2) return undefined;
+    bounded = compactContext(records, contextBytes - summaryBytes, true, [], false);
     bounded.context.push(summary(bounded.unrepresented));
   }
   const { context } = bounded;
-  if (includeFacts) {
-    context.push({ ref: factsRef, source: 'host_observed', completeness: 'complete', value: facts });
-  }
-  return context;
+  if (factsItem) context.push(factsItem);
+  return Buffer.byteLength(JSON.stringify(context)) <= maxBytes ? context : undefined;
 }

@@ -7,7 +7,7 @@ import { controllerInstructions, findingUseGuidance } from '../../src/applicatio
 import {controllerIntentContract,controllerIntentMcpContract} from '../../src/application/controller-intent-instructions.js';
 import { agent, RequestError, methods, ndJsonStream, DEFAULT_MAX_MESSAGE_BYTES } from '@agentclientprotocol/sdk';
 import { Readable, Writable } from 'node:stream';
-import { access, writeFile, appendFile, rename } from 'node:fs/promises';
+import { access, readFile, writeFile, appendFile, rename } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const { agent: a, client: c } = methods;
@@ -49,6 +49,13 @@ const configOptions = (currentValue, id = 'model') => [{
   options: [{ value: 'fixture', name: 'Fixture' }, { value: 'other', name: 'Other' }],
 }];
 let mcpUrl;
+let resumedController = false;
+async function continuityRpc(url, method, params) {
+  const response = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+  assert.equal(response.status,200);
+  return response.json();
+}
 let effort = 'low-native';
 const reasoningScenario = scenario.startsWith('reasoning-');
 const configuredOptions = () => [...configOptions(model, modelSelector), ...(reasoningScenario ? [{
@@ -78,7 +85,8 @@ agent()
     if (scenario === 'init-exit') process.exit(1);
     if (scenario === 'c25-limit-before') return { protocolVersion: 1, _meta: { payload: c25OverLimit() } };
     return { protocolVersion: scenario === 'bad-version' ? 2 : 1,
-      agentCapabilities: { promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {} }, mcpCapabilities: { http: ['c33r1-bridge-http','c33r1-correction-mcp'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario.startsWith('c35r6-mixed-execute') || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
+      agentCapabilities: { loadSession: scenario.startsWith('c36-continuity-load-'),
+        promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {}, ...(scenario.startsWith('c36-continuity') && !scenario.endsWith('load-only') && {resume:{}}) }, mcpCapabilities: { http: scenario === 'c36-hybrid-capture' || scenario === 'c36-continuity-operation' || ['c33r1-bridge-http','c33r1-correction-mcp'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario.startsWith('c35r6-mixed-execute') || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
   })
   .onRequest(a.session.new, async ({ params }) => {
     if (scenario === 'c20-silent-session-new') {
@@ -86,12 +94,17 @@ agent()
       return new Promise(()=>{});
     }
     if (params.cwd !== process.cwd()) throw Error('cwd mismatch');
+    if (scenario.startsWith('c36-continuity')) await writeFile('c36-new', '');
+    if (scenario === 'c36-continuity-operation' && params.mcpServers[0]) {
+      mcpUrl = params.mcpServers[0].url;
+      await writeFile('first-mcp',mcpUrl);
+    }
     if(scenario.startsWith('c33r1-')){
       await writeFile('c33r1-session.json',JSON.stringify(params.mcpServers));
       mcpUrl=params.mcpServers[0]?.url;
     }
     if (scenario==='c18-text'||scenario==='c32-r1-worker') assert.deepEqual(params.mcpServers,[]);
-    if (scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario.startsWith('c35r6-mixed-execute') || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
+    if (scenario === 'c36-hybrid-capture' || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario.startsWith('c35r6-mixed-execute') || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
       assert.equal(params.mcpServers[0]?.type, 'http');
       mcpUrl = params.mcpServers[0].url;
     }
@@ -99,6 +112,43 @@ agent()
     return { sessionId, configOptions: reasoningScenario ? configuredOptions() : configOptions(model), ...(modeScenario && {
       modes: { currentModeId: mode, availableModes: [{ id: 'default', name: 'Default' }, { id: 'review', name: 'Review' }] },
     }) };
+  })
+  .onRequest(a.session.resume, async ({ params, client }) => {
+    if (!scenario.startsWith('c36-continuity')) throw new RequestError(-32601, 'Unavailable');
+    assert.equal(params.sessionId,sessionId);
+    assert.equal(params.cwd,process.cwd());
+    await writeFile('c36-resumed','');
+    resumedController = true;
+    if (scenario === 'c36-continuity-operation' && params.mcpServers[0]) {
+      mcpUrl = params.mcpServers[0].url;
+      const previous = await readFile('first-mcp','utf8');
+      assert.notEqual(mcpUrl,previous);
+      await assert.rejects(continuityRpc(previous,'tools/list',{}));
+      let cursor;
+      do {
+        const page = await continuityRpc(mcpUrl,'tools/list',cursor === undefined ? {} : {cursor});
+        assert.ok(page.result.tools.length);
+        cursor = page.result.nextCursor;
+      } while (cursor !== undefined);
+      const blocked = await continuityRpc(mcpUrl,'tools/call',{name:'context_list',arguments:{}});
+      assert.equal(blocked.error.code,-32000);
+    }
+    if (scenario.endsWith('unsupported') || scenario.endsWith('load-fallback')) throw new RequestError(-32601,'Unavailable');
+    if (scenario.endsWith('rejected')) throw new RequestError(-32602,'Invalid session');
+    await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'agent_message_chunk',
+      content:{type:'text',text:'Historical replay must remain quarantined'}}});
+    return {configOptions:configOptions('other')};
+  })
+  .onRequest(a.session.load, async ({ params, client }) => {
+    assert.ok(scenario.startsWith('c36-continuity-load-'));
+    assert.equal(params.sessionId,sessionId);
+    assert.equal(params.cwd,process.cwd());
+    await writeFile('c36-loaded','');
+    await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'agent_message_chunk',
+      messageId:'c36-live',content:{type:'text',text:'Historical replay must remain quarantined'}}});
+    await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'compaction_update',
+      compactionId:'replay',status:'in_progress'}});
+    return {configOptions:configOptions('other')};
   })
   .onRequest(a.session.setConfigOption, ({ params }) => {
     if (params.sessionId !== sessionId) throw Error('unexpected session');
@@ -136,6 +186,7 @@ agent()
       await writeFile('r3-close.ready','');
       return new Promise(()=>{});
     }
+    if (scenario.endsWith('close-failed')) throw new RequestError(-32000,'Close rejected');
     await writeFile('closed', '');
     return scenario === 'c25-limit-cleanup' ? { _meta: { payload: c25OverLimit() } } : {};
   })
@@ -158,6 +209,53 @@ agent()
     const message = (messageId, text) => client.notify(c.session.update, { sessionId, update: {
       sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text },
     } });
+    if (scenario.startsWith('c36-continuity')) {
+      await writeFile('c36-prompt',model);
+      if (scenario.endsWith('compaction')) {
+        assert.ok(clientCapabilities.session.compaction);
+        const send = update => client.notify(c.session.update,{sessionId,update});
+        const patch = (compactionId,status,fields={}) =>
+          send({sessionUpdate:'compaction_update',compactionId,status,...fields});
+        const chunk = (compactionId,text) =>
+          send({sessionUpdate:'compaction_summary_chunk',compactionId,content:{type:'text',text}});
+        await patch('one','in_progress',{error:'earlier warning',_meta:{sequence:1}});
+        await chunk('one','first');
+        await chunk('one','second');
+        await patch('one','in_progress',{summary:[{type:'text',text:'replacement'}],error:null});
+        await patch('one','completed',{summary:[],_meta:null});
+        await patch('two','completed');
+        await chunk('three','partial');
+        await patch('four','future_status');
+      }
+      if (resumedController && mcpUrl) {
+        const page = await continuityRpc(mcpUrl,'tools/call',{name:'context_list',arguments:{}});
+        assert.equal(JSON.parse(page.result.content[0].text).kind,'available');
+      }
+      if (scenario === 'c36-continuity-operation') {
+        const host = context.find(item => item.ref === 'host:invocation-context').value;
+        assert.equal(host.catalog,undefined);
+        if (resumedController) {
+          assert.equal(host.catalogDirectory.lookup,'catalog_list');
+          assert.equal(context.find(item => item.ref === 'request-1')?.value,'Original text selected after native resume');
+          assert.equal(host.historyRequestCoverage.omittedDuringPresentation,0);
+          const response = await continuityRpc(mcpUrl,'tools/call',{name:host.catalogDirectory.lookup,arguments:{categories:['profile']}});
+          const catalog = JSON.parse(response.result.content[0].text);
+          assert.equal(catalog.items[0].id,profileId);
+        } else {
+          assert.ok(host.catalogDirectory.profiles.includes(profileId));
+        }
+      }
+      let output = 'Current native turn';
+      if (scenario === 'c36-continuity-operation' || scenario === 'c36-continuity-reopen') {
+        const answer = {finalAssessment:{overall:'complete',answer:'Resumed Controller'}};
+        const advance = scenario.endsWith('reopen')
+          ? {clarification:{question:'Send the next native input'}}
+          : {nextController:{continue:true,contextRequest:{refs:['request-1']}}};
+        output = JSON.stringify(resumedController ? answer : advance);
+      }
+      await message('c36-live',output);
+      return {stopReason:'end_turn'};
+    }
     if(scenario.startsWith('c34r3-held-close-')){
       assert.equal(kind,'controller');
       const finalAssessment={overall:'complete',answer:'R3 complete before native cleanup'};
@@ -233,10 +331,10 @@ agent()
       const active=corrections.find(item=>item.source==='host_observed'&&item.receivedSequence===undefined&&item.provenance===undefined);
       assert.equal(prompt.split('\n\n## Active technical correction\n').length,active?2:1);
       assert.equal(corrections.length,active?1:0);
-      assert.ok(context.some(item=>item.ref==='host:ordered-input'));
+      assert.equal(context.some(item=>item.ref==='host:ordered-input'),!active);
       const literal=params.prompt.slice(1).filter(block=>block.type==='text').map(block=>block.text);
-      assert.ok(literal.includes('Ordered task 🧪'));
-      assert.ok(params.prompt.some(block=>block.type==='resource_link'&&block.uri==='file:///fixture-link'));
+      assert.equal(literal.includes('Ordered task 🧪'),!active);
+      assert.equal(params.prompt.some(block=>block.type==='resource_link'&&block.uri==='file:///fixture-link'),!active);
       await appendFile('c33r1-wire.jsonl',JSON.stringify({prompt,context,blocks:params.prompt.slice(1)})+'\n');
       const mode=scenario.slice('c33r1-correction-'.length);
       const assessment={overall:'complete',answer:'Exact corrected answer 🧪\n'};
@@ -366,7 +464,7 @@ agent()
         operationId, contextCursor: host.contextCursor, additions: [], cancellations: [], ...fields });
       const proposal = suffix => decision({
         decisionId: attemptId + '-' + suffix,
-        additions: [{ actionId: 'worker-' + suffix, kind: 'delegate', profileId, objective: 'Native fixture work',
+        additions: [{ actionId: 'worker-' + suffix, kind: 'delegate', roleId: 'fixture-worker', profileId, objective: 'Native fixture work',
           contextRefs: [], dependsOn: [], expectedResult: 'Report' }],
         waitPolicy: { kind: 'all_requested', targets: [{ kind: 'action', id: 'worker-' + suffix }] },
       });
@@ -600,7 +698,7 @@ agent()
       await client.notify(c.session.update,{sessionId,update:{
         sessionUpdate:'tool_call_update',toolCallId:nativeName,title:'Changed title',
       }});
-      // A repeated source event must not be re-enriched or mutate its old record.
+      // Equal payloads around a distinct update are separate native receipts.
       await client.notify(c.session.update,{sessionId,update:statusless});
       await client.notify(c.session.update,{sessionId,update:{
         sessionUpdate:'tool_call_update',toolCallId:nativeName,status:'in_progress',
@@ -617,7 +715,7 @@ agent()
       const directory=await call(1,'evidence_list',{});
       assert.equal(directory.kind,'available');
       const records=directory.items.filter(item=>item.provenance?.sourceId===nativeName);
-      assert.equal(records.length,7);
+      assert.equal(records.length,8);
       const matched=await call(22,'evidence_list',{query:{nativeToolCallId:nativeName}});
       assert.equal(matched.total,directory.total);
       assert.deepEqual(matched.items,records);
@@ -639,12 +737,15 @@ agent()
         title:'Native inspection',kind:'read',contentKinds:['content'],inheritedFields:['title','kind']});
       assert.deepEqual(records[3].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,
         title:'Changed title',kind:'read',inheritedFields:['kind']});
-      assert.deepEqual(records[4].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,
+      assert.notEqual(records[4].ref,records[2].ref);
+      assert.equal(records[4].native.title,'Changed title');
+      assert.equal(records[2].native.title,'Native inspection');
+      assert.deepEqual(records[5].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,
         title:'Changed title',kind:'read',status:'in_progress',inheritedFields:['title','kind']});
       assert.deepEqual(directory.items.find(item=>item.native?.nativeToolCallId==='unknown-native').native,
         {eventKind:'tool_call_update',nativeToolCallId:'unknown-native',namespace:sessionId,status:'completed'});
-      assert.deepEqual(records[5].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId});
-      assert.deepEqual(records[6].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,status:'failed'});
+      assert.deepEqual(records[6].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId});
+      assert.deepEqual(records[7].native,{eventKind:'tool_call_update',nativeToolCallId:nativeName,namespace:sessionId,status:'failed'});
       const filtered=await call(26,'evidence_list',{query:{relatedTo:records[1].ref,status:'completed',previewBytes:80}});
       assert.equal(filtered.kind,'available');
       assert.deepEqual(filtered.items.map(item=>item.ref),[records[1].ref]);
@@ -669,7 +770,9 @@ agent()
       const echoed=await call(31,'evidence_list',{});
       assert.equal(echoed.total,directory.total+3);
       assert.deepEqual(echoed.items.slice(0,directory.items.length),directory.items);
-      assert.deepEqual(echoed.items.slice(-3).map(item=>item.native.nativeToolCallId),[...mirrors,'c35-same-name-external']);
+      const more=await call(35,'evidence_list',{cursor:echoed.nextCursor});
+      assert.deepEqual([...echoed.items,...more.items].slice(-3).map(item=>item.native.nativeToolCallId),
+        [...mirrors,'c35-same-name-external']);
       const related=await call(32,'evidence_list',{query:{relatedTo:records[1].ref}});
       assert.deepEqual(related.items.map(item=>item.ref),records.map(item=>item.ref));
       assert.deepEqual(await call(33,'evidence_fetch',{ref:records[2].ref,representation:'value'}),canonical);
@@ -790,6 +893,43 @@ agent()
       const packet=await result.json();
       assert.equal(JSON.parse(packet.result.content[0].text).kind,'proposal_pending');
       await message('native-last','Native final text is not the decision');
+      return {stopReason:'end_turn'};
+    }
+    if (scenario === 'c36-hybrid-capture') {
+      if (context.some(item=>item.value?.kind==='native_capture_coverage')) {
+        await message('final',JSON.stringify({finalAssessment:{overall:'complete',answer:'Coverage delivered'}}));
+        return {stopReason:'end_turn'};
+      }
+      let id=0;
+      const call=async(name,args)=>{
+        const response=await fetch(mcpUrl,{method:'POST',headers:{'content-type':'application/json'},
+          body:JSON.stringify({jsonrpc:'2.0',id:++id,method:'tools/call',params:{name,arguments:args}})});
+        return JSON.parse((await response.json()).result.content[0].text);
+      };
+      const send=(toolCallId,size)=>client.notify(c.session.update,{sessionId,update:{
+        sessionUpdate:'tool_call',toolCallId,title:toolCallId,status:'completed',rawOutput:'x'.repeat(size),
+      }});
+      const get=async nativeToolCallId=>(await call('evidence_list',{query:{nativeToolCallId}})).items[0];
+      const fetchEvidence=ref=>call('evidence_fetch',{ref,representation:'value'});
+      await send('published',16*1024);
+      await send('old',16*1024);
+      const published=await get('published');
+      const old=await get('old');
+      assert.equal((await fetchEvidence(old.ref)).kind,'value');
+      const finding={findingId:'c36-capture-anchor',subject:'FIFO',claim:'An observation cited before saturation.',supports:[published.ref]};
+      assert.equal((await call('publish_findings',{findings:[finding]})).kind,'committed');
+      for(let index=0;index<160;index++) await send('result-'+index,16*1024);
+      await send('oversized',800*1024);
+      const recent=await get('result-159');
+      const missing=await get('oversized');
+      assert.equal((await get('old')).ref,old.ref);
+      assert.equal((await get('old')).captureState,'evicted');
+      assert.equal((await fetchEvidence(old.ref)).reason,'evicted');
+      assert.equal((await fetchEvidence(missing.ref)).reason,'never_captured');
+      assert.equal((await fetchEvidence(recent.ref)).kind,'value');
+      assert.equal((await fetchEvidence(published.ref)).kind,'value');
+      assert.equal((await call('publish_findings',{findings:[finding]})).kind,'previously_committed');
+      await message('final',JSON.stringify({finalAssessment:{overall:'complete',answer:'Independent final result'}}));
       return {stopReason:'end_turn'};
     }
     if (scenario.startsWith('c20r-')) {

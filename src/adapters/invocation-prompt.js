@@ -37,7 +37,14 @@ export function renderInvocationPrompt(request, transportDetail, measure) {
     item.source === 'host_observed' && item.completeness === 'complete' &&
     item.receivedSequence === undefined && item.provenance === undefined);
   const correction = correctionIndex < 0 ? undefined : context[correctionIndex];
-  const history = correction ? context.filter((_,index)=>index!==correctionIndex) : context;
+  const history = context.flatMap((item,index) => {
+    if(index===correctionIndex)return [];
+    if(item.provenance?.kind==='user' && item.completeness==='complete' &&
+      item.receivedSequence?.revision===0 && item.receivedSequence.index===0 && item.value===objective) {
+      return [{...item,value:{literalTextAt:'Invocation.objective'}}];
+    }
+    return [item];
+  });
   const sections = [
     prefix,
     'Controller Invocation (sectioned JSON):',

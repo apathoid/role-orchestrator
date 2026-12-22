@@ -3,7 +3,7 @@ import {setup,final} from './application.js';
 import {request,outcome} from './core.js';
 import {operationHistory} from '../../src/application/controller-context.js';
 const note=id=>({findingId:id,subject:'fixture',claim:'Claim '+id,supports:[]});
-const action=id=>({actionId:id,kind:'delegate',profileId:'primary',objective:id,expectedResult:'report',contextRefs:[],dependsOn:[]});
+const action=id=>({actionId:id,kind:'delegate',profileId:'primary',roleId:'fixture-worker',objective:id,expectedResult:'report',contextRefs:[],dependsOn:[]});
 const bytes=value=>Buffer.byteLength(JSON.stringify(value));
 
 // Actual coordinator, publication ACK and model-selected continuation.

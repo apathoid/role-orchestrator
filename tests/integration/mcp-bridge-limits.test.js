@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { startMcpBridge } from '../../src/adapters/mcp-bridge.js';
+import { bindCatalogDiscovery } from '../../src/application/catalog-projection.js';
 
 /** @param {string} url @param {number} id @param {string} name @param {unknown} args */
 async function invoke(url, id, name, args) {
@@ -677,4 +678,83 @@ test('C34R1 R08-R10 bounded distinct record continuation exposes one sizing read
     assert.ok(bytes.every(n=>n<=256*1024));
     t.diagnostic('C34R1_BATCH '+JSON.stringify({requests:2,reads:reads.length,deliveredWireBytes:bytes}));
   }finally{stop.abort();bridge.close();}
+});
+
+test('C36.7 help uses actual tool aliases and pages capability guidance without invoking tools', async () => {
+  const signal = new AbortController().signal;
+  let externalCalls = 0;
+  let active = true;
+  const bridge = await startMcpBridge({
+    signal,
+    attemptId: 'help-attempt',
+    isActive: () => active,
+    controllerDelivery: 'intent_mcp',
+    externalTools: {
+      list: () => ['ro_help', 'submit_decision'].map(id => ({
+        id, description: 'External fixture', effect: 'read', inputSchema: {type:'object'},
+      })),
+      async call() { externalCalls++; return {status:'completed',effect:'none'}; },
+    },
+  });
+  try {
+    assert.equal(bridge.helpToolName, 'role_orchestrator_ro_help');
+    const topics = ['completion', 'history', 'unknown', 'completion', 'effort'];
+    const first = value(await invoke(bridge.url, 1, bridge.helpToolName, {topics}));
+    assert.match(first.items[0].description, /^role_orchestrator_submit_decision /);
+    assert.deepEqual(first.items.slice(1), [
+      {topic:'history',status:'unavailable'}, {topic:'unknown',status:'unknown'},
+    ]);
+    const next = value(await invoke(bridge.url, 2, bridge.helpToolName, {topics,cursor:first.nextCursor}));
+    assert.deepEqual(next.items.map(item => item.topic), ['effort']);
+    assert.equal(next.nextCursor, undefined);
+    assert.equal(externalCalls, 0);
+    await invoke(bridge.url, 3, 'ro_help', {});
+    assert.equal(externalCalls, 1);
+    active = false;
+    assert.deepEqual(value(await invoke(bridge.url, 4, bridge.helpToolName, {})), {kind:'unavailable',reason:'closed'});
+  } finally {
+    bridge.close();
+  }
+});
+
+test('C36.3 catalog discovery uses the current scoped snapshot over MCP', async () => {
+  let active = true;
+  let allowed = true;
+  let externalCalls = 0;
+  /** @type {import('../../src/core/ports.js').CatalogEntry[]} */
+  const entries = [
+    {kind:'profile',value:{profileId:'shared',providerId:'fixture',model:'model'}},
+    {kind:'profile',value:{profileId:'hidden',providerId:'fixture',model:'model'}},
+    {kind:'role',value:{id:'shared',instructions:'Review.',preferredProfiles:['shared','hidden']}},
+    {kind:'skill',value:{id:'skill',description:'Skill metadata',instructions:'PRIVATE_SKILL_BODY'}},
+  ];
+  const catalogDiscovery = bindCatalogDiscovery(entries, entry =>
+    entry.kind !== 'profile' || (entry.value.profileId === 'shared' && allowed), () => active);
+  const bridge = await startMcpBridge({
+    signal:new AbortController().signal, catalogDiscovery, isActive:() => active,
+    externalTools:{
+      list:() => [{id:'catalog_list',description:'External fixture',effect:'read',inputSchema:{type:'object'}}],
+      async call() { externalCalls++; return {status:'completed',effect:'none'}; },
+    },
+  });
+  try {
+    const name = bridge.catalogToolName;
+    assert.equal(name,'role_orchestrator_catalog_list');
+    const request = {categories:['profile','role'],ids:[{kind:'skill',id:'skill'}],detail:'full',limit:2};
+    const first = value(await invoke(bridge.url,1,name,request));
+    assert.deepEqual(first.items.map(row => [row.kind,row.id]),[['profile','shared'],['role','shared']]);
+    assert.deepEqual(first.items[1].eligibleProfiles,['shared']);
+    assert.equal(first.counts.profile,1);
+    assert.equal(JSON.stringify(first).includes('hidden'),false);
+    const second = value(await invoke(bridge.url,2,name,{...request,cursor:first.nextCursor}));
+    assert.deepEqual(second.items,[{kind:'skill',id:'skill',description:'Skill metadata'}]);
+    allowed = false;
+    assert.deepEqual(value(await invoke(bridge.url,3,name,{...request,cursor:first.nextCursor})),
+      {kind:'unavailable',reason:'invalid_cursor'});
+    assert.equal(externalCalls,0);
+    active = false;
+    assert.deepEqual(value(await invoke(bridge.url,4,name,{})),{kind:'unavailable',reason:'closed'});
+  } finally {
+    bridge.close();
+  }
 });

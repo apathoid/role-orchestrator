@@ -198,7 +198,7 @@ test('C34 concurrent Workers publish independent notes without terminal or forei
       return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'Report '+id};
     }
     if(++controllers===1)return final(inv,{contextCursor:cursor(inv),finalAssessment:undefined,
-      additions:['a','b'].map(id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,expectedResult:'report',dependsOn:[],contextRefs:[]})),
+      additions:['a','b'].map(id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,expectedResult:'report',dependsOn:[],contextRefs:[]})),
       waitPolicy:{kind:'all_requested',targets:['a','b'].map(id=>({kind:'action',id}))}});
     assert.ok(inv.context.some(i=>i.ref==='finding:a'));assert.ok(inv.context.some(i=>i.ref==='finding:b'));
     return final(inv,{contextCursor:cursor(inv),finalAssessment:assessment({overall:'complete',findingRefs:['finding:a','finding:b']})});

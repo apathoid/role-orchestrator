@@ -8,7 +8,7 @@ import { assessment, outcome, request } from '../fixtures/core.js';
 import { withOwnedRun } from '../../scripts/owned-run.mjs';
 
 const inspect = (actionId, contextRefs = []) => ({
-  actionId, kind: 'delegate', profileId: 'primary', objective: 'Read target.js', expectedResult: 'Observed value',
+  actionId, kind: 'delegate', roleId: 'fixture-worker', profileId: 'primary', objective: 'Read target.js', expectedResult: 'Observed value',
   contextRefs, dependsOn: [],
 });
 const delegate = (invocation, action) => final(invocation, {

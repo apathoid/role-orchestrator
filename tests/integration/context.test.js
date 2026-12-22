@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { final, setup } from '../fixtures/application.js';
 import { outcome, request } from '../fixtures/core.js';
+import { handoffContext } from '../../src/application/handoff.js';
 
 const action = (id, contextRefs = []) => ({
-  actionId: id, kind: 'delegate', profileId: 'primary', objective: 'Inspect ' + id,
+  actionId: id, kind: 'delegate', roleId: 'fixture-worker', profileId: 'primary', objective: 'Inspect ' + id,
   expectedResult: 'A report', dependsOn: [], contextRefs,
 });
 const propose = (invocation, selected, cancellations = []) => final(invocation, {
@@ -66,28 +67,22 @@ test('a configured byte budget compacts history and preserves selected refs and 
 
   const target = invocations.find(item => item.actionId === 'target');
   assert.deepEqual(target.userConstraints, [constraint]);
-  assert.deepEqual(target.context.map(item => item.ref), [refs.get('large'), refs.get('recent'), 'missing', 'host:context-budget', 'host:operation-state']);
-  const [excerpt, recent, missing, summary, facts] = target.context;
+  assert.deepEqual(target.context.map(item => item.ref), [refs.get('large'), 'host:context-budget', 'host:operation-state']);
+  const [excerpt, summary, facts] = target.context;
   assert.equal(excerpt.completeness, 'truncated');
   assert.equal(excerpt.value, undefined);
   assert.ok(excerpt.excerpt.length > 0 && large.startsWith(excerpt.excerpt) && excerpt.excerpt.isWellFormed());
   assert.equal(excerpt.provenance.kind, 'provider_tool');
   assert.equal(excerpt.attemptId, sourceAttempt.attemptId);
-  // The small original value is fetched explicitly above if the optional
-  // prompt budget was consumed by preceding selected records.
-  assert.equal(recent.value, undefined);
-  assert.equal(recent.completeness, 'unavailable');
-  assert.equal(recent.unavailableReason, 'budget');
-  assert.ok(Buffer.byteLength(JSON.stringify([excerpt, recent])) <= maxBytes);
-  assert.equal(missing.unavailableReason, 'missing');
-  assert.equal(summary.value.omitted, 1);
+  assert.ok(Buffer.byteLength(JSON.stringify(target.context)) <= workerBudget);
+  assert.equal(summary.value.omitted, 3);
   assert.equal(summary.value.selected, 4);
   assert.deepEqual(facts.value.unresolvedAttempts.map(item => [item.attemptId, item.effect]), [[sourceAttempt.attemptId, 'unknown']]);
   assert.deepEqual(facts.value.cancellations, [{ actionId: 'source', source: 'superseded' }]);
   assert.equal(finished.events.flatMap(event => event.observations ?? []).find(item => item.ref === refs.get('large')).value, large);
 });
 
-test('a tiny budget reports missing and omitted refs separately and keeps literal user messages', async () => {
+test('a Worker budget below the minimum fails before dispatch while Controller input stays intact', async () => {
   const input = 'Exact user text '.repeat(50);
   const followup = 'Exact follow-up '.repeat(50);
   let optionalRef;
@@ -97,22 +92,24 @@ test('a tiny budget reports missing and omitted refs separately and keeps litera
       return final(invocation, { finalAssessment: undefined, clarification: { question: 'Continue?' } });
     }
     if (count === 2) return propose(invocation, action('worker', [optionalRef, 'unknown-ref', 'reply']));
-    if (count === 3) return { dispatchCertainty: 'sent', outcome: outcome(invocation.attemptId) };
+    assert.equal(invocation.kind, 'controller');
     return final(invocation);
   } });
   const waiting = await (await api.submit(request({ text: input }))).completion;
   const resumed = await api.resume(waiting.operationId, { requestId: 'reply', questionId: waiting.waiting.questionId, text: followup });
-  assert.equal((await resumed.completion).status, 'finished');
-  assert.equal(invocations[1].context[0].value, input);
+  const finished = await resumed.completion;
+  assert.equal(finished.status, 'finished');
+  assert.equal(invocations[0].context[0].value, input);
+  assert.equal(invocations[1].context[0].value, undefined);
   assert.ok(invocations[1].context[1].value.historyBudget.omitted > 0);
   assert.equal(invocations[1].context.find(item => item.ref === 'reply').value, followup);
-  // With a one-byte optional budget even a missing-reference marker cannot
-  // fit. The literal user reply remains, and the lost refs are counted.
-  assert.equal(invocations[2].context.find(item => item.ref === 'reply').value, followup);
-  const summary = invocations[2].context.find(item => item.ref === 'host:context-budget');
-  assert.equal(summary.value.selected, 3);
-  assert.equal(summary.value.omitted, 2);
-  assert.ok(!invocations[2].context.some(item => item.ref === optionalRef || item.ref === 'unknown-ref'));
+  assert.ok(invocations.every(item => item.kind === 'controller'));
+  const rejected = finished.attempts.find(item => item.actionId === 'worker');
+  assert.equal(rejected.dispatchCertainty, 'not_sent');
+  assert.equal(rejected.outcome.effect, 'none');
+  assert.equal(rejected.outcome.diagnostics[0].code, 'RESOURCE_LIMIT');
+  assert.match(rejected.outcome.diagnostics[0].ref, /^host:handoff-budget:/);
+
 });
 
 test('C12R.4 ambiguous legacy refs never expose one of the conflicting payloads', async () => {
@@ -164,7 +161,7 @@ test('C12R.4 a known oversized artifact with missing bytes is not reported as me
 for (const effect of ['possible', 'unknown', 'none']) {
   test('C33 Worker receives terminal effect uncertainty without unrelated context: '+effect, async () => {
     let sourceRef;
-    const {api,invocations,respondErrors}=setup({maxInvocations:5,context:{handoffMaxBytes:1},async respond(invocation,count,observe){
+    const {api,invocations,respondErrors}=setup({maxInvocations:5,context:{handoffMaxBytes:1024},async respond(invocation,count,observe){
       if(invocation.actionId==='source'){
         sourceRef=observe({ref:'private-output',kind:'provider_report',sourceId:'fixture',completeness:'complete',value:'Unselected report'});
         return {dispatchCertainty:'sent',outcome:outcome(invocation.attemptId,{terminal:'failed',effect})};
@@ -202,3 +199,53 @@ for (const effect of ['possible', 'unknown', 'none']) {
     }finally{await api.close();}
   });
 }
+
+test('C36 retrieval-only Worker refs resolve aliases and retain the existing access boundary', async () => {
+  let privateRef;
+  let accessibleRef;
+  let checked = false;
+  const env = setup({ maxInvocations: 4, async respond(invocation, count, observe) {
+    if (count === 1) {
+      privateRef = observe({ ref: 'private', kind: 'provider_report', sourceId: 'fixture',
+        completeness: 'complete', value: 'Unselected original' });
+      accessibleRef = observe({ ref: 'selected-alias', kind: 'provider_report', sourceId: 'fixture',
+        completeness: 'complete', value: { original: 'Accessible only on request', nested: privateRef } });
+      return propose(invocation, { ...action('worker'), accessibleRefs: ['selected-alias', accessibleRef] });
+    }
+    if (invocation.kind === 'delegate') {
+      assert.ok(!invocation.context.some(item => item.ref === accessibleRef || item.ref === privateRef));
+      const page = invocation.contextAccess.list();
+      assert.deepEqual(page.items.map(item => item.ref), [accessibleRef]);
+      const fetch = await invocation.contextAccess.fetch(accessibleRef);
+      assert.equal(fetch.item.value.original, 'Accessible only on request');
+      assert.deepEqual(await invocation.contextAccess.fetch(fetch.item.value.nested), { kind: 'unavailable', reason: 'denied' });
+      checked = true;
+      return { dispatchCertainty: 'sent', outcome: outcome(invocation.attemptId) };
+    }
+    return final(invocation);
+  } });
+  assert.equal((await (await env.api.submit(request())).completion).status, 'finished');
+  assert.deepEqual(env.respondErrors, []);
+  assert.equal(checked, true);
+});
+
+test('C36 handoff keeps exact uncertainty counts and bounded recent rows at scale', () => {
+  const attempts = Array.from({ length: 10_000 }, (_, index) => ({
+    attemptId: 'attempt-' + index, actionId: 'action-' + index, status: 'terminal',
+    dispatchCertainty: 'sent', outcome: { terminal: 'failed', effect: 'unknown' },
+  }));
+  const state = { attempts, events: [] };
+  const packed = handoffContext(state, [], 65_536);
+  assert.equal(packed.length, 1);
+  const [summary] = packed;
+  assert.equal(summary.completeness, 'truncated');
+  assert.equal(summary.value.totals.effectUncertainties, 10_000);
+  assert.deepEqual(summary.value.effectUncertainties.map(row => row.attemptId),
+    attempts.slice(-32).map(row => row.attemptId));
+  const small = handoffContext(state, [], 256);
+  const exact = Buffer.byteLength(JSON.stringify(small));
+  assert.deepEqual(small[0].value.totals, summary.value.totals);
+  assert.ok(exact <= 256);
+  assert.deepEqual(handoffContext(state, [], exact), small);
+  assert.equal(handoffContext(state, [], exact - 1), undefined);
+});

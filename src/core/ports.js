@@ -21,11 +21,13 @@
  * @typedef {{sessionId: string}} ProviderSession
  * @typedef {Request['attachments'][number]|import('./contracts.js').ContentAttachment} UserAttachment
  * @typedef {{requestId:string,text:string,content:readonly import('./contracts.js').ContentSegment[],required?:boolean}} OrderedTurn
+ * @typedef {{inputSchema: Record<string, unknown>, list: (input: unknown) => unknown,
+ *   prepareContext: (context: readonly ContextItem[], discoveredTool?: string) => readonly ContextItem[]}} CatalogDiscovery
  * @typedef {{attemptId: string, operationId: string, actionId: string, kind: 'controller' | 'delegate',
- *   objective: string, expectedResult?: string, continuationReference?: string, instructions: readonly string[], profile: Profile, workspaceContext?: Request['workspaceContext'],
+ *   objective: string, expectedResult?: string, continuationReference?: string, controllerBinding?: string, instructions: readonly string[], profile: Profile, workspaceContext?: Request['workspaceContext'],
  *   attachments?: readonly UserAttachment[], orderedTurns?:readonly OrderedTurn[], userContentMaxBytes?:number, readUserPayload?:(ref:string)=>Promise<Uint8Array|undefined>, requiredCapabilities?: readonly string[], reasoning?: ReasoningSelection, collaborationMode?: NativeSetting, approvalMode?: NativeSetting,
  *   userConstraints: readonly string[], skillInstructions?: readonly SkillInstructions[], context: readonly ContextItem[], authorityRef: string, timeoutMs: number | null,
- *   signal: AbortSignal, isActive?: () => boolean, contextAccess?: ContextPort, evidenceAccess?: LiveEvidencePort, publishFindings?: FindingPublicationPort, preflightIntent?: ControllerPreflight, externalTools?: AttemptTools, idempotencyKey?: string, permissions?: Pick<AttemptPermissions, 'request'>, interactions?: Pick<AttemptInteractions, 'request' | 'supports'>,
+ *   signal: AbortSignal, isActive?: () => boolean, contextAccess?: ContextPort, catalogDiscovery?: CatalogDiscovery, evidenceAccess?: LiveEvidencePort, evictObservationPayload?: (ref: string, checkOnly?: true) => boolean, publishFindings?: FindingPublicationPort, preflightIntent?: ControllerPreflight, externalTools?: AttemptTools, idempotencyKey?: string, permissions?: Pick<AttemptPermissions, 'request'>, interactions?: Pick<AttemptInteractions, 'request' | 'supports'>,
  *   controllerDelivery?: 'intent_text' | 'intent_mcp', controllerDecisionToolName?: string}} Invocation
  * @typedef {{kind: 'reasoning' | 'user_message' | 'tool' | 'plan' | 'finding', payload: unknown,
  *   nativeId?: string, nativeKind?: string}} ProviderActivity
@@ -75,7 +77,7 @@
  *   lookupStatus?: (query: {operationId: string, attemptId: string, profile: Profile, signal: AbortSignal}) =>
  *     Promise<Pick<ProviderResult, 'outcome' | 'dispatchCertainty'> | undefined>,
  *   cancel: (session: ProviderSession, attemptId: string) => Promise<void>,
- *   close: (session: ProviderSession) => Promise<void>
+ *   close: (session: ProviderSession) => Promise<void | {controllerBinding: string}>
  * }} ProviderPort
  *
  * @typedef {'corrupt_snapshot' | 'unsupported_version' | 'io'} SnapshotUnavailableReason
@@ -141,8 +143,8 @@
  *   permissions?: Pick<AttemptPermissions, 'request'>, newId: () => string, maxBytes: number,
  *   retainWrite?: () => () => void,
  *   receive: (toolId: string, receipt: ToolReceipt) => string}) => AttemptTools}} ToolPort
- * @typedef {'closed' | 'invalid_cursor' | 'invalid_ref' | 'invalid_offset' | 'missing' | 'payload' | 'budget' | 'native_identity_scope' | 'unknown_correlation'} LiveEvidenceUnavailableReason
- * @typedef {Pick<import('./observation.js').Observation, 'ref' | 'source' | 'completeness' | 'providerRef' | 'provenance' | 'reportedContext' | 'artifact' | 'summary' | 'native'> & {omittedMetadataFields?: string[], hasCapturedValue?: boolean, preview?:import('./directory-query.js').DirectoryPreview}} LiveEvidenceItem
+ * @typedef {'closed' | 'invalid_cursor' | 'invalid_ref' | 'invalid_offset' | 'missing' | 'payload' | 'evicted' | 'never_captured' | 'budget' | 'native_identity_scope' | 'unknown_correlation'} LiveEvidenceUnavailableReason
+ * @typedef {Pick<import('./observation.js').Observation, 'ref' | 'source' | 'completeness' | 'providerRef' | 'provenance' | 'reportedContext' | 'artifact' | 'summary' | 'native' | 'captureState'> & {omittedMetadataFields?: string[], hasCapturedValue?: boolean, preview?:import('./directory-query.js').DirectoryPreview}} LiveEvidenceItem
  * @typedef {(LiveEvidenceItem & {index:number}) | {kind:'unavailable',reason:'budget',index:number}} LiveEvidenceListItem
  * @typedef {{kind:'available',cursor:number|import('./directory-query.js').LiveQueryCursor,total:number,items:LiveEvidenceListItem[],resumeCursor:number|import('./directory-query.js').LiveQueryCursor,nextCursor?:number|import('./directory-query.js').LiveQueryCursor,scanned?:number} |
  *   {kind:'unavailable',reason:LiveEvidenceUnavailableReason}} LiveEvidenceList
@@ -168,10 +170,10 @@
  * @typedef {{kind: 'available', item: ContextItem, bytes?: Uint8Array} |
  *   {kind: 'chunk', item: ContextDirectoryItem & {provenance?: ContextItem['provenance'], artifact?: ContextItem['artifact']},
  *     format: 'utf8' | 'json' | 'binary', offset: number, totalBytes: number, base64: string, nextOffset?: number} |
- *   {kind: 'unavailable', reason: 'denied' | 'missing' | 'payload' | 'ambiguous' | 'retention' | 'budget' | 'integrity_error' | 'closed' | 'invalid_offset'}} ContextFetch
+ *   {kind: 'unavailable', reason: 'denied' | 'missing' | 'payload' | 'ambiguous' | 'retention' | 'evicted' | 'never_captured' | 'budget' | 'integrity_error' | 'closed' | 'invalid_offset'}} ContextFetch
  * @typedef {NonNullable<ContextItem['receivedSequence']>} ContextPosition
  * @typedef {Pick<ContextItem, 'source' | 'completeness' | 'attemptId' | 'receivedSequence' |
- *   'providerRef' | 'kind' | 'outputKind' | 'unavailableReason' | 'native' | 'omittedMetadataFields'> & {ref: string | ContextPosition, reportedLocation?: string, scanIndex?:number, preview?:import('./directory-query.js').DirectoryPreview}} ContextDirectoryItem
+ *   'providerRef' | 'kind' | 'outputKind' | 'unavailableReason' | 'captureState' | 'native' | 'omittedMetadataFields'> & {ref: string | ContextPosition, reportedLocation?: string, scanIndex?:number, preview?:import('./directory-query.js').DirectoryPreview}} ContextDirectoryItem
  * @typedef {number | {revision: number, index: number}} HistoryCursor
  * @typedef {{kind: 'available', cursor: {revision: number, index: number, queryKey?:string,viewKey?:string}, items: ContextDirectoryItem[], nextCursor?: {revision: number, index: number,queryKey?:string,viewKey?:string},scanned?:number} |
  *   {kind: 'unavailable', reason: 'closed' | 'invalid_cursor' | 'budget' | 'native_identity_scope' | 'unknown_correlation'}} ContextList

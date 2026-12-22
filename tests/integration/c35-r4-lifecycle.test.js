@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {setup,final} from '../fixtures/application.js';
 import {request,outcome} from '../fixtures/core.js';
 
-const action=id=>({actionId:id,kind:'delegate',profileId:'primary',
+const action=id=>({actionId:id,kind:'delegate',roleId:'fixture-worker',profileId:'primary',
   objective:'Authorized work',expectedResult:'Evidence',contextRefs:[],dependsOn:[]});
 
 test('CW4-02 prior withdrawn unattempted Action cannot become a later explicit wait target', {timeout:15000},async()=>{

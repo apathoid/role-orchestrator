@@ -13,7 +13,7 @@ test('the model keeps a requested post-change check unverified with only a histo
     await writeFile(file, 'before');
     const required = 'Run the check after editing target.txt.';
     const edit = {
-      kind: 'delegate', actionId: 'edit', profileId: 'primary', objective: 'Update target.txt', expectedResult: 'Change report',
+      kind: 'delegate', roleId: 'fixture-worker', actionId: 'edit', profileId: 'primary', objective: 'Update target.txt', expectedResult: 'Change report',
       contextRefs: [], dependsOn: [],
     };
     let beforeRef;

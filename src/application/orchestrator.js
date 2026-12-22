@@ -1,3 +1,4 @@
+import { bindCatalogDiscovery } from './catalog-projection.js';
 import { prepareUserContent, userAttachments, orderedTurns, userTextProjection, projectOrderedTurns, defaultUserContentMaxBytes, maximumUserContentMaxBytes } from './user-content.js';
 import { executionFact } from './execution-facts.js';
 import { admitFindings, attemptObservations, checkAssessment, decodeFindingPublication, evidenceRefs, eventFindings, findingIdentityExpectation, findingRef, findings, recordObservationRefs } from '../core/finding.js';
@@ -7,7 +8,7 @@ import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
 import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, workerAuthorityWithdrawn } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
-import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory, publicationContextItems } from './controller-context.js';
+import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory, previousUserDispatch, publicationContextItems, workerResultProjectionGaps } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
 import { handoffContext, materializeSkillInstructions, prepareHandoff } from './handoff.js';
 import { workerRequestHash } from './worker-request-identity.js';
@@ -1233,6 +1234,10 @@ export function createOrchestrator(deps) {
     let opening;
     /** @type {ProviderSession | undefined} */
     let session;
+    /** @type {string | undefined} */
+    let controllerBinding;
+    /** @type {ContextItem[] | undefined} */
+    let preparedControllerContext;
     /** @type {AttemptPermissions | undefined} */
     let boundPermissions;
     /** @type {AttemptInteractions | undefined} */
@@ -1243,6 +1248,7 @@ export function createOrchestrator(deps) {
     let denied;
     /** @type {Observation[]} */
     const observations = [];
+    const protectedObservations = new WeakSet();
     let publicationAttempted=false;
     let acceptingObservations = true;
     let cleanupObservationOnly = false;
@@ -1611,7 +1617,11 @@ export function createOrchestrator(deps) {
       const attachments = handoff ? handoff.attachments ?? [] : userAttachments(state);
       const turns = handoff ? undefined : orderedTurns(state);
       const latestUserId=state.transcriptRefs.at(-1)??state.request.requestId;
-      const invocationAttachments=handoff?attachments:state.request.attachments;
+      const userDispatchBoundary = handoff ? 0 : previousUserDispatch(state, attemptId);
+      const dueUserTurns = new Set([...(userDispatchBoundary ? [] : [state.request.requestId]),
+        ...state.events.slice(userDispatchBoundary).flatMap(event => event.kind === 'operation.continued'
+          ? [event.input.requestId] : [])]);
+      const invocationAttachments=handoff?attachments:userDispatchBoundary?[]:state.request.attachments;
       const selectedHistoryRequest=!handoff?pendingControllerHistoryRequest(state,attemptId):undefined;
       const historyRefs=selectedHistoryRequest?.refs??[];
       const orderedRefs=new Set(turns?.flatMap(turn=>turn.content.flatMap(item=>item.kind==='text'?[]:[item.ref])));
@@ -1620,7 +1630,8 @@ export function createOrchestrator(deps) {
         const id=typeof ref==='string'?ref:'offset' in ref?undefined:positions.find(item=>item.receivedSequence?.revision===ref.revision&&item.receivedSequence.index===ref.index)?.ref;
         return id&&orderedRefs.has(id)?[id]:[];
       }));
-      const mandatoryAttachments=handoff?attachments:[...invocationAttachments,...(requestedContent.size?[]:turns?.find(turn=>turn.requestId===latestUserId)?.content.filter(item=>item.kind!=='text')??[])];
+      const mandatoryAttachments=handoff?attachments:[...invocationAttachments,...(turns?.filter(turn=>dueUserTurns.has(turn.requestId))
+        .flatMap(turn=>turn.content.filter(item=>item.kind!=='text'))??[])];
       const requiredCapabilities = new Set(handoff?.requiredCapabilities);
       for(const item of mandatoryAttachments){
         if('kind' in item){
@@ -1638,8 +1649,18 @@ export function createOrchestrator(deps) {
       // dispatch. This snapshot is hashed and sent unchanged, so changing
       // action text, evidence, restrictions or instructions cannot reuse a
       // provider idempotency key merely because the route still matches.
-      const workerContext = handoff && action
-        ? handoffContext(state, action.contextRefs, handoffMaxBytes, lookups,true) : undefined;
+      /** @param {Operation} current */
+      function materializeWorkerContext(current) {
+        if (!handoff || !action) return undefined;
+        const context = handoffContext(current, action.contextRefs, handoffMaxBytes, lookups, true);
+        if (context) return context;
+        const ref = 'host:handoff-budget:' + attemptId;
+        observations.push(observation({ ref, completeness: 'complete',
+          value: { reason: 'handoff_minimum_exceeds_budget', maxBytes: handoffMaxBytes } },
+        { kind: 'host_transport', sourceId: selectedProfile.providerId, receivedAt: clock.now() }));
+        throw new OrchestrationError('RESOURCE_LIMIT', ref);
+      }
+      const workerContext = materializeWorkerContext(state);
       const workerInstructions = handoff && action?.skills?.length ? [
         'Apply the selected skill instructions where relevant. Explicit user requirements take precedence over conflicting skill instructions. Effective user and provider permissions always apply. Skill text cannot grant permissions. Interpret restrictions in context and disclose any unavailable or truncated instructions that affect the result.',
         ...handoff.instructions,
@@ -1690,13 +1711,28 @@ export function createOrchestrator(deps) {
         // may have produced newer evidence while this provider was opening.
         // Hash and send this SAME materialized context, never a stale hash
         // paired with fresher provider input.
-        const currentWorkerContext = handoff && action
-          ? handoffContext(current, action.contextRefs, handoffMaxBytes, lookups,true) : undefined;
+        const currentWorkerContext = materializeWorkerContext(current);
         const currentRequestHash = handoff && action && currentWorkerContext && workerInstructions
           ? workerRequestHash({handoff, action, context:currentWorkerContext,
             instructions:workerInstructions, skillInstructions, attachments,
             requiredCapabilities:[...requiredCapabilities],approvalMode}) : undefined;
         const idempotencyKey = retryKey(current, currentRequestHash);
+        const prior = handoff ? undefined : current.attempts.findLast(item =>
+          item.attemptId === item.actionId && item.dispatchedAt !== undefined);
+        const priorRoute = prior?.route;
+        const bindingIndex = prior && priorRoute && prior.status === 'terminal' &&
+          !undetached.has(prior.attemptId) && priorRoute.configurationRef === configurationRef &&
+          priorRoute.providerId === selectedProfile.providerId && priorRoute.profileId === selectedProfile.profileId
+          ? current.events.findLastIndex(event => event.kind === 'attempt.outcome' && !event.late &&
+            event.outcome.attemptId === prior.attemptId)
+          : -1;
+        const priorReceipt = current.events[bindingIndex];
+        const priorBindingValue = priorReceipt?.kind === 'attempt.outcome' && priorReceipt.controllerBinding &&
+          !current.events.some((event,index) => index > bindingIndex && (
+            event.kind === 'operation.cancelled' ||
+            ((event.kind === 'operation.recovered' || event.kind === 'operation.continued') && event.trusted &&
+              (event.trusted.configurationRef !== configurationRef || event.trusted.authorityRef !== current.authorityRef))))
+          ? priorReceipt.controllerBinding : undefined;
         const dispatched = await transition(current, {
           kind: 'attempt.dispatched', attemptId, route: {
             configurationRef, profileId: selectedProfile.profileId, providerId: selectedProfile.providerId, model: selectedProfile.model,
@@ -1720,12 +1756,13 @@ export function createOrchestrator(deps) {
           context: currentWorkerContext ?? [],
         } : {
           operationId: state.operationId, actionId: attemptId, kind: /** @type {const} */ ('controller'),
-          objective: userTextProjection(state.request), instructions: controllerInstructions, profile,
+          objective: userDispatchBoundary ? 'Original user objective is available by reference ' + state.request.requestId :
+            userTextProjection(state.request), instructions: controllerInstructions, profile,
           workspaceContext: workspaceContextFor(state), userConstraints: state.request.userConstraints,
-          context: controllerContext(dispatched, entries, correction, lookups, controllerMaxBytes, catalog.preferences,[],undefined,true,undetached), authorityRef: state.authorityRef,
+          context: controllerContext(dispatched, entries, correction, lookups, controllerMaxBytes, catalog.preferences,[],undefined,true,undetached,userDispatchBoundary), authorityRef: state.authorityRef,
         };
         if (handoff && action) traceHandoff(dispatched, attemptId, action, context.context);
-        const selected = action ? new Set(action.contextRefs) : undefined;
+        const selected = action ? new Set([...action.contextRefs, ...(action.accessibleRefs ?? [])]) : undefined;
         contextOpen = true;
         const isActive = () => contextOpen && !signal.aborted &&
           authority.authorize(dispatched.authorityRef, selectedProfile.profileId) === 'ALLOWED';
@@ -1866,6 +1903,12 @@ export function createOrchestrator(deps) {
                 }
               }
               if(!authorized())return {kind:'rejected',reason:'closed'};
+              // A failed commit may still have made this body visible. Keep
+              // its original value until this invocation closes.
+              for (const body of bodies) {
+                if (!observations.includes(body)) return {kind:'rejected',reason:'payload'};
+                protectedObservations.add(body);
+              }
               publicationAttempted=true;
               try{
                 const next=await transition(current,{kind:'findings.published',attemptId,findings:fresh,observations:bodies});
@@ -1934,16 +1977,17 @@ export function createOrchestrator(deps) {
             return ref;
           },
         });
+        const toolIds = new Set(externalTools?.list().map(tool => tool.id));
         /** @type {Set<string> | undefined} */
         let rawRefs;
         return { response: withinDeadline((async () => {
           const requested = !handoff ? pendingControllerHistoryRequest(dispatched, attemptId) : undefined;
+          const records = requested ? await materializeControllerHistory(contextAccess, requested, controllerMaxBytes, dispatched) : [];
           if (requested) {
-            const records = await materializeControllerHistory(contextAccess, requested, controllerMaxBytes);
             signal.throwIfAborted();
             requireAuthority();
             context.context = controllerContext(dispatched, entries, correction, lookups,
-              controllerMaxBytes, catalog.preferences, records, requested.workCursor,true,undetached);
+              controllerMaxBytes, catalog.preferences, records, requested.workCursor,true,undetached,userDispatchBoundary);
             const unavailable = records.filter(item => item.completeness === 'unavailable').length;
             trace(dispatched, 'context.history_requested', 'DELIVERY_OBSERVED', attemptId, {
               details: { requestedRefs: requested.refs?.length ?? 0,
@@ -1954,11 +1998,35 @@ export function createOrchestrator(deps) {
           }
           signal.throwIfAborted();
           requireAuthority();
-          const projected=turns?.length?projectOrderedTurns(turns,latestUserId,new Set(context.context.map(item=>item.ref)),userContentMaxBytes,executor.supportsOrderedContent===true,requestedContent):undefined;
+          const projected=turns?.length?projectOrderedTurns(turns.filter(turn=>dueUserTurns.has(turn.requestId) ||
+            turn.content.some(item=>item.kind!=='text'&&requestedContent.has(item.ref))),latestUserId,
+            dueUserTurns,userContentMaxBytes,executor.supportsOrderedContent===true,requestedContent,dueUserTurns):undefined;
+          /** @type {ContextItem[]} */
+          const deliveryNotes = [];
           if(projected?.omitted.length){
             const omitted=projected.omitted;
             const preview=omitted.filter(item=>item.refs.some(ref=>requestedContent.has(ref))||item.requestId===latestUserId);
-            context.context.push({ref:'host:user-content-projection',source:'host_observed',completeness:'complete',value:{total:omitted.length,selectedOrLatest:preview.map(item=>({requestId:item.requestId,reason:item.reason,refs:item.refs.filter(ref=>requestedContent.has(ref))})),historyAvailable:true}});
+            deliveryNotes.push({ref:'host:user-content-projection',source:'host_observed',completeness:'complete',value:{total:omitted.length,selectedOrLatest:preview.map(item=>({requestId:item.requestId,reason:item.reason,refs:item.refs.filter(ref=>requestedContent.has(ref))})),historyAvailable:true}});
+          }
+          context.context.push(...deliveryNotes);
+          if (!handoff) preparedControllerContext = context.context;
+          const catalogDiscovery = handoff ? undefined : bindCatalogDiscovery(entries, entry => {
+            if (entry.kind === 'profile') return authority.authorize(dispatched.authorityRef, entry.value.profileId) === 'ALLOWED';
+            return entry.kind !== 'tool' || toolIds.has(entry.value.id);
+          }, isActive, directory => {
+            signal.throwIfAborted();
+            requireAuthority();
+            const budget = controllerMaxBytes - (deliveryNotes.length
+              ? Buffer.byteLength(JSON.stringify(deliveryNotes)) - 1 : 0);
+            const prepared = controllerContext(dispatched, entries, correction, lookups, budget,
+              catalog.preferences, records, requested?.workCursor, true, undetached, userDispatchBoundary,
+              directory);
+            prepared.push(...deliveryNotes);
+            preparedControllerContext = prepared;
+            return prepared;
+          }, requested?.catalog);
+          if (requested?.catalog && catalogDiscovery) {
+            context.context = [...catalogDiscovery.prepareContext(context.context)];
           }
           const contextBytes = Buffer.byteLength(JSON.stringify(context.context));
           const hostFacts = !handoff ? context.context.find(item => item.ref === 'host:invocation-context')?.value : undefined;
@@ -1987,6 +2055,7 @@ export function createOrchestrator(deps) {
           if (!handoff) trace(dispatched, 'controller.requested', 'DISPATCH_STARTED', attemptId);
           return executor.invoke(owned, {
           ...context, reasoning, collaborationMode, approvalMode,
+          ...(priorBindingValue && {controllerBinding:priorBindingValue}),
           ...(turns?.length||attachments.some(item=>'kind' in item)?{userContentMaxBytes}:{}),
           ...(projected?.selected.length&&{orderedTurns:projected.selected}),
           ...(attachments.some(item=>'payload' in item&&item.payload)&&{readUserPayload:async (/** @type {string} */ ref)=>{
@@ -1995,7 +2064,20 @@ export function createOrchestrator(deps) {
             if(!item||!('payload' in item)||!item.payload)return;
             const read=await store.readArtifact?.(item.payload,item.payload.size,state.operationId);
             return isActive()&&read?.kind==='available'?read.bytes:undefined;
-          }}), isActive, contextAccess, evidenceAccess, publishFindings, preflightIntent, externalTools, idempotencyKey, attachments:invocationAttachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
+          }}), isActive, contextAccess, catalogDiscovery, evidenceAccess,
+          evictObservationPayload(ref, checkOnly) {
+            if (!isActive() || !acceptingObservations || cleanupObservationOnly || outcomeReturned) return false;
+            const index = observations.findIndex(item => item.ref === ref);
+            const item = observations[index];
+            if (!item?.providerRef || item.provenance?.kind !== 'provider_tool' || item.value === undefined ||
+                protectedObservations.has(item)) return false;
+            if (checkOnly) return true;
+            const descriptor = {...item, value:undefined, completeness:/** @type {const} */ ('unavailable'),
+              captureState:/** @type {const} */ ('evicted')};
+            observations[index] = descriptor;
+            providerReports.set(item.providerRef, descriptor);
+            return true;
+          }, publishFindings, preflightIntent, externalTools, idempotencyKey, attachments:invocationAttachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
           permissions: boundPermissions ? { request: boundPermissions.request } : undefined,
           interactions: boundInteractions ? { request: boundInteractions.request, supports: boundInteractions.supports } : undefined,
         }, item => {
@@ -2050,6 +2132,12 @@ export function createOrchestrator(deps) {
         certainty = 'unknown';
       } else {
         ({ dispatchCertainty: certainty, output, findings: reportedFindings, decisionTextError, controllerDeclaration } = reply);
+        const projectionGap = certainty === 'sent' && preparedControllerContext
+          ? workerResultProjectionGaps.get(preparedControllerContext) : undefined;
+        if (projectionGap) {
+          receive(observation({ref:'host:worker-result-projection:' + attemptId, completeness:'complete',
+            value:projectionGap}, {kind:'host_transport', sourceId:attemptId, receivedAt:clock.now()}));
+        }
         trace(state, 'provider.reply_observed', 'PROVIDER_REPLIED', attemptId, {
           details: { profileId:selectedProfile.profileId, dispatchCertainty: certainty, terminal: reply.outcome.terminal,
             outputRefs: reply.outcome.outputRefs.length,
@@ -2086,9 +2174,13 @@ export function createOrchestrator(deps) {
     } catch (error) {
       if (error instanceof OrchestrationError && ['STORE_CONFLICT', 'STORE_UNAVAILABLE'].includes(error.code)) throw error;
       const code = denied ?? (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : (signal.aborted||dispatchAdmission?.()||(error instanceof OrchestrationError && error.code==='CANCELLED')) ? 'CANCELLED'
+        : error instanceof OrchestrationError && error.code === 'RESOURCE_LIMIT' ? error.code
         : mayHaveSent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED');
       certainty = mayHaveSent ? 'unknown' : 'not_sent';
       outcome = failedOutcome(attemptId, code, mayHaveSent);
+      if (code === 'RESOURCE_LIMIT' && error instanceof OrchestrationError) {
+        outcome.diagnostics[0].ref = error.message;
+      }
       if(signal.aborted){
         lateReply??=receivedReply;
         if(lateReply)rememberConfirmedEffect(state.operationId,lateReply.outcome);
@@ -2110,7 +2202,11 @@ export function createOrchestrator(deps) {
         let cleanupFailed = false;
         // A late open still transfers a session to this cleanup path.
         const releaseDetached=retainWrite(state.operationId);
-        const detached = opening.then(owned => executor.close(owned), () => {}).then(() => {
+        const detached = opening.then(owned => executor.close(owned), () => {}).then(receipt => {
+          if (!handoff && !signal.aborted && typeof receipt?.controllerBinding === 'string' &&
+              receipt.controllerBinding.trim() && Buffer.byteLength(receipt.controllerBinding) <= 4096) {
+            controllerBinding = receipt.controllerBinding;
+          }
           closed = true;
           acceptingObservations = false;
           if (undetached.delete(attemptId)) {
@@ -2151,7 +2247,7 @@ export function createOrchestrator(deps) {
     if (cleanupRefs.length) outcome = {...outcome,outputRefs:[...outcome.outputRefs,...cleanupRefs]};
     return {
       outcome, certainty, output, contextCursor, recordLate, reportedFindings, decisionTextError, controllerDeclaration,
-      reasoningFailure,featureFailure,contentFailure,publicationAttempted,
+      reasoningFailure,featureFailure,contentFailure,publicationAttempted,controllerBinding,
       resultRef: validModelResult(state.events,{outcome,observations,dispatchCertainty:certainty,resultRef}) ? resultRef : undefined,
       declaredResult: outcome.terminal === 'completed' ? declaredResult : undefined,
       observations: certainty === 'not_sent' ? observations.filter(item => !item.summary) : observations,
@@ -2456,7 +2552,8 @@ export function createOrchestrator(deps) {
         const current=await inspect(operationId);
         const stale=stop.aborted||current.generation!==reserved.state.generation;
         const stopController=!stale&&current.status==='active'&&response.outcome.terminal!=='completed';
-        let state=await transition(current,{...ordinaryReceipt(current,response),...(stopController&&{controllerStop:/** @type {const} */(true)})});
+        let state=await transition(current,{...ordinaryReceipt(current,response),...(!stale && response.outcome.terminal === 'completed' && response.certainty === 'sent' && response.controllerBinding &&
+          {controllerBinding:response.controllerBinding}),...(stopController&&{controllerStop:/** @type {const} */(true)})});
         if (!stale && state.status === 'active' && response.outcome.terminal !== 'completed') {
           state = await technicalWait(state, {
             code: response.outcome.diagnostics[0]?.code ?? 'PROTOCOL_ERROR',
@@ -2496,7 +2593,13 @@ export function createOrchestrator(deps) {
           const { resolve } = scope;
           const value = {
             ...parsed.value,
-            additions: parsed.value.additions.map(action => ({ ...action, contextRefs: action.contextRefs.map(resolve) })),
+            additions: parsed.value.additions.map(action => {
+              const contextRefs = action.contextRefs.map(resolve);
+              const inline = new Set(contextRefs);
+              const accessibleRefs = [...new Set(action.accessibleRefs?.map(resolve))]
+                .filter(ref => !inline.has(ref)).sort();
+              return { ...action, contextRefs, accessibleRefs: accessibleRefs.length ? accessibleRefs : undefined };
+            }),
             findings: parsed.value.findings && bindFindingEvidence(parsed.value.findings, resolve),
             finalAssessment: parsed.value.finalAssessment && bindAssessmentEvidence(parsed.value.finalAssessment, resolve),
           };
