@@ -674,6 +674,116 @@ Synthetic regression source: `tests/integration/c16-controller-reliability.test.
 | A282 | R04,R08,R11,R12,R18,R20,R24 | C35: Correct identity and one-to-many correlation with no hook/metadata, aliases, legacy or repeated IDs; native work unaffected. | PARTIAL — engineering checkpoint ff3593ba PASS; individual/native gaps retained (R35) |
 | A283 | R04,R08,R11,R12,R16,R18,R20,R24 | C35: Reduce proven RO retrieval mirror self-noise in ordinary discovery/context without mandatory filters; no name/payload inference, preserve original records/ref/fetch/positions/diagnostics and explicit inclusion; ambiguous origin retained. | OPEN — no proven mirror correlation; positive discovery verified, native UNVERIFIED |
 | A284 | R02,R03,R07,R08,R11,R12,R16,R18,R19,R20,R24,R31 | C35: Self-noise reduction measured via repeated actual bridge calls; source records, external/native name collisions, errors, permissions and publication/decision receipts unaffected; no extra inference or ordinary I/O. | OPEN — no proven mirror correlation; positive discovery verified, native UNVERIFIED |
+| A285 | R11,R16,R21,R31 | C36 — Baseline and candidate use identical inputs and receiving boundaries. F36-01–12 have provenance, actual results and explicit reproduction gaps. | I/E UNVERIFIED |
+| A286 | R11,R16,R24,R27 | C36 — The next Controller sees known history loss after capture saturation. No completeness claim for unobserved data. | C/I/E UNVERIFIED |
+| A287 | R11,R12,R24 | C36 — Distinguish missing capture, eviction, partial capture, excerpt, omitted delivery and unavailable original in list and fetch. | U/C UNVERIFIED |
+| A288 | R08,R11,R12,R20 | C36 — Historical and live coverage remain scoped and bounded across eviction, page continuation, stable refs and in-flight publication. | C/I UNVERIFIED |
+| A289 | R08,R11,R14,R19,R23 | C36 — History pressure preserves the independent final result, permissions, cancellation, progress and repeated-call correlation. | C/I UNVERIFIED |
+| A290 | R11,R16,R22,R23,R31 | C36 — Compare equal-budget retention variants and artifact trade-offs. FIFO retains recent eligible payloads without flushing for an impossible item, mutating committed refs or hiding retained buffers. | I/E UNVERIFIED |
+| A291 | R03,R04,R17,R32 | C36 — Only registered profiles allowed by the explicit Worker role can be selected. Empty grants yield no eligible profile. | U/C UNVERIFIED |
+| A292 | R04,R08,R17,R24 | C36 — A missing role or profile and a disallowed pair cause zero provider calls for that action with precise reasons. | C/I UNVERIFIED |
+| A293 | R05,R08,R15,R17 | C36 — Recovery, retry and queued dispatch recheck current eligibility after configuration change. | I/E UNVERIFIED |
+| A294 | R02,R03,R07,R32 | C36 — Controller chooses any eligible combination and effort or answers directly. No substitution or restriction of native roles. | U/E UNVERIFIED |
+| A295 | R03,R16,R20 | C36 — When discovery works, show purpose and accurate authorized counts without recurring full catalog or availability claims. | C/E UNVERIFIED |
+| A296 | R03,R04,R16,R20 | C36 — One catalog_list request resolves multiple categories and typed entries with summary/full, deterministic paging and explicit overflow. | C/I UNVERIFIED |
+| A297 | R08,R17,R20 | C36 — Catalog pages, counts and errors reveal no secrets, hidden commands, unauthorized resources or unrequested skill bodies. | C/I UNVERIFIED |
+| A298 | R03,R04,R18 | C36 — A no-MCP Controller can delegate from compact valid pairs on its first turn and request omitted entries on overflow. | E/N UNVERIFIED |
+| A299 | R04,R08,R11 | C36 — contextRefs controls inline selection and retrieval. accessibleRefs adds scoped retrieval only. Acknowledged own publications remain usable. | U/C UNVERIFIED |
+| A300 | R04,R08,R20 | C36 — No access escalation via alias, cursor, related record, support, nested ref, artifact or stale grant. | C/I UNVERIFIED |
+| A301 | R04,R08,R18 | C36 — Missing retrieval is visible and never implicitly expands a Worker's authorization or inline content. | C/E UNVERIFIED |
+| A302 | R01,R04,R16 | C36 — Entire serialized Worker context fits handoffMaxBytes including user records, envelopes, technical facts and omission notices. | C/I UNVERIFIED |
+| A303 | R04,R11,R16,R24 | C36 — Bounded technical state retains counts and visibility of unresolved attempts, failures and uncertain effects at scale. | U/I UNVERIFIED |
+| A304 | R04,R16,R24 | C36 — Test exact byte boundaries, escaped Unicode, long IDs and impossible minimum with a scoped pre-dispatch failure. | U/C UNVERIFIED |
+| A305 | R04,R05,R15 | C36 — Retry and duplicate identities distinguish changed assignments, selection and effective scope while respecting canonical aliases. | I/E UNVERIFIED |
+| A306 | R04,R06,R11 | C36 — Next eligible Controller receives new Worker results within budget, with status, provenance and explicit gaps. | I/E UNVERIFIED |
+| A307 | R04,R11,R16 | C36 — Repeated turns omit previously delivered full report bodies unless explicitly selected or technically due. Compare actual payload bytes. | I/E UNVERIFIED |
+| A308 | R06,R11,R12,R15 | C36 — Late, partial and skipped reports stay discoverable via WorkMap and history across later receipts, restart and session loss. | I/E UNVERIFIED |
+| A309 | R01,R11,R28 | C36 — Initial user body appears once across objective, history, ordered blocks and actual wire presentation. | C/E UNVERIFIED |
+| A310 | R01,R11,R28 | C36 — Each new message reaches the first handling Controller intact. Earlier originals are addressable and identical inputs remain distinct. | C/E UNVERIFIED |
+| A311 | R01,R05,R08,R19 | C36 — Chronology, request identity, selected skills, ordered attachment provenance and permissions survive repeated selection and recovery. | I/E UNVERIFIED |
+| A312 | R03,R07,R20,R33 | C36 — ro_help gives current role- and capability-specific guidance. Core completion remains possible without help. | C/E UNVERIFIED |
+| A313 | R08,R16,R20 | C36 — Multi-topic read is bounded and side-effect free. Test unknown topics, collisions, pagination and no implicit publication. | C/I UNVERIFIED |
+| A314 | R03,R20,R29 | C36 — Prompt, tool descriptions and help share contract fragments and stay consistent with schemas and runtime availability. | U/C UNVERIFIED |
+| A315 | R11,R18,R23 | C36 — Supported successive Controller Invocations in one Operation reuse one compatible native session across separate processes. | C/I/N UNVERIFIED |
+| A316 | R15,R18,R23 | C36 — Restart restores the authorized binding when supported. A fresh-only provider still works. | I/N UNVERIFIED |
+| A317 | R05,R08,R11,R19,R24 | C36 — Replay cannot cause live evidence, Activity, final output, Decisions, grants, Findings or repeated tool effects. | C/I UNVERIFIED |
+| A318 | R08,R18,R20,R23 | C36 — A fresh MCP endpoint works for the current Invocation only. Old credentials, pending requests and stale tool sets confer no access. | C/I/N UNVERIFIED |
+| A319 | R08,R17,R18,R32,R33 | C36 — Model, mode and reasoning changes take effect or report specific refusal. No silent execution under old settings. | C/E/N UNVERIFIED |
+| A320 | R11,R12,R15,R18 | C36 — Native session loss preserves scoped knowledge and the ability to continue safely from RO history. | E/N UNVERIFIED |
+| A321 | R11,R19,R21,R23 | C36 — Reused native session IDs remain correlated with their own Operation, attempt and provider scope. | C/I UNVERIFIED |
+| A322 | R11,R15,R24 | C36 — Delivery decisions use confirmed technical facts. Reservation, packing, resume and model cursor cannot independently establish transmission. | U/I UNVERIFIED |
+| A323 | R05,R14,R15,R22,R23 | C36 — Stop, cancellation during negotiation, crash, late outcome and ambiguous send preserve withdrawal, cleanup and no automatic replay. | I/E UNVERIFIED |
+| A324 | R02,R03,R16,R20,R31 | C36 — Compare full, deduplicated and help-based instructions for correct completion, discovery and end-to-end cost. Reject unsupported reductions. | E/N UNVERIFIED |
+| A325 | R16,R23,R25,R29,R30,R31 | C36 — Report exact regression, resource, comparative, package, PTY and Nix results with limitations. | I/E UNVERIFIED |
+| A326 | R18,R19,R27,R31 | C36 — Record N36-01–21 by version and evidence. Verify five successful push workflows on the exact final implementation SHA. | E/N UNVERIFIED |
+| A327 | R11,R18,R19 | C36 — Handle supported ACP compaction notifications with attributed lifecycle and optional summary. | C/I/N UNVERIFIED |
+| A328 | R07,R11,R18 | C36 — Absence of compaction capability or events leaves ordinary execution and retrieval usable. | C/E UNVERIFIED |
+| A329 | R05,R11,R19 | C36 — Loaded historical events cannot generate new compaction activity for the current Invocation. | C/I UNVERIFIED |
+| A330 | R01,R05,R15,R28 | C36 — Automatic user delivery occurs once in normal execution. Proven not_sent remains due and ambiguous sends are never blindly replayed. | I/E UNVERIFIED |
+| A331 | R01,R11,R12,R18 | C36 — After loss, compaction, restart or provider switch the original remains explicitly retrievable without automatic full repetition. | E/N UNVERIFIED |
+| A332 | R01,R08,R11 | C36 — Historical recordKind=user selects original messages only, preserving source filters, query binding, current scope and existing live semantics. | C/I UNVERIFIED |
+| A333 | R03,R11,R13 | C36 — No host inference about model memory or task relevance determines delivery, invalidation, completion or retry. | U/E UNVERIFIED |
+| A334 | R03,R11,R12,R24 | C36 — Fresh context contains the current completion contract, technical limitations, addresses and a functioning recovery path. | E/N UNVERIFIED |
+| A335 | R03,R11,R16 | C36 — Self-describing counts, refs and availability require no duplicate field legend. Test interpretation through actual selection. | C/E UNVERIFIED |
+| A336 | R11,R16,R23 | C36 — Measure added bytes, traversals, serialization and retention across long histories. No unbounded duplicate technical ledger. | I/E UNVERIFIED |
+| A337 | R03,R05,R06,R33 | C36 — Wait plus context and optional effort binds once to the next eligible turn. No implicit trigger or immediate continue plus wait. | U/I UNVERIFIED |
+| A338 | R03,R11,R12,R33 | C36 — A fresh no-MCP Controller can explicitly reselect previously delivered input without a refs-only cycle or automatic retry. | E UNVERIFIED |
+| A339 | R01,R11,R16 | C36 — A selected 70,000-byte original fitting the Controller budget reaches one requested turn despite a 65,536-byte fetch limit. Test smaller budgets and exact byte continuation. | C/E UNVERIFIED |
+| A340 | R03,R04,R05,R06 | C36 — A disallowed pair, unavailable or failed Worker leaves valid siblings runnable, dependencies respected and replanning with the Controller. | I/E UNVERIFIED |
+| A341 | R04,R05,R24 | C36 — Missing role on a recognizable Worker action yields an isolated failure. Malformed envelope and ambiguous graph checks remain. | U/E UNVERIFIED |
+| A342 | R04,R16,R23 | C36 — Bound temporary handoff allocation and serialization work through 10,000 attempts, including impossible minimum and large selected records. | I UNVERIFIED |
+| A343 | R04,R08,R11 | C36 — Omitted or forbidden records cannot leak through totals, coverage, previews, cursors, timing of grant changes or related identities. | C/I UNVERIFIED |
+| A344 | R14,R23,R26 | C36 — A Decision preceding actual detachment cannot authorize overlapping use of that session. Waiting is cancellable and unrelated work advances. | I/E UNVERIFIED |
+| A345 | R08,R15,R17,R23 | C36 — Incompatible provider scope, switch back and late previous completion cannot resurrect a stale binding or cross Operations. | I/E UNVERIFIED |
+| A346 | R03,R18,R20 | C36 — Actual discovery and successful current tool execution are verified separately. Configuration alone never proves discoverability. | C/I UNVERIFIED |
+| A347 | R05,R08,R19,R23 | C36 — Reused ACP and MCP request IDs across generations cannot cross-grant permission, duplicate admission or corrupt current results. | C/I UNVERIFIED |
+| A348 | R14,R23,R26 | C36 — Slow preparation does not block the coordinator, cancellation or other Operations. Exercise timeout and failed cleanup. | I/E UNVERIFIED |
+| A349 | R05,R06,R08,R15 | C36 — Exactly one negotiated projection uses the reserved snapshot with a final authority check. Later journal changes remain due. | I/E UNVERIFIED |
+| A350 | R11,R18,R19 | C36 — Compaction updates respect patch, clear, chunk and replacement semantics, absent summaries, interruption and unknown events. | C/I UNVERIFIED |
+| A351 | R08,R19,R21,R26 | C36 — One outer ACP chat multiplexes independent native sessions without conflating IDs, lifecycle, progress, compaction or usage. | I/N UNVERIFIED |
+| A352 | R07,R08,R20 | C36 — Native unregistered skills, files, scripts, tools and subagents remain usable with normal provider permissions. | E/N UNVERIFIED |
+| A353 | R09,R10,R11 | C36 — Mutable workspace, absent Git and no-workspace requests cause no fingerprint checks, forced reset, invalidation or new gate. | E/N UNVERIFIED |
+| A354 | R10,R17,R18,R29,R30 | C36 — New runtime paths use portable APIs and provider-neutral contracts. Exercise distinct path conventions and non-shell execution. | C/I UNVERIFIED |
+| A355 | R02,R07,R16,R18,R31 | C36 — Compare direct native execution with matched baseline, optimized fresh and continued variants. Report quality, cost and capability differences. | E/N UNVERIFIED |
+| A356 | R02,R03,R13,R16 | C36 — Simple direct answer completes in one Controller call with zero compulsory Workers, help, discovery, publication, continuation or extra inference. | E/N UNVERIFIED |
+
+C36 [implementation scope](../docs/roadmap/C36_NATIVE_CONTROLLER_CONTINUITY.md) extends R01–R33. A285–A356 are planned. Historical statuses remain tied to their tested revisions. For C36, A309–A311 and A330–A339 refine the earlier automatic presentation rules in A123, A176 and A261 while preserving provenance, original access and mandatory first delivery. Track [native evidence](../docs/roadmap/NATIVE_ACCEPTANCE.md#c36-native-acceptance) independently.
+
+| Requirement | Additional C36 scenarios |
+|---|---|
+| `R01` | A302, A309, A310, A311, A330, A331, A332, A339 |
+| `R02` | A294, A324, A355, A356 |
+| `R03` | A291, A294, A295, A296, A298, A312, A314, A324, A333, A334, A335, A337, A338, A340, A346, A356 |
+| `R04` | A291, A292, A296, A298, A299, A300, A301, A302, A303, A304, A305, A306, A307, A340, A341, A342, A343 |
+| `R05` | A293, A305, A311, A317, A323, A329, A330, A337, A340, A341, A347, A349 |
+| `R06` | A306, A308, A337, A340, A349 |
+| `R07` | A294, A312, A328, A352, A355 |
+| `R08` | A288, A289, A292, A293, A297, A299, A300, A301, A311, A313, A317, A318, A319, A332, A343, A345, A347, A349, A351, A352 |
+| `R09` | A353 |
+| `R10` | A353, A354 |
+| `R11` | A285, A286, A287, A288, A289, A290, A299, A303, A306, A307, A308, A309, A310, A315, A317, A320, A321, A322, A327, A328, A329, A331, A332, A333, A334, A335, A336, A338, A339, A343, A350, A353 |
+| `R12` | A287, A288, A308, A320, A331, A334, A338 |
+| `R13` | A333, A356 |
+| `R14` | A289, A323, A344, A348 |
+| `R15` | A293, A305, A308, A316, A320, A322, A323, A330, A345, A349 |
+| `R16` | A285, A286, A290, A295, A296, A302, A303, A304, A307, A313, A324, A325, A335, A336, A339, A342, A355, A356 |
+| `R17` | A291, A292, A293, A297, A319, A345, A354 |
+| `R18` | A298, A301, A315, A316, A318, A319, A320, A326, A327, A328, A331, A346, A350, A354, A355 |
+| `R19` | A289, A311, A317, A321, A326, A327, A329, A347, A350, A351 |
+| `R20` | A288, A295, A296, A297, A300, A312, A313, A314, A318, A324, A346, A352 |
+| `R21` | A285, A321, A351 |
+| `R22` | A290, A323 |
+| `R23` | A289, A290, A315, A316, A318, A321, A323, A325, A336, A342, A344, A345, A347, A348 |
+| `R24` | A286, A287, A292, A303, A304, A317, A322, A334, A341 |
+| `R25` | A325 |
+| `R26` | A344, A348, A351 |
+| `R27` | A286, A326 |
+| `R28` | A309, A310, A330 |
+| `R29` | A314, A325, A354 |
+| `R30` | A325, A354 |
+| `R31` | A285, A290, A324, A325, A326, A355 |
+| `R32` | A291, A294, A319 |
+| `R33` | A312, A319, A337, A338 |
 
 C35 approved scope: [detailed plan](../docs/roadmap/C35_CONTEXT_EFFICIENCY_CONTINUITY.md). A255–A284 extend existing R traceability. B35/D35/O35/E35/R35 and N35 are verification families, not prescribed test counts or runtime stages. All C35 criteria initially UNVERIFIED. Intermediate engineering evidence: the C35 targeted suite passed at 72f9c8ec and matched renderer/Store comparison succeeded on the same SHA; provider-contracts passed at 156ce301. Candidate claims remain provisional until exact final SHA and remaining cases are verified; see the plan's continuation implementation evidence. Record exact test path, exit, run and candidate SHA; native evidence separate. C34 and earlier dispositions retained.
 

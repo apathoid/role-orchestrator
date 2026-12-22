@@ -1,5 +1,13 @@
 # Current engineering status
 
+## C36 — Native Controller Continuity & Context Delivery Efficiency
+
+**PLANNED · implementation and native verification UNVERIFIED.** Branch `feature/native-controller-continuity`, fixed implementation baseline `9d0f32a4616dc871f97ee3a0a6cf473ab60dc8dd` (C35 merge). The planning change updates engineering documents, acceptance traceability and the specification checker only.
+
+- Start with the [active plan](IMPLEMENTATION_PLAN.md) and [detailed scope](C36_NATIVE_CONTROLLER_CONTINUITY.md). Record the initial planning HEAD. Reproduce F36-01–12 as applicable and start C36.8 negotiation research before choosing projections.
+- Work through CP1–CP3 with scoped delegation and independent review. Track A285–A356 in the [matrix](../../tests/ACCEPTANCE_MATRIX.md) and [native scenarios](NATIVE_ACCEPTANCE.md#c36-native-acceptance) separately. Record tested SHAs, commands, actual evidence and open limitations.
+- Earlier evidence remains revision-specific. A283/A284, C35-F05 and outstanding native checks remain open. No automatic closure through superseding scope.
+
 ## C35-R8 — ACP recovery and artifact read stability
 
 - Branch `feature/context-efficiency-continuity`, baseline `a5b2f35932045a7ce12617726e96c70b76c5b3bd`. The two controlled baseline failures and their candidate checks are reproducible with `node scripts/c35r8-recovery-comparison.mjs` in the pinned Nix devShell. See the [sole acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c35-r8--acp-recovery-and-artifact-read-stability).

@@ -1,5 +1,39 @@
 # Native acceptance — open verification
 
+## C36 native acceptance
+
+**N36-01–21 · UNVERIFIED at planning.** See the [C36 plan](C36_NATIVE_CONTROLLER_CONTINUITY.md) and [matrix](../../tests/ACCEPTANCE_MATRIX.md). Use authorized disposable Operations, test data and supported provider controls. Keep the user's real sessions intact. Record actual client/provider/model versions, SDK, platform, build SHA, effort, permissions, transport and capabilities. Distinguish cold and warm starts, process restart, native session identity and outer chat identity. Use redacted correlation labels.
+
+Prepare a unique literal requirement, an independently checkable answer and a separate follow-up. For retrieval, verify the exact original by an observed request and returned bytes. A correct answer from memory alone does not demonstrate retrieval. For direct comparisons use the same permissions, prompt and model. Report actual calls, bytes, provider usage when available, latency, quality, retries, tool availability, errors, cleanup and evidence location per scenario. No mandatory instrumentation calls in production. Run applicable cases on independent provider implementations and on the relevant real client. A fixture cannot close a native case.
+
+| ID | Exercise | Required observation |
+|---|---|---|
+| N36-01 | Ask a simple factual question directly and through RO | Compare answer and cost. No mandatory help, discovery, Worker or second Controller. |
+| N36-02 | Request multiple Controller turns within one Operation | Correlate distinct Invocations and processes with one compatible native binding. Count repeated payloads. |
+| N36-03 | Send a follow-up in the same ACP chat | Verify intended Operation continuation, new content once and eligible native reuse. |
+| N36-04 | Close and reopen Zed and restart RO, then continue | Distinguish client replay, Operation restore and provider resume. No duplicate progress, tool effects or grants. |
+| N36-05 | Stop active work and submit an ordinary follow-up | Same Operation where applicable, old authority withdrawn, no overlapping native owner or resurrected Worker. |
+| N36-06 | Change to another supported model in OpenCode | Check actual model, effort, mode, permissions and tools. Report compatible reuse or explicit limitation. |
+| N36-07 | Change to an incompatible provider and back | Check fresh binding and preserved RO history. No stale branch revival. |
+| N36-08 | Remove only a disposable saved session using supported controls | Observe a safe pre-send fallback and retained Operation, without repeated effects. |
+| N36-09 | Request several Workers with distinct short reports and staggered completion | Count first, partial, late and repeated result bytes and verify explicit reread. |
+| N36-10 | Assign inline, access-only and denied records to a Worker | Verify received prompt, authorized retrieval and absence of denied metadata. |
+| N36-11 | Request an ineligible pair alongside a valid Worker | If actually submitted, verify isolated refusal, no forbidden dispatch and independent progress. Record model avoidance separately. |
+| N36-12 | Use a large authorized catalog with overlapping IDs across kinds | Inspect counts, multi-category discovery, pages, correct eligibility and cost of obtaining a valid pair. |
+| N36-13 | Generate benign tool observations beyond the capture cap | Query early and recent refs. Check coverage, honest eviction, exact surviving data, final answer, permissions and memory. |
+| N36-14 | Allow native compaction during continued work | Check actual event support, optional summary attribution, current help and original retrieval. |
+| N36-15 | Use a provider without a usable MCP bridge | Test direct delegation, explicit next-turn retrieval of a large original and progress without a lookup loop. |
+| N36-16 | Run concurrent ACP chats with different literals, then concurrent Workers inside one chat | Check distinct permissions, progress, usage, IDs, compaction scope and no cross-chat data. |
+| N36-17 | Trigger supported native compaction mid-task | Verify exact earlier constraints and Findings remain reachable, without automatic full replay. |
+| N36-18 | Switch to a smaller context window | Verify provider-managed context and correct current completion protocol. Record extra reads and missed requirements. |
+| N36-19 | Lose the disposable session, then ask for exact initial wording | Verify historical user-only selection and returned original including Unicode, order and attachment identity. |
+| N36-20 | Hand an unfinished investigation to another provider | Verify provenance and actual use or re-evaluation of available knowledge, fresh permissions and correct final output. |
+| N36-21 | Run a long constrained local-model case against a matched baseline | Compare quality, completion, CPU, peak memory, tokens where reported, correction and lookup cost. |
+
+Record each outcome as PASS, PARTIAL, OPEN or UNVERIFIED with precise evidence and limitations. Missing access, lack of a trigger or an unobserved model action cannot be reported as a successful exercise of that boundary.
+
+## Earlier native obligations
+
 **Status: OPEN — C30 native failures observed; post-fix retest UNVERIFIED in the recorded evidence; C31 native comparison planned.** Engineering fixtures, actual SDK transport fixtures, Linux PTY tests, locked npm/Nix distribution and NixOS configuration evaluation verify only their stated technical boundaries. They do not establish native model task quality, client compatibility, actual native permission behavior or operation on an installed NixOS host.
 
 ## Required native coverage
