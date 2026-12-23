@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdir,symlink,readFile,copyFile} from 'node:fs/promises';
+import {mkdir,symlink,readFile,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {withOwnedRun,root} from './owned-run.mjs';
@@ -18,6 +18,10 @@ const versions=[['B','1772c804c4e8cfc8c2157054b2b9c7f194ef1141'],
  // This checkpoint measures C34 guidance against C33. C36 changes Worker
  // eligibility and prompt delivery, which have their own regression cases.
  ['R3.1','4fc110edfbe9fc8c336472f854715c597d9eea4f']];
+// Compare the historical restart boundaries using their shared pre-C36 fixtures.
+const historicalFixtures = '9d0f32a4616dc871f97ee3a0a6cf473ab60dc8dd';
+const copyHistoricalFixture = (file, destination) => writeFile(join(destination,file),
+  execFileSync('git',['show',historicalFixtures+':'+file],{maxBuffer:16*1024*1024}));
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const profile={profileId:'primary',providerId:'fixture',model:'fake'};
 const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,expectedResult:'Result',contextRefs:['request-1'],dependsOn:[]});
@@ -38,13 +42,13 @@ await withOwnedRun('C33R1-comparison',async directory=>{
     snapshot:await at(source,'src/core/snapshot.js'),handoff:await at(source,'src/application/handoff.js'),
     preflight:await at(source,'src/application/controller-preflight.js'),renderer:await at(source,'src/adapters/invocation-prompt.js')});
  }
- // The exact R2.1 implementation is tested with the same current real
+ // The exact R2.1 implementation is tested with the same historical real
  // restart fixtures, without rewriting the checkout or production history.
  // Both baseline failures must be the actual invocation assertion, not a
  // fixture error, crash-boundary mismatch, or timeout.
  const restartBaseline=builds.find(build=>build.label==='R2.1').source;
  for(const file of ['tests/integration/resume.test.js','tests/fixtures/historical-action-crash.js'])
-   await copyFile(join(root,file),join(restartBaseline,file));
+   await copyHistoricalFixture(file,restartBaseline);
  let red;
  try{execFileSync(process.execPath,['--test','--test-reporter=spec','--test-name-pattern=C33-R2.2','tests/integration/resume.test.js'],
    {cwd:restartBaseline,encoding:'utf8',timeout:60000,stdio:['ignore','pipe','pipe']});}
@@ -61,7 +65,7 @@ await withOwnedRun('C33R1-comparison',async directory=>{
  // Require contract failures, not fixture normalization or infrastructure.
  const parityBaseline=builds.find(build=>build.label==='R2.3').source;
  for(const file of ['tests/integration/resume.test.js','tests/fixtures/historical-action-crash.js'])
-   await copyFile(join(root,file),join(parityBaseline,file));
+   await copyHistoricalFixture(file,parityBaseline);
  let parityRed;
  try{execFileSync(process.execPath,['--test','--test-reporter=spec','--test-name-pattern=^C33-R3 (?:(selection|withdrawal|conflict) (ordinary execution|lost ACK recovery)|terminal predecessor (provider failure|catalog rejection) after restart)$','tests/integration/resume.test.js'],
    {cwd:parityBaseline,encoding:'utf8',timeout:60000,stdio:['ignore','pipe','pipe']});}
@@ -81,7 +85,7 @@ await withOwnedRun('C33R1-comparison',async directory=>{
  // same-revision failure control is specific to the corrected boundary.
  const dependencyBaseline=builds.find(build=>build.label==='R3').source;
  for(const file of ['tests/integration/resume.test.js','tests/fixtures/terminal-dependency-crash.js'])
-   await copyFile(join(root,file),join(dependencyBaseline,file));
+   await copyHistoricalFixture(file,dependencyBaseline);
  let dependencyRed;
  try{execFileSync(process.execPath,['--test','--test-reporter=spec',
    '--test-name-pattern=^C33-R3[.]1 (T01 restart (gate-first|slow-first)|T02 shared round (gate-first|slow-first)|T02 late selected predecessor)$','tests/integration/resume.test.js'],

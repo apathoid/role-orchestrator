@@ -9,7 +9,7 @@ import { createLocalStateStore } from '../../src/adapters/state/local-store.js';
 import { applyEvent, createOperation, resourceSnapshot } from '../../src/core/operation.js';
 import { createAuthorityGrant, createOrchestrator, OrchestrationError } from '../../src/main/index.js';
 import { createOperationStateStore } from '../../src/adapters/state/operation-store.js';
-import { abortOnly, final, setup } from '../fixtures/application.js';
+import { abortOnly, final, setup, workerRole } from '../fixtures/application.js';
 import { coordinationFacts } from '../../src/application/controller-context.js';
 import { decision, outcome, request } from '../fixtures/core.js';
 
@@ -192,7 +192,7 @@ test('C12R.1 restart retains local Controller failure, resumes accepted unsent a
     assert.deepEqual(await store.commit(state.operationId,state.revision,result.state),{kind:'committed'});
     state=result.state;
   };
-  const worker=(id,dependsOn=[])=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,
+  const worker=(id,dependsOn=[])=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,
     contextRefs:[],dependsOn,expectedResult:'Result'});
   const additions=[worker('reserved'),worker('new'),worker('unknown'),worker('done'),worker('cancelled'),
     worker('dependent',[{actionId:'unknown',kind:'after_terminal'}]),
@@ -244,7 +244,7 @@ for(const finish of [false,true])test('C33 durable withdrawal survives partial s
     assert.deepEqual(await store.commit(state.operationId,state.revision,result.state),{kind:'committed'});
     state=result.state;
   };
-  const worker=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
+  const worker=id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
   const additions=['reserved','unknown','queued','quick',...(!finish?['peer']:[])].map(worker);
   const wait=id=>({kind:'next_completion',targets:[{kind:'action',id}]});
   const controller=async id=>{
@@ -385,7 +385,7 @@ for(const fault of ['first-before','second-before','first-after'])test('C33-R1 c
   t.after(async()=>{await durable.close();await fs.rm(directory,{recursive:true,force:true});});
   const started=Promise.withResolvers(),released=Promise.withResolvers();
   let active=0,controllers=0,cancels=0,injected=false,operationId;
-  const actions=['a','b','quick'].map(actionId=>({actionId,kind:'delegate',profileId:'primary',objective:actionId,contextRefs:[],dependsOn:[],expectedResult:'Result'}));
+  const actions=['a','b','quick'].map(actionId=>({actionId,kind:'delegate',roleId:'fixture-worker',profileId:'primary',objective:actionId,contextRefs:[],dependsOn:[],expectedResult:'Result'}));
   const before=setup({maxInvocations:5,maxConcurrentInvocations:4,store:{
     ...durable,
     async releaseOperation(id){
@@ -466,7 +466,7 @@ for(const fault of [false,true])test('C33-R1 final with wait and already termina
   const {store}=await durableFixture(t);await store.open();
   const controllerEntered=Promise.withResolvers(),workerCommitted=Promise.withResolvers();
   let controllers=0,workerId,finalFailures=0;
-  const action={kind:'delegate',actionId:'worker',profileId:'primary',objective:'Worker',contextRefs:[],dependsOn:[],expectedResult:'Result'};
+  const action={kind:'delegate',roleId:'fixture-worker',actionId:'worker',profileId:'primary',objective:'Worker',contextRefs:[],dependsOn:[],expectedResult:'Result'};
   const waitPolicy={kind:'next_completion',targets:[{kind:'action',id:'worker'}]};
   const fx=setup({store:{...store,async commit(id,revision,next,...rest){
     const event=next.events.at(-1);
@@ -517,7 +517,7 @@ for(const fault of [false,true])test('C33-R1 final with wait and live Worker ret
   const {store}=await durableFixture(t);await store.open();
   const workerEntered=Promise.withResolvers(),releaseWorker=Promise.withResolvers();
   let controllers=0,workerId,interrupted=false;
-  const action={kind:'delegate',actionId:'worker',profileId:'primary',objective:'Worker',contextRefs:[],dependsOn:[],expectedResult:'Result'};
+  const action={kind:'delegate',roleId:'fixture-worker',actionId:'worker',profileId:'primary',objective:'Worker',contextRefs:[],dependsOn:[],expectedResult:'Result'};
   const waitPolicy={kind:'next_completion',targets:[{kind:'action',id:'worker'}]};
   const fx=setup({store:{...store,async commit(id,revision,next,...rest){
     const event=next.events.at(-1);
@@ -572,7 +572,7 @@ for(const publish of [false,true])test('C33-R1 controller Decision '+(publish?'l
   const durable=createOperationStateStore(directory);await durable.open();
   t.after(async()=>{await durable.close();await fs.rm(directory,{recursive:true,force:true});});
   let injected=false;
-  const action={kind:'delegate',actionId:'worker',profileId:'primary',objective:'Worker',contextRefs:[],dependsOn:[],expectedResult:'Result'};
+  const action={kind:'delegate',roleId:'fixture-worker',actionId:'worker',profileId:'primary',objective:'Worker',contextRefs:[],dependsOn:[],expectedResult:'Result'};
   const before=setup({store:{...durable,async commit(id,revision,next,...rest){
     if(!injected&&next.events.at(-1)?.kind==='controller.responded'){
       injected=true;
@@ -617,7 +617,7 @@ for(const fault of ['record-before','decision-after','decision-before','record-b
       slowTerminal=Promise.withResolvers(),released=Promise.withResolvers();
     const profile={profileId:'primary',providerId:'fixture',model:'fake'};
     const limits={maxInvocations:6,maxConcurrentInvocations:3};
-    const catalog={async list(){return [{kind:'profile',value:profile}];},async resolve(){}};
+    const catalog={async list(){return [{kind:'profile',value:profile},workerRole(profile.profileId)];},async resolve(){}};
     let injected=false,controllers=0,resolutions=0,n=0,opens=0,closes=0,lookups=0,slowSignal;
     const calls=[],cancels=[];
     let cleanupTimer,operationId,retryFault=fault.startsWith('decision-after-retry'),confirmationFault=fault==='decision-after-retry-after';
@@ -634,7 +634,7 @@ for(const fault of ['record-before','decision-after','decision-before','record-b
         }
         const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
         if(++controllers===1){
-          const additions=['slow','quick'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',objective:actionId,contextRefs:[],dependsOn:[],expectedResult:'Result'}));
+          const additions=['slow','quick'].map(actionId=>({kind:'delegate',roleId:'fixture-worker',actionId,profileId:'primary',objective:actionId,contextRefs:[],dependsOn:[],expectedResult:'Result'}));
           return final(i,{contextCursor,finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:[{kind:'action',id:'quick'}]}});
         }
         return final(i,{contextCursor,cancellations:['slow'],finalAssessment:{...decision().finalAssessment,answer:'Exact accepted final 🧪\n'}});
@@ -781,7 +781,7 @@ for(const fault of [false,true])test('C33-R2 final with wait after rejected Acti
   const {store}=await durableFixture(t);await store.open();
   const controllerEntered=Promise.withResolvers(),workerCommitted=Promise.withResolvers(),rejected=Promise.withResolvers();
   let controllers=0,workerId;
-  const action={kind:'delegate',actionId:'worker',profileId:'primary',objective:'Worker',contextRefs:[],dependsOn:[],expectedResult:'Result'};
+  const action={kind:'delegate',roleId:'fixture-worker',actionId:'worker',profileId:'primary',objective:'Worker',contextRefs:[],dependsOn:[],expectedResult:'Result'};
   const rejectedAction={...action,actionId:'absent',profileId:'not-configured'};
   const waitPolicy={kind:'next_completion',targets:[{kind:'action',id:'worker'}]};
   const fx=setup({store:{...store,async commit(id,revision,next,...rest){
@@ -831,7 +831,7 @@ for(const previousGeneration of [false,true])for(const fault of [false,true])tes
   const {store}=await durableFixture(t);await store.open();
   const deferred=Promise.withResolvers(),controllerEntered=Promise.withResolvers(),workerCommitted=Promise.withResolvers();
   let controllers=0,workerId;
-  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
+  const action=id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
   const wait=id=>({kind:'next_completion',targets:[{kind:'action',id}]});
   const maxInvocations=previousGeneration?6:5;
   const fx=setup({store:{...store,async commit(id,revision,next,...rest){
@@ -901,7 +901,8 @@ test('C33-R2 lost cancellation ACK fences an opening Worker and its dependent wi
     if(result.kind==='committed'&&id===mainId&&e?.kind==='attempt.outcome'&&next.attempts.some(a=>a.actionId==='opening'&&a.attemptId===e.outcome.attemptId))settled.resolve();
     return result;
   }},maxInvocations:6,maxConcurrentInvocations:4,profile:primary,
-    extraCatalog:[{kind:'profile',value:second}],
+    extraCatalog:[{kind:'profile',value:second},
+      {kind:'role',value:{id:'fixture-opening',instructions:'Execute the fixture opening.',preferredProfiles:['opening']}}],
     authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary','opening']}),
     async open(_signal,profile){if(profile.profileId==='opening'){opening.resolve();await openRelease.promise;}},
     async respond(i){
@@ -911,7 +912,7 @@ test('C33-R2 lost cancellation ACK fences an opening Worker and its dependent wi
       if(i.context[0].value==='peer'){peerEntered.resolve();await peerRelease.promise;return final(i);}
       const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
       if(++controllers===1){
-        const additions=['opening','quick','dependent'].map(actionId=>({kind:'delegate',actionId,profileId:actionId==='opening'?'opening':'primary',
+        const additions=['opening','quick','dependent'].map(actionId=>({kind:'delegate',actionId,roleId:actionId==='opening'?'fixture-opening':'fixture-worker',profileId:actionId==='opening'?'opening':'primary',
           objective:actionId,contextRefs:[],expectedResult:'Result',dependsOn:actionId==='dependent'?[{actionId:'opening',kind:'after_terminal'}]:[]}));
         return final(i,{contextCursor,finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:[{kind:'action',id:'quick'}]}});
       }
@@ -1016,7 +1017,8 @@ test('C33-R2 lost cancellation ACK fences actual resource queue and opening Work
     }
     return result;
   }},maxInvocations:6,maxConcurrentInvocations:4,profile,
-    extraCatalog:[{kind:'profile',value:openProfile}],
+    extraCatalog:[{kind:'profile',value:openProfile},
+      {kind:'role',value:{id:'fixture-opening',instructions:'Execute the fixture opening.',preferredProfiles:['opening']}}],
     authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary','opening']}),
     async open(_signal,p){if(p.profileId==='opening'){opening.resolve();await openRelease.promise;}},
     async respond(i){
@@ -1029,7 +1031,7 @@ test('C33-R2 lost cancellation ACK fences actual resource queue and opening Work
       const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
       if(++controllers===1){
         const additions=['opening','quick','dependent-a','dependent-b'].map(actionId=>({kind:'delegate',actionId,
-          profileId:actionId==='opening'?'opening':'primary',objective:actionId,contextRefs:[],expectedResult:'Result',
+          roleId:actionId==='opening'?'fixture-opening':'fixture-worker',profileId:actionId==='opening'?'opening':'primary',objective:actionId,contextRefs:[],expectedResult:'Result',
           dependsOn:actionId.startsWith('dependent-')?[{actionId:'quick',kind:'after_terminal'}]:[]}));
         return final(i,{contextCursor,finalAssessment:undefined,additions,nextController:{continue:true}});
       }
@@ -1074,7 +1076,7 @@ for(const interrupted of [false,true])test('C33-R2.1 T01 historical Action resel
   const deferred=new Set(),bothDeferred=Promise.withResolvers(),entered=Promise.withResolvers(),release=Promise.withResolvers();
   let holdNext=false,firstLookupLoad=false,controllers=0,decisionPrefix,failed=false,quickId;
   const profile={profileId:'primary',providerId:'fixture',model:'fake'};
-  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
+  const action=id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
   const wait=(...ids)=>({kind:'next_completion',targets:ids.map(id=>({kind:'action',id}))});
   const fx=setup({store:{...store,async load(id){
     // Selected historical is scheduled first. Preserve its load order so
@@ -1098,7 +1100,7 @@ for(const interrupted of [false,true])test('C33-R2.1 T01 historical Action resel
     }
     return result;
   }},profile,maxInvocations:12,maxConcurrentInvocations:3,
-    catalog:{async list(){if(holdNext){holdNext=false;entered.resolve();await release.promise;}return [{kind:'profile',value:profile}];},async resolve(){}},
+    catalog:{async list(){if(holdNext){holdNext=false;entered.resolve();await release.promise;}return [{kind:'profile',value:profile},workerRole(profile.profileId)];},async resolve(){}},
     async respond(i){
       if(i.kind==='delegate'){
         if(i.actionId==='first')await bothDeferred.promise;
@@ -1158,7 +1160,7 @@ for(const nonfinal of [false,true])test('C33-R2.1 '+(nonfinal?'T03 recovered pre
   const active=new Map(),settled=new Set();
   let controllers=0,decisionLost=false,recordFailed=false,confirmed=false,lookups=0,mainId;
   const names=nonfinal?['slow-a']:['slow-a','slow-b'];
-  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
+  const action=id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
   const fx=setup({store:{...store,async commit(id,revision,next,...rest){
     const e=next.events.at(-1);
     if(id===mainId&&decisionLost&&!recordFailed&&e?.kind==='action.cancelled'&&e.actionId===(nonfinal?'slow-a':'slow-b')){
@@ -1363,7 +1365,8 @@ for(const shifted of [false,true])test('C33-R2.3 '+(shifted?'T02 reserved predec
   assert.equal(resourceSnapshot(prefix).remaining,shifted?1:2);
   assert.equal(await fs.readFile(join(directory,'worker-invocations'),'utf8'),shifted?'first\nquick\nother\n':'first\n');
   const current=setup({store,idPrefix:'r23-restart-',maxInvocations:shifted?10:7,maxConcurrentInvocations:3,
-    ...(shifted&&{extraCatalog:[{kind:'profile',value:{profileId:'gate-profile',providerId:'fixture',model:'fake'}}],
+    ...(shifted&&{extraCatalog:[{kind:'profile',value:{profileId:'gate-profile',providerId:'fixture',model:'fake'}},
+        {kind:'role',value:{id:'fixture-gate',instructions:'Execute the fixture gate.',preferredProfiles:['gate-profile']}}],
       authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary','gate-profile']})}),
     async respond(i){
       if(i.kind==='delegate'){
@@ -1420,7 +1423,7 @@ test('C33-R3 '+scenario+' '+variant,{timeout:15000},async t=>{
   const {store}=await durableFixture(t);await store.open();
   const deferred=Promise.withResolvers();
   let controllers=0,prefix,failed=false;
-  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
+  const action=id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
   const historical={...action('historical'),dependsOn:[{actionId:'first',kind:'after_model_acceptance'}]};
   const wait=id=>({kind:'all_requested',targets:[{kind:'action',id}]});
   const fx=setup({store:{...store,async commit(id,revision,next,...rest){
@@ -1538,7 +1541,8 @@ for(const available of [true,false])test('C33-R3 terminal predecessor '+(availab
   assert.ok(!prefix.attempts.some(a=>a.actionId==='historical'));
   const current=setup({store,idPrefix:'r3-terminal-',maxInvocations:10,maxConcurrentInvocations:3,
     authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary','gate-profile']}),
-    extraCatalog:available?[{kind:'profile',value:{profileId:'gate-profile',providerId:'fixture',model:'fake'}}]:[],
+    extraCatalog:available?[{kind:'profile',value:{profileId:'gate-profile',providerId:'fixture',model:'fake'}},
+      {kind:'role',value:{id:'fixture-gate',instructions:'Execute the fixture gate.',preferredProfiles:['gate-profile']}}]:[],
     async respond(i){
       assert.equal(i.kind,'delegate','local Controller failure must not be automatically retried');
       if(i.actionId==='gate'){
@@ -1575,7 +1579,7 @@ for(const policy of ['all_requested','next_completion'])test('C33-R3 T05 rejecti
   const {store}=await durableFixture(t);await store.open();
   const deferred=Promise.withResolvers();
   let controllers=0;
-  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
+  const action=id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
   const fx=setup({store:{...store,async commit(id,revision,next,...rest){
     const e=next.events.at(-1),result=await store.commit(id,revision,next,...rest);
     if(result.kind==='committed'&&e?.kind==='action.deferred'&&e.actionId==='dependent')deferred.resolve();
@@ -1677,7 +1681,7 @@ for(const order of ['gate-first','slow-first'])test('C33-R3.1 T01 restart '+orde
 for(const order of ['gate-first','slow-first'])test('C33-R3.1 T02 shared round '+order,{timeout:15000},async t=>{
   const {store}=await durableFixture(t);await store.open();
   const gateEntered=Promise.withResolvers(),slowEntered=Promise.withResolvers(),witnessed=Promise.withResolvers();
-  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],expectedResult:'Result',dependsOn:[]});
+  const action=id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,contextRefs:[],expectedResult:'Result',dependsOn:[]});
   const edge=id=>({actionId:id,kind:'after_terminal'});
   const wait=(...ids)=>({kind:'all_requested',targets:ids.map(id=>({kind:'action',id}))});
   let controllers=0,gateAttempt,witnessSeen=false;
@@ -1746,7 +1750,7 @@ for(const confirm of [true,false])test('C33-R3.1 T02 late selected predecessor'+
   t.after(async()=>{await store.close();await fs.rm(directory,{recursive:true,force:true});});
   const gateDeferred=Promise.withResolvers(),slowEntered=Promise.withResolvers(),slowRelease=Promise.withResolvers();
   let controllers=0,gateAttempt,confirmations=0;
-  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],expectedResult:'Result',dependsOn:[]});
+  const action=id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,contextRefs:[],expectedResult:'Result',dependsOn:[]});
   const wait=(...ids)=>({kind:'all_requested',targets:ids.map(id=>({kind:'action',id}))});
   const gate={...action('gate'),dependsOn:[{actionId:'first',kind:'after_model_acceptance'}]};
   const fx=setup({store:{...store,async commit(id,revision,next,...rest){

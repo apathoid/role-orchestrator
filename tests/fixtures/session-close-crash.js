@@ -27,7 +27,7 @@ const {api}=setup({
     if(mode==='waiting-worker'){
       if(invocation.kind==='controller'){
         if(count===1){
-          const additions=['one','two'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
+          const additions=['one','two'].map(actionId=>({kind:'delegate',actionId,roleId:'fixture-worker',profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
           return final(invocation,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
         }
         return final(invocation,{finalAssessment:undefined,clarification:{question:'Scope?'}});

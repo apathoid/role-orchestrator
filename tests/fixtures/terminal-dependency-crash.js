@@ -13,7 +13,7 @@ const [, , directory, order] = process.argv;
 const store = createOperationStateStore(directory);
 await store.open();
 const gateProfile={profileId:'gate-profile',providerId:'fixture',model:'fake'};
-const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],expectedResult:'Result',dependsOn:[]});
+const action=id=>({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,contextRefs:[],expectedResult:'Result',dependsOn:[]});
 const edge=id=>({actionId:id,kind:'after_terminal'});
 const wait=(...ids)=>({kind:'all_requested',targets:ids.map(id=>({kind:'action',id}))});
 const historicalIds=['gate','slow','historical','untouched'];
@@ -22,7 +22,8 @@ let controllers=0;
 process.on('message',()=>{});
 const {api}=setup({
   maxInvocations:12,maxConcurrentInvocations:4,
-  extraCatalog:[{kind:'profile',value:gateProfile}],
+  extraCatalog:[{kind:'profile',value:gateProfile},
+    {kind:'role',value:{id:'fixture-gate',instructions:'Execute the fixture gate.',preferredProfiles:['gate-profile']}}],
   authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary','gate-profile']}),
   async open(_signal,p){if(p.profileId==='gate-profile'){gateOpened.resolve();await new Promise(()=>{});}},
   store:{...store,async commit(id,revision,next,...rest){
@@ -50,7 +51,7 @@ const {api}=setup({
     const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
     switch(++controllers){
       case 1:return final(i,{contextCursor,finalAssessment:undefined,additions:[action('first'),...historicalIds.map(id=>({...action(id),
-        ...(id==='gate'&&{profileId:'gate-profile'}),
+        ...(id==='gate'&&{profileId:'gate-profile',roleId:'fixture-gate'}),
         dependsOn:[{actionId:'first',kind:'after_model_acceptance'},...(id==='historical'?(order==='gate-first'?['gate','slow']:['slow','gate']).map(edge):[])]}))],
         waitPolicy:wait('first')});
       case 2:return final(i,{contextCursor});

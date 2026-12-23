@@ -17,7 +17,7 @@ await store.open();
 const deferred = new Set(), allDeferred = Promise.withResolvers(), entered = Promise.withResolvers();
 const historicalIds=reserved?['historical','untouched']:['historical','untouched','gate'];
 const profile = {profileId:'primary',providerId:'fixture',model:'fake'};
-const action = id => ({kind:'delegate',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
+const action = id => ({kind:'delegate',roleId:'fixture-worker',actionId:id,profileId:'primary',objective:id,contextRefs:[],dependsOn:[],expectedResult:'Result'});
 const wait = (...ids) => ({kind:'all_requested',targets:ids.map(id=>({kind:'action',id}))});
 let controllers=0;
 // Keep IPC alive at a genuine committed boundary. The parent kills this
@@ -29,7 +29,8 @@ const pause = id => {
 };
 const {api} = setup({
   profile,maxInvocations:reserved?6:predecessor?7:10,maxConcurrentInvocations:3,
-  ...(shifted&&{extraCatalog:[{kind:'profile',value:gateProfile}],
+  ...(shifted&&{extraCatalog:[{kind:'profile',value:gateProfile},
+    {kind:'role',value:{id:'fixture-gate',instructions:'Execute the fixture gate.',preferredProfiles:['gate-profile']}}],
     authority:createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary','gate-profile']}),
     async open(_signal,p){if(p.profileId==='gate-profile'){entered.resolve();await new Promise(()=>{});}}}),
   store:{...store,async commit(id,revision,next,...rest){
@@ -55,7 +56,7 @@ const {api} = setup({
     }
     const contextCursor=i.context.find(item=>item.ref==='host:invocation-context').value.contextCursor;
     switch(++controllers){
-      case 1:return final(i,{contextCursor,finalAssessment:undefined,additions:[action('first'),...historicalIds.map(id=>({...action(id),...(shifted&&id==='gate'&&{profileId:'gate-profile'}),dependsOn:[{actionId:'first',kind:'after_model_acceptance'},...(!reserved&&id==='historical'?[{actionId:'gate',kind:'after_terminal'}]:[])]}))],waitPolicy:wait('first')});
+      case 1:return final(i,{contextCursor,finalAssessment:undefined,additions:[action('first'),...historicalIds.map(id=>({...action(id),...(shifted&&id==='gate'&&{profileId:'gate-profile',roleId:'fixture-gate'}),dependsOn:[{actionId:'first',kind:'after_model_acceptance'},...(!reserved&&id==='historical'?[{actionId:'gate',kind:'after_terminal'}]:[])]}))],waitPolicy:wait('first')});
       case 2:return final(i,{contextCursor});
       case 3:return final(i,{contextCursor,finalAssessment:undefined,acceptedActionIds:['first'],...(direct?
         {waitPolicy:wait('historical')}:

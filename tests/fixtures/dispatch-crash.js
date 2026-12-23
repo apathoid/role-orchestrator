@@ -38,7 +38,7 @@ const { api } = setup({
   async respond(invocation,count) {
     if(boundary==='orphan_workers'){
       if(invocation.kind==='controller'){
-        const additions=['one','two'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',objective:actionId,expectedResult:'Worker result',contextRefs:[],dependsOn:[]}));
+        const additions=['one','two'].map(actionId=>({kind:'delegate',actionId,roleId:'fixture-worker',profileId:'primary',objective:actionId,expectedResult:'Worker result',contextRefs:[],dependsOn:[]}));
         return final(invocation,{finalAssessment:undefined,additions,waitPolicy:{kind:'all_requested',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
       }
       await appendFile(join(directory,'external-effects'),'effect\n',{flush:true});

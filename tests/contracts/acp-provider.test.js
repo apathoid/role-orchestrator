@@ -2308,6 +2308,21 @@ test('C36.9 ACP resumes only a detached binding and excludes replay across owned
     assert.ok(!JSON.stringify(resumed.observations).includes('Historical replay'));
   }));
 
+test('C36.9 ACP disconnect after restored prompt receipt preserves unknown effect', linux, () =>
+  withOwnedRun('C36-restored-prompt-disconnect', async cwd => {
+    await using call = await invoke(provider(cwd,'c36-continuity-prompt-disconnect'), {
+      kind:'controller', controllerBinding:JSON.stringify([cwd,'native-fixture']),
+    });
+    const reply = await call.completion;
+    assert.equal(reply.dispatchCertainty,'unknown');
+    assert.equal(reply.outcome.effect,'unknown');
+    assert.equal(await call.close(),undefined);
+    await access(join(cwd,'c36-resumed'));
+    await access(join(cwd,'c36-prompt'));
+    await assert.rejects(access(join(cwd,'c36-new')), {code:'ENOENT'});
+    assert.ok(!JSON.stringify(call.observations).includes('Historical replay'));
+  }));
+
 for (const [scenario, expected] of [['unsupported','sent'],['rejected','not_sent']]) {
   test('C36.9 ACP resume ' + scenario + ' has a definitive prompt boundary', linux, () =>
     withOwnedRun('C36-resume-' + scenario, async cwd => {
@@ -2453,8 +2468,44 @@ test('C36.9 ACP reuses a detached binding after reopening the Operation store', 
       })).completion;
       assert.equal(state.assessment?.answer,'Resumed Controller');
       await access(join(cwd,'c36-resumed'));
+      const history = state.events.flatMap(event => event.observations ?? []);
+      assert.deepEqual(history.filter(item => item.value?.kind === 'compaction_update' &&
+        item.value.compactionId === 'before-reopen').map(item => item.value.summary),
+      [[{type:'text',text:'Summary before reopening'}]]);
     } finally {
       await second.api.close();
       await reopened.close();
+    }
+  }));
+
+test('C36.9 ACP switching away and back creates a fresh binding before reuse', linux, () =>
+  withOwnedRun('C36-switch-binding', async cwd => {
+    const store = createOperationStateStore(join(cwd,'state'));
+    await store.open();
+    let state;
+    try {
+      const alternate = { ...profile, providerId:'other-acp' };
+      const sequence = [profile, alternate, profile, profile];
+      for (const [index, selected] of sequence.entries()) {
+        const endpoint = provider(cwd,'c36-continuity-switch',{controllerIntent:'text', providerId:selected.providerId});
+        const {api} = setup({store,provider:endpoint,profile:selected,maxInvocations:4,
+          idPrefix:`switch-${index}-`,configurationRef:`config-${selected.providerId}`});
+        try {
+          const submission = state
+            ? await api.resume(state.operationId,{requestId:`switch-${index}`,text:'Continue the operation'})
+            : await api.submit(request({configurationRef:'config-acp',workspaceContext:{cwd}}));
+          state = await submission.completion;
+          assert.equal(state.assessment?.answer,index === 3 ? 'Restored' : 'Fresh');
+        } finally {
+          await api.close();
+        }
+      }
+      const bindings = state.events.filter(event => event.kind === 'attempt.outcome').map(event => event.controllerBinding);
+      assert.equal(bindings.length,4);
+      assert.ok(bindings.every(Boolean));
+      assert.equal(new Set(bindings).size,3);
+      assert.equal(bindings[2],bindings[3]);
+    } finally {
+      await store.close();
     }
   }));

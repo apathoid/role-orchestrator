@@ -745,7 +745,7 @@ Synthetic regression source: `tests/integration/c16-controller-reliability.test.
 | A353 | R09,R10,R11 | C36 — Mutable workspace, absent Git and no-workspace requests cause no fingerprint checks, forced reset, invalidation or new gate. | E/N UNVERIFIED |
 | A354 | R10,R17,R18,R29,R30 | C36 — New runtime paths use portable APIs and provider-neutral contracts. Exercise distinct path conventions and non-shell execution. | C/I UNVERIFIED |
 | A355 | R02,R07,R16,R18,R31 | C36 — Compare direct native execution with matched baseline, optimized fresh and continued variants. Report quality, cost and capability differences. | E partial: matched synthetic A–D wire comparison checks exact answers and reread cost on a no-MCP workload. Matched direct native variant and wider workloads UNVERIFIED. |
-| A356 | R02,R03,R13,R16 | C36 — Simple direct answer completes in one Controller call with zero compulsory Workers, help, discovery, publication, continuation or extra inference. | E partial: synthetic ACP single-turn case uses one prompt and no Workers or MCP. Native inference UNVERIFIED. |
+| A356 | R02,R03,R13,R16 | C36 — Simple direct answer completes in one Controller call with zero compulsory Workers, help, discovery, publication, continuation or extra inference. | E partial: synthetic ACP single-turn case uses one prompt and no Workers or MCP. OpenCode 2.5.1 with `opencode/hy4-flash-free` answered 391 through RO in one Controller invocation without MCP or Workers. Other providers and model settings remain UNVERIFIED. |
 
 C36 [implementation scope](../docs/roadmap/C36_NATIVE_CONTROLLER_CONTINUITY.md) extends R01–R33. A285–A356 are planned. Historical statuses remain tied to their tested revisions. For C36, A309–A311 and A330–A339 refine the earlier automatic presentation rules in A123, A176 and A261 while preserving provenance, original access and mandatory first delivery. Track [native evidence](../docs/roadmap/NATIVE_ACCEPTANCE.md#c36-native-acceptance) independently.
 
@@ -755,15 +755,15 @@ The entries below distinguish fixture coverage from the remaining integrated bou
 
 | Case | Engineering evidence and remaining gap |
 |---|---|
-| E01 | PARTIAL — ACP compaction patches and detached disk reopen pass separately. Resume after a completed compaction in the same native session is UNVERIFIED. |
+| E01 | SDK verified — resume after completed compaction and disk reopen keeps the original patch once and fences its replay. Real-provider compaction followed by RO resume is UNVERIFIED. |
 | E02 | PARTIAL — ACP FIFO preserves canonical refs with explicit missing bodies and next-turn coverage. A resumed session with incomplete native memory is UNVERIFIED. |
 | E03 | PARTIAL — the 16 KiB SDK Controller projection carries explicitly selected original text. A reduced provider window after restore is UNVERIFIED. |
 | E04 | PARTIAL — SDK resume and negotiated load are exercised with changed advertised support. Capability loss across a real provider restart is UNVERIFIED. |
 | E05 | PARTIAL — ACP C28-R3 corrects rejected text intent and keeps correction identity. The same case across resumed generations is UNVERIFIED. |
-| E06 | PARTIAL — existing recovery covers unknown effects and C36 interruption proves an unsent prompt. A disconnect after a resumed prompt write is UNVERIFIED. |
+| E06 | SDK verified — disconnect after receipt of a restored prompt preserves unknown dispatch certainty and effect, without opening a fresh session. Native interruption is UNVERIFIED. |
 | E07 | PARTIAL — C36.5 late results remain due after the dispatch snapshot boundary. The combined staged ACP projection and late receipt is UNVERIFIED. |
 | E08 | PARTIAL — C36.5 preserves a partial report ref across packing and snapshot encode/decode. Complete omission across a process restart is UNVERIFIED. |
-| E09 | UNVERIFIED — the fresh provider path carries the contract, but a provider dropping earlier instructions has not been exercised. |
+| E09 | SDK verified — a replacement peer with no earlier prompt sees the complete current Controller instruction contract and current user input after restore. Model behavior after native memory loss is UNVERIFIED. |
 | E10 | PARTIAL — existing Stop-then-input regressions and A351 Stop during restore pass separately. New input after stopping a restored session is UNVERIFIED. |
 | E11 | PARTIAL — queued and later C36.2 admissions recheck configured grants. Configuration changes while a native restore is pending are UNVERIFIED. |
 | E12 | PARTIAL — C36.6 distinguishes chronological user turns and preserves original access. A changed goal after session loss has no matched trace. |
@@ -786,7 +786,7 @@ The entries below distinguish fixture coverage from the remaining integrated bou
 | E29 | PARTIAL — C36.6 delivers a 70,000-byte original first and retrieves it later. Full budget boundary combinations are UNVERIFIED. |
 | E30 | Fixture verified — C36.6 explicitly rereads the complete 70,000-byte original on the selected no-MCP Controller turn. Matched synthetic ACP wire comparison covers a shorter original. |
 | E31 | SDK verified — the impossible ordered user handoff budget yields a scoped refusal and zero Worker sends. Exact-size combinations remain UNVERIFIED. |
-| E32 | UNVERIFIED — a provider switch and return with an incompatible old binding and late outcome still needs a dedicated trace. |
+| E32 | PARTIAL — A→B→A uses three fresh bindings and the fourth compatible turn resumes the third. A late outcome during the switch and real-provider switching are UNVERIFIED. |
 
 | Requirement | Additional C36 scenarios |
 |---|---|

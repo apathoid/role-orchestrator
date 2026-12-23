@@ -45,7 +45,8 @@ function fixtureOutput() {
 }
 const stop = Promise.withResolvers();
 const multiplex = scenario === 'c36-continuity-multiplex';
-let sessionId = multiplex ? randomUUID() : 'native-fixture';
+const switched = scenario === 'c36-continuity-switch';
+let sessionId = multiplex || switched ? randomUUID() : 'native-fixture';
 const configOptions = (currentValue, id = 'model') => [{
   id, name: 'Model', category: 'model', type: 'select', currentValue,
   options: [{ value: 'fixture', name: 'Fixture' }, { value: 'other', name: 'Other' }],
@@ -117,7 +118,7 @@ agent()
   })
   .onRequest(a.session.resume, async ({ params, client }) => {
     if (!scenario.startsWith('c36-continuity')) throw new RequestError(-32601, 'Unavailable');
-    if (multiplex) {
+    if (multiplex || switched) {
       assert.match(params.sessionId,/^[\da-f-]{36}$/u);
       sessionId = params.sessionId;
     }
@@ -143,6 +144,12 @@ agent()
     if (scenario.endsWith('rejected')) throw new RequestError(-32602,'Invalid session');
     await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'agent_message_chunk',
       content:{type:'text',text:'Historical replay must remain quarantined'}}});
+    if (scenario === 'c36-continuity-reopen') {
+      await client.notify(c.session.update, {sessionId, update:{
+        sessionUpdate:'compaction_update', compactionId:'before-reopen', status:'completed',
+        summary:[{type:'text',text:'Replayed summary'}],
+      }});
+    }
     if (multiplex && await readFile('c36-hold-native','utf8').catch(error => {
       if (error.code !== 'ENOENT') throw error;
       return '';
@@ -229,6 +236,7 @@ agent()
     } });
     if (scenario.startsWith('c36-continuity')) {
       await writeFile('c36-prompt',model);
+      if (resumedController && scenario === 'c36-continuity-prompt-disconnect') process.exit(0);
       if (multiplex) {
         assert.equal(params.sessionId,sessionId);
         const stored = 'native-' + sessionId;
@@ -279,7 +287,20 @@ agent()
         }
       }
       let output = 'Current native turn';
+      if (switched) output = JSON.stringify({finalAssessment:{overall:'complete',answer:resumedController ? 'Restored' : 'Fresh'}});
       if (scenario === 'c36-continuity-operation' || scenario === 'c36-continuity-reopen') {
+        if (scenario === 'c36-continuity-reopen' && resumedController) {
+          // This peer starts in a new process and keeps no previous prompt.
+          assert.deepEqual(instructions, controllerInstructions.map(instruction =>
+            instruction === decisionContract ? controllerIntentContract : instruction));
+          assert.ok(context.some(item => item.source === 'user' && item.value === 'Next input'));
+        }
+        if (scenario === 'c36-continuity-reopen' && !resumedController) {
+          await client.notify(c.session.update, {sessionId, update:{
+            sessionUpdate:'compaction_update', compactionId:'before-reopen', status:'completed',
+            summary:[{type:'text',text:'Summary before reopening'}],
+          }});
+        }
         const answer = {finalAssessment:{overall:'complete',answer:'Resumed Controller'}};
         const advance = scenario.endsWith('reopen')
           ? {clarification:{question:'Send the next native input'}}

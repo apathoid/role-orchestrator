@@ -11,8 +11,8 @@ process.on('message',()=>{});
 const {api}=setup({store,maxInvocations:6,maxConcurrentInvocations:2,async respond(inv,_count,observe){
   if(kind==='delegate'&&inv.kind==='controller'){
     return final(inv,{finalAssessment:undefined,additions:[
-      {actionId:'worker',kind:'delegate',profileId:'primary',objective:'Investigate',expectedResult:'Report',contextRefs:[],dependsOn:[]},
-      {actionId:'dependent',kind:'delegate',profileId:'primary',objective:'Dependent',expectedResult:'Report',contextRefs:[],dependsOn:[{actionId:'worker',kind:'after_model_acceptance'}]}
+      {actionId:'worker',kind:'delegate',roleId:'fixture-worker',profileId:'primary',objective:'Investigate',expectedResult:'Report',contextRefs:[],dependsOn:[]},
+      {actionId:'dependent',kind:'delegate',roleId:'fixture-worker',profileId:'primary',objective:'Dependent',expectedResult:'Report',contextRefs:[],dependsOn:[{actionId:'worker',kind:'after_model_acceptance'}]}
     ],waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'worker'}]}});
   }
   assert.equal(inv.kind,kind);
