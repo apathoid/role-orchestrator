@@ -49,7 +49,11 @@ export function createProvider({ providerId }) {
       // Original Request remains the objective even after Stop. The fixture
       // simulates the model choosing the latest literal accepted input.
       const latestRef=invocation.context.find(item=>item.ref==='host:invocation-context')?.value?.userTurns?.latest?.ref;
-      const latest=invocation.context.find(item=>item.ref===latestRef)?.value ?? invocation.context[0].value;
+      const presented=invocation.context.find(item=>item.ref===latestRef)?.value;
+      const historical=typeof presented!=='string' && latestRef
+        ? await invocation.contextAccess?.fetch(latestRef) : undefined;
+      const latest=typeof presented==='string' ? presented
+        : historical?.kind==='available' ? historical.item.value : invocation.objective;
       if (typeof latest === 'string' && latest.startsWith('hold')) {
         activity?.({kind:'reasoning',nativeKind:'agent_thought_chunk',payload:{sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'Fixture native hold'}}});
         await new Promise(resolve => {
@@ -65,7 +69,7 @@ export function createProvider({ providerId }) {
         if(invocation.context.some(item=>item.value==='Worker completed'))
           return final(invocation,{finalAssessment:assessment({author:invocation.profile.profileId,answer:'R3 final',overall:'complete'})});
         await publishWhileWorking(invocation,activity,'r3-controller');
-        return final(invocation,{finalAssessment:undefined,additions:[{kind:'delegate',actionId:'r3-worker',profileId:'worker',objective:'r3-publish-worker',expectedResult:'Worker report',contextRefs:[],dependsOn:[]}],waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'r3-worker'}]}});
+        return final(invocation,{finalAssessment:undefined,additions:[{kind:'delegate',actionId:'r3-worker',roleId:'fixture-worker',profileId:'worker',objective:'r3-publish-worker',expectedResult:'Worker report',contextRefs:[],dependsOn:[]}],waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'r3-worker'}]}});
       }
       const unsafe = '\x1b[2JПривет 🌍\nLine\x1b]52;c;SECRET\x07\x9b31m!';
       if (latest === 'tty-question') return final(invocation, {finalAssessment:undefined,clarification:{question:unsafe}});
@@ -76,7 +80,7 @@ export function createProvider({ providerId }) {
       if(latest==='c33r1-final-unknown'){
         if(!started.has(invocation.operationId)){
           started.set(invocation.operationId,Promise.withResolvers());
-          const additions=['fast','slow'].map(actionId=>({kind:'delegate',actionId,profileId:invocation.profile.profileId,
+          const additions=['fast','slow'].map(actionId=>({kind:'delegate',actionId,roleId:'fixture-worker',profileId:invocation.profile.profileId,
             objective:'c33r1-'+actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
           return final(invocation,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:[{kind:'action',id:'fast'}]}});
         }
@@ -88,7 +92,7 @@ export function createProvider({ providerId }) {
           return final(invocation, { finalAssessment: undefined, clarification: { question: 'While the worker runs?' } });
         }
         const actions = [['quick', 'primary', 'quick-relay'], ['slow', 'relay', 'slow-relay']].map(([actionId, profileId, objective]) => ({
-          kind: 'delegate', actionId, profileId, objective, expectedResult: 'Worker result', contextRefs: [], dependsOn: [],
+          kind: 'delegate', actionId, roleId: 'fixture-worker', profileId, objective, expectedResult: 'Worker result', contextRefs: [], dependsOn: [],
           ...(actionId === 'slow' && { requiredCapabilities: ['tools.bridge'] }),
         }));
         return final(invocation, { finalAssessment: undefined, additions: actions,
@@ -96,7 +100,7 @@ export function createProvider({ providerId }) {
       }
       if ((latest === 'delegate'||latest==='notice-delegate') && !invocation.context.some(item => item.value === 'Worker completed')) {
         return final(invocation, { finalAssessment: undefined, additions: [{
-          kind: 'delegate', actionId: 'delegated', profileId: invocation.profile.profileId, objective: latest==='notice-delegate'?'notice-worker':'Do the work',
+          kind: 'delegate', actionId: 'delegated', roleId: 'fixture-worker', profileId: invocation.profile.profileId, objective: latest==='notice-delegate'?'notice-worker':'Do the work',
           expectedResult: 'Worker result', contextRefs: [], dependsOn: [],
         }], waitPolicy: { kind: 'all_requested', targets: [{ kind: 'action', id: 'delegated' }] } });
       }

@@ -216,6 +216,7 @@ test('C24 CLI lists shared settings and skills without a Store, applies explicit
 test('C33-R1 CLI final text and JSON preserve answer and separate unknown effect',()=>withOwnedRun('C33R1-cli-effect',async(cwd,spawn)=>{
   const config=join(cwd,'config.json');
   await writeFile(config,JSON.stringify({schemaVersion:1,controllerProfile:'primary',
+    roles:{'fixture-worker':{instructions:'Fixture Worker',preferredProfiles:['primary']}},
     profiles:{primary:{provider:'test',model:'fixture'}},providers:{test:{adapter:'host-fixture'}},
     storage:{directory:'state'},
     plugins:[{id:'host-fixture',module:fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url))}]}));
@@ -278,6 +279,7 @@ test('C33-R2 actual CLI local resume publishes correlated settlement and exact f
 for(const mode of ['compact','detailed','debug'])test('C34R3 CLI publication visible during Controller and Worker work: '+mode,{timeout:15000},()=>withOwnedRun('C34R3-cli-'+mode,async cwd=>{
   const config=join(cwd,'config.json');
   await writeFile(config,JSON.stringify({schemaVersion:1,controllerProfile:'primary',profiles:{primary:{provider:'test',model:'fixture'},worker:{provider:'test',model:'fixture'}},
+    roles:{'fixture-worker':{instructions:'Fixture Worker',preferredProfiles:['primary','worker']}},
     providers:{test:{adapter:'host-fixture'}},storage:{directory:'state'},plugins:[{id:'host-fixture',module:fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url))}]}));
   const child=spawnProcess(process.execPath,[entry,'run','r3-publish','--config',config,'--format','json','--presentation',mode],{cwd,stdio:['ignore','pipe','pipe']});
   let stdout='',stderr='',ended=false;
@@ -308,6 +310,7 @@ test('C34R5 attached CLI receives live publication once on the existing owner wi
   const config=join(cwd,'config.json');
   await writeFile(config,JSON.stringify({schemaVersion:1,controllerProfile:'primary',
     profiles:{primary:{provider:'test',model:'fixture'},worker:{provider:'test',model:'fixture'}},
+    roles:{'fixture-worker':{instructions:'Fixture Worker',preferredProfiles:['primary','worker']}},
     providers:{test:{adapter:'host-fixture'}},storage:{directory:'state'},
     plugins:[{id:'host-fixture',module:fileURLToPath(new URL('../fixtures/host-plugin.js',import.meta.url))}]}));
   const args=[entry,'run','r3-publish','--request-id','r5-attached-publication','--config',config,'--format','json','--presentation','compact'];

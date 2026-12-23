@@ -46,7 +46,7 @@ test('branch switch and staging during active worker do not force host reconcile
           if (controllerTurns++ === 0) {
             return final(invocation, {
               additions: [{
-                actionId: 'worker', kind: 'delegate', profileId: 'primary',
+                actionId: 'worker', kind: 'delegate', roleId: 'fixture-worker', profileId: 'primary',
                 objective: 'Inspect current target', expectedResult: 'Result with evidence',
                 contextRefs: [], dependsOn: [],
               }],

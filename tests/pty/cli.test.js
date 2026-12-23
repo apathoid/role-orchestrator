@@ -19,6 +19,7 @@ async function config(cwd,acp=false,scenario='host-elicitation') {
   const path=join(cwd,'config.json');
   await writeFile(path,JSON.stringify({schemaVersion:1,controllerProfile:'primary',
     profiles:{primary:{provider:'test',model:'fixture'}},
+    roles:{'fixture-worker':{instructions:'Run the Worker fixture',preferredProfiles:['primary']}},
     providers:{test:acp?{adapter:'acp',launch:{command:process.execPath,args:[agent,scenario]}}:{adapter:'host-fixture'}},
     storage:{directory:'state'},plugins:acp?[]:[{id:'host-fixture',module:fixture}]}));
   return path;

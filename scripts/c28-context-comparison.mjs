@@ -32,7 +32,7 @@ async function load(dir){
   return {...c,...p,...f,...h,...b};
 }
 async function fixture(count,workers){
-  const actions=Array.from({length:workers},(_,i)=>({actionId:'worker-'+i,kind:'delegate',profileId:'primary',
+  const actions=Array.from({length:workers},(_,i)=>({actionId:'worker-'+i,kind:'delegate',profileId:'primary',roleId:'fixture-worker',
     objective:'Produce ordinary report',expectedResult:'report',dependsOn:[],contextRefs:[]}));
   let snapshot, invocation, controllers=0;
   const fx=setup({maxInvocations:8,maxConcurrentInvocations:2,context:{controllerMaxBytes:1048576},
@@ -151,7 +151,7 @@ async function controllerFixture({turns=1,raw=0,findings=0,mode='legacy',reports
 // Match actual Worker Invocation inputs from independent deterministic Operations.
 async function c32WorkerFixture(version,selected){
   let turns=0,snapshot,invocation,action,catalog;
-  const role={kind:'role',value:{id:'fixture-role',instructions:'Literal role: author (your profileId), Set the assessment author to your profileId.'}};
+  const role={kind:'role',value:{id:'fixture-role',preferredProfiles:['primary'],instructions:'Literal role: author (your profileId), Set the assessment author to your profileId.'}};
   const skill={kind:'skill',value:{id:'fixture-skill',instructions:'Literal skill 🧪'}};
   const known={findingId:'known',author:'primary',claim:'Reusable claim',subject:'fixture',supports:[],uncertainties:[]};
   const fx=version.setup({maxInvocations:5,extraCatalog:[role,skill],async respond(call){
@@ -205,7 +205,7 @@ function c32WorkerMeasure(version,fixture){
 // Findings at opposite ends; benchmark the same prospective handoff inputs
 // against each pinned implementation. No invented journal or native inference.
 async function c32r1History(count){
-  const actions=Array.from({length:count},(_,i)=>({actionId:'long-'+i,kind:'delegate',profileId:'primary',
+  const actions=Array.from({length:count},(_,i)=>({actionId:'long-'+i,kind:'delegate',profileId:'primary',roleId:'fixture-worker',
     objective:'Produce report '+i,expectedResult:'ordinary report',contextRefs:[],dependsOn:[]}));
   let snapshot,catalog,turns=0;
   const fx=setup({maxConcurrentInvocations:2,maxInvocations:count+2,context:{controllerMaxBytes:1048576},
@@ -233,7 +233,7 @@ async function c32r1History(count){
   }finally{await fx.api.close();}
 }
 function c32r1Measure(version,{snapshot,catalog},refs,budget,repetitions){
-  const action={actionId:'benchmark',kind:'delegate',profileId:'primary',objective:'Inspect',expectedResult:'ordinary report',
+  const action={actionId:'benchmark',kind:'delegate',profileId:'primary',...(catalog.some(entry=>entry.kind==='role'&&entry.value.id==='fixture-worker')&&{roleId:'fixture-worker'}),objective:'Inspect',expectedResult:'ordinary report',
     contextRefs:refs,dependsOn:[]};
   const handoffSamples=[],contextSamples=[],renderSamples=[];
   let context,instructions,prompt;
@@ -260,7 +260,7 @@ function c32r1Measure(version,{snapshot,catalog},refs,budget,repetitions){
 async function boundaryFixture(){
   const both=Promise.withResolvers(),release=Promise.withResolvers(),committed=Promise.withResolvers();
   let started=0,turn=0,bId,snapshot,invocation;
-  const actions=['a','b'].map(id=>({actionId:id,kind:'delegate',profileId:'primary',objective:id,
+  const actions=['a','b'].map(id=>({actionId:id,kind:'delegate',profileId:'primary',roleId:'fixture-worker',objective:id,
     expectedResult:'report',dependsOn:[],contextRefs:[]}));
   const fx=setup({maxConcurrentInvocations:3,maxInvocations:6,context:{controllerMaxBytes:1048576},
     emit(event){if(bId&&event.attemptId===bId&&event.eventName==='attempt.outcome')committed.resolve();},
@@ -403,6 +403,10 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   execFileSync('tar',['-x','-C',reviewedR],{input:execFileSync('git',['archive',r2Baseline],{cwd:root,maxBuffer:64*1024*1024})});
   await symlink(resolve(root,'node_modules'),join(reviewedR,'node_modules'),'dir');
   const before=await load(old),review=await load(previous),reviewR=await load(reviewedR),after=await load(root);
+  const c35dir=join(directory,'c35-baseline');await mkdir(c35dir);
+  execFileSync('tar',['-x','-C',c35dir],{input:execFileSync('git',['archive','9d0f32a4616dc871f97ee3a0a6cf473ab60dc8dd'],{cwd:root,maxBuffer:64*1024*1024})});
+  await symlink(resolve(root,'node_modules'),join(c35dir,'node_modules'),'dir');
+  const c35=await load(c35dir);
   // C31 uses the exact merged C30 baseline, without replacing historical pins.
   const c31dir=join(directory,'c31-baseline');await mkdir(c31dir,{recursive:true});
   execFileSync('tar',['-x','-C',c31dir],{input:execFileSync('git',['archive','5540a291d638871ed483e8983b1199d90498f8f8'],{cwd:root,maxBuffer:64*1024*1024})});
@@ -451,7 +455,7 @@ await withOwnedRun('c28-context-comparison',async directory=>{
       assert.deepEqual(r.invocation[field],b.invocation[field],field);
     }
     assert.deepEqual(r.invocation.instructions,[...b.invocation.instructions,after.findingUseGuidance]);
-    assert.deepEqual(r.action,b.action);assert.deepEqual(r.catalog,b.catalog);
+    assert.deepEqual(r.action,b.action);assert.deepEqual(r.catalog.filter(entry=>entry.kind!=='role'||entry.value.id!=='fixture-worker'),b.catalog);
     console.log('C32R1_WORKER '+JSON.stringify({selected,B:before,C:current,R:c32WorkerMeasure(after,r)}));
   }
   for(const count of [2,64]){
@@ -475,7 +479,16 @@ await withOwnedRun('c28-context-comparison',async directory=>{
       const b=c32r1Measure(c32base,history,refs,budget,repetitions);
       const c=c32r1Measure(c32candidate,history,refs,budget,repetitions);
       const r=c32r1Measure(after,history,refs,budget,repetitions);
-      assert.deepEqual(r.context,b.context);assert.deepEqual(r.context,c.context);
+      assert.deepEqual(c.context,b.context);
+      if(settings.name==='partial'){
+        // C36 includes coordination facts in the same serialized handoff budget.
+        const [current,...facts]=r.context;
+        const [baseline,...baselineFacts]=b.context;
+        assert.deepEqual(facts,baselineFacts);
+        assert.ok(current.excerpt.length>0&&baseline.excerpt.startsWith(current.excerpt));
+        assert.deepEqual(current,{...baseline,excerpt:current.excerpt});
+        assert.ok(bytes(r.context)<=budget);
+      }else assert.deepEqual(r.context,b.context);
       assert.deepEqual(r.instructions,[...b.instructions,after.findingUseGuidance]);
       assert.deepEqual(c.instructions,refs.some(ref=>ref.startsWith('finding:'))?[...b.instructions,c32candidate.findingUseGuidance]:b.instructions);
       if(settings.name==='partial')assert.equal(r.context.find(i=>i.ref==='finding:late')?.completeness,'truncated');
@@ -518,7 +531,12 @@ await withOwnedRun('c28-context-comparison',async directory=>{
     for(const budget of [8192,65536,262144,1048576]){
       const b=measure(c31base,snapshot,invocation,budget,[],undefined);
       const previousC31=measure(c31remediation,snapshot,invocation,budget,[],undefined);
-      const c=measure(after,snapshot,invocation,budget,[],undefined);
+      // Exact C31/C32 presentation equality applies through the pre-C36 checkpoint.
+      const c=measure(c35,snapshot,invocation,budget,[],undefined);
+      const current=measure(after,snapshot,invocation,budget,[],undefined);
+      assert.equal(hostOf(current.context).workerResultCoverage.due,0);
+      assert.deepEqual(after.operationHistory(snapshot),c35.operationHistory(snapshot));
+      console.log('C36_CONTROLLER_PROJECTION '+JSON.stringify({settings,budget,preC36:c.metrics,current:current.metrics}));
       const c32=measure(c32base,snapshot,invocation,budget,[],undefined);
       assert.deepEqual(c.context,c32.context);
       assert.deepEqual(after.operationHistory(snapshot),c32base.operationHistory(snapshot));

@@ -58,12 +58,12 @@ agent()
     }else if(variant==='history-boundary'&&latest==='retrieve boundary image'&&!context.some(item=>item.ref.startsWith('decision:')&&item.value?.nextController?.contextRequest)){
       decision.nextController={continue:true,contextRequest:{refs:[host.attachments.find(item=>item.mediaType==='image/png').ref]}};
     }else if(variant==='approval-recovery'&&!context.some(item=>item.ref.startsWith('decision:')&&item.value?.additions?.some(action=>action.actionId==='c24-approval-worker'))){
-      decision.additions=[{kind:'delegate',actionId:'c24-approval-worker',profileId:'worker',objective:'Do accepted work',expectedResult:'Result',contextRefs:[],dependsOn:[]}];
+      decision.additions=[{kind:'delegate',actionId:'c24-approval-worker',profileId:'worker',roleId:'fixture-worker',objective:'Do accepted work',expectedResult:'Result',contextRefs:[],dependsOn:[]}];
       decision.waitPolicy={kind:'all_requested',targets:[{kind:'action',id:'c24-approval-worker'}]};
     }else if(delegate){
       const images=host.attachments.filter(item=>item.mediaType==='image/png');
       const refs=variant==='worker-attribution'?images.slice(0,2).reverse().map(item=>item.ref):[images.at(-1).ref];
-      decision.additions=[{kind:'delegate',actionId:'c24-selected-worker',profileId:'worker',objective:'Inspect selected content',expectedResult:'Result',contextRefs:refs,dependsOn:[]}];
+      decision.additions=[{kind:'delegate',actionId:'c24-selected-worker',profileId:'worker',roleId:'fixture-worker',objective:'Inspect selected content',expectedResult:'Result',contextRefs:refs,dependsOn:[]}];
       decision.waitPolicy={kind:'all_requested',targets:[{kind:'action',id:'c24-selected-worker'}]};
     }else decision.finalAssessment={author:profileId,overall:'complete',answer:'C24 complete',requirements:[],observationRefs:[],findingRefs:[],unresolvedQuestions:[]};
     await send(JSON.stringify(decision));return {stopReason:'end_turn'};

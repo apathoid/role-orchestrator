@@ -428,7 +428,7 @@ agent()
       }
       const decision = {schemaVersion:1,operationId,decisionId:attemptId+'-final',contextCursor:host.contextCursor,additions:[],cancellations:[]};
       if (!host.outcomes.length) {
-        decision.additions = ['worker-a','worker-b'].map(actionId=>({kind:'delegate',actionId,profileId,objective:actionId,contextRefs:[],dependsOn:[],expectedResult:'Worker result'}));
+        decision.additions = ['worker-a','worker-b'].map(actionId=>({kind:'delegate',actionId,roleId:'fixture-worker',profileId,objective:actionId,contextRefs:[],dependsOn:[],expectedResult:'Worker result'}));
         decision.waitPolicy = {kind:'all_requested',targets:decision.additions.map(({actionId})=>({kind:'action',id:actionId}))};
       } else decision.finalAssessment = {author:profileId,overall:'complete',requirements:[],observationRefs:[],findingRefs:[],unresolvedQuestions:[],answer:'Native final once'};
       await message('final',JSON.stringify(decision));

@@ -27,6 +27,7 @@ async function fixture(cwd, overrides = {}) {
     schemaVersion: 1, controllerProfile: 'primary', profiles: { primary: { provider: 'test', model: 'fixture' } },
     providers: { test: { adapter: 'host-fixture' } }, storage: { directory: 'state' },
     plugins: [{ id: 'host-fixture', module: fileURLToPath(new URL('../fixtures/host-plugin.js', import.meta.url)) }],
+    roles: {'fixture-worker': {instructions: 'Fixture Worker', preferredProfiles: Object.keys(overrides.profiles ?? {primary: true})}},
     ...overrides,
   }));
   return config;
@@ -1150,12 +1151,12 @@ test('C24 mixed ACP wire blocks survive acceptance, follow-up, selected Worker a
       assert.equal(initial.blocks[3].uri,'file:///not-read-by-host.txt');
       assert.equal((await send(first,secondBlocks,'ordered-b')).stopReason,'end_turn');
       const comparison=(await wire()).at(-1);
-      assert.deepEqual(comparison.blocks.map(b=>b.type),[...initial.blocks.map(b=>b.type),'image','audio','resource','text']);
-      assert.equal(comparison.blocks[6].text,'embedded text');
-      assert.equal(comparison.blocks[4].uri,secondImage.uri);
+      assert.deepEqual(comparison.blocks.map(b=>b.type),['image','audio','resource','text']);
+      assert.equal(comparison.blocks[2].text,'embedded text');
+      assert.equal(comparison.blocks[0].uri,secondImage.uri);
       // ACP v1 AudioContent has no top-level URI (unlike ImageContent).
-      assert.equal(comparison.blocks[5].uri,undefined);
-      assert.deepEqual(comparison.blocks[5].meta,secondBlocks[1]._meta);
+      assert.equal(comparison.blocks[1].uri,undefined);
+      assert.deepEqual(comparison.blocks[1].meta,secondBlocks[1]._meta);
       const count=(await wire()).length;
       assert.equal((await send(first,secondBlocks,'ordered-b')).stopReason,'end_turn');
       assert.equal((await wire()).length,count,'redelivery does not dispatch again');
@@ -1484,9 +1485,10 @@ test('C24-R2 T01/T02 and R3 T22/T23 large historical selection keeps literal bou
     assert.equal((await send([largeImage,{type:'text',text:'retrieve first image'}])).stopReason,'end_turn');
     const records=(await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
     assert.equal(records.length,3);
-    assert.deepEqual(records.map(item=>item.literalCopies),[1,1,1]);
-    assert.deepEqual(records.map(item=>item.fallbackBoundary),[false,true,true]);
-    assert.ok(records[2].promptBytes>30*1024*1024);
+    assert.deepEqual(records.map(item=>item.literalCopies),[1,0,0]);
+    assert.deepEqual(records.map(item=>item.fallbackBoundary),[false,false,false]);
+    assert.ok(records[1].promptBytes>16*1024*1024);
+    assert.ok(records[2].promptBytes<2*1024*1024);
     const first=records[0].blocks.find(item=>item.type==='image').hash;
     assert.notEqual(records[1].blocks.find(item=>item.type==='image').hash,first);
     assert.equal(records[2].blocks.find(item=>item.type==='image').hash,first);
@@ -1516,9 +1518,10 @@ test('C24-R3 T21 two individually accepted turns do not encounter a synthetic ou
     assert.equal((await send([{type:'image',mimeType:'image/png',data:Buffer.alloc(13*1024*1024,8).toString('base64')},{type:'text',text:'next'}])).stopReason,'end_turn');
     const records=(await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
     assert.equal(records.length,2);
-    assert.equal(records[1].literalCopies,1);
+    assert.equal(records[1].literalCopies,0);
     assert.equal(records[1].blocks.find(b=>b.type==='image').size,13*1024*1024);
-    assert.ok(records[1].promptBytes>30*1024*1024);
+    assert.ok(records[0].promptBytes>12*1024*1024);
+    assert.ok(records[1].promptBytes>16*1024*1024);
   }finally{await host.close();}
 }));
 
@@ -1638,7 +1641,6 @@ for(const handoffMaxBytes of [64*1024,1]){
       assert.equal((await send([{type:'text',text:'delegate two images'}])).stopReason,'end_turn');
       const records=(await readFile(join(cwd,'c24-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
       const worker=records.find(item=>item.kind==='delegate');
-      assert.ok(worker);
       const files=await readdir(join(cwd,'state'),{recursive:true});
       const states=await Promise.all(files.filter(name=>name.endsWith('.json')).map(async name=>JSON.parse(await readFile(join(cwd,'state',name),'utf8'))));
       const saved=states.find(item=>item.request?.content);
@@ -1646,9 +1648,17 @@ for(const handoffMaxBytes of [64*1024,1]){
       const B=saved.events.find(event=>event.kind==='operation.continued').input.content[0].ref;
       const action=saved.events.flatMap(event=>event.kind==='controller.responded'?event.decision.additions:[]).find(item=>item.actionId==='c24-selected-worker');
       assert.deepEqual(action.contextRefs,[B,A]);
+      if(handoffMaxBytes===1){
+        assert.equal(worker,undefined);
+        const attempt=saved.attempts.find(item=>item.actionId===action.actionId);
+        assert.equal(attempt.dispatchCertainty,'not_sent');
+        assert.equal(attempt.outcome.diagnostics[0].code,'RESOURCE_LIMIT');
+        return;
+      }
+      assert.ok(worker);
       assert.deepEqual(worker.blocks.map(item=>item.hash),[1,2].map(byte=>createHash('sha256').update(Buffer.alloc(32,byte)).digest('hex')));
       const selectedContext=worker.contextRefs.filter(ref=>ref===A||ref===B);
-      assert.deepEqual(selectedContext,handoffMaxBytes===1?[]:[B,A]);
+      assert.deepEqual(selectedContext,[B,A]);
       assert.deepEqual(worker.orderedInput?.flatMap(group=>group.refs),[{ref:A,block:1},{ref:B,block:2}],
         'model-facing native block indexes must identify the actual prompt, not the handoff order');
     }finally{await host.close();}
@@ -2109,7 +2119,7 @@ test('C30-R3 T14-T18 failed session reload preserves existing Worker native rout
   const directory=join(cwd,'state'),store=createOperationStateStore(directory),peerStore=createOperationStateStore(directory);await Promise.all([store.open(),peerStore.open()]);
   const both=Promise.withResolvers(),probe=Promise.withResolvers(),result=Promise.withResolvers(),release=Promise.withResolvers();
   let starts=0,turns=0,journal,fail=false,workerId,opId;
-  const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,expectedResult:'Worker report',contextRefs:[],dependsOn:[]});
+  const action=id=>({kind:'delegate',actionId:id,roleId:'fixture-worker',profileId:'primary',objective:id,expectedResult:'Worker report',contextRefs:[],dependsOn:[]});
   const fixture=setup({store,idPrefix:'routing-',maxInvocations:8,maxConcurrentInvocations:3,async respond(inv){
     if(inv.kind==='delegate'){
       if(++starts===2)both.resolve();await both.promise;
@@ -3566,9 +3576,12 @@ test('C30-R9 T17-T19 closes actual background Worker but preserves idle waiting 
 
 // In-process SDK + real scoped Store, with deterministic test-side barriers.
 // Follow the Controller's explicit latest-user reference, not the initial objective.
-function latestControllerText(inv){
+async function latestControllerText(inv){
   const latest=inv.context.find(item=>item.ref==='host:invocation-context')?.value?.userTurns?.latest?.ref;
-  return inv.context.find(item=>item.ref===latest)?.value;
+  const inline=inv.context.find(item=>item.ref===latest)?.value;
+  if(typeof inline==='string'||!latest)return inline;
+  const result=await inv.contextAccess.fetch(latest);
+  return result.kind==='available'?result.item.value:undefined;
 }
 
 async function sessionCloseCase(name,run,options={}){
@@ -3716,7 +3729,7 @@ for(const fault of ['before','after'])test('C30-R9 T34-T35 failed cancellation '
     await load(id);assert.equal((await send(id,'next','next')).stopReason,'end_turn');
   },{
     respond:async inv=>{
-      if(latestControllerText(inv)!=='hold')return (await import('../fixtures/application.js')).final(inv);
+      if(await latestControllerText(inv)!=='hold')return (await import('../fixtures/application.js')).final(inv);
       held.resolve();
       await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
       return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
@@ -3778,7 +3791,7 @@ for(const mode of ['early','active','close-race'])test('C30-R9 T41-T45 native RP
         return settings(...args);
       }}),
       respond:async inv=>{
-        const text=latestControllerText(inv);
+        const text=await latestControllerText(inv);
         if(text==='peer'||text==='hold'){
           if(text==='peer')held.resolve();else gate.entered.resolve();
           await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
@@ -3865,7 +3878,7 @@ test('C30-R9 T16/T39-T40 closes active Controller and multiple Workers without l
     respond:async(inv,count)=>{
       const {final}=await import('../fixtures/application.js');
       if(inv.kind==='controller'&&count===1){
-        const additions=['fast','slow-a','slow-b'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
+        const additions=['fast','slow-a','slow-b'].map(actionId=>({kind:'delegate',actionId,roleId:'fixture-worker',profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
         return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
       }
       if(inv.kind==='delegate'&&inv.objective==='fast'){
@@ -3948,7 +3961,7 @@ test('C30-R9 T22/T33 late provider reply cannot mutate a reloaded attachment or 
     cleanup:()=>late.resolve(),
     respond:async inv=>{
       const {final}=await import('../fixtures/application.js');
-      if(latestControllerText(inv)!=='hold')return final(inv);
+      if(await latestControllerText(inv)!=='hold')return final(inv);
       held.resolve();await late.promise;
       const {assessment}=await import('../fixtures/core.js');
       returned.resolve();
@@ -4110,7 +4123,7 @@ for(const fault of ['error','drain','both','eof'])test('C30-R9.1 M01-M10 accepte
     respond:async(inv,count)=>{
       const {final}=await import('../fixtures/application.js');
       if(inv.kind==='controller'&&count===1){
-        const additions=['fast','slow'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
+        const additions=['fast','slow'].map(actionId=>({kind:'delegate',actionId,roleId:'fixture-worker',profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
         return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
       }
       if(inv.kind==='delegate'&&inv.objective==='slow'){
@@ -4119,8 +4132,8 @@ for(const fault of ['error','drain','both','eof'])test('C30-R9.1 M01-M10 accepte
         return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
       }
       if(inv.kind==='delegate')return {dispatchCertainty:'sent',outcome:coreOutcome(inv.attemptId),output:'fast done'};
-      if(latestControllerText(inv)==='first')return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
-      if(latestControllerText(inv)==='peer'){
+      if(await latestControllerText(inv)==='first')return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
+      if(await latestControllerText(inv)==='peer'){
         peerHeld.resolve(inv.operationId);
         await Promise.race([peerRelease.promise,new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}))]);
       }
@@ -4579,7 +4592,7 @@ for(const fault of ['before','after','twice','eof'])test('C30-R9.1 J01-J04/J06-J
         return result;
       }}),
       respond:async inv=>{
-        if(latestControllerText(inv)==='hold'){
+        if(await latestControllerText(inv)==='hold'){
           held.resolve();await new Promise(resolve=>inv.signal.aborted?resolve():inv.signal.addEventListener('abort',resolve,{once:true}));
           return {dispatchCertainty:'unknown',outcome:coreOutcome(inv.attemptId,{terminal:'unknown',effect:'unknown'})};
         }
@@ -4835,7 +4848,7 @@ for(const mode of ['finished','background','background-invoke','background-artif
     assert.equal((await send(id,'next','next')).stopReason,'end_turn');
   },{
     maxInvocations:8,maxConcurrentInvocations:4,
-    extraCatalog:background?[{kind:'profile',value:slowProfile}]:undefined,
+    extraCatalog:background?[{kind:'profile',value:slowProfile},{kind:'role',value:{id:'fixture-slow',instructions:'Fixture Worker',preferredProfiles:[slowProfile.profileId]}}]:undefined,
     authority:background?createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:['primary',slowProfile.profileId]}):undefined,
     cleanup:()=>{fail=false;release.resolve();workerRelease.resolve();peerRelease.resolve();providerRelease.resolve();},
     wrapApi:api=>({
@@ -4884,11 +4897,11 @@ for(const mode of ['finished','background','background-invoke','background-artif
     }}),
     respond:async inv=>{
       const {final}=await import('../fixtures/application.js');
-      if(inv.kind==='controller'&&latestControllerText(inv)==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
-      if(inv.kind==='controller'&&mode==='failed-cancel'&&latestControllerText(inv)==='work'){providerHeld.resolve();await providerRelease.promise;return final(inv);}
-      if(background&&inv.kind==='controller'&&latestControllerText(inv)==='work'){
+      if(inv.kind==='controller'&&await latestControllerText(inv)==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
+      if(inv.kind==='controller'&&mode==='failed-cancel'&&await latestControllerText(inv)==='work'){providerHeld.resolve();await providerRelease.promise;return final(inv);}
+      if(background&&inv.kind==='controller'&&await latestControllerText(inv)==='work'){
         if(++controllerCount===1){
-          const additions=['fast','slow'].map(actionId=>({kind:'delegate',actionId,profileId:actionId==='slow'?slowProfile.profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
+          const additions=['fast','slow'].map(actionId=>({kind:'delegate',actionId,roleId:actionId==='slow'?'fixture-slow':'fixture-worker',profileId:actionId==='slow'?slowProfile.profileId:'primary',objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
           return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'next_completion',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
         }
         return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
@@ -4969,10 +4982,10 @@ test('C33-R1 stale foreground Stop preserves queued Worker on active continuatio
     async respond(inv){
       const {final}=await import('../fixtures/application.js');
       if(inv.kind==='controller'){
-        if(latestControllerText(inv)==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
+        if(await latestControllerText(inv)==='peer'){peerHeld.resolve(inv.operationId);await peerRelease.promise;return final(inv);}
         if(++controllers===1)return final(inv,{finalAssessment:undefined,clarification:{question:'Scope?'}});
         if(controllers===2){
-          const additions=['first','slow'].map(actionId=>({kind:'delegate',actionId,profileId:'primary',
+          const additions=['first','slow'].map(actionId=>({kind:'delegate',actionId,roleId:'fixture-worker',profileId:'primary',
             objective:actionId,expectedResult:'Result',contextRefs:[],dependsOn:[]}));
           return final(inv,{finalAssessment:undefined,additions,waitPolicy:{kind:'all_requested',targets:additions.map(a=>({kind:'action',id:a.actionId}))}});
         }
@@ -5202,7 +5215,7 @@ test('C35-R2 pending ACP question survives independent Worker publication and te
         return {dispatchCertainty:'sent',outcome:coreOutcome(inv.attemptId),output:'worker'};
       }
       if(++turn===1)return final(inv,{finalAssessment:undefined,
-        additions:['fast','background'].map(actionId=>({actionId,kind:'delegate',profileId:'primary',objective:actionId,expectedResult:'report',contextRefs:[],dependsOn:[]})),
+        additions:['fast','background'].map(actionId=>({actionId,kind:'delegate',roleId:'fixture-worker',profileId:'primary',objective:actionId,expectedResult:'report',contextRefs:[],dependsOn:[]})),
         waitPolicy:{kind:'next_completion',targets:['fast','background'].map(id=>({kind:'action',id}))}});
       if(turn===2)return final(inv,{finalAssessment:undefined,clarification:{question:'Proceed?'}});
       return final(inv);
@@ -5255,7 +5268,7 @@ test('C35-R2 pending ACP question survives a delayed original Worker receipt and
         return {dispatchCertainty:'sent',outcome:coreOutcome(original,{effect:'confirmed'})};
       }
       if(++turn===1)return final(inv,{finalAssessment:undefined,
-        additions:[{actionId:'original',kind:'delegate',profileId:'primary',objective:'Original Worker',expectedResult:'report',contextRefs:[],dependsOn:[]}],
+        additions:[{actionId:'original',kind:'delegate',roleId:'fixture-worker',profileId:'primary',objective:'Original Worker',expectedResult:'report',contextRefs:[],dependsOn:[]}],
         waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'original'}]}});
       if(turn===2)return final(inv,{finalAssessment:undefined,clarification:{question:'Proceed?'}});
       return final(inv);
