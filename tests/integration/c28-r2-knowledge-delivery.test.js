@@ -43,7 +43,7 @@ function assertLateWorker(f){
   assert.deepEqual(delivered.receivedSequence,f.original.receivedSequence);
   assert.equal(host(f.invocation).technicalCoverage.effectUncertainties.omitted>0,true);
   assert.ok(bytes(f.invocation.context.slice(1))<=8192);
-  const repeated=controllerContext(f.repeated,host(f.invocation).catalog,undefined,undefined,8192).find(i=>i.ref===f.ref);
+  const repeated=controllerContext(f.repeated,[],undefined,undefined,8192).find(i=>i.ref===f.ref);
   assert.equal(repeated.value,f.value);
   assert.equal(repeated.resultAttribution.reports.length,2);
   assert.equal(repeated.resultAttribution.reports.at(-1).terminal,'failed');
@@ -116,7 +116,7 @@ function assertStatusLookup(f,count){
       assert.equal(f.preview.value.outputRefsTotal,count);
       assert.equal(f.preview.value.outputRefsOmitted,true);
     }
-    const explicit=controllerContext(f.snapshot,host(f.invocation).catalog,undefined,undefined,1048576,undefined,[f.original]);
+    const explicit=controllerContext(f.snapshot,[],undefined,undefined,1048576,undefined,[f.original]);
     assert.deepEqual(explicit.find(i=>i.ref===f.original.ref)?.value,f.original.value);
 }
 for(const count of [0,1000]){

@@ -1,19 +1,19 @@
-import { orderedTurns, userAttachments, userTextProjection } from './user-content.js';
+import { coordinationFacts, operationHistory, resultAttribution } from './operation-history.js';
+import { findingUseGuidance } from './finding-guidance.js';
+export { coordinationFacts, operationHistory, publicationContextItems, resultAttribution } from './operation-history.js';
+export { findingUseGuidance } from './finding-guidance.js';
+import { orderedTurns, userAttachments } from './user-content.js';
 import { decisionContract } from './decision-instructions.js';
 import { decisionRecovery } from './decision-recovery.js';
 import { compactContext, defaultContextMaxBytes, isLiteralUserMessage } from './context-bundle.js';
 /** @import {Catalog, CatalogEntry} from '../core/ports.js' */
 /** @import {ContextItem} from '../core/observation.js' */
-import { eventFindings, findingRef, observationOwner } from '../core/finding.js';
+import { findingRef } from '../core/finding.js';
 import { observation } from '../core/observation.js';
 /** @import {FieldError} from '../core/decode.js' */
 /** @import {LookupStatus} from './recovery.js' */
 import { pendingControllerDecision, pendingControllerReasoning, acceptedSettingsFor, resourceSnapshot, acceptedAssessmentSource } from '../core/operation.js';
 /** @import {Operation} from '../core/operation.js' */
-
-// Shared meaning of received knowledge; publication and transport rules belong
-// to their actual delivery contracts, not to this read/use guidance.
-export const findingUseGuidance = 'Findings are operation-scoped working notes: model-authored claims, not Host-verified facts. Use them as part of your working process to organize knowledge, compare alternatives, preserve intermediate conclusions, and maintain continuity across stages, Invocations, Workers or context loss.\n\nFor non-trivial work, actively use Findings to capture useful knowledge as it emerges. Good opportunities include discovering relevant facts, establishing constraints, evaluating alternatives, identifying problems, forming hypotheses, obtaining partial results, and recognizing uncertainties or open questions.\n\nKnowledge does not need to be final, fully verified, immediately relevant to the final result, or intended for a known future consumer to be worth recording. Preserve useful intermediate knowledge before it becomes difficult to recover or is lost among subsequent work. Keep distinct discoveries in focused notes for independent reuse. Use supports for relevant existing recorded observations or Findings when available: a canonical observation ref identifies the recorded result of research. Use uncertainties for caveats and open questions, and a new findingId and supersedes when revising a previous note. A findingId "note-1" becomes canonical ref "finding:note-1"; use returned refs for saved notes.\n\nUse the independent publication tool when available during ongoing work rather than deferring all knowledge capture until your final result. Revisit and build on existing Findings when relevant. Findings can also accompany ordinary results where supported.\n\nFindings complement native memory, context tools and ordinary results. Avoid routine activity logs, redundant notes and information with no meaningful knowledge value. You decide what to record, when to publish, and how to use the retained knowledge. Availability and retrieval depend on scope, budgets and available interfaces.';
 
 export const controllerInstructions = [
   'You own the task approach, coordination, and assessment. A direct answer is valid.',
@@ -36,183 +36,6 @@ export const controllerInstructions = [
   'If a requested check must run after a change, distinguish evidence from before the change from evidence that covers the new state. Use unverified when a required check lacks matching confirmation and explain what remains open.',
   'An agent_exit applies to the agent process. Only a separately reported tool_exit describes a tool exit. Sources distinguish user records, Host observations, provider reports and model claims. Observation completeness describes capture completeness, not tool success or evidence sufficiency. A canonical ref identifies a recorded item in its authorized scope, not proof of a claim or a guarantee of payload availability. Native event metadata is provider-reported; inheritedFields attributes prior same-call identification, not current-event fields. A saturated byte budget may omit metadata even without room for an omission marker. Findings and Assessment are your evaluation of relevance, sufficiency and uncertainty.',
 ];
-
-/** Keep the latest matching rows in traversal order with an exact total.
- * @template T @param {Iterable<T>} rows @param {number} limit */
-function latestFacts(rows, limit) {
-  /** @type {T[]} */ const items = [];
-  let total = 0;
-  for (const row of rows) {
-    items[Number.isFinite(limit) ? total % limit : total] = row;
-    total++;
-  }
-  const start = total > limit ? total % limit : 0;
-  return { items: start ? [...items.slice(start), ...items.slice(0, start)] : items, total };
-}
-
-/** @param {Operation} state @param {ReadonlyMap<string, LookupStatus>} [lookups] @param {number} [limit] */
-export function coordinationFactWindow(state, lookups, limit=Infinity) {
-  function* unresolved() {
-    for (const attempt of state.attempts) {
-      if (attempt.outcome?.terminal !== 'unknown' &&
-          (attempt.status === 'terminal' || attempt.dispatchCertainty === 'not_sent')) continue;
-      yield { attemptId: attempt.attemptId, actionId: attempt.actionId,
-        profileId: attempt.route?.profileId, providerId: attempt.route?.providerId,
-        idempotencyKeyAvailable: Boolean(attempt.route?.idempotencyKey),
-        dispatchCertainty: attempt.dispatchCertainty, effect: attempt.outcome?.effect ?? 'unknown',
-        statusLookup: lookups?.get(attempt.attemptId) ?? 'not_checked' };
-    }
-  }
-  function* uncertain() {
-    for (const attempt of state.attempts) {
-      if (attempt.status !== 'terminal' || attempt.outcome?.terminal === 'unknown' ||
-          (attempt.outcome?.effect !== 'unknown' && attempt.outcome?.effect !== 'possible')) continue;
-      yield { attemptId: attempt.attemptId, actionId: attempt.actionId,
-        terminal: attempt.outcome.terminal, effect: attempt.outcome.effect,
-        dispatchCertainty: attempt.dispatchCertainty };
-    }
-  }
-  function* cancelled() {
-    for (const event of state.events) {
-      if (event.kind === 'action.cancelled') yield { actionId: event.actionId, source: event.source };
-    }
-    for (const attempt of state.attempts) {
-      if (attempt.cancellation) yield { attemptId: attempt.attemptId, actionId: attempt.actionId, source: attempt.cancellation };
-    }
-  }
-  const unresolvedAttempts = latestFacts(unresolved(), limit);
-  const effectUncertainties = latestFacts(uncertain(), limit);
-  const cancellations = latestFacts(cancelled(), limit);
-  return {
-    facts: { unresolvedAttempts: unresolvedAttempts.items, effectUncertainties: effectUncertainties.items,
-      cancellations: cancellations.items },
-    totals: { unresolvedAttempts: unresolvedAttempts.total, effectUncertainties: effectUncertainties.total,
-      cancellations: cancellations.total },
-  };
-}
-
-/** @param {Operation} state @param {ReadonlyMap<string, LookupStatus>} [lookups] */
-export function coordinationFacts(state, lookups) {
-  return coordinationFactWindow(state, lookups).facts;
-}
-
-/** The same first-registration projection is used for history and the
- * invocation-local acknowledged own-publication view.
- * @param {Extract<import('../core/operation.js').Event,{kind:'findings.published'}>} event
- * @param {number} revision @returns {ContextItem[]} */
-export function publicationContextItems(event,revision){
-  const bodies=event.observations??[];
-  return [...bodies.map((item,index)=>({...item,attemptId:event.attemptId,receivedSequence:{revision,index}})),
-    ...event.findings.map((item,index)=>({...observation({ref:findingRef(item),completeness:'complete',value:item},
-      {kind:'model',sourceId:item.author,receivedAt:event.receivedAt}),
-      kind:/** @type {const} */('finding'),attemptId:event.attemptId,receivedSequence:{revision,index:bodies.length+index}}))];
-}
-
-/** @param {Operation} state @param {number} [throughRevision] @param {boolean} [projectText] @returns {ContextItem[]} */
-export function operationHistory(state, throughRevision = state.events.length,projectText=false) {
-  const events = throughRevision === state.events.length ? state.events : state.events.slice(0, throughRevision);
-  /** @type {ContextItem[]} */
-  const items = [
-    { ...observation({ ref: state.request.requestId, completeness: 'complete', value: projectText?userTextProjection(state.request):state.request.text },
-      { kind: 'user', sourceId: state.request.requestId, receivedAt: state.acceptedAt }),
-    receivedSequence: { revision: 0, index: 0 } },
-  ];
-  appendUserContent(state.request,0,state.acceptedAt);
-  const observedOwners = new Map(events.flatMap(event => event.kind === 'attempt.outcome'||event.kind==='findings.published'
-    ? (event.observations ?? []).map(item => [item.ref, observationOwner(event)])
-    : []));
-  /** @type {Map<string, string>} */
-  const owners = new Map();
-  for (const [index, event] of events.entries()) {
-    const revision = index + 1;
-    let offset = 0;
-    if(event.kind==='findings.published'){
-      const published=publicationContextItems(event,revision);
-      items.push(...published);
-      for(const item of event.observations??[])owners.set(item.ref,event.attemptId);
-      continue;
-    }
-    if (event.kind === 'attempt.outcome') {
-      const attemptId=event.outcome.attemptId;
-      for (const [index, item] of (event.observations ?? []).entries()) {
-        items.push({ ...item, attemptId, receivedSequence: { revision, index } });
-        owners.set(item.ref, attemptId);
-      }
-      offset = event.observations?.length ?? 0;
-    } else if (event.kind === 'controller.responded') {
-      append('decision:' + event.decision.decisionId, event.decision, 'model', event.decision.decisionId);
-      offset = 1;
-    } else if (event.kind === 'operation.waiting' && event.waiting.kind === 'question') {
-      append(event.waiting.questionId, event.waiting.question, 'model', event.waiting.questionId);
-    } else if (event.kind === 'operation.finished') {
-      append('assessment:' + event.eventId, event.assessment, 'model', event.assessment.author);
-    } else if (event.kind === 'operation.continued') {
-      append(event.input.requestId, projectText?userTextProjection(event.input):event.input.text, 'user', event.input.requestId);
-      appendUserContent(event.input,revision,event.receivedAt);
-    }
-
-    const findings = eventFindings(event);
-    if (findings) {
-      const attemptId = event.kind === 'attempt.outcome' ? event.outcome.attemptId
-        : event.kind === 'controller.responded' ? event.attemptId : undefined;
-      for (const [index, item] of findings.entries()) {
-        items.push({
-          ...observation({ ref: findingRef(item), completeness: 'complete', value: item },
-            { kind: 'model', sourceId: item.author, receivedAt: event.receivedAt }),
-          kind: 'finding', attemptId, receivedSequence: { revision, index: offset + index },
-        });
-      }
-    }
-
-    if (event.kind === 'attempt.outcome') {
-      offset += findings?.length ?? 0;
-      for (const { ref, providerRef, source, kind } of event.outcome.outputRefs) {
-        if (owners.get(ref) === event.outcome.attemptId) continue;
-        owners.set(ref, event.outcome.attemptId);
-        // Reserve the event-local position even when a later observation
-        // supersedes this output-only placeholder in the current projection.
-        const position = offset++;
-        if (observedOwners.get(ref) === event.outcome.attemptId) continue;
-        items.push({ ref, ...(providerRef === undefined ? {} : { providerRef }), source, outputKind: kind, completeness: 'unavailable', unavailableReason: 'payload',
-          attemptId: event.outcome.attemptId, receivedSequence: { revision, index: position } });
-      }
-    }
-
-    /** @param {string} ref @param {unknown} value @param {'user' | 'model'} kind @param {string} sourceId */
-    function append(ref, value, kind, sourceId) {
-      items.push({
-        ...observation({ ref, value, completeness: 'complete' }, { kind, sourceId, receivedAt: event.receivedAt }),
-        receivedSequence: { revision, index: 0 },
-      });
-    }
-  }
-  /** User-content identity is an addressable historical record, not evidence
-   * or an artifact fetch that encodes a picture as ordinary text.
-   * @param {Pick<import('../core/contracts.js').Request,'requestId'|'content'|'agentSkill'>} turn
-   * @param {number} revision @param {number} [receivedAt]
-   */
-  function appendUserContent(turn,revision,receivedAt){
-    for(const [index,item] of (turn.content??[]).entries()){
-      if(item.kind==='text')continue;
-      items.push({...observation({ref:item.ref,completeness:'complete',value:{kind:item.kind,requestId:turn.requestId,
-        mediaType:item.mediaType,uri:item.uri,size:item.payload?.size,nativeContent:true}},
-        {kind:'user',sourceId:turn.requestId,receivedAt}),receivedSequence:{revision,index:index+1}});
-    }
-    if(turn.agentSkill)items.push({...observation({ref:'host:user-skill:'+turn.requestId,completeness:'complete',value:turn.agentSkill},
-      {kind:'user',sourceId:turn.requestId,receivedAt}),receivedSequence:{revision,index:(turn.content?.length??0)+1}});
-  }
-  // Stores other than the local snapshot adapter must not expose either
-  // record when handed an ambiguous legacy history.
-  /** @type {Map<string, ContextItem>} */
-  const indexed = new Map();
-  for (const item of items) {
-    indexed.set(item.ref, indexed.has(item.ref)
-      ? { ref: item.ref, source: 'host_observed', completeness: 'unavailable', unavailableReason: 'ambiguous',
-        receivedSequence: indexed.get(item.ref)?.receivedSequence }
-      : item);
-  }
-  return [...indexed.values()];
-}
 
 /**
  * Only a provider ref in the same attempt and provenance identifies the same
@@ -341,29 +164,6 @@ function recordedResultRefs(state) {
     const refs=links.get(event.outcome.attemptId)??[];
     if(!refs.includes(event.resultRef))refs.push(event.resultRef);
     links.set(event.outcome.attemptId,refs);
-  }
-  return links;
-}
-
-/**
- * Project ordinary report attribution only onto selected items. Receipt facts
- * are intentionally not the authoritative (possibly merged) Attempt outcome.
- * @param {Operation} state
- * @param {Map<string,number>} [latestReceiptRevision] invocation-local delivery boundary facts
- */
-export function resultAttribution(state,latestReceiptRevision){
-  const attempts=new Map(state.attempts.map(attempt=>[attempt.attemptId,attempt]));
-  /** @type {Map<string,NonNullable<ContextItem['resultAttribution']>>} */
-  const links=new Map();
-  for(const [index,event] of state.events.entries()){
-    if(event.kind!=='attempt.outcome'||!event.resultRef)continue;
-    const attempt=attempts.get(event.outcome.attemptId);
-    if(!attempt)continue;
-    latestReceiptRevision?.set(event.resultRef,index+1);
-    const prior=links.get(event.resultRef);
-    links.set(event.resultRef,{actionId:attempt.actionId,profileId:attempt.route?.profileId,
-      reports:[...(prior?.reports??[]),{eventId:event.eventId,terminal:event.outcome.terminal,
-        effect:event.outcome.effect,dispatchCertainty:event.dispatchCertainty,late:event.late}]});
   }
   return links;
 }
@@ -528,7 +328,7 @@ export function previousUserDispatch(state, currentAttemptId) {
  * may be collected before dispatch.
  * @type {WeakMap<ContextItem[], {kind: 'worker_result_projection_gap', afterRevision: number,
  *   throughRevision: number, partial: number, withoutBody: number,
- *   gaps: {ref:string, presentation:'partial'|'without_body'}[], unlistedGaps:number}>}
+ *   gaps: {ref:string, presentation:'partial'|'without_body'}[], unlistedGaps:number, completeRefs?: string[]}>}
  */
 export const workerResultProjectionGaps = new WeakMap();
 
@@ -676,8 +476,37 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // Legacy model-supplied contextCursor is not a trusted delivery receipt.
   // Missing linkage conservatively retains recent technical facts.
   const deliveryBoundary=previousDispatch+1;
+  const confirmedRefs = new Map();
+  const completeWindows = [];
+  for (const item of history) {
+    if (item.providerRef || item.provenance?.kind !== 'host_transport' ||
+        item.provenance.sourceId !== item.attemptId ||
+        item.ref !== 'host:worker-result-projection:' + item.attemptId ||
+        (item.receivedSequence?.revision ?? 0) <= deliveryBoundary) continue;
+    const value = item.value;
+    if (!value || typeof value !== 'object' || !('kind' in value) ||
+        value.kind !== 'worker_result_projection_gap' || !('throughRevision' in value) ||
+        typeof value.throughRevision !== 'number') continue;
+    const {throughRevision} = value;
+    if ('partial' in value && value.partial === 0 && 'withoutBody' in value && value.withoutBody === 0 &&
+        'afterRevision' in value && typeof value.afterRevision === 'number') {
+      completeWindows.push({afterRevision:value.afterRevision,throughRevision});
+    }
+    if ('completeRefs' in value && Array.isArray(value.completeRefs)) {
+      for (const ref of value.completeRefs) {
+        if (typeof ref === 'string') confirmedRefs.set(ref,Math.max(confirmedRefs.get(ref)??0,throughRevision));
+      }
+    }
+  }
+  // Gap-free receipts cover the same lower boundary as this correction chain.
+  // Mixed receipts provide positive evidence only for their listed full bodies.
+  let confirmedThrough = deliveryBoundary;
+  for (const window of completeWindows.sort((a,b)=>a.afterRevision-b.afterRevision)) {
+    if (window.afterRevision > confirmedThrough) break;
+    confirmedThrough = Math.max(confirmedThrough,window.throughRevision);
+  }
   const dueWorkerResults = new Set([...workerResultRefs].filter(ref =>
-    (latestReceiptRevision.get(ref) ?? 0) > deliveryBoundary));
+    (latestReceiptRevision.get(ref) ?? 0) > Math.max(confirmedThrough,confirmedRefs.get(ref)??0)));
   const recentAttempts = new Set(state.events.slice(deliveryBoundary).flatMap(event =>
     event.kind === 'attempt.outcome' ? [event.outcome.attemptId] : []));
   const pendingActionIds = new Set(state.attempts.filter(attempt => attempt.status !== 'terminal').map(attempt => attempt.actionId));
@@ -767,7 +596,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     const attemptId=item.attemptId;
     if (item.provenance.sourceId === attemptId &&
         item.ref === 'host:worker-result-projection:' + attemptId &&
-        value.kind === 'worker_result_projection_gap') {
+        value.kind === 'worker_result_projection_gap' && (value.partial || value.withoutBody)) {
       addTechnicalReceipt(item, {...value, ref:item.ref, attemptId});
     }
     if(typeof value.callId==='string'&&value.attemptId===attemptId&&
@@ -1217,7 +1046,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   const items = [initial, host, ...automatic, ...selectedRequests];
   if (correctionItem) items.push(correctionItem);
   const totalGaps = workerCoverage.partial + workerCoverage.withoutBody;
-  if (totalGaps) {
+  if (dueWorkerResults.size) {
     /** @type {{ref:string, presentation:'partial'|'without_body'}[]} */
     const gaps = [];
     for (const ref of dueWorkerResults) {
@@ -1226,10 +1055,18 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
       gaps.push({ref, presentation: complete === false ? 'partial' : 'without_body'});
       if (gaps.length === 16) break;
     }
+    const completeRefs = [];
+    if (totalGaps) {
+      for (const [ref, complete] of representedWorkerResults) {
+        if (complete && byteLength(ref) <= 256) completeRefs.push(ref);
+        if (completeRefs.length === 32) break;
+      }
+    }
     workerResultProjectionGaps.set(items, {
-      kind:'worker_result_projection_gap', afterRevision: deliveryBoundary, throughRevision: state.events.length,
+      kind:'worker_result_projection_gap', afterRevision: confirmedThrough, throughRevision: state.events.length,
       partial: workerCoverage.partial, withoutBody: workerCoverage.withoutBody,
       gaps, unlistedGaps: totalGaps - gaps.length,
+      ...(completeRefs.length && {completeRefs}),
     });
   }
   return items;

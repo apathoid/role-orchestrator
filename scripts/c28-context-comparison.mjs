@@ -6,7 +6,7 @@ import {mkdir,symlink,readFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {withOwnedRun,root} from './owned-run.mjs';
-import {setup,final} from '../tests/fixtures/application.js';
+import {setup,final,workerRole} from '../tests/fixtures/application.js';
 import {request,outcome} from '../tests/fixtures/core.js';
 import {encodeSnapshot,decodeSnapshot} from '../src/core/snapshot.js';
 import {compileExternalTool,createExternalToolPort} from '../src/application/configuration/external-tools.js';
@@ -20,6 +20,7 @@ import {lateFindingFixture} from '../tests/fixtures/c32-r1.js';
 const baseline='4c04f6799cf41bd752a82a603d890d2dbbef2c1e';
 const reviewBaseline='5296dc766bee57fd59bf17435d2eb8baf537f345';
 const r2Baseline='2c0fe4fcdbf740149e4d37472a25d20858b1266a';
+const fixtureProfile={kind:'profile',value:{profileId:'primary',providerId:'fixture',model:'fake'}};
 const bytes=value=>Buffer.byteLength(JSON.stringify(value),'utf8');
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const hostOf=context=>context.find(x=>x.ref==='host:invocation-context').value;
@@ -165,7 +166,7 @@ async function c32WorkerFixture(version,selected){
     if(turns===2){
       // The Controller projection intentionally omits skill body text.
       // Match the actual fixture Catalog used by prepareHandoff, not that projection.
-      catalog=host.catalog.map(entry=>entry.kind==='skill'&&entry.value.id===skill.value.id?skill:entry);
+      catalog=[fixtureProfile,role,skill];
       action={actionId:'selected',kind:'delegate',profileId:'primary',roleId:'fixture-role',skills:['fixture-skill'],
         objective:'Read selected material',expectedResult:'ordinary report',contextRefs:selected?['finding:known']:[],dependsOn:[]};
       return version.final(call,{contextCursor:host.contextCursor,finalAssessment:undefined,additions:[action],
@@ -219,7 +220,7 @@ async function c32r1History(count){
       const host=hostOf(inv.context);
       if(++turns===1)return final(inv,{contextCursor:host.contextCursor,finalAssessment:undefined,additions:actions,
         waitPolicy:{kind:'all_requested',targets:actions.map(a=>({kind:'action',id:a.actionId}))}});
-      snapshot=await fx.api.inspect(inv.operationId);catalog=host.catalog;
+      snapshot=await fx.api.inspect(inv.operationId);catalog=[fixtureProfile,workerRole('primary')];
       assert.ok(inv.context.some(i=>i.value==='Long report '+(count-1)));
       return final(inv,{contextCursor:host.contextCursor});
     }});
@@ -354,7 +355,7 @@ async function partialFixture(version){
   }finally{await fx.api.close();}
 }
 function measure(version,snapshot,invocation,budget,requested,workCursor,options={}){
-  const catalog=hostOf(invocation.context).catalog;
+  const catalog=[fixtureProfile,workerRole('primary')];
   const make=()=>version.controllerContext(snapshot,catalog,options.correction,undefined,budget,undefined,requested,workCursor);
   const c=make();
   let elapsed=0;
@@ -504,7 +505,7 @@ await withOwnedRun('c28-context-comparison',async directory=>{
     const totals={before:0,remediation:0,after:0};
     for(const row of matchedInvocations){
       for(const [key,version] of c31versions){
-        const context=version.controllerContext(row.snapshot,hostOf(row.invocation.context).catalog,undefined,undefined,budget);
+        const context=version.controllerContext(row.snapshot,[fixtureProfile,workerRole('primary')],undefined,undefined,budget);
         const start=performance.now();
         const prompt=version.renderInvocationPrompt({...row.invocation,controllerDelivery:settings.mode==='intent_mcp'?'intent_mcp':undefined,
           context,instructions:version.controllerInstructions},'synthetic transport');
@@ -518,7 +519,7 @@ await withOwnedRun('c28-context-comparison',async directory=>{
       const totals={before:0,candidate:0,after:0},samples={before:[],candidate:[],after:[]};
       for(const row of matchedInvocations){
         for(const [key,version] of [['before',c32base],['candidate',c32candidate],['after',after]]){
-          const context=version.controllerContext(row.snapshot,hostOf(row.invocation.context).catalog,undefined,undefined,budget);
+          const context=version.controllerContext(row.snapshot,[fixtureProfile,workerRole('primary')],undefined,undefined,budget);
           const input={...row.invocation,controllerDelivery:mode,controllerDecisionToolName:'role_orchestrator_submit_decision_1',context,instructions:version.controllerInstructions};
           const render=()=>version.renderInvocationPrompt(input,'synthetic transport');
           const prompt=render();totals[key]+=Buffer.byteLength(prompt);
@@ -701,16 +702,16 @@ await withOwnedRun('c28-context-comparison',async directory=>{
   // R2: same accepted journal, actual runtime arrival boundary, and same
   // budget. The red assertion checks the ordinary BODY, not just its ref.
   const late=await lateWorkerFixture(join(directory,'r2-late-worker'));
-  const historical=reviewR.controllerContext(late.snapshot,hostOf(late.invocation.context).catalog,undefined,undefined,8192,undefined,[],undefined,true,new Set());
-  const corrected=after.controllerContext(late.snapshot,hostOf(late.invocation.context).catalog,undefined,undefined,8192,undefined,[],undefined,true,new Set());
+  const historical=reviewR.controllerContext(late.snapshot,[fixtureProfile,workerRole('primary')],undefined,undefined,8192,undefined,[],undefined,true,new Set());
+  const corrected=after.controllerContext(late.snapshot,[fixtureProfile,workerRole('primary')],undefined,undefined,8192,undefined,[],undefined,true,new Set());
   assert.notEqual(historical.find(i=>i.ref===late.ref)?.value,late.value);
   assert.equal(corrected.find(i=>i.ref===late.ref)?.value,late.value);
   console.log('C28R2_RED_GREEN '+JSON.stringify({finding:'R2-P2.1',budget:8192,
     bodyRevision:late.original.receivedSequence.revision,dispatchRevision:late.priorDispatch,receiptRevision:late.resultRevision,
     reviewR:historical.find(i=>i.ref===late.ref)?.value===late.value,current:true,
     reviewBytes:bytes(historical),currentBytes:bytes(corrected)}));
-  const laterRed=reviewR.controllerContext(late.repeated,hostOf(late.invocation.context).catalog,undefined,undefined,8192);
-  const laterGreen=after.controllerContext(late.repeated,hostOf(late.invocation.context).catalog,undefined,undefined,8192);
+  const laterRed=reviewR.controllerContext(late.repeated,[fixtureProfile,workerRole('primary')],undefined,undefined,8192);
+  const laterGreen=after.controllerContext(late.repeated,[fixtureProfile,workerRole('primary')],undefined,undefined,8192);
   const updated= laterGreen.find(i=>i.ref===late.ref);
   assert.equal(updated?.value,late.value);
   assert.equal(updated.resultAttribution.reports.length,2);

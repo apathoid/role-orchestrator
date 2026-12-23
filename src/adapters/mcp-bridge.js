@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { boundedFieldError, count, decode, id, invalid, oneOf, optional, record } from '../core/decode.js';
 import { liveEvidenceChunk } from '../application/live-evidence.js';
+import { controllerDecisionTextCompletion, controllerIntentTextCompletion, controllerSelectionTrigger } from '../application/decision-instructions.js';
 import { controllerIntentInputDescription } from '../application/controller-intent-instructions.js';
 import { contextReference } from '../core/contracts.js';
 import {historyDirectoryQuery,liveDirectoryQuery,evidenceReference,historyListCursor,liveQueryCursor} from '../core/directory-query.js';
@@ -266,9 +267,9 @@ async function readRequest(request, limit) {
 /**
  * Stateless Streamable HTTP endpoint for one invocation. It binds only loopback,
  * uses an unguessable attempt URL and exposes only the supplied live ports.
- * @param {Pick<Invocation, 'contextAccess' | 'catalogDiscovery' | 'evidenceAccess' | 'publishFindings' | 'preflightIntent' | 'externalTools' | 'signal' | 'controllerDelivery' | 'isActive'> & {attemptId?: string,callsActive?:()=>boolean, nativeToolCallIdsScoped?:true}} invocation
+ * @param {Pick<Invocation, 'contextAccess' | 'catalogDiscovery' | 'evidenceAccess' | 'publishFindings' | 'preflightIntent' | 'externalTools' | 'signal' | 'controllerDelivery' | 'isActive'> & {kind?:Invocation['kind'],attemptId?: string,callsActive?:()=>boolean, nativeToolCallIdsScoped?:true}} invocation
  */
-export async function startMcpBridge({ contextAccess, catalogDiscovery, evidenceAccess, publishFindings, preflightIntent, externalTools, signal, attemptId, controllerDelivery, isActive, nativeToolCallIdsScoped, callsActive }) {
+export async function startMcpBridge({ kind, contextAccess, catalogDiscovery, evidenceAccess, publishFindings, preflightIntent, externalTools, signal, attemptId, controllerDelivery, isActive, nativeToolCallIdsScoped, callsActive }) {
   signal.throwIfAborted();
   const path = '/' + randomUUID();
   let closed = false;
@@ -306,17 +307,21 @@ export async function startMcpBridge({ contextAccess, catalogDiscovery, evidence
   const evidenceBatchToolName = evidenceAccess ? builtinName(evidenceBatchTool.name) : undefined;
   const publicationToolName=publishFindings?builtinName(publicationTool.name):undefined;
   const catalogToolName = catalogDiscovery ? builtinName('catalog_list') : undefined;
-  const helpEnabled = Boolean(decisionToolName || contextListToolName || evidenceListToolName || publicationToolName || catalogToolName);
+  const controller = kind === 'controller' || Boolean(decisionToolName);
+  const helpEnabled = Boolean(controller || contextListToolName || evidenceListToolName || publicationToolName || catalogToolName);
   const helpToolName = helpEnabled ? builtinName(helpTool.name) : undefined;
   /** @type {Map<string,string>} */
   const help = new Map();
-  if (decisionToolName) {
-    help.set('completion', decisionToolName + ' — ' + decisionShortDescription);
+  if (controller) {
+    help.set('completion', decisionToolName ? decisionToolName + ' — ' + decisionShortDescription :
+      controllerDelivery === 'intent_text' ? controllerIntentTextCompletion : controllerDecisionTextCompletion);
     help.set('original_input', 'Use the initial/latest user refs in host:invocation-context to select accepted originals. Historical recordKind user selects original messages.');
     help.set('worker_selection', 'Worker delegation is optional. Select an eligible role and profile using the supplied Catalog information. Native capabilities are independent of the Catalog.');
-    help.set('effort', 'Select reasoningLevel using the profile’s supported logical levels. Effort alone does not trigger a call.');
+    help.set('effort', 'Select reasoningLevel using the profile’s supported logical levels. ' + controllerSelectionTrigger);
     help.set('context', 'contextRefs selects inline and retrievable Worker records. accessibleRefs adds retrieval-only access. For the next Controller, pair contextRequest with a valid trigger.');
-    help.set('catalog', 'Consult the supplied Catalog projection for available role/profile pairs, skills and tools.');
+    help.set('catalog', catalogToolName ?
+      'Use ' + catalogToolName + ' to discover visible role/profile pairs, skills and tools.' :
+      'Consult the supplied Catalog projection for available role/profile pairs, skills and tools.');
   }
   if (contextListToolName && contextFetchToolName) {
     help.set('history', contextListToolName + ' — ' + historyListSummary + ' ' + contextFetchToolName + ' — ' + fetchShortDescription);

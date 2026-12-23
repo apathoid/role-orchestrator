@@ -7,6 +7,7 @@ import { root, withOwnedRun } from './owned-run.mjs';
 
 const baseline = '9d0f32a4616dc871f97ee3a0a6cf473ab60dc8dd';
 const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+const dirty = Boolean(execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim());
 const load = (dir, file) => import(pathToFileURL(join(dir, file)).href);
 const sizes = process.argv.slice(2).map(Number);
 assert.ok(sizes.every(size => Number.isSafeInteger(size) && size >= 1 && size <= 100));
@@ -50,16 +51,18 @@ await withOwnedRun('C36-continuity-comparison', async directory => {
         if (variant === 'B') invocation = { ...invocation, controllerBinding: undefined };
         if (variant === 'C') {
           // Experimental full user history for this Worker-free, no-MCP workload.
-          for (const item of invocation.context) {
-            if (item.source === 'user' && typeof item.value === 'string') userHistory.set(item.ref, item);
-          }
-          const catalogDiscovery = invocation.catalogDiscovery;
-          const repeatUserHistory = context => [
-            ...context.map(item => userHistory.get(item.ref) ?? item),
-            ...[...userHistory.values()].filter(item => !context.some(entry => entry.ref === item.ref)),
-          ];
-          invocation = { ...invocation, catalogDiscovery: { ...catalogDiscovery,
-            prepareContext: (context, discovery) => repeatUserHistory(catalogDiscovery.prepareContext(context, discovery)),
+          const prepare = invocation.prepareContext;
+          assert.equal(typeof prepare, 'function');
+          invocation = { ...invocation, prepareContext(discovery) {
+            const context = prepare(discovery);
+            for (const item of context) {
+              if (item.source === 'user' && typeof item.value === 'string') userHistory.set(item.ref, item);
+            }
+            const represented = new Set(context.map(item => item.ref));
+            return [
+              ...context.map(item => userHistory.get(item.ref) ?? item),
+              ...[...userHistory.values()].filter(item => !represented.has(item.ref)),
+            ];
           } };
         }
         return endpoint.invoke(handle, invocation, observe, activity);
@@ -124,7 +127,7 @@ await withOwnedRun('C36-continuity-comparison', async directory => {
     console.log('C36_WIRE ' + JSON.stringify(metrics));
   }
 
-  console.log('C36_SETUP ' + JSON.stringify({ node: process.version, baseline, head, fixture: 'synthetic ACP v1',
+  console.log('C36_SETUP ' + JSON.stringify({ node: process.version, baseline, head, dirty, fixture: 'synthetic ACP v1',
     variantC: 'full user history on the tested workload', missingVariants: ['E direct native'], mcp: false }));
   for (const turns of sizes.length ? sizes : [1, 10, 25, 50, 100]) {
     for (const [sample, order] of [[1, ['A', 'B', 'C', 'D']], [2, ['D', 'C', 'B', 'A']]]) {

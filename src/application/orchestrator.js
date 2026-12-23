@@ -1,4 +1,5 @@
-import { bindCatalogDiscovery } from './catalog-projection.js';
+import { operationHistory, publicationContextItems } from './operation-history.js';
+import { bindCatalogDiscovery, controllerCatalogProjection } from './catalog-projection.js';
 import { prepareUserContent, userAttachments, orderedTurns, userTextProjection, projectOrderedTurns, defaultUserContentMaxBytes, maximumUserContentMaxBytes } from './user-content.js';
 import { executionFact } from './execution-facts.js';
 import { admitFindings, attemptObservations, checkAssessment, decodeFindingPublication, evidenceRefs, eventFindings, findingIdentityExpectation, findingRef, findings, recordObservationRefs } from '../core/finding.js';
@@ -8,7 +9,7 @@ import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
 import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, workerAuthorityWithdrawn } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
-import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, operationHistory, previousUserDispatch, publicationContextItems, workerResultProjectionGaps } from './controller-context.js';
+import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, previousUserDispatch, workerResultProjectionGaps } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
 import { handoffContext, materializeSkillInstructions, prepareHandoff } from './handoff.js';
 import { workerRequestHash } from './worker-request-identity.js';
@@ -1248,6 +1249,16 @@ export function createOrchestrator(deps) {
     let denied;
     /** @type {Observation[]} */
     const observations = [];
+    const indexedObservations = new Map();
+    const observationPositions = new Map();
+    let nextObservationPosition = 0;
+    /** @param {Observation} item */
+    function appendObservation(item) {
+      const position = nextObservationPosition++;
+      observations.push(item);
+      indexedObservations.set(position,item);
+      observationPositions.set(item.ref,position);
+    }
     const protectedObservations = new WeakSet();
     let publicationAttempted=false;
     let acceptingObservations = true;
@@ -1287,7 +1298,7 @@ export function createOrchestrator(deps) {
     /** @param {Observation} item @param {boolean} [late] */
     function receive(item, late = false) {
       if(lateWritesClosed)return;
-      if (!late && !signal.aborted) observations.push(item);
+      if (!late && !signal.aborted) appendObservation(item);
       else {
         lateObservations.push(item);
         scheduleLateCommit();
@@ -1504,7 +1515,8 @@ export function createOrchestrator(deps) {
     if (signal.aborted) abort();
     try {
       signal.throwIfAborted();
-      const entries = handoff ? [] : await withinDeadline(catalog.list());
+      const entries = handoff ? [] : structuredClone(await withinDeadline(catalog.list()));
+      const preferences = handoff ? undefined : structuredClone(catalog.preferences);
       const selectedProfile = handoff?.profile ?? profile;
       const binding = state.attempts.find(item => item.attemptId === attemptId)?.reasoningDecisionId;
       const selectedDecision = binding ? state.events.find(item =>
@@ -1533,7 +1545,7 @@ export function createOrchestrator(deps) {
       if (unavailableChoice) {
         const choice = unavailableChoice;
         const ref = 'host:reasoning:' + attemptId;
-        observations.push(observation({ref, completeness: 'complete', value: {
+        appendObservation(observation({ref, completeness: 'complete', value: {
           profileId: choice.profileId, requestedLevel: choice.requestedLevel,
           availableLevels: choice.availableLevels,
           reason: adapterMissing ? 'adapter_without_selectable_support' : 'unavailable_reasoning_level',
@@ -1556,19 +1568,19 @@ export function createOrchestrator(deps) {
       const approvalMode=handoff?workerApproval?.(selectedProfile.profileId,approvalChoice):settings?.approvalMode;
       if(handoff&&acceptedApproval&&!sameRecord(acceptedApproval.setting,approvalMode)){
         const ref='host:setting:'+attemptId;
-        observations.push(observation({ref,completeness:'complete',value:{feature:'approvalMode',reason:'accepted_worker_setting_changed',profileId:selectedProfile.profileId}},
+        appendObservation(observation({ref,completeness:'complete',value:{feature:'approvalMode',reason:'accepted_worker_setting_changed',profileId:selectedProfile.profileId}},
           {kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
         const failure=failedOutcome(attemptId,'CAPABILITY_UNAVAILABLE',false);failure.diagnostics[0].ref=ref;
         return {outcome:failure,certainty:/** @type {const} */('not_sent'),output,observations,contextCursor,recordLate,decisionTextError};
       }
       if(handoff&&approvalChoice&&approvalApplicability){
-        observations.push(observation({ref:'host:approval-applicability:'+attemptId,completeness:'complete',value:{profileId:selectedProfile.profileId,option:approvalChoice.id,applicability:approvalApplicability(selectedProfile.profileId,approvalChoice)}},{kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
+        appendObservation(observation({ref:'host:approval-applicability:'+attemptId,completeness:'complete',value:{profileId:selectedProfile.profileId,option:approvalChoice.id,applicability:approvalApplicability(selectedProfile.profileId,approvalChoice)}},{kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
       }
       const missingFeature = collaborationMode?.nativeValue !== undefined && executor.supportsCollaborationMode !== true
         ? 'collaborationMode' : approvalMode?.nativeValue !== undefined && executor.supportsApprovalMode !== true ? 'approvalMode' : undefined;
       if (missingFeature) {
         const ref = 'host:setting:' + attemptId;
-        observations.push(observation({ref,completeness:'complete',value:{profileId:selectedProfile.profileId,feature:missingFeature,option:missingFeature==='collaborationMode'?collaborationMode?.id:approvalMode?.id,reason:'adapter_without_setting_support'}},
+        appendObservation(observation({ref,completeness:'complete',value:{profileId:selectedProfile.profileId,feature:missingFeature,option:missingFeature==='collaborationMode'?collaborationMode?.id:approvalMode?.id,reason:'adapter_without_setting_support'}},
           {kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
         const failure=failedOutcome(attemptId,'CAPABILITY_UNAVAILABLE',false);
         failure.diagnostics[0].ref=ref;
@@ -1621,9 +1633,12 @@ export function createOrchestrator(deps) {
       const dueUserTurns = new Set([...(userDispatchBoundary ? [] : [state.request.requestId]),
         ...state.events.slice(userDispatchBoundary).flatMap(event => event.kind === 'operation.continued'
           ? [event.input.requestId] : [])]);
-      const invocationAttachments=handoff?attachments:userDispatchBoundary?[]:state.request.attachments;
       const selectedHistoryRequest=!handoff?pendingControllerHistoryRequest(state,attemptId):undefined;
       const historyRefs=selectedHistoryRequest?.refs??[];
+      const explicitAttachmentRefs = new Set(historyRefs.filter(ref => typeof ref === 'string'));
+      const invocationAttachments = handoff ? attachments : state.request.attachments.filter(attachment =>
+        !userDispatchBoundary || explicitAttachmentRefs.has(attachment.ref));
+      const standaloneRefs = new Set(state.request.attachments.map(attachment => attachment.ref));
       const orderedRefs=new Set(turns?.flatMap(turn=>turn.content.flatMap(item=>item.kind==='text'?[]:[item.ref])));
       const positions=historyRefs.some(ref=>typeof ref!=='string'&&!('offset' in ref))?operationHistory(state):[];
       const requestedContent=new Set(historyRefs.flatMap(ref=>{
@@ -1640,7 +1655,7 @@ export function createOrchestrator(deps) {
       }
       if(mandatoryAttachments.some(item=>'kind' in item)&&executor.supportsOrderedContent!==true){
         const ref='host:content:'+attemptId;
-        observations.push(observation({ref,completeness:'complete',value:{reason:'adapter_without_ordered_content_support',profileId:selectedProfile.profileId,refs:mandatoryAttachments.filter(item=>'kind' in item).map(item=>item.ref)}},
+        appendObservation(observation({ref,completeness:'complete',value:{reason:'adapter_without_ordered_content_support',profileId:selectedProfile.profileId,refs:mandatoryAttachments.filter(item=>'kind' in item).map(item=>item.ref)}},
           {kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
         const failure=failedOutcome(attemptId,'CAPABILITY_UNAVAILABLE',false);failure.diagnostics[0].ref=ref;
         return {outcome:failure,certainty:/** @type {const} */('not_sent'),output,observations,contextCursor,recordLate,decisionTextError,contentFailure:{profileId:selectedProfile.profileId,resource:'user_content:adapter_without_ordered_content_support'}};
@@ -1652,10 +1667,10 @@ export function createOrchestrator(deps) {
       /** @param {Operation} current */
       function materializeWorkerContext(current) {
         if (!handoff || !action) return undefined;
-        const context = handoffContext(current, action.contextRefs, handoffMaxBytes, lookups, true);
+        const context = handoffContext(current, action.contextRefs, handoffMaxBytes, lookups, true, action.accessibleRefs);
         if (context) return context;
         const ref = 'host:handoff-budget:' + attemptId;
-        observations.push(observation({ ref, completeness: 'complete',
+        appendObservation(observation({ ref, completeness: 'complete',
           value: { reason: 'handoff_minimum_exceeds_budget', maxBytes: handoffMaxBytes } },
         { kind: 'host_transport', sourceId: selectedProfile.providerId, receivedAt: clock.now() }));
         throw new OrchestrationError('RESOURCE_LIMIT', ref);
@@ -1685,7 +1700,7 @@ export function createOrchestrator(deps) {
           item.support !== 'unknown' || !executor.negotiatesCapabilities?.includes(item.key));
         if (missing.length) {
           const ref = 'host:capability:' + attemptId;
-          observations.push(observation({
+          appendObservation(observation({
             ref, completeness: 'complete', value: { profileId: selectedProfile.profileId, missing },
           }, { kind: 'host_transport', sourceId: selectedProfile.providerId, receivedAt: clock.now() }));
           const outcome = failedOutcome(attemptId, 'CAPABILITY_UNAVAILABLE', false);
@@ -1743,7 +1758,6 @@ export function createOrchestrator(deps) {
         contextCursor = dispatched.revision;
         signal.throwIfAborted();
         requireAuthority();
-        retryKey(dispatched, currentRequestHash);
         boundPermissions = permissions?.bind({
           operationId: state.operationId, attemptId, profileId: selectedProfile.profileId, authorityRef: state.authorityRef, signal,
           report: (event, reason) => trace(dispatched, event, reason, attemptId),
@@ -1759,13 +1773,13 @@ export function createOrchestrator(deps) {
           objective: userDispatchBoundary ? 'Original user objective is available by reference ' + state.request.requestId :
             userTextProjection(state.request), instructions: controllerInstructions, profile,
           workspaceContext: workspaceContextFor(state), userConstraints: state.request.userConstraints,
-          context: controllerContext(dispatched, entries, correction, lookups, controllerMaxBytes, catalog.preferences,[],undefined,true,undetached,userDispatchBoundary), authorityRef: state.authorityRef,
+          context: [], authorityRef: state.authorityRef,
         };
         if (handoff && action) traceHandoff(dispatched, attemptId, action, context.context);
         const selected = action ? new Set([...action.contextRefs, ...(action.accessibleRefs ?? [])]) : undefined;
         contextOpen = true;
-        const isActive = () => contextOpen && !signal.aborted &&
-          authority.authorize(dispatched.authorityRef, selectedProfile.profileId) === 'ALLOWED';
+        const isActive = () => contextOpen && !signal.aborted && !dispatchAdmission?.() &&
+          (deadline === null || clock.monotonicNow() < deadline) && authority.authorize(dispatched.authorityRef, selectedProfile.profileId) === 'ALLOWED';
         boundInteractions = interactions?.bind({ operationId: state.operationId, attemptId, profileId: selectedProfile.profileId,
           signal, isActive, deadline, clock, report: (event, reason) => trace(dispatched, event, reason, attemptId) });
         const reportActivity = activity.bind({ operationId: state.operationId, attemptId,
@@ -1960,7 +1974,10 @@ export function createOrchestrator(deps) {
         });
         // Both views borrow the existing accepted observation array. Neither
         // discovers native capabilities or writes a second evidence journal.
-        const evidenceAccess = bindLiveEvidenceAccess({observations, isActive, scopeId:JSON.stringify([state.operationId,attemptId]),attemptId});
+        const evidenceAccess = bindLiveEvidenceAccess({observations, isActive, positions:{
+          total:()=>nextObservationPosition, at:index=>indexedObservations.get(index),
+          indexOf:ref=>observationPositions.get(ref)??-1,
+        }, scopeId:JSON.stringify([state.operationId,attemptId]),attemptId});
         const preflightIntent = !handoff
           ? bindControllerPreflight({
             requestId: dispatched.request.requestId, attachments: userAttachments(dispatched), events: dispatched.events,
@@ -1977,17 +1994,25 @@ export function createOrchestrator(deps) {
             return ref;
           },
         });
-        const toolIds = new Set(externalTools?.list().map(tool => tool.id));
+        const undetachedAtDispatch = new Set(undetached);
+        const visibleCatalog = () => {
+          const toolIds = new Set(externalTools?.list().map(tool => tool.id));
+          return entries.filter(entry => {
+            if (entry.kind === 'profile') return authority.authorize(dispatched.authorityRef, entry.value.profileId) === 'ALLOWED';
+            return entry.kind !== 'tool' || toolIds.has(entry.value.id);
+          });
+        };
+        const catalogDiscovery = handoff ? undefined : bindCatalogDiscovery(visibleCatalog, isActive);
         /** @type {Set<string> | undefined} */
         let rawRefs;
         return { response: withinDeadline((async () => {
           const requested = !handoff ? pendingControllerHistoryRequest(dispatched, attemptId) : undefined;
-          const records = requested ? await materializeControllerHistory(contextAccess, requested, controllerMaxBytes, dispatched) : [];
+          const records = requested ? await materializeControllerHistory(contextAccess, {
+            ...requested, refs: requested.refs?.filter(ref => typeof ref !== 'string' || !standaloneRefs.has(ref)),
+          }, controllerMaxBytes, dispatched) : [];
           if (requested) {
             signal.throwIfAborted();
             requireAuthority();
-            context.context = controllerContext(dispatched, entries, correction, lookups,
-              controllerMaxBytes, catalog.preferences, records, requested.workCursor,true,undetached,userDispatchBoundary);
             const unavailable = records.filter(item => item.completeness === 'unavailable').length;
             trace(dispatched, 'context.history_requested', 'DELIVERY_OBSERVED', attemptId, {
               details: { requestedRefs: requested.refs?.length ?? 0,
@@ -2008,53 +2033,98 @@ export function createOrchestrator(deps) {
             const preview=omitted.filter(item=>item.refs.some(ref=>requestedContent.has(ref))||item.requestId===latestUserId);
             deliveryNotes.push({ref:'host:user-content-projection',source:'host_observed',completeness:'complete',value:{total:omitted.length,selectedOrLatest:preview.map(item=>({requestId:item.requestId,reason:item.reason,refs:item.refs.filter(ref=>requestedContent.has(ref))})),historyAvailable:true}});
           }
-          context.context.push(...deliveryNotes);
-          if (!handoff) preparedControllerContext = context.context;
-          const catalogDiscovery = handoff ? undefined : bindCatalogDiscovery(entries, entry => {
-            if (entry.kind === 'profile') return authority.authorize(dispatched.authorityRef, entry.value.profileId) === 'ALLOWED';
-            return entry.kind !== 'tool' || toolIds.has(entry.value.id);
-          }, isActive, directory => {
-            signal.throwIfAborted();
+          /** @param {readonly ContextItem[]} items */
+          function tracePrepared(items) {
+            const contextBytes = Buffer.byteLength(JSON.stringify(items));
+            const hostFacts = !handoff ? items.find(item => item.ref === 'host:invocation-context')?.value : undefined;
+            const map = hostFacts && typeof hostFacts === 'object' && 'workMap' in hostFacts
+              ? hostFacts.workMap : undefined;
+            const budget = hostFacts && typeof hostFacts === 'object' && 'historyBudget' in hostFacts
+              ? hostFacts.historyBudget : undefined;
+            trace(dispatched, 'context.host_prepared', 'SERIALIZED', attemptId, {
+              details: { kind: handoff ? 'delegate' : 'controller', serializedContextBytes: contextBytes,
+                recordCount: items.length, profileId:selectedProfile.profileId,
+                excerptCount:items.filter(item=>item.excerpt!==undefined).length,
+                unavailableCount:items.filter(item=>item.completeness==='unavailable').length,
+                ...(map && typeof map === 'object' && 'total' in map && 'represented' in map && 'omitted' in map
+                  ? { workTotal: Number(map.total), workRepresented: Number(map.represented),
+                    workOmitted: Number(map.omitted) } : {}),
+                ...(budget && typeof budget === 'object' && 'omitted' in budget
+                  ? { historyOmitted: Number(budget.omitted),
+                    ...('excerpted' in budget&&{historyExcerpted:Number(budget.excerpted)}),
+                    ...('unrepresented' in budget&&{historyUnrepresented:Number(budget.unrepresented)}) } : {}),
+              },
+            });
+          }
+          let preparationStarted = false;
+          /** @param {string} [discoveredTool] */
+          function prepareContext(discoveredTool) {
+            if (signal.aborted || !contextOpen || dispatchAdmission?.() || (deadline !== null && clock.monotonicNow() >= deadline)) {
+              throw new OrchestrationError('CANCELLED', 'Controller context preparation is closed');
+            }
             requireAuthority();
+            if (preparationStarted) throw new OrchestrationError('PROTOCOL_ERROR', 'Controller context already prepared');
+            preparationStarted = true;
+            const visible = visibleCatalog();
             const budget = controllerMaxBytes - (deliveryNotes.length
               ? Buffer.byteLength(JSON.stringify(deliveryNotes)) - 1 : 0);
-            const prepared = controllerContext(dispatched, entries, correction, lookups, budget,
-              catalog.preferences, records, requested?.workCursor, true, undetached, userDispatchBoundary,
-              directory);
+            const projection = controllerCatalogProjection(visible, preferences, requested?.catalog, discoveredTool);
+            const prepared = controllerContext(dispatched, visible, correction, lookups, budget,
+              projection.preferences, records, requested?.workCursor, true, undetachedAtDispatch,
+              userDispatchBoundary, projection.directory);
             prepared.push(...deliveryNotes);
             preparedControllerContext = prepared;
+            tracePrepared(prepared);
             return prepared;
-          }, requested?.catalog);
-          if (requested?.catalog && catalogDiscovery) {
-            context.context = [...catalogDiscovery.prepareContext(context.context)];
           }
-          const contextBytes = Buffer.byteLength(JSON.stringify(context.context));
-          const hostFacts = !handoff ? context.context.find(item => item.ref === 'host:invocation-context')?.value : undefined;
-          const map = hostFacts && typeof hostFacts === 'object' && 'workMap' in hostFacts
-            ? hostFacts.workMap : undefined;
-          const budget = hostFacts && typeof hostFacts === 'object' && 'historyBudget' in hostFacts
-            ? hostFacts.historyBudget : undefined;
-          trace(dispatched, 'context.host_prepared', 'SERIALIZED', attemptId, {
-            details: { kind: handoff ? 'delegate' : 'controller', serializedContextBytes: contextBytes,
-              recordCount: context.context.length, profileId:selectedProfile.profileId,
-              excerptCount:context.context.filter(item=>item.excerpt!==undefined).length,
-              unavailableCount:context.context.filter(item=>item.completeness==='unavailable').length,
-              ...(map && typeof map === 'object' && 'total' in map && 'represented' in map && 'omitted' in map
-                ? { workTotal: Number(map.total), workRepresented: Number(map.represented),
-                  workOmitted: Number(map.omitted) } : {}),
-              ...(budget && typeof budget === 'object' && 'omitted' in budget
-                ? { historyOmitted: Number(budget.omitted),
-                  ...('excerpted' in budget&&{historyExcerpted:Number(budget.excerpted)}),
-                  ...('unrepresented' in budget&&{historyUnrepresented:Number(budget.unrepresented)}) } : {}),
-            },
-          });
+          const deferred = !handoff && executor.defersControllerContext === true;
+          if (handoff) {
+            context.context.push(...deliveryNotes);
+            tracePrepared(context.context);
+          } else if (!deferred) {
+            context.context = prepareContext();
+          }
+          if (handoff && action) {
+            /** @type {readonly import('../core/ports.js').CatalogEntry[] | undefined} */
+            let latest;
+            try {
+              // This asynchronous read runs outside the serialized journal
+              // queue. No asynchronous boundary follows the final comparison
+              // before the Worker crosses ProviderPort.
+              latest = await withinDeadline(catalog.list());
+            } catch {
+              signal.throwIfAborted();
+            }
+            signal.throwIfAborted();
+            requireAuthority();
+            const candidate = latest && prepareHandoff(dispatched, action, latest);
+            const currentReasoning = candidate?.kind === 'accepted'
+              ? resolveRequestedReasoning(catalog, candidate.handoff.profile, action.reasoningLevel) : undefined;
+            const reason = !candidate ? 'catalog_unavailable'
+              : candidate.kind === 'rejected' ? candidate.category + ':' + candidate.resource
+              : !sameRecord(handoff.profile, candidate.handoff.profile) ||
+                  !sameRecord(handoff.instructions, candidate.handoff.instructions) ||
+                  !sameRecord(handoff.skillInstructions, candidate.handoff.skillInstructions) ||
+                  currentReasoning?.kind !== 'selected' || !sameRecord(reasoning, currentReasoning.selection) ||
+                  !sameRecord(reasoningBinding, reasoning.mode === 'selectable' ? reasoningBindingFor?.(candidate.handoff.profile) : undefined) ||
+                  !sameRecord(approvalMode, workerApproval?.(candidate.handoff.profile.profileId, approvalChoice))
+                ? 'effective_assignment_changed' : undefined;
+            if (reason) {
+              const ref = 'host:worker-assignment:' + attemptId;
+              receive(observation({ref, completeness:'complete', value:{reason, actionId:action.actionId}},
+                {kind:'host_transport', sourceId:attemptId, receivedAt:clock.now()}));
+              throw new OrchestrationError('CAPABILITY_UNAVAILABLE', ref);
+            }
+            retryKey(dispatched, currentRequestHash);
+          }
+          requireAuthority();
           // The durable dispatch record may have raced a native close.
           // Do not call the provider after attachment admission is closed.
           if(dispatchAdmission?.())throw new OrchestrationError('CANCELLED','Work admission was closed');
           mayHaveSent = true;
           if (!handoff) trace(dispatched, 'controller.requested', 'DISPATCH_STARTED', attemptId);
           return executor.invoke(owned, {
-          ...context, reasoning, collaborationMode, approvalMode,
+          ...context, reasoning, collaborationMode, approvalMode, ...(deferred && {prepareContext}),
           ...(priorBindingValue && {controllerBinding:priorBindingValue}),
           ...(turns?.length||attachments.some(item=>'kind' in item)?{userContentMaxBytes}:{}),
           ...(projected?.selected.length&&{orderedTurns:projected.selected}),
@@ -2065,6 +2135,19 @@ export function createOrchestrator(deps) {
             const read=await store.readArtifact?.(item.payload,item.payload.size,state.operationId);
             return isActive()&&read?.kind==='available'?read.bytes:undefined;
           }}), isActive, contextAccess, catalogDiscovery, evidenceAccess,
+          evictObservationDescriptor(ref, checkOnly) {
+            if (!isActive() || !acceptingObservations || cleanupObservationOnly || outcomeReturned) return false;
+            const position = observationPositions.get(ref);
+            const item = position === undefined ? undefined : indexedObservations.get(position);
+            if (position === undefined || !item?.providerRef || item.provenance?.kind !== 'provider_tool' ||
+                protectedObservations.has(item)) return false;
+            if (checkOnly) return true;
+            observations.splice(observations.indexOf(item),1);
+            observationPositions.delete(ref);
+            indexedObservations.delete(position);
+            providerReports.delete(item.providerRef);
+            return true;
+          },
           evictObservationPayload(ref, checkOnly) {
             if (!isActive() || !acceptingObservations || cleanupObservationOnly || outcomeReturned) return false;
             const index = observations.findIndex(item => item.ref === ref);
@@ -2075,6 +2158,8 @@ export function createOrchestrator(deps) {
             const descriptor = {...item, value:undefined, completeness:/** @type {const} */ ('unavailable'),
               captureState:/** @type {const} */ ('evicted')};
             observations[index] = descriptor;
+            const position = observationPositions.get(ref);
+            if (position !== undefined) indexedObservations.set(position,descriptor);
             providerReports.set(item.providerRef, descriptor);
             return true;
           }, publishFindings, preflightIntent, externalTools, idempotencyKey, attachments:invocationAttachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
@@ -2174,11 +2259,12 @@ export function createOrchestrator(deps) {
     } catch (error) {
       if (error instanceof OrchestrationError && ['STORE_CONFLICT', 'STORE_UNAVAILABLE'].includes(error.code)) throw error;
       const code = denied ?? (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : (signal.aborted||dispatchAdmission?.()||(error instanceof OrchestrationError && error.code==='CANCELLED')) ? 'CANCELLED'
-        : error instanceof OrchestrationError && error.code === 'RESOURCE_LIMIT' ? error.code
+        : error instanceof OrchestrationError && (error.code === 'RESOURCE_LIMIT' ||
+          (!mayHaveSent && error.code === 'CAPABILITY_UNAVAILABLE')) ? error.code
         : mayHaveSent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED');
       certainty = mayHaveSent ? 'unknown' : 'not_sent';
       outcome = failedOutcome(attemptId, code, mayHaveSent);
-      if (code === 'RESOURCE_LIMIT' && error instanceof OrchestrationError) {
+      if ((code === 'RESOURCE_LIMIT' || code === 'CAPABILITY_UNAVAILABLE') && error instanceof OrchestrationError) {
         outcome.diagnostics[0].ref = error.message;
       }
       if(signal.aborted){
@@ -2237,7 +2323,7 @@ export function createOrchestrator(deps) {
         clearCleanup();
         if (!closed) {
           undetached.add(attemptId);
-          observations.push(observation({ref:'host:cleanup-pending:'+attemptId,completeness:'complete',
+          appendObservation(observation({ref:'host:cleanup-pending:'+attemptId,completeness:'complete',
             value:{status:'not_confirmed',reason:cleanupFailed?'close_failed':'cleanup_grace_elapsed',slotRetained:true}},
             {kind:'host_transport',sourceId:attemptId,receivedAt:clock.now()}));
         }
@@ -2371,10 +2457,17 @@ export function createOrchestrator(deps) {
       });
     }
     if (!acceptedWorkerAllowed(current, action.actionId)) return false;
-    const entries = await execution.catalog.list();
-    const handoff = prepareHandoff(current, action, entries);
+    /** @type {readonly import('../core/ports.js').CatalogEntry[]} */
+    let entries;
+    try {
+      entries = await execution.catalog.list();
+    } catch {
+      if (stop.aborted) return false;
+      return recordAction(state.operationId, action, 'action.rejected', 'CAPABILITY_UNAVAILABLE', 'catalog_unavailable', 'adapter');
+    }
+    const handoff = structuredClone(prepareHandoff(current, action, entries));
     const choice = handoff.kind === 'accepted'
-      ? resolveRequestedReasoning(execution.catalog, handoff.handoff.profile, action.reasoningLevel) : undefined;
+      ? structuredClone(resolveRequestedReasoning(execution.catalog, handoff.handoff.profile, action.reasoningLevel)) : undefined;
     if (choice?.kind === 'rejected') {
       return recordAction(state.operationId, action, 'action.rejected', 'CAPABILITY_UNAVAILABLE',
         'reasoning:' + choice.profileId + ':' + (choice.requestedLevel ?? '(default)') +
@@ -2611,8 +2704,7 @@ export function createOrchestrator(deps) {
             correction = { code: 'INVALID_PROPOSAL', path: '$.operationId', expected: 'the current operation id' };
           } else if (value.contextCursor > response.contextCursor) {
             correction = { code: 'INVALID_PROPOSAL', path: '$.contextCursor', expected: 'an observed revision' };
-          } else if ((value.waitPolicy && value.clarification) ||
-            (value.additions.length && !value.waitPolicy && !value.nextController?.continue)) {
+          } else if (value.waitPolicy && value.clarification) {
             correction = { code: 'INVALID_PROPOSAL', path: '$', expected: 'a clarification, final assessment or action wait policy' };
           } else if (assessment && !value.waitPolicy && [...live].some(id => !value.cancellations.includes(id))) {
             correction = { code: 'INVALID_PROPOSAL', path: '$.finalAssessment', expected: 'an explicit wait or cancellation for each pending action' };
@@ -2678,7 +2770,7 @@ export function createOrchestrator(deps) {
               if (value.waitPolicy) selection = {
                 ...round, policy: value.waitPolicy.kind,
               };
-              else if (value.nextController?.continue && round.newlyAdmitted.length) selection = {
+              else if (round.newlyAdmitted.length) selection = {
                 ...round, selected: [], policy: 'next_completion', newResult: true,
               };
               return state;

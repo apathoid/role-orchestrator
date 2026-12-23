@@ -729,8 +729,8 @@ test('C36.3 catalog discovery uses the current scoped snapshot over MCP', async 
     {kind:'role',value:{id:'shared',instructions:'Review.',preferredProfiles:['shared','hidden']}},
     {kind:'skill',value:{id:'skill',description:'Skill metadata',instructions:'PRIVATE_SKILL_BODY'}},
   ];
-  const catalogDiscovery = bindCatalogDiscovery(entries, entry =>
-    entry.kind !== 'profile' || (entry.value.profileId === 'shared' && allowed), () => active);
+  const catalogDiscovery = bindCatalogDiscovery(() => entries.filter(entry =>
+    entry.kind !== 'profile' || (entry.value.profileId === 'shared' && allowed)), () => active);
   const bridge = await startMcpBridge({
     signal:new AbortController().signal, catalogDiscovery, isActive:() => active,
     externalTools:{
@@ -755,6 +755,26 @@ test('C36.3 catalog discovery uses the current scoped snapshot over MCP', async 
     assert.equal(externalCalls,0);
     active = false;
     assert.deepEqual(value(await invoke(bridge.url,4,name,{})),{kind:'unavailable',reason:'closed'});
+  } finally {
+    bridge.close();
+  }
+});
+
+test('C36R1-T31 text Controller with MCP keeps Controller help without a submission tool', async () => {
+  const bridge = await startMcpBridge({
+    kind: 'controller', controllerDelivery: 'intent_text', signal: new AbortController().signal,
+  });
+  try {
+    assert.equal(bridge.decisionToolName, undefined);
+    assert.ok(bridge.helpToolName);
+    const topics = ['completion', 'worker_selection', 'effort', 'original_input', 'context', 'catalog'];
+    const first = value(await invoke(bridge.url, 1, bridge.helpToolName, { topics }));
+    assert.match(first.items[0].description, /ControllerIntent JSON object/);
+    assert.doesNotMatch(first.items[0].description, /submit_decision/);
+    assert.ok(first.items.every(item => item.status === 'available'));
+    const second = value(await invoke(bridge.url, 2, bridge.helpToolName, { topics, cursor: first.nextCursor }));
+    assert.deepEqual(second.items.map(item => [item.topic, item.status]),
+      [['original_input', 'available'], ['context', 'available'], ['catalog', 'available']]);
   } finally {
     bridge.close();
   }

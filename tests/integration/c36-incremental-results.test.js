@@ -93,3 +93,33 @@ test('C36.5 a packed report gap stays discoverable after the Controller advances
   assert.ok(restoredHost.technicalReceipts.some(row => row.ref === gap.ref &&
     row.gaps.some(item => item.ref === receipt.resultRef)));
 });
+
+for (const [certainty, expected] of [['sent',[0,1,0,1]],['unknown',[0,1,1,1]],['not_sent',[0,1,1,1]]]) {
+  test('C36-R1 report delivery across an invalid Decision with '+certainty, async () => {
+    const report = 'worker-marker-' + 'z'.repeat(8000);
+    const copies = [];
+    let reportRef;
+    const {api}=setup({maxInvocations:6,respond(invocation) {
+      if (invocation.kind === 'delegate') return {
+        dispatchCertainty:'sent',outcome:outcome(invocation.attemptId),output:report,
+      };
+      const selected=invocation.context.filter(item=>item.value===report);
+      copies.push(selected.length);
+      if (copies.length===1) return final(invocation,{finalAssessment:undefined,additions:[{
+        actionId:'report',kind:'delegate',objective:'Research',profileId:'primary',
+        roleId:'fixture-worker',expectedResult:'Report',contextRefs:[],dependsOn:[],
+      }],waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'report'}]}});
+      if (copies.length===2) {
+        reportRef=selected[0]?.ref;
+        return {...final(invocation),dispatchCertainty:certainty,output:{invalid:true}};
+      }
+      if (copies.length===3) return final(invocation,{finalAssessment:undefined,
+        nextController:{continue:true,contextRequest:{refs:[reportRef]}}});
+      return final(invocation);
+    }});
+    try {
+      assert.equal((await(await api.submit(request())).completion).status,'finished');
+      assert.deepEqual(copies,expected);
+    } finally { await api.close(); }
+  });
+}

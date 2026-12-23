@@ -270,6 +270,17 @@ test('C36.3 a compact directory retains a fitting pair after an oversized role',
   assert.ok(Buffer.byteLength(JSON.stringify(directory)) <= 8192);
 });
 
+test('C36R1 F04 a fitting pair is discoverable when the only full role row exceeds the directory budget', () => {
+  const profiles = Array.from({length:100}, (_, i) => ({
+    kind:'profile', value:{...profile, profileId:'profile-' + i + '-'.repeat(90)},
+  }));
+  const directory = catalogDirectory([...profiles, role('reviewer', profiles.map(entry => entry.value.profileId))], 8192);
+  assert.equal(directory.kind, 'available');
+  assert.deepEqual(directory.roles, [{id:'reviewer',profiles:[profiles[0].value.profileId]}]);
+  assert.equal(directory.omitted.pairs, profiles.length - 1);
+  assert.ok(Buffer.byteLength(JSON.stringify(directory)) <= 8192);
+});
+
 test('C36.3 a no-MCP Controller can page roles omitted by the compact directory', async () => {
   const roles = Array.from({length: 200}, (_, i) => role(
     'additional-role-' + String(i).padStart(3, '0') + '-'.repeat(85), ['primary']));
@@ -280,8 +291,7 @@ test('C36.3 a no-MCP Controller can page roles omitted by the compact directory'
     respond(invocation) {
       calls += 1;
       if (calls === 1) {
-        const packed = invocation.catalogDiscovery.prepareContext(invocation.context);
-        const directory = hostValue({context: packed}).catalogDirectory;
+        const directory = hostValue(invocation).catalogDirectory;
         assert.ok(directory.omitted.roles > 0);
         assert.ok(!directory.roles.some(item => item.id === selected));
         return final(invocation, {finalAssessment: undefined, nextController: {

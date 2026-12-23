@@ -1,3 +1,4 @@
+import { createCurrentResult } from './current-result.js';
 import { randomUUID } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { resolve } from 'node:path';
@@ -60,6 +61,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
   const sessions = new Map();
 
   return {
+    defersControllerContext: true,
     ...(orderedContent&&{supportsOrderedContent: /** @type {const} */ (true)}),
     ...(!configuration.featureBindings?.reasoningEffort || supportsBinding(configuration.featureBindings.reasoningEffort) ? {supportsReasoningSelection: /** @type {const} */ (true)} : {}),
     ...(supportsBinding(configuration.featureBindings?.collaborationMode) ? {supportsCollaborationMode: /** @type {const} */ (true)} : {}),
@@ -221,21 +223,59 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     let mcp;
     let sent = false;
     let active = false;
-    let output = '';
-    let pendingText = '';
-    /** @type {string | undefined} */
-    let finalMessageRef;
-    /** @type {string | null | undefined} */
-    let messageId;
+    const currentResult = createCurrentResult({
+      attemptId:invocation.attemptId, limit:maxOutputBytes,
+      fallbackSourceId:()=>sessionId ?? invocation.attemptId,
+      nextMessageRef:()=> 'acp-message-' + ++line, publish,
+    });
     // History capture and current native result have independent byte bounds.
     // Both retain the existing 1 MiB ceiling; neither is a duration/count limit.
     const evictPayload = invocation.evictObservationPayload;
     const metadataLimit = 192 * 1024;
-    const identityLimit = 64 * 1024;
-    const payloadLimit = evictPayload ? maxOutputBytes - metadataLimit - identityLimit : maxOutputBytes;
+    const identityLimit = 32 * 1024;
+    const permissionMetadataLimit = 32 * 1024;
+    const payloadLimit = evictPayload ? maxOutputBytes - metadataLimit - identityLimit - permissionMetadataLimit : maxOutputBytes;
     let metadataBytes = 0;
     let retainedPayloadBytes = 0;
     let captureEntries = 0;
+    let evictedDescriptors = 0;
+    /** @type {Map<string,number>} */
+    const descriptors = new Map();
+    const evictDescriptor = invocation.evictObservationDescriptor;
+    /** @param {number} bytes */
+    function makeDescriptorRoom(bytes) {
+      if (bytes > metadataLimit) return false;
+      let neededBytes = Math.max(0, metadataBytes + bytes - metadataLimit);
+      let neededEntries = Math.max(0, captureEntries + 1 - 512);
+      if (!neededBytes && !neededEntries) return true;
+      if (!evictDescriptor) return false;
+      /** @type {string[]} */
+      const selected = [];
+      for (const [ref, size] of descriptors) {
+        if (!evictDescriptor(ref, true)) continue;
+        selected.push(ref);
+        neededBytes -= size;
+        neededEntries--;
+        if (neededBytes <= 0 && neededEntries <= 0) break;
+      }
+      if (neededBytes > 0 || neededEntries > 0) return false;
+      for (const ref of selected) {
+        if (!evictDescriptor(ref)) continue;
+        metadataBytes -= descriptors.get(ref) ?? 0;
+        descriptors.delete(ref);
+        captureEntries--;
+        evictedDescriptors++;
+        const payloadIndex = evictable.findIndex(item=>item.ref===ref);
+        if (payloadIndex !== -1) {
+          retainedPayloadBytes -= evictable[payloadIndex].bytes;
+          evictable.splice(payloadIndex,1);
+          evictedUpdates++;
+        }
+        const outputIndex = refs.findIndex(item=>item.ref===ref);
+        if (outputIndex !== -1) refs.splice(outputIndex,1);
+      }
+      return metadataBytes + bytes <= metadataLimit && captureEntries < 512;
+    }
     let evictedUpdates = 0;
     let uncapturedPayloads = 0;
     let omittedDescriptors = 0;
@@ -271,20 +311,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     let outputBytes = 0;
     let truncated = false;
     let omittedEvents = 0;
-    let resultBytes = 0;
-    let lastCodeUnit = NaN;
-    let resultTruncated = false;
-    let historyMissedText = false;
-    /** @type {string | undefined} */
-    let resultLimitRef;
-    let resultLimitReported = false;
-    /** @type {string | undefined} */
-    let boundaryLimitRef;
-    let boundaryLimitReported = false;
-    /** @type {string | undefined} */
-    let currentResultIssue;
-    // Reuse the permission/identity map. After history fills, retain only IDs
-    // within a byte bound, not tool payloads or an unbounded duplicate registry.
+    // Keep boundary identity independent of metadata used for permissions.
+    /** @type {Set<string>} */
+    const toolIds = new Set();
+    let permissionMetadataBytes = 0;
     let toolIdentityBytes = 0;
     let toolIdentityIncomplete = false;
     let line = 0;
@@ -352,70 +382,15 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         activeCompactions.clear();
       }
     }
-    function flushMessage(complete = true) {
-      if (!pendingText) return;
-      const completedMessage = pendingText === output && complete && !resultTruncated && !historyMissedText;
-      const ref = publish({ ref: 'acp-message-' + ++line, sourceId: messageId ?? sessionId ?? invocation.attemptId, kind: 'model',
-        completeness: complete ? 'complete' : 'truncated', value: pendingText });
-      finalMessageRef = completedMessage ? ref : undefined;
-      pendingText = '';
-    }
-    /** Reset only at a boundary already defined by the native contract. */
-    function resetResult() {
-      output = '';
-      resultBytes = 0;
-      lastCodeUnit = NaN;
-      resultTruncated = false;
-      historyMissedText = false;
-      currentResultIssue = undefined;
-      finalMessageRef = undefined;
-    }
-    /** @param {string} text */
-    function appendResult(text) {
-      if (resultTruncated || !text) return;
-      finalMessageRef = undefined;
-      // A surrogate pair may straddle two native chunks. Count the UTF-8
-      // bytes of the assembled text, without repeatedly encoding the prefix.
-      const high = lastCodeUnit;
-      const low = text.charCodeAt(0);
-      const joinedPair = high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff;
-      const bytes = Buffer.byteLength(text) - (joinedPair ? 2 : 0);
-      if (resultBytes + bytes > maxOutputBytes) {
-        resultTruncated = true;
-        if (!resultLimitReported) {
-          resultLimitReported = true;
-          resultLimitRef = publish({ref:'acp-result-limit',sourceId:invocation.attemptId,kind:'host_transport',
-            completeness:'complete',value:{reason:'current_result_limit',limitBytes:maxOutputBytes,firstAcceptedBytes:resultBytes}});
-        }
-        currentResultIssue = resultLimitRef;
-        return;
-      }
-      output += text;
-      lastCodeUnit = text.charCodeAt(text.length - 1);
-      resultBytes += bytes;
-    }
-    /** @param {boolean} complete */
-    function finishMessage(complete) {
-      flushMessage(complete && !historyMissedText && !resultTruncated);
-      // Only when history lost part of this message, retain its independently
-      // captured representation. Ordinary fragmented results keep the existing
-      // application declared-value fallback; do not duplicate complete history.
-      if (historyMissedText && output && !finalMessageRef) {
-        const ref = publish({ref:'acp-current-result',sourceId:messageId ?? sessionId ?? invocation.attemptId,
-          kind:'model',completeness:complete && !resultTruncated?'complete':'truncated',value:output});
-        if (complete && !resultTruncated) finalMessageRef = ref;
-      }
-      historyMissedText = false;
-    }
     let captureCoverageReported = false;
     function reportCaptureCoverage() {
       if (captureCoverageReported || !evictPayload || !(omittedEvents || evictedUpdates || uncapturedPayloads ||
-          omittedDescriptors || toolIdentityIncomplete)) return;
+          omittedDescriptors || evictedDescriptors || toolIdentityIncomplete)) return;
       captureCoverageReported = true;
       publish({ref:'acp-capture-coverage',sourceId:invocation.attemptId,kind:'host_transport',completeness:'complete',
         value:{kind:'native_capture_coverage', observedToolUpdates, observedTerminalUpdates,
-          ...(toolIdentityIncomplete ? {distinctCalls:'unknown'} : {distinctCalls:tools.size}),
-          omittedMessageUpdates:omittedEvents, evictedUpdates, uncapturedPayloads, omittedDescriptors,
+          ...(toolIdentityIncomplete ? {distinctCalls:'unknown'} : {distinctCalls:toolIds.size}),
+          omittedMessageUpdates:omittedEvents, evictedUpdates, uncapturedPayloads, omittedDescriptors, evictedDescriptors,
           metadataBytes, retainedPayloadBytes}});
     }
     /** @param {SessionUpdate} update */
@@ -456,63 +431,29 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       }
       if (!hybridTool && !retained) omittedEvents++;
       if (update.sessionUpdate === 'agent_message_chunk') {
-        if (update.content.type === 'text') {
-          const id = update.messageId ?? null;
-          if (id !== messageId) {
-            flushMessage(!historyMissedText && !resultTruncated);
-            messageId = id;
-            resetResult();
-          }
-          appendResult(update.content.text);
-          if (retained) pendingText += update.content.text;
-          else if (update.content.text) historyMissedText = true;
-        }
+        if (update.content.type === 'text') currentResult.receive(update.content.text, update.messageId ?? null, retained);
         return;
       }
       const duplicate = !hybridTool && encoded !== undefined && updates.has(encoded);
       if (retained && encoded !== undefined) updates.add(encoded);
-      if (!duplicate) flushMessage(!historyMissedText && !resultTruncated);
-      const known = tools.has(update.toolCallId);
-      // Existing Controller-only anonymous boundary rule. If we cannot prove
-      // novelty after exhausting bounded identity retention, do not reset and
-      // do not claim the resulting ambiguous text is complete.
-      if (!duplicate && invocation.kind === 'controller' && messageId === null &&
-          update.sessionUpdate === 'tool_call' && !known) {
-        if (!toolIdentityIncomplete) resetResult();
-        else if (output || resultTruncated) {
-          resultTruncated = true;
-          if (!boundaryLimitReported) {
-            boundaryLimitReported = true;
-            boundaryLimitRef = publish({ref:'acp-result-boundary-limit',sourceId:invocation.attemptId,
-              kind:'host_transport',completeness:'complete',
-              value:{reason:'anonymous_tool_identity_unavailable',limitBytes:maxOutputBytes}});
-          }
-          currentResultIssue = boundaryLimitRef;
-        }
+      if (!duplicate) currentResult.flush();
+      const known = hybridTool ? toolIds.has(update.toolCallId) : tools.has(update.toolCallId);
+      if (!duplicate && invocation.kind === 'controller' && update.sessionUpdate === 'tool_call' && !known) {
+        currentResult.newAnonymousTool(!toolIdentityIncomplete);
       }
       const identity = update.sessionUpdate === 'tool_call_update' && update.toolCallId
         ? tools.get(update.toolCallId) : undefined;
       if (hybridTool) {
         observedToolUpdates++;
         if (update.status === 'completed' || update.status === 'failed') observedTerminalUpdates++;
-        const previous = tools.get(update.toolCallId);
-        const candidate = mergeToolCall(identity, update);
-        const oldBytes = previous ? Buffer.byteLength(JSON.stringify(previous)) + 32 : 0;
-        const bytes = Buffer.byteLength(JSON.stringify(candidate)) + 32;
-        if (toolIdentityBytes - oldBytes + bytes <= identityLimit) {
-          tools.set(update.toolCallId, candidate);
-          toolIdentityBytes += bytes - oldBytes;
-        } else {
-          const fallback = omittedToolCall(identity, update);
-          const fallbackBytes = Buffer.byteLength(JSON.stringify(fallback)) + 32;
-          if (toolIdentityBytes - oldBytes + fallbackBytes <= identityLimit) {
-            tools.set(update.toolCallId, fallback);
-            toolIdentityBytes += fallbackBytes - oldBytes;
-          } else {
-            toolIdentityIncomplete = true;
-            if (tools.delete(update.toolCallId)) toolIdentityBytes -= oldBytes;
-          }
+        if (!known && !toolIdentityIncomplete) {
+          const bytes = Buffer.byteLength(JSON.stringify(update.toolCallId)) + 24;
+          if (toolIdentityBytes + bytes <= identityLimit) {
+            toolIds.add(update.toolCallId);
+            toolIdentityBytes += bytes;
+          } else toolIdentityIncomplete = true;
         }
+        retainPermissionMetadata(mergeToolCall(identity, update));
       } else if (retained) {
         // Previously accepted metadata remains available for permission requests.
         if (!known) toolIdentityBytes += Buffer.byteLength(JSON.stringify(update.toolCallId)) + 16;
@@ -559,23 +500,45 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         return;
       }
       const descriptorBytes = Buffer.byteLength(JSON.stringify(descriptor)) + 384;
-      if (captureEntries >= 512 || metadataBytes + descriptorBytes > metadataLimit) {
+      const bytes = Buffer.byteLength(JSON.stringify(value));
+      const saturated = captureEntries >= 512 || metadataBytes + descriptorBytes > metadataLimit;
+      if ((saturated && bytes > payloadLimit - outputBytes) || !makeDescriptorRoom(descriptorBytes)) {
+        omittedDescriptors++;
+        return;
+      }
+      const hasPayload = makePayloadRoom(bytes);
+      if (!hasPayload) uncapturedPayloads++;
+      const ref = publish(hasPayload ? {...descriptor,value} :
+        {...descriptor,completeness:'unavailable',captureState:'never_captured'});
+      if (!ref) {
         omittedDescriptors++;
         return;
       }
       metadataBytes += descriptorBytes;
       captureEntries++;
-      const bytes = Buffer.byteLength(JSON.stringify(value));
-      if (!makePayloadRoom(bytes)) {
-        uncapturedPayloads++;
-        publish({...descriptor,completeness:'unavailable',captureState:'never_captured'});
-        return;
-      }
-      const ref = publish({...descriptor,value});
-      if (ref) {
+      if (evictDescriptor) descriptors.set(ref,descriptorBytes);
+      if (hasPayload) {
         retainedPayloadBytes += bytes;
         evictable.push({ref,bytes});
-      } else omittedDescriptors++;
+      }
+    }
+    /** @param {ToolCallUpdate} candidate */
+    function retainPermissionMetadata(candidate) {
+      const id = candidate.toolCallId;
+      const previous = tools.get(id);
+      const bytesFor = permissionMetadataSize;
+      const available = permissionMetadataLimit - permissionMetadataBytes + (previous ? bytesFor(previous) : 0);
+      const {rawInput, content, locations, ...identity} = candidate;
+      const minimal = bytesFor({...identity, locations}) <= available ? {...identity, locations} : identity;
+      if (previous) permissionMetadataBytes -= bytesFor(previous);
+      if (bytesFor(minimal) > available) {
+        tools.delete(id);
+        return;
+      }
+      const withInput = rawInput != null && bytesFor({...minimal, rawInput}) <= available ? {...minimal, rawInput} : minimal;
+      const retained = content != null && bytesFor({...withInput, content}) <= available ? {...withInput, content} : withInput;
+      tools.set(id, retained);
+      permissionMetadataBytes += bytesFor(retained);
     }
     /** @template {keyof ClientRequestParamsByMethod} M @param {M} method @param {boolean} enabled */
     function forward(method, enabled) {
@@ -654,13 +617,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             const tool = mergeToolCall(previous, params.toolCall);
             // A permission request is itself a ToolCallUpdate. It must not
             // make a subsequent sparse request fall back to superseded data.
-            if (previous) {
-              const updated = omittedToolCall(previous, params.toolCall);
-              if (evictPayload) {
-                toolIdentityBytes += Buffer.byteLength(JSON.stringify(updated)) - Buffer.byteLength(JSON.stringify(previous));
-              }
-              tools.set(params.toolCall.toolCallId, updated);
-            }
+            if (evictPayload) retainPermissionMetadata(tool);
+            else if (previous) tools.set(params.toolCall.toolCallId, omittedToolCall(previous, params.toolCall));
             const { title, kind, locations, rawInput, content } = tool;
             const reply = await Promise.race([interrupted.promise, invocation.permissions.request({
               providerRequestId: JSON.stringify([sessionId, requestId]),
@@ -896,10 +854,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         // Native blocks are the sole literal representation of delivered
         // ordered user text. Keep its original identity in orchestration JSON.
         const literal=new Map(deliveredTurns.filter(turn=>turn.literalText).map(turn=>[turn.requestId,turn]));
-        const initial=invocation.context.find(item=>item.provenance?.kind==='user'&&item.receivedSequence?.revision===0&&item.receivedSequence.index===0);
-        const objective=initial&&literal.has(initial.ref)?'Original user objective is in native ordered turn '+initial.ref:invocation.objective;
         const discovery = mcp?.toolsDiscovered() ? mcp.catalogToolName : undefined;
-        const preparedContext = invocation.catalogDiscovery?.prepareContext(invocation.context, discovery) ?? invocation.context;
+        const preparedContext = invocation.prepareContext?.(discovery) ?? invocation.context;
+        const initial=preparedContext.find(item=>item.provenance?.kind==='user'&&item.receivedSequence?.revision===0&&item.receivedSequence.index===0);
+        const objective=initial&&literal.has(initial.ref)?'Original user objective is in native ordered turn '+initial.ref:invocation.objective;
         const context=preparedContext.map(item=>{
           const turn=literal.get(item.ref);
           // A partial/non-delivered native initial turn still has its full
@@ -938,9 +896,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         permissionStop.abort();
         let result;
         if (signal.aborted || stopReason === 'cancelled') result = resultFor(invocation, 'CANCELLED', stopReason === 'cancelled' ? 'cancelled' : 'unknown', 'sent');
-        else if (stopReason === 'end_turn' && (!resultTruncated || controllerDelivery === 'intent_mcp')) {
+        else if (stopReason === 'end_turn' && (!currentResult.truncated || controllerDelivery === 'intent_mcp')) {
           result = resultFor(invocation, undefined, 'completed', 'sent');
-          if (invocation.kind !== 'controller') result.output = output;
+          if (invocation.kind !== 'controller') result.output = currentResult.output;
           else if (controllerDelivery === 'intent_mcp') {
             // Tool receipt is proposal-only. A trusted native end_turn closes
             // registration and waits for all pre-boundary submissions only.
@@ -951,7 +909,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
               // Ordinary capture overflow is not a defect in a separately
               // received, invocation-scoped MCP declaration. An incomplete
               // final text must never be described as complete evidence.
-              if (!resultTruncated) result.output = output;
+              if (!currentResult.truncated) result.output = currentResult.output;
               if (selected.kind === 'intent') {
                 const receiptRef = publish({ref:'acp-decision-submission',sourceId:selected.proposalRef,
                   kind:'model',completeness:'complete',value:selected.value});
@@ -963,26 +921,26 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
               }
             }
           } else {
-            Object.assign(result, parseDecisionText(output));
+            Object.assign(result, parseDecisionText(currentResult.output));
             if (controllerDelivery === 'intent_text' && !result.decisionTextError) {
               result.controllerDeclaration = {kind:'intent',value:result.output};
             }
           }
         } else {
-          const code = resultTruncated && stopReason === 'end_turn' || stopReason === 'max_tokens' || stopReason === 'max_turn_requests' ? 'RESOURCE_LIMIT' :
+          const code = currentResult.truncated && stopReason === 'end_turn' || stopReason === 'max_tokens' || stopReason === 'max_turn_requests' ? 'RESOURCE_LIMIT' :
             stopReason === 'refusal' ? 'PROVIDER_REFUSED' : 'PROTOCOL_ERROR';
           result = resultFor(invocation, code, 'failed', 'sent');
-          if (resultTruncated) result.outcome.diagnostics[0].ref=currentResultIssue;
+          if (currentResult.truncated) result.outcome.diagnostics[0].ref=currentResult.issue;
         }
-        finishMessage(result.outcome.terminal === 'completed');
-        if (result.outcome.terminal === 'completed' && !resultTruncated && finalMessageRef) {
-          result.outputObservationRef = finalMessageRef;
+        currentResult.finish(result.outcome.terminal === 'completed');
+        if (result.outcome.terminal === 'completed' && !currentResult.truncated && currentResult.ref) {
+          result.outputObservationRef = currentResult.ref;
           if (invocation.kind === 'controller' && controllerDelivery !== 'intent_mcp') {
             result.outputObservationParsed = true;
             if (controllerDelivery==='intent_text' && result.controllerDeclaration?.kind==='intent')
-              result.controllerDeclaration.observationRef=finalMessageRef;
+              result.controllerDeclaration.observationRef=currentResult.ref;
           }
-        } else if (result.outcome.terminal === 'completed' && !resultTruncated &&
+        } else if (result.outcome.terminal === 'completed' && !currentResult.truncated &&
             controllerDelivery === 'intent_text' && result.controllerDeclaration?.kind === 'intent') {
           // parseDecisionText above produced this declaration directly from
           // the complete assembled output. Fragmented native observations
@@ -997,7 +955,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         const lostHistory = omittedEvents + evictedUpdates + uncapturedPayloads + omittedDescriptors + omittedCompactionUpdates;
         const stopRef=publish({ ref: 'acp-stop', sourceId: sessionId, kind: 'provider_report', completeness: 'complete',
           value: { stopReason: stopReason ?? null, truncated:lostHistory>0, historyTruncated:lostHistory>0,
-            resultTruncated, historyBytes:outputBytes+retainedPayloadBytes, historyOmittedEvents:lostHistory, resultBytes,
+            resultTruncated:currentResult.truncated, historyBytes:outputBytes+retainedPayloadBytes, historyOmittedEvents:lostHistory, resultBytes:currentResult.bytes,
             toolIdentityBytes, toolIdentityIncomplete, cancelRequested: signal.aborted } });
         for(const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stopRef;
         // Only a fully assembled, correlated result crosses this boundary.
@@ -1080,7 +1038,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     if (signal.reason === 'deadline' && result.outcome.terminal !== 'completed') {
       result.outcome.diagnostics = [{ code: 'DEADLINE_EXCEEDED', ref: undefined }];
     }
-    finishMessage(false);
+    currentResult.finish(false);
     const captured = stderr.result();
     const stderrRef = result.outcome.diagnostics.length && captured.bytes.length ? publish({
       ref: 'acp-stderr', sourceId: invocation.attemptId, kind: 'provider_report',
@@ -1130,6 +1088,11 @@ export function extractedContentKinds(content) {
     kinds.push(type.value);
   }
   return [...new Set(kinds)];
+}
+
+/** @param {ToolCallUpdate} update */
+function permissionMetadataSize(update) {
+  return Buffer.byteLength(JSON.stringify(update)) + 32;
 }
 
 /** @param {ToolCallUpdate | undefined} previous @param {ToolCallUpdate} update @returns {ToolCallUpdate} */

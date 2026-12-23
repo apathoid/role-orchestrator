@@ -2,7 +2,8 @@ import { userAttachments } from './user-content.js';
 import { workerEligibility } from './configuration/catalog.js';
 import { workspaceContextFor } from '../core/operation.js';
 import { compactContext, unavailableContext } from './context-bundle.js';
-import { coordinationFactWindow, operationHistory, resultAttribution, findingUseGuidance } from './controller-context.js';
+import { coordinationFactWindow, operationHistory, resultAttribution } from './operation-history.js';
+import { findingUseGuidance } from './finding-guidance.js';
 /** @import {LookupStatus} from './recovery.js' */
 /** @import {ContextItem} from '../core/observation.js' */
 /** @import {Action} from '../core/contracts.js' */
@@ -130,9 +131,10 @@ export async function materializeSkillInstructions(selected, catalog, maxBytes, 
 
 /**
  * @param {Operation} operation @param {readonly string[]} refs @param {number} maxBytes
- * @param {ReadonlyMap<string, LookupStatus>} [lookups] @param {boolean} [projectText] @returns {ContextItem[] | undefined}
+ * @param {ReadonlyMap<string, LookupStatus>} [lookups] @param {boolean} [projectText]
+ * @param {readonly string[]} [accessibleRefs] @returns {ContextItem[] | undefined}
  */
-export function handoffContext(operation, refs, maxBytes, lookups,projectText=false) {
+export function handoffContext(operation, refs, maxBytes, lookups, projectText = false, accessibleRefs = []) {
   const selected = new Set(refs);
   const { facts, totals } = coordinationFactWindow(operation, lookups, 32);
   const includeFacts = facts.unresolvedAttempts.length || facts.cancellations.length || facts.effectUncertainties.length;
@@ -149,17 +151,25 @@ export function handoffContext(operation, refs, maxBytes, lookups,projectText=fa
       factsItem = { ...factsItem, completeness: 'truncated', value: { totals } };
     }
   }
-  const factsBytes = factsItem ? Buffer.byteLength(JSON.stringify(factsItem)) + 1 : 0;
-  const contextBytes = maxBytes - factsBytes;
-  if (!selected.size) {
-    const minimum = factsItem ? [factsItem] : [];
-    return Buffer.byteLength(JSON.stringify(minimum)) <= maxBytes ? minimum : undefined;
-  }
+  const additionalRefs = new Set(accessibleRefs.filter(ref => !selected.has(ref)));
+  const additional = new Set();
   /** @type {Map<string, ContextItem>} */
   const found = new Map();
-  for (const item of operationHistory(operation,operation.events.length,projectText)) {
-    if (selected.has(item.ref) && !found.has(item.ref)) found.set(item.ref, item);
+  if (selected.size || additionalRefs.size) {
+    for (const item of operationHistory(operation, operation.events.length, projectText)) {
+      if (selected.has(item.ref) && !found.has(item.ref)) found.set(item.ref, item);
+      if (additionalRefs.has(item.ref) && item.completeness !== 'unavailable') additional.add(item.ref);
+    }
   }
+  /** @type {ContextItem[]} */
+  const mandatory = factsItem ? [factsItem] : [];
+  if (additional.size) mandatory.push({
+    ref: 'host:worker-history', source: 'host_observed', completeness: 'complete',
+    value: { additionalContextRecords: additional.size },
+  });
+  const minimumBytes = Buffer.byteLength(JSON.stringify(mandatory));
+  if (!selected.size) return minimumBytes <= maxBytes ? mandatory : undefined;
+  const contextBytes = maxBytes - (mandatory.length ? minimumBytes - 1 : 0);
   const attachments = new Set(userAttachments(operation).map(item => item.ref));
   const attribution=resultAttribution(operation);
   const records = [...selected].filter(ref => found.has(ref) || !attachments.has(ref))
@@ -168,10 +178,7 @@ export function handoffContext(operation, refs, maxBytes, lookups,projectText=fa
       const report=attribution.get(ref);
       return report&&item.attemptId?{...item,resultAttribution:report}:item;
     });
-  if (!records.length) {
-    const minimum = factsItem ? [factsItem] : [];
-    return Buffer.byteLength(JSON.stringify(minimum)) <= maxBytes ? minimum : undefined;
-  }
+  if (!records.length) return minimumBytes <= maxBytes ? mandatory : undefined;
   if (contextBytes < 2) return undefined;
   let bounded = compactContext(records, contextBytes, true, [], false);
   if (bounded.unrepresented > 0) {
@@ -186,6 +193,6 @@ export function handoffContext(operation, refs, maxBytes, lookups,projectText=fa
     bounded.context.push(summary(bounded.unrepresented));
   }
   const { context } = bounded;
-  if (factsItem) context.push(factsItem);
+  context.push(...mandatory);
   return Buffer.byteLength(JSON.stringify(context)) <= maxBytes ? context : undefined;
 }

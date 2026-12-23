@@ -87,12 +87,15 @@ export function liveEvidenceChunk(result,range) {
 }
 
 /**
- * @param {{observations: readonly Observation[], isActive: () => boolean,scopeId?:string,attemptId?:string}} scope
+ * @param {{observations: readonly Observation[], isActive: () => boolean,scopeId?:string,attemptId?:string,positions?:{total:()=>number,at:(index:number)=>Observation|undefined,indexOf:(ref:string)=>number}}} scope
  * @returns {LiveEvidencePort}
  */
-export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId}) {
+export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId,positions}) {
   /** @param {LiveEvidenceUnavailableReason} reason */
   const unavailable = reason => ({kind: /** @type {const} */ ('unavailable'), reason});
+  const at = positions?.at ?? (index => observations[index]);
+  const totalPositions = positions?.total ?? (() => observations.length);
+  const findPosition = positions?.indexOf ?? (ref => observations.findIndex(item => item.ref === ref));
   // Lazy, bounded Invocation-local cache. Neither ordinary retrieval nor
   // native-ID-only queries build an index or retain duplicate payloads.
   // Missing refs remember the examined append-only prefix so later appends
@@ -101,6 +104,10 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
   const anchors=new Map();
   /** @param {string} ref @param {number} total */
   function resolveAnchor(ref,total){
+    if (positions) {
+      const index = findPosition(ref);
+      return index >= 0 && index < total ? at(index) : undefined;
+    }
     const cached=anchors.get(ref);
     if(cached){
       anchors.delete(ref);anchors.set(ref,cached);
@@ -122,7 +129,7 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
     list(cursor = 0, trusted,query) {
       if (!isActive()) return unavailable('closed');
       // Capture the append-only array length exactly once for this traversal.
-      const total = observations.length;
+      const total = totalPositions();
       if(query!==undefined||typeof cursor==='object'){
         if(!query||cursor==='tail')return unavailable('invalid_cursor');
         const parsed=decode(liveDirectoryQuery,query);
@@ -144,7 +151,7 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
         const address=selection.relatedTo;
         let anchor;
         if(typeof address==='object'){
-          if(address.index<position.total)anchor=observations[address.index];
+          if(address.index<position.total)anchor=at(address.index);
         }else if(typeof address==='string'){
           anchor=resolveAnchor(address,position.total);
         }
@@ -163,7 +170,8 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
           ...(next<length&&{nextCursor:{...position,index:next}})});
         while(index<length&&index-position.index<scanLimit&&items.length<cap){
           const absolute=selection.direction==='newest'?position.total-1-index:position.start+index;
-          const original=observations[absolute];
+          const original=at(absolute);
+          if (!original) { index++; continue; }
           if(!matchesDirectory({...original,attemptId},selection,related,scoped)){index++;continue;}
           const metadata=evidenceMetadata(original,absolute);
           const entry=metadata?{...metadata,index:absolute}:{kind:/** @type {const} */('unavailable'),index:absolute,reason:/** @type {const} */('budget')};
@@ -179,11 +187,11 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
       const items = [];
       let next = start;
       while (next < total && items.length < pageRecords) {
-        const item = observations[next];
+        const item = at(next);
         // Inspect accepted metadata, not the bounded directory projection.
-        const metadata = evidenceMetadata(item,next);
+        const metadata = item && evidenceMetadata(item,next);
         const entry = metadata ? {...metadata,index:next} :
-          {kind:/** @type {const} */ ('unavailable'),index:next,reason:/** @type {const} */ ('budget')};
+          {kind:/** @type {const} */ ('unavailable'),index:next,reason:item ? /** @type {const} */ ('budget') : /** @type {const} */ ('evicted')};
         const candidate = {kind:'available',cursor:start,total,items:[...items,entry],
           resumeCursor:next+1,...(next+1 < total && {nextCursor:next+1})};
         if (Buffer.byteLength(JSON.stringify(candidate),'utf8') > pageBytes) break;
@@ -202,9 +210,9 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
           (range.maxBytes !== undefined && (!Number.isSafeInteger(range.maxBytes) || range.maxBytes < 0)))) {
         return unavailable('invalid_offset');
       }
-      const index = typeof ref === 'string' ? observations.findIndex(item => item.ref === ref) : ref.index;
-      const item = observations[index];
-      if (!item) return unavailable('missing');
+      const index = typeof ref === 'string' ? findPosition(ref) : ref.index;
+      const item = at(index);
+      if (!item) return unavailable(index >= 0 && index < totalPositions() ? 'evicted' : 'missing');
       if (item.value === undefined) return unavailable(item.captureState ?? 'payload');
       // Only a directory row carries an index. Both fetch addresses use the
       // same actual metadata budget and return detached metadata.

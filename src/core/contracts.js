@@ -198,18 +198,16 @@ export const decision = (value, path) => {
   if (decision.nextController?.continue && decision.waitPolicy) {
     invalid(path + '.nextController.continue', 'no simultaneous wait policy');
   }
-  if (decision.nextController?.contextRequest && !decision.nextController.continue && !decision.waitPolicy) {
-    invalid(path + '.nextController.continue', 'true or a wait policy for a context request');
-  }
-  if (decision.nextController?.reasoningLevel && !decision.nextController.continue &&
-      !decision.additions.length && !decision.cancellations.length && !decision.waitPolicy) {
-    invalid(path + '.nextController.continue', 'true or a separate reason for the next Controller turn');
+  const hasNextTurnTrigger = Boolean(decision.waitPolicy || decision.additions.length ||
+    decision.cancellations.length || decision.nextController?.continue);
+  if (decision.nextController && !hasNextTurnTrigger) {
+    invalid(path + '.nextController.continue',
+      'true, a wait policy, an Action addition or a cancellation for the next Controller turn');
   }
   if (decision.finalAssessment && (decision.clarification || decision.additions.length)) {
     invalid(path + '.finalAssessment', 'a final assessment without clarification or additions');
   }
-  if (!(decision.clarification || decision.finalAssessment || decision.waitPolicy ||
-      decision.additions.length || decision.cancellations.length || decision.nextController?.continue)) {
+  if (!(decision.clarification || decision.finalAssessment || hasNextTurnTrigger)) {
     invalid(path, 'a decision with an action, wait policy, question or assessment');
   }
   return decision;

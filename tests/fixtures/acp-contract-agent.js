@@ -949,6 +949,35 @@ agent()
       await message('native-last','Native final text is not the decision');
       return {stopReason:'end_turn'};
     }
+    if (scenario.startsWith('c36r1-capture-')) {
+      const mode=scenario.slice('c36r1-capture-'.length);
+      const send=(toolCallId, size=0, status='completed')=>client.notify(c.session.update,{sessionId,update:{
+        sessionUpdate:'tool_call',toolCallId,title:'Title '+toolCallId,kind:'read',status,
+        ...(size && {rawInput:{body:'a'.repeat(size)}}),
+        ...(status==='pending' && {locations:[{path:'/project/source.js',line:7}]}),
+      }});
+      if (mode==='permission') {
+        await send('1',70000,'pending');
+        const reply=await client.request(c.session.requestPermission,{sessionId,toolCall:{toolCallId:'1'},
+          options:[{optionId:'deny',name:'Reject once',kind:'reject_once'}]});
+        assert.deepEqual(reply.outcome,{outcome:'selected',optionId:'deny'});
+      } else if (mode==='window') {
+        for (let index=0;index<400;index++) await send(String(index),10);
+      } else {
+        await send('1',65400);
+        await send('2');
+        if (mode==='many') {
+          for (let index=0;index<700;index++) await send('small-'+index);
+        }
+        await message(undefined,'intermediate');
+        await send('final-boundary');
+      }
+      const answer='Independent final 🧪';
+      const declaration=JSON.stringify({finalAssessment:{overall:'complete',answer}});
+      await message(undefined,declaration.slice(0,-4));
+      await message(undefined,declaration.slice(-4));
+      return {stopReason:'end_turn'};
+    }
     if (scenario === 'c36-hybrid-capture') {
       if (context.some(item=>item.value?.kind==='native_capture_coverage')) {
         await message('final',JSON.stringify({finalAssessment:{overall:'complete',answer:'Coverage delivered'}}));

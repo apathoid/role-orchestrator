@@ -39,7 +39,7 @@ import {workerEligibility} from './configuration/catalog.js';
  * @typedef {CatalogListPage | {kind: 'unavailable', reason: 'invalid_cursor' | 'budget'}} CatalogListResult
  * @typedef {{kind: 'available', roles: {id: string, profiles: readonly string[]}[],
  *   profiles: string[], skills: string[], tools: string[],
- *   omitted?: {roles?: number, profiles?: number, skills?: number, tools?: number}} |
+ *   omitted?: {roles?: number, profiles?: number, skills?: number, tools?: number, pairs?: number}} |
  *  {kind: 'unavailable', reason: 'budget'}} CatalogDirectoryResult
  */
 
@@ -120,9 +120,22 @@ function eligibleProfiles(entries, role) {
   const eligible = new Set();
   for (const profileId of grant) {
     if (typeof profileId !== 'string') continue;
-    if (workerEligibility(entries, {roleId: role.value.id, profileId}).kind === 'eligible') eligible.add(profileId);
+    const assignment = workerEligibility(entries, {roleId: role.value.id, profileId});
+    if (assignment.kind === 'eligible' && !assignment.profile.unavailable) eligible.add(profileId);
   }
   return [...eligible].sort();
+}
+
+/** @param {Capability} capability */
+function projectCapability({support, source, detail}) {
+  return {support, source, ...(typeof detail === 'string' && {detail})};
+}
+
+/** @param {ReasoningCatalog} reasoning @returns {ReasoningCatalog} */
+function projectReasoning(reasoning) {
+  if (reasoning.mode === 'native') return {mode: 'native'};
+  return {mode: 'selectable', levels: [...reasoning.levels], defaultLevel: reasoning.defaultLevel,
+    ...(reasoning.capability && {capability: projectCapability(reasoning.capability)})};
 }
 
 /**
@@ -140,8 +153,9 @@ function projectEntry(entry, detail, eligible) {
       const value = entry.value;
       return {kind: 'profile', id: value.profileId, providerId: value.providerId, model: value.model,
         ...(typeof value.unavailable === 'string' && {unavailable: value.unavailable}),
-        ...(detail === 'full' && value.reasoning && {reasoning: value.reasoning}),
-        ...(detail === 'full' && value.capabilities && {capabilities: value.capabilities})};
+        ...(detail === 'full' && value.reasoning && {reasoning: projectReasoning(value.reasoning)}),
+        ...(detail === 'full' && value.capabilities && {capabilities: Object.fromEntries(
+          Object.entries(value.capabilities).map(([id, capability]) => [id, projectCapability(capability)]))})};
     }
     case 'role': {
       const value = entry.value;
@@ -219,9 +233,19 @@ const byteLength = value => Buffer.byteLength(JSON.stringify(value), 'utf8');
  * @returns {CatalogListResult}
  */
 export function projectCatalogList(listed, request = {}, {maxBytes = 16 * 1024} = {}) {
+  return catalogPage(listed, indexEntries(listed), request, maxBytes);
+}
+
+/**
+ * @param {readonly CatalogEntry[]} listed
+ * @param {ReturnType<typeof indexEntries>} index
+ * @param {CatalogListRequest} request
+ * @param {number} maxBytes
+ * @returns {CatalogListResult}
+ */
+function catalogPage(listed, {byKind, entries, duplicates, excluded}, request, maxBytes) {
   const detail = request.detail ?? 'summary';
   const limit = request.limit ?? 32;
-  const {byKind, entries, duplicates, excluded} = indexEntries(listed);
   const eligible = eligibleByRole(entries);
   const eligiblePairs = [...eligible.values()].reduce((sum, profiles) => sum + profiles.length, 0);
   const ids = sortTypedIds(request.ids ?? []);
@@ -314,7 +338,11 @@ function eligibleByRole(entries) {
  * @returns {CatalogDirectoryResult}
  */
 export function catalogDirectory(entries, maxBytes) {
-  const {entries: indexed} = indexEntries(entries);
+  return compactDirectory(indexEntries(entries).entries, maxBytes);
+}
+
+/** @param {readonly CatalogEntry[]} indexed @param {number} maxBytes @returns {CatalogDirectoryResult} */
+function compactDirectory(indexed, maxBytes) {
   const eligible = eligibleByRole(indexed);
   const roles = indexed.flatMap(entry => entry.kind === 'role'
     ? [{id: entry.value.id, profiles: eligible.get(entry.value.id) ?? []}] : []).filter(row => row.profiles.length > 0);
@@ -325,7 +353,7 @@ export function catalogDirectory(entries, maxBytes) {
   if (byteLength(full) <= maxBytes) return full;
   /** @typedef {{kind: 'available', roles: {id: string, profiles: readonly string[]}[],
    *   profiles: string[], skills: string[], tools: string[],
-   *   omitted: {roles: number, profiles: number, skills: number, tools: number}}} PackedDirectory */
+   *   omitted: {roles: number, profiles: number, skills: number, tools: number, pairs?: number}}} PackedDirectory */
   /** @type {PackedDirectory} */
   let packed = {kind: 'available', roles: [], profiles: [], skills: [], tools: [],
     omitted: {roles: roles.length, profiles: profiles.length, skills: skills.length, tools: tools.length}};
@@ -335,6 +363,18 @@ export function catalogDirectory(entries, maxBytes) {
       omitted: {...packed.omitted, roles: packed.omitted.roles - 1}};
     if (byteLength(candidate) > maxBytes) continue;
     packed = candidate;
+  }
+  // A role's full grant list can exceed the budget even when a usable pair fits.
+  if (!packed.roles.length) {
+    choosePair: for (const row of roles) {
+      for (const profileId of row.profiles) {
+        const candidate = {...packed, roles:[{id:row.id, profiles:[profileId]}],
+          omitted:{...packed.omitted, roles:packed.omitted.roles - 1, pairs:row.profiles.length - 1}};
+        if (byteLength(candidate) > maxBytes) continue;
+        packed = candidate;
+        break choosePair;
+      }
+    }
   }
   for (const profileId of profiles) {
     const candidate = {...packed, profiles: [...packed.profiles, profileId],
@@ -359,6 +399,7 @@ export function catalogDirectory(entries, maxBytes) {
     ...(packed.omitted.profiles > 0 && {profiles: packed.omitted.profiles}),
     ...(packed.omitted.skills > 0 && {skills: packed.omitted.skills}),
     ...(packed.omitted.tools > 0 && {tools: packed.omitted.tools}),
+    ...(packed.omitted.pairs && {pairs: packed.omitted.pairs}),
   };
   const bounded = {kind: /** @type {const} */ ('available'), roles: packed.roles, profiles: packed.profiles,
     skills: packed.skills, tools: packed.tools, ...(Object.keys(omitted).length && {omitted})};
@@ -367,17 +408,13 @@ export function catalogDirectory(entries, maxBytes) {
 }
 
 /**
- * Bind discovery to the dispatch Catalog snapshot. Apply live visibility
- * checks before each projection.
- * @param {readonly CatalogEntry[]} entries
- * @param {(entry: CatalogEntry) => boolean} visible
+ * Both inline and live discovery use the dispatch Catalog snapshot and the
+ * same current visibility filter. Only typed projections cross the port.
+ * @param {() => readonly CatalogEntry[]} permitted
  * @param {() => boolean} isActive
- * @param {(directory: unknown) => readonly import('../core/observation.js').ContextItem[]} [pack]
- * @param {CatalogListRequest} [selection]
  * @returns {import('../core/ports.js').CatalogDiscovery}
  */
-export function bindCatalogDiscovery(entries, visible, isActive, pack, selection) {
-  const permitted = () => entries.filter(visible);
+export function bindCatalogDiscovery(permitted, isActive) {
   return {
     inputSchema: catalogListInputSchema,
     list(input) {
@@ -387,16 +424,28 @@ export function bindCatalogDiscovery(entries, visible, isActive, pack, selection
         ? projectCatalogList(permitted(), parsed.value)
         : {kind:'rejected', reason:'invalid_input', diagnostic:parsed.reason};
     },
-    prepareContext(context, discoveredTool) {
-      if (!isActive()) return context;
-      const catalog = permitted();
-      const directory = selection ? {selection: projectCatalogList(catalog, selection, {maxBytes: 8 * 1024}),
-        ...(discoveredTool && {lookup: discoveredTool})} : discoveredTool ? {
-        lookup:discoveredTool,
-        counts:Object.fromEntries(catalogKinds.map(kind => [kind, catalog.filter(entry => entry.kind === kind).length])),
-        purpose:'Discover eligible Role Orchestrator Workers and catalog resources. Delegation is optional and consumes invocation resources. Native capabilities are independent.',
-      } : catalogDirectory(catalog, 8 * 1024);
-      return pack?.(directory) ?? context;
-    },
   };
+}
+
+/**
+ * @param {readonly CatalogEntry[]} listed
+ * @param {import('../core/ports.js').Catalog['preferences']} preferences
+ * @param {CatalogListRequest} [selection]
+ * @param {string} [lookup]
+ */
+export function controllerCatalogProjection(listed, preferences, selection, lookup) {
+  const index = indexEntries(listed);
+  const {entries, byKind} = index;
+  const role = preferences?.roleId === undefined ? undefined : byKind.get('role')?.get(preferences.roleId);
+  const roleId = role?.kind === 'role' && eligibleProfiles(entries, role).length ? role.value.id : undefined;
+  const skillIds = [...new Set(preferences?.skillIds.filter(id => byKind.get('skill')?.has(id)))];
+  const visiblePreferences = roleId || skillIds.length ? {roleId, skillIds} : undefined;
+  const directory = selection ? {
+    selection: catalogPage(listed, index, selection, 8 * 1024), ...(lookup && {lookup}),
+  } : lookup ? {
+    lookup,
+    counts: Object.fromEntries(catalogKinds.map(kind => [kind, byKind.get(kind)?.size ?? 0])),
+    purpose:'Discover eligible Role Orchestrator Workers and catalog resources. Delegation is optional and consumes invocation resources. Native capabilities are independent.',
+  } : compactDirectory(entries, 8 * 1024);
+  return {directory, preferences:visiblePreferences};
 }

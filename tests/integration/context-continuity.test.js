@@ -591,7 +591,7 @@ test('C12R.9: one-row Controller pages survive new retry Worker and growing jour
           const state=await api.inspect(invocation.operationId);
           const candidates=[];
           for(let bytes=1000;bytes<8192;bytes+=8) {
-            const probe=controllerContext(state,host.catalog,undefined,undefined,bytes,host.preferences,[],0)[1].value.workMap;
+            const probe=controllerContext(state,[],undefined,undefined,bytes,host.preferences,[],0,true,undefined,undefined,host.catalogDirectory)[1].value.workMap;
             if(probe.entries.length===1 && probe.nextCursor) candidates.push(bytes);
           }
           assert.ok(candidates.length>8,'fixture needs a one-row byte interval');

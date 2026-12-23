@@ -74,11 +74,11 @@ test('C31 full accepted Finding bodies share presentation, not identity or origi
     }
     const decoded=decodeSnapshot(encodeSnapshot(snapshot));
     assert.equal(decoded.kind,'accepted');
-    const reopened=controllerContext(decoded.value,host(invocation).catalog,undefined,undefined,65536);
+    const reopened=controllerContext(decoded.value,[],undefined,undefined,65536);
     const again=reopened.find(i=>i.ref===decisionRef);
     assert.deepEqual(again.value,actual.value);
     assert.deepEqual(restore(reopened,again),original);
-    const explicit=controllerContext(decoded.value,host(invocation).catalog,undefined,undefined,65536,undefined,[original]);
+    const explicit=controllerContext(decoded.value,[],undefined,undefined,65536,undefined,[original]);
     assert.deepEqual(explicit.find(i=>i.ref===decisionRef).value,original.value);
     assert.deepEqual(handoffContext(decoded.value,[decisionRef],65536).find(i=>i.ref===decisionRef).value,original.value);
     assert.ok(!handoffContext(decoded.value,[decisionRef],65536).some(i=>i.kind==='finding'));
@@ -87,7 +87,7 @@ test('C31 full accepted Finding bodies share presentation, not identity or origi
     // Decision, so a complete Decision cannot follow a consumed excerpt here.
     const observed=new Set();
     for(let budget=1024;budget<=16000;budget+=64){
-      const context=controllerContext(decoded.value,host(invocation).catalog,undefined,undefined,budget);
+      const context=controllerContext(decoded.value,[],undefined,undefined,budget);
       const item=context.find(i=>i.ref===decisionRef);
       const targets=findings.map(f=>context.find(i=>i.ref==='finding:'+f.findingId));
       for(const target of targets){
@@ -155,7 +155,7 @@ test('C31-R1 mixed complete and omitted Finding bodies preserve only the eligibl
     assert.ok(bytes(originalB)>bytes(original),'opaque envelope must exceed Decision');
     let mixed;
     for(let budget=4096;budget<=131072;budget+=256){
-      const context=controllerContext(snapshot,host(invocation).catalog,undefined,undefined,budget);
+      const context=controllerContext(snapshot,[],undefined,undefined,budget);
       const item=context.find(i=>i.ref===original.ref);
       if(complete(item)&&complete(findingRecord(context,'A'))&&!findingRecord(context,'B')){
         mixed={context,item,budget};break;
@@ -275,8 +275,9 @@ test('C31-R1 Worker namespace, bounded result path and optional native-independe
       assert.match(guidance,/Native subagent results are not Host Actions\/Attempts/);
       assert.match(guidance,/A direct answer is valid/);
       assert.match(guidance,/Retrieval of live observations, history and workMap is optional/);
-      assert.ok(host(parsed).catalog.some(i=>i.kind==='profile'&&i.value.profileId==='primary'));
-      assert.deepEqual(host(parsed).catalog.find(i=>i.kind==='role'&&i.value.id===role.value.id),role);
+      assert.ok(host(parsed).catalogDirectory.profiles.includes('primary'));
+      assert.deepEqual(host(parsed).catalogDirectory.roles.find(i=>i.id===role.value.id),
+        {id:role.value.id, profiles:['primary']});
       if(controllerDelivery==='intent_mcp')assert.match(prompt,/fixture_submit_decision\(\{intent,replaces\?\}\)/);
     }
   }finally{await fx.api.close();}
@@ -306,9 +307,6 @@ test('C31-R1 real OperationStateStore reopen delivers complete linked records th
   const provider={...endpoint,async invoke(session,inv,observe,activity){
     calls++;
     assert.equal(inv.kind,'controller');
-    const actual=inv.context.find(i=>i.ref===original.ref);
-    assert.ok(actual.value.findingsPresentation);
-    assert.deepEqual(json(restore(inv.context,actual)),json(original));
     const canonical=await inv.contextAccess.fetch(original.ref);
     const positional=await inv.contextAccess.fetch(original.receivedSequence);
     assert.equal(canonical.kind,'available');assert.equal(positional.kind,'available');
@@ -316,7 +314,13 @@ test('C31-R1 real OperationStateStore reopen delivers complete linked records th
     const range=await inv.contextAccess.fetch(original.ref,inv.operationId,{offset:0});
     assert.equal(range.kind,'chunk');assert.equal(range.nextOffset,undefined);
     assert.deepEqual(Buffer.from(range.base64,'base64'),Buffer.from(JSON.stringify(original.value)));
-    return endpoint.invoke(session,inv,observe,activity);
+    return endpoint.invoke(session,{...inv, prepareContext(discoveredTool){
+      const context=inv.prepareContext(discoveredTool);
+      const actual=context.find(i=>i.ref===original.ref);
+      assert.ok(actual.value.findingsPresentation);
+      assert.deepEqual(json(restore(context,actual)),json(original));
+      return context;
+    }},observe,activity);
   }};
   const resumed=setup({store:reopened,profile,provider,idPrefix:'c31-reopened-',invocationTimeoutMs:null,
     context:{controllerMaxBytes:65536,fetchMaxBytes:65536}});

@@ -17,12 +17,18 @@ export async function fragmentedCorrection(version,cwd,{mode='schema',reopen=fal
   const calls=[];
   let correction,fetched,firstId,interrupted=false;
   const provider={...endpoint,async invoke(session,inv,observe,activity){
-    if(calls.length){
-      correction=inv.context.find(i=>i.ref==='host:decision-error')?.value;
-      fetched=await inv.contextAccess.fetch('controller-output:'+firstId);
-    }else firstId=inv.attemptId;
-    const reply=await endpoint.invoke(session,inv,observe,activity);
-    calls.push({inv,reply});return reply;
+    const correcting=calls.length>0;
+    if(correcting) fetched=await inv.contextAccess.fetch('controller-output:'+firstId);
+    else firstId=inv.attemptId;
+    let context=inv.context;
+    const prepare=inv.prepareContext;
+    const input=prepare?{...inv,prepareContext(discovery){
+      context=prepare(discovery);
+      return context;
+    }}:inv;
+    const reply=await endpoint.invoke(session,input,observe,activity);
+    if(correcting) correction=context.find(i=>i.ref==='host:decision-error')?.value;
+    calls.push({inv:{...inv,context},reply});return reply;
   }};
   const options={provider,profile,maxInvocations:3,invocationTimeoutMs:null,
     context:{controllerMaxBytes:8192,fetchMaxBytes:65536}};

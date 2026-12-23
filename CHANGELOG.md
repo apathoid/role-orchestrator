@@ -1,5 +1,7 @@
 # Changelog
 
+- C36-R1: preserve ACP result boundaries and sparse permission metadata under capture pressure, allow bounded descriptor rotation, revalidate Worker grants before invocation, and prepare Controller context once with the authorized Catalog projection. Correct explicit attachment and original selection, Worker report delivery during correction, and invocation-specific MCP help.
+
 - C35-R8: confirm a response ID published during exact ACP redelivery and preserve authorized artifact and accepted attachment reads during scoped writer release.
 
 - C35-R7: confirm a uniquely recoverable ACP response on exact redelivery, preserve it across later cancellation and refresh a stale Operation snapshot once if a confirmed response ID is missing. Add SDK recovery races, disk-reopen capture checks, observable execute effects and the R6 comparison to CI.

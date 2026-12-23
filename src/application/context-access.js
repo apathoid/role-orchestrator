@@ -1,5 +1,5 @@
 import { boundContextItem } from './context-bundle.js';
-import { operationHistory } from './controller-context.js';
+import { operationHistory } from './operation-history.js';
 import { observation } from '../core/observation.js';
 import { decode } from '../core/decode.js';
 import { projectNativeMetadata } from './native-metadata.js';
@@ -382,12 +382,19 @@ export async function materializeControllerHistory(port, request, maxBytes, stat
   const originalsByRef = new Map(originals.map(row => [row.input.requestId, row]));
   const originalsByRevision = new Map(originals.map(row => [row.revision, row]));
   let represented = 0;
+  const representedOriginals = new Set();
   for (const ref of refs) {
-    if (bytes >= maxBytes) break;
     const selection = typeof ref === 'object' && 'ref' in ref ? ref.ref : ref;
     let offset = typeof ref === 'object' && 'ref' in ref ? ref.offset : undefined;
     const original = offset === undefined ? typeof selection === 'string' ? originalsByRef.get(selection)
       : selection.index === 0 ? originalsByRevision.get(selection.revision) : undefined : undefined;
+    // The accepted revision identifies the same whole user record for both
+    // address forms. Explicit ranges retain their separate identities.
+    if (original && representedOriginals.has(original.revision)) {
+      represented++;
+      continue;
+    }
+    if (bytes >= maxBytes) break;
     const literal = original && {
       ...observation({ ref: original.input.requestId, completeness: 'complete', value: original.input.text },
         { kind: 'user', sourceId: original.input.requestId, receivedAt: original.receivedAt }),
@@ -451,8 +458,10 @@ export async function materializeControllerHistory(port, request, maxBytes, stat
     if (bytes + sizeAfter > maxBytes) break;
     bytes += sizeAfter;
     delivered.push(item);
+    if (original) representedOriginals.add(original.revision);
     represented++;
   }
+  const uniqueRecords = delivered.length;
   if (request.cursor !== undefined||request.query!==undefined) {
     const cursor=request.cursor??0;
     const page = port.list(cursor,request.query);
@@ -467,7 +476,7 @@ export async function materializeControllerHistory(port, request, maxBytes, stat
       (page.kind === 'unavailable' || page.items.length === 0 ? item :
         {...item, completeness: 'unavailable', value: {kind:'unavailable', reason:'budget'}}));
   }
-  if (represented < refs.length) {
+  if (represented !== uniqueRecords || represented < refs.length) {
     delivered.push({ ref: 'host:history-request-budget', source: 'host_observed',
       completeness: 'complete', value: { requested: refs.length, represented,
         omitted: refs.length - represented, maxBytes } });

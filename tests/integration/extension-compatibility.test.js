@@ -140,7 +140,8 @@ for (const remove of [false, true]) {
             respond(invocation, count) {
               assert.equal(invocation.context.find(item => item.ref === 'finding:durable').value.claim, 'Echo result');
               if (count === 1) {
-                assert.ok(invocation.context[1].value.catalog.find(item => item.value.profileId === 'echo').value.unavailable);
+                const page = invocation.catalogDiscovery.list({ids:[{kind:'profile',id:'echo'}]});
+                assert.ok(page.items[0].unavailable);
                 return propose(invocation, 'disabled-worker');
               }
               return final(invocation, { finalAssessment: assessment({ findingRefs: ['finding:durable'] }) });

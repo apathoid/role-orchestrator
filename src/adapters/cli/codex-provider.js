@@ -46,6 +46,7 @@ export function createCodexProvider({ providerId, configuration, environment = p
    *   process?: ReturnType<typeof startCodexProcess>}>} */
   const sessions = new Map();
   return {
+    defersControllerContext: true,
     ...(supportsCodexReasoningBinding(configuration)?{supportsReasoningSelection: /** @type {const} */(true)}:{}),
     async describe() {
       return { providerId, maxConcurrency: null, capabilities: Object.fromEntries(
@@ -94,17 +95,17 @@ export function createCodexProvider({ providerId, configuration, environment = p
 
       /** @type {Awaited<ReturnType<typeof startMcpBridge>> | undefined} */
       let mcp;
+      const controllerDelivery = request.kind === 'controller' && configuration.controllerIntent ? 'intent_text' : undefined;
       try {
         if (bridgeEnabled && (request.contextAccess || request.evidenceAccess || request.publishFindings || request.externalTools)) {
-          mcp = await (state.bridgeStartup = startMcpBridge(request));
+          mcp = await (state.bridgeStartup = startMcpBridge({ ...request, controllerDelivery }));
         }
         if (request.signal.aborted) return unstartedCodexResult(request.attemptId, 'CANCELLED');
         const preparationStarted=performance.now();
         /** @type {Record<string,number>} */
         let componentSizes={};
-        const controllerDelivery = request.kind === 'controller' && configuration.controllerIntent ? 'intent_text' : undefined;
-        // The child has not advertised discovery before its first prompt.
-        const context = request.catalogDiscovery?.prepareContext(request.context) ?? request.context;
+        if (request.isActive?.() === false) return unstartedCodexResult(request.attemptId, 'CANCELLED');
+        const context = request.prepareContext?.() ?? request.context;
         const promptedRequest = {...request, context, controllerDelivery: /** @type {'intent_text' | undefined} */ (controllerDelivery)};
         const prompt = renderCodexPrompt(promptedRequest, interactiveApprovalDetail, Boolean(mcp?.contextListToolName),
           promptReporter?sizes=>{componentSizes=sizes;}:undefined, mcp);
@@ -113,6 +114,7 @@ export function createCodexProvider({ providerId, configuration, environment = p
           model: state.profile.model, cwd: request.workspaceContext?.cwd, prompt, mcpUrl: mcp?.url,
           reasoning: request.reasoning,
         }, environment);
+        if (request.isActive?.() === false) return unstartedCodexResult(request.attemptId, 'CANCELLED');
         const sendStarted=performance.now();
         reportPrompt(promptReporter,request,'launch_attempted',{transport:'codex-cli'});
         const process = startCodexProcess(launch, { timeoutMs: null, signal: request.signal,

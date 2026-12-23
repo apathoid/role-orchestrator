@@ -21,13 +21,17 @@
  * @typedef {{sessionId: string}} ProviderSession
  * @typedef {Request['attachments'][number]|import('./contracts.js').ContentAttachment} UserAttachment
  * @typedef {{requestId:string,text:string,content:readonly import('./contracts.js').ContentSegment[],required?:boolean}} OrderedTurn
- * @typedef {{inputSchema: Record<string, unknown>, list: (input: unknown) => unknown,
- *   prepareContext: (context: readonly ContextItem[], discoveredTool?: string) => readonly ContextItem[]}} CatalogDiscovery
+ * @typedef {{inputSchema: Record<string, unknown>, list: (input: unknown) => unknown}} CatalogDiscovery
+ * A provider opting into deferred Controller preparation receives an empty
+ * initial context and calls prepareContext once, after negotiation and directly
+ * before rendering and sending. Pass the Catalog lookup name only when available
+ * to this invocation. Repeated or closed calls throw. A preparation error must
+ * leave the native prompt unsent. Providers using context directly omit the flag.
  * @typedef {{attemptId: string, operationId: string, actionId: string, kind: 'controller' | 'delegate',
  *   objective: string, expectedResult?: string, continuationReference?: string, controllerBinding?: string, instructions: readonly string[], profile: Profile, workspaceContext?: Request['workspaceContext'],
  *   attachments?: readonly UserAttachment[], orderedTurns?:readonly OrderedTurn[], userContentMaxBytes?:number, readUserPayload?:(ref:string)=>Promise<Uint8Array|undefined>, requiredCapabilities?: readonly string[], reasoning?: ReasoningSelection, collaborationMode?: NativeSetting, approvalMode?: NativeSetting,
- *   userConstraints: readonly string[], skillInstructions?: readonly SkillInstructions[], context: readonly ContextItem[], authorityRef: string, timeoutMs: number | null,
- *   signal: AbortSignal, isActive?: () => boolean, contextAccess?: ContextPort, catalogDiscovery?: CatalogDiscovery, evidenceAccess?: LiveEvidencePort, evictObservationPayload?: (ref: string, checkOnly?: true) => boolean, publishFindings?: FindingPublicationPort, preflightIntent?: ControllerPreflight, externalTools?: AttemptTools, idempotencyKey?: string, permissions?: Pick<AttemptPermissions, 'request'>, interactions?: Pick<AttemptInteractions, 'request' | 'supports'>,
+ *   userConstraints: readonly string[], skillInstructions?: readonly SkillInstructions[], context: readonly ContextItem[], prepareContext?: (discoveredTool?: string) => readonly ContextItem[], authorityRef: string, timeoutMs: number | null,
+ *   signal: AbortSignal, isActive?: () => boolean, contextAccess?: ContextPort, catalogDiscovery?: CatalogDiscovery, evidenceAccess?: LiveEvidencePort, evictObservationPayload?: (ref: string, checkOnly?: true) => boolean, evictObservationDescriptor?: (ref: string, checkOnly?: true) => boolean, publishFindings?: FindingPublicationPort, preflightIntent?: ControllerPreflight, externalTools?: AttemptTools, idempotencyKey?: string, permissions?: Pick<AttemptPermissions, 'request'>, interactions?: Pick<AttemptInteractions, 'request' | 'supports'>,
  *   controllerDelivery?: 'intent_text' | 'intent_mcp', controllerDecisionToolName?: string}} Invocation
  * @typedef {{kind: 'reasoning' | 'user_message' | 'tool' | 'plan' | 'finding', payload: unknown,
  *   nativeId?: string, nativeKind?: string}} ProviderActivity
@@ -71,6 +75,7 @@
  *   supportsCollaborationMode?: true,
  *   supportsApprovalMode?: true,
  *   supportsOrderedContent?: true,
+ *   defersControllerContext?: true,
  *   negotiatesCapabilities?: readonly string[],
  *   open: (profile: Profile, signal: AbortSignal) => Promise<ProviderSession>,
  *   invoke: (session: ProviderSession, request: Invocation, observe: (item: ProviderObservation) => string | undefined, activity?: ActivityCallback) => Promise<ProviderResult>,
@@ -145,7 +150,7 @@
  *   receive: (toolId: string, receipt: ToolReceipt) => string}) => AttemptTools}} ToolPort
  * @typedef {'closed' | 'invalid_cursor' | 'invalid_ref' | 'invalid_offset' | 'missing' | 'payload' | 'evicted' | 'never_captured' | 'budget' | 'native_identity_scope' | 'unknown_correlation'} LiveEvidenceUnavailableReason
  * @typedef {Pick<import('./observation.js').Observation, 'ref' | 'source' | 'completeness' | 'providerRef' | 'provenance' | 'reportedContext' | 'artifact' | 'summary' | 'native' | 'captureState'> & {omittedMetadataFields?: string[], hasCapturedValue?: boolean, preview?:import('./directory-query.js').DirectoryPreview}} LiveEvidenceItem
- * @typedef {(LiveEvidenceItem & {index:number}) | {kind:'unavailable',reason:'budget',index:number}} LiveEvidenceListItem
+ * @typedef {(LiveEvidenceItem & {index:number}) | {kind:'unavailable',reason:'budget'|'evicted',index:number}} LiveEvidenceListItem
  * @typedef {{kind:'available',cursor:number|import('./directory-query.js').LiveQueryCursor,total:number,items:LiveEvidenceListItem[],resumeCursor:number|import('./directory-query.js').LiveQueryCursor,nextCursor?:number|import('./directory-query.js').LiveQueryCursor,scanned?:number} |
  *   {kind:'unavailable',reason:LiveEvidenceUnavailableReason}} LiveEvidenceList
  * @typedef {{kind:'value',item:LiveEvidenceItem,value:unknown}} LiveEvidenceValue

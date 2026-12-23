@@ -1224,6 +1224,36 @@ test('C36.1 ACP FIFO preserves canonical addresses, published bodies and indepen
     }finally{await api.close();}
   }));
 
+for (const mode of ['anonymous','many','permission','window']) {
+  test('C36-R1 ACP SDK capture '+mode,linux,()=>withOwnedRun('C36R1-'+mode,async cwd=>{
+    const authority=createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:[profile.profileId]});
+    const delivered=[];
+    const permissions=createPermissionBroker({authority,ids:{newId:()=>'permission-'+delivered.length},
+      onRequest(request){
+        delivered.push(request);
+        permissions.respond({requestId:request.requestId,attemptId:request.attemptId,
+          providerRequestId:request.providerRequestId,optionId:'deny'});
+      }});
+    const {api}=setup({provider:provider(cwd,'c36r1-capture-'+mode,{controllerIntent:'text'}),
+      profile,authority,permissions,maxInvocations:1,invocationTimeoutMs:null});
+    try {
+      const state=await(await api.submit(request({workspaceContext:{cwd}}))).completion;
+      const saved=state.events.flatMap(event=>event.observations??[]);
+      assert.equal(state.assessment?.answer,'Independent final 🧪');
+      assert.equal(state.events.filter(event=>event.kind==='controller.responded').length,1);
+      assert.equal(saved.find(item=>item.providerRef==='acp-stop')?.value.resultTruncated,false);
+      if (mode==='permission') {
+        assert.equal(delivered.length,1);
+        const {title,kind,locations}=delivered[0].action;
+        assert.deepEqual({title,kind,locations},{title:'Title 1',kind:'read',locations:[{path:'/project/source.js',line:7}]});
+      }
+      if (mode==='window') {
+        assert.equal(saved.filter(item=>item.native?.eventKind==='tool_call').at(-1)?.native?.nativeToolCallId,'399');
+      }
+    } finally { await api.close(); }
+  }));
+}
+
 const c20rAnswer='# Result\nПроверка 🧪\n{"value":"a\\b"}';
 for(const mode of ['mid-message','new-id','anonymous','oversized','anonymous-too-large','anonymous-identity-limit']){
   test('C20-R native result identity and completeness: '+mode,{...linux,timeout:15000},()=>
@@ -1347,7 +1377,8 @@ test('C35-R7.4 capture counters remain explicitly retrievable after disk reopen'
     let port, automatic, probeError;
     const wrapped={...secondEndpoint,async invoke(handle,invocation,observe,activity){
       port=invocation.contextAccess;
-      automatic=JSON.stringify(invocation.context);
+      const prepare=invocation.prepareContext;
+      assert.ok(prepare);
       try{
         const query={attemptId:firstAttempt,limit:19,previewBytes:32};
         const rows=[];
@@ -1385,7 +1416,11 @@ test('C35-R7.4 capture counters remain explicitly retrievable after disk reopen'
         assert.equal((await scoped([marker.ref]).fetch(marker.ref)).kind,'available');
         assert.deepEqual(await port.fetch(marker.ref,'unrelated'),{kind:'unavailable',reason:'denied'});
       }catch(error){probeError=error;throw error;}
-      return secondEndpoint.invoke(handle,invocation,observe,activity);
+      return secondEndpoint.invoke(handle,{...invocation,prepareContext(discovery){
+        const context=prepare(discovery);
+        automatic=JSON.stringify(context);
+        return context;
+      }},observe,activity);
     }};
     const {api}=setup({store:reopened,provider:wrapped,profile,idPrefix:'reopened-',maxInvocations:4,invocationTimeoutMs:null});
     try{
@@ -2191,7 +2226,13 @@ for(const mode of ['legacy','text','mcp','fallback'])test('C33-R1 actual ACP cor
   });
   const calls=[];
   const wrapped={...endpoint,async invoke(handle,inv,observe,activity){
-    calls.push(inv);return endpoint.invoke(handle,inv,observe,activity);
+    const prepare=inv.prepareContext;
+    assert.ok(prepare);
+    return endpoint.invoke(handle,{...inv,prepareContext(discovery){
+      const context=prepare(discovery);
+      calls.push(context);
+      return context;
+    }},observe,activity);
   }};
   const fx=setup({store,profile,provider:wrapped,maxInvocations:3});
   try{
@@ -2203,7 +2244,7 @@ for(const mode of ['legacy','text','mcp','fallback'])test('C33-R1 actual ACP cor
     assert.equal(calls.length,2);
     const wire=(await readFile(join(cwd,'c33r1-wire.jsonl'),'utf8')).trim().split('\n').map(JSON.parse);
     assert.equal(wire.length,2);
-    const expected=calls[1].context.filter(item=>item.ref==='host:decision-error');
+    const expected=calls[1].filter(item=>item.ref==='host:decision-error');
     assert.equal(expected.length,1);
     assert.deepEqual(wire[1].context.filter(item=>item.ref==='host:decision-error'),JSON.parse(JSON.stringify(expected)));
     assert.ok(!wire[0].context.some(item=>item.ref==='host:decision-error'));

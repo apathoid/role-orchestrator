@@ -79,11 +79,12 @@ test('Controller discovers and selects a plugin profile through the normal deleg
       authority: createAuthorityGrant({ origin: 'user', reference: 'fixture-authority', profileIds: ['primary', 'secondary'] }),
       respond(invocation, count) {
         if (count === 1) {
-          const entry = invocation.context[1].value.catalog.find(item => item.value.profileId === 'secondary');
-          assert.equal(entry.value.capabilities['fixture.echo'].support, 'supported');
+          const page = invocation.catalogDiscovery.list({ids:[{kind:'profile',id:'secondary'}], detail:'full'});
+          const [entry] = page.items;
+          assert.equal(entry.capabilities['fixture.echo'].support, 'supported');
           return final(invocation, {
             finalAssessment: undefined, additions: [{
-              kind: 'delegate', actionId: 'echo', roleId: 'review', profileId: entry.value.profileId, objective: 'success',
+              kind: 'delegate', actionId: 'echo', roleId: 'review', profileId: entry.id, objective: 'success',
               contextRefs: [], dependsOn: [], expectedResult: 'echo', requiredCapabilities: ['fixture.echo'],
             }], waitPolicy: { kind: 'all_requested', targets: [{ kind: 'action', id: 'echo' }] },
           });
@@ -151,7 +152,9 @@ test('skill restrictions travel verbatim while a skill cannot grant a restricted
           kind: 'delegate', actionId: profileId, roleId: 'review', profileId, skills: ['checks'],
           objective: 'Review', expectedResult: 'Report', contextRefs: [], dependsOn: [],
         }));
-        assert.equal(invocation.context[1].value.catalog.find(item => item.kind === 'skill').value.instructions, undefined);
+        assert.deepEqual(invocation.context[1].value.catalogDirectory.skills, ['checks']);
+        const page = invocation.catalogDiscovery.list({categories:['skill'], detail:'full'});
+        assert.equal(page.items.find(item => item.id === 'checks').instructions, undefined);
         return final(invocation, {
           finalAssessment: undefined, additions,
           waitPolicy: { kind: 'all_requested', targets: additions.map(({ actionId }) => ({ kind: 'action', id: actionId })) },

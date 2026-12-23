@@ -749,6 +749,26 @@ Synthetic regression source: `tests/integration/c16-controller-reliability.test.
 
 C36 [implementation scope](../docs/roadmap/C36_NATIVE_CONTROLLER_CONTINUITY.md) extends R01–R33. A285–A356 are planned. Historical statuses remain tied to their tested revisions. For C36, A309–A311 and A330–A339 refine the earlier automatic presentation rules in A123, A176 and A261 while preserving provenance, original access and mandatory first delivery. Track [native evidence](../docs/roadmap/NATIVE_ACCEPTANCE.md#c36-native-acceptance) independently.
 
+### C36-R1 verification
+
+| Case | Boundary checked | Candidate evidence and remaining scope |
+|---|---|---|
+| C36R1-T01 | Diagnostic baseline | Fixed 52fc177, 18 cases, 8 passed, 10 failed, 0 skipped. |
+| C36R1-T02–04 | ACP result and permission metadata | SDK peer checks anonymous valid finalization, 700 updates, and retained title, kind and location at 70,000 bytes. Additional compound permutations remain UNVERIFIED. |
+| C36R1-T05–07 | Permission lifecycle and capture rotation | The 400-update fixture retains ID 399 and the 160 × 16 KiB case checks protected publication and payload loss. Process restart, peak resource measurements and combined descriptor races remain UNVERIFIED. |
+| C36R1-T08–11 | Worker eligibility and Catalog visibility | Generic ProviderPort tests cover revoked or changed routes at open and confirm authorized compact projection. Full native transport permutations remain UNVERIFIED. |
+| C36R1-T12 | Standalone attachment re-selection | The real SDK subprocess received image and embedded text blocks on turns one and three and none on turn two. The unmodified test failed against `52fc177` and passed against the candidate. Resolver failure and reopened transport remain UNVERIFIED for this case. |
+| C36R1-T14 | Accepted original identity | The rendered prompt contains one 70,009-byte original with both reference forms at both requested budget pairs. Distinct accepted equal-text records remain separate. |
+| C36R1-T16 | Next-turn triggers | Decision decode and the provider-boundary fixture accept Actions without an explicit wait and run them with or without a history selection. The decoder rejects options alone, simultaneous wait and continue, and clarification with continuation. Restart and other compound cases are tracked in T17. |
+| C36R1-T18 | Worker retrieval visibility | The rendered Worker prompt reports one additional record without the selected body or an unknown identifier. Scoped fetch succeeds for the selected record and refuses an unselected ref. Native retrieval and resource-scale coverage remain UNVERIFIED. |
+| C36R1-T19 | Handoff scale | Existing fixed 10,000-attempt test checks strict final serialized size. Intermediate allocation measurements remain UNVERIFIED. |
+| C36R1-T20–21 | Worker report delivery across correction | Confirmed sent, ambiguous and unsent correction fixtures distinguish repeated bodies. Full combined restart and late-result scenarios remain UNVERIFIED. |
+| C36R1-T22–24 | Single preparation and module ownership | Synthetic preparation measurements and held negotiation tests cover one pack against the dispatch snapshot. Shared history and ACP current result have independent state ownership. |
+| C36R1-T25–30 | Native restore and session compatibility | Existing SDK evidence in E01–E32 covers isolated replay, close, cancellation, compatible reuse and A→B→A. Native provider compatibility, overlapping session ownership and the full multiplexing permutations remain UNVERIFIED. |
+| C36R1-T31 | Invocation-specific help | Actual loopback MCP lists Controller guidance under text completion and preserves the negotiated aliases under MCP completion. Full help/completion quality comparison remains UNVERIFIED. |
+| C36R1-T13/T15/T17 | Compound delivery | Restart with provider switch, full range and budget combinations, and choices across duplicate and rejected responses remain partially verified by the C36 suites below. |
+| C36R1-T32–T36 | Comparative, resource and native acceptance | Historical measurements are revision-specific. Full comparison of instruction variants, native resource and retrieval cost, and final SHA workflows remain UNVERIFIED at this checkpoint. |
+
 ### C36 adversarial verification
 
 The entries below distinguish fixture coverage from the remaining integrated boundary. Native results are tracked separately.

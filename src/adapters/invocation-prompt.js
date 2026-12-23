@@ -1,6 +1,6 @@
 /** @import {Invocation} from '../core/ports.js' */
 
-import { decisionContract } from '../application/decision-instructions.js';
+import { controllerDecisionTextCompletion, controllerIntentTextCompletion, decisionContract } from '../application/decision-instructions.js';
 import { controllerIntentContract, controllerIntentMcpContract, controllerIntentMcpDelivery } from '../application/controller-intent-instructions.js';
 
 /** @param {Invocation} request @param {string} transportDetail
@@ -12,8 +12,8 @@ export function renderInvocationPrompt(request, transportDetail, measure) {
   const output = kind === 'controller' ? request.controllerDelivery === 'intent_mcp'
     ? controllerIntentMcpDelivery.replaceAll('submit_decision', decisionToolName)
     : request.controllerDelivery === 'intent_text'
-      ? 'Return exactly one model-owned ControllerIntent JSON object as the final Controller message, with no Markdown fences. Intermediate native tools are allowed.'
-      : 'Return exactly one JSON object as the final Controller message, with no Markdown fences. Intermediate progress and native tool calls are allowed.' :
+      ? controllerIntentTextCompletion
+      : controllerDecisionTextCompletion :
     'Return the requested result in your final message. Plain text or the structured text specified by the task is accepted.';
   const prefix = output + '\n' + transportDetail;
   if (kind !== 'controller') {
