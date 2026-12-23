@@ -18,6 +18,7 @@ const configuration = {
   schemaVersion: 1, controllerProfile: 'primary',
   providers: { base: { adapter: 'codex-cli' }, echo: { adapter: 'fixture-echo' } },
   profiles: { primary: { provider: 'base', model: 'fixture' }, echo: { provider: 'echo', model: 'fixture' } },
+  roles: { echo: { instructions: 'Echo the fixture input.', preferredProfiles: ['echo'] } },
   plugins: [echo, skills], skills: [{ id: 'guide', source: 'fixture-skills' }],
 };
 const project = fields => JSON.stringify({ schemaVersion: 1, ...fields });
@@ -92,7 +93,7 @@ test('major version is local to a plugin and optional v1 fields preserve the ori
 function propose(invocation, actionId) {
   return final(invocation, {
     finalAssessment: undefined,
-    additions: [{ kind: 'delegate', actionId, profileId: 'echo', objective: 'success',
+    additions: [{ kind: 'delegate', actionId, roleId: 'echo', profileId: 'echo', objective: 'success',
       expectedResult: 'echo', contextRefs: [], dependsOn: [] }],
     waitPolicy: { kind: 'all_requested', targets: [{ kind: 'action', id: actionId }] },
   });

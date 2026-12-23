@@ -274,6 +274,7 @@ test('C24-R2 T05/T06 recovered accepted Worker checks only its admitted approval
   const {mkdir}=await import('node:fs/promises');
   const native=fileURLToPath(new URL('../fixtures/c24-native-agent.js',import.meta.url));
   const configuration={schemaVersion:1,controllerProfile:'primary',
+    roles:{'fixture-worker':{instructions:'Do the accepted fixture work.',preferredProfiles:['worker']}},
     profiles:{primary:{provider:'test',model:'fixture',features:{approvalMode:'controller'}},
       worker:{provider:'test',model:'fixture',features:{approvalMode:'worker'}},
       unused:{provider:'test',model:'fixture',features:{approvalMode:'unused'}}},

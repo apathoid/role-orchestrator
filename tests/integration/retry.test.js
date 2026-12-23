@@ -42,7 +42,8 @@ async function scenario({ supportsIdempotency, approveRetry, basis, originalEffe
       }
 
       const context = invocation.context[1].value;
-      if(invocation.context.some(item=>item.ref==='continue') &&
+      const continued = context.userTurns.latest.ref === 'continue';
+      if(continued &&
         context.outcomes.some(item=>item.actionId==='read'))return final(invocation);
       const prior = context.outcomes.find(item => item.actionId === 'original') ??
         context.workMap.entries.find(item => item.actionId === 'original');
@@ -54,7 +55,7 @@ async function scenario({ supportsIdempotency, approveRetry, basis, originalEffe
         // Model-selected WorkMap supplies its original attempt identity.
         return final(invocation,{finalAssessment:undefined,nextController:{continue:true,contextRequest:{workCursor:0}}});
       }
-      if (!invocation.context.some(item => item.ref === 'continue')) {
+      if (!continued) {
         return final(invocation, { finalAssessment: undefined, clarification: { question: 'Continue?' } });
       }
       if (!context.outcomes.some(item => item.actionId === 'read')) {

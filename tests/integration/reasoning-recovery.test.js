@@ -67,6 +67,7 @@ test('C11R.9 file-store crash barriers preserve pending/consumed selection, rout
 test('C11R.9 changed mapping denies old idempotency key; unrelated worker runs',async()=>{
   let nativeValue='native-old';
   const config=createCatalog({schemaVersion:1,providers:{fixture:{adapter:'fixture'}},
+    roles:{'fixture-worker':{instructions:'Review fixture evidence.',preferredProfiles:['primary']}},
     features:{reasoningEffort:{reasoning1:{default:'fast',options:[{id:'fast',nativeValue:'native-old'}]}}},
     profiles:{primary:{provider:'fixture',model:'same',
       features:{reasoningEffort:'reasoning1'}}},controllerProfile:'primary'});
@@ -92,7 +93,7 @@ test('C11R.9 changed mapping denies old idempotency key; unrelated worker runs',
       const context=invocation.context[1].value;
       const prior=context.outcomes.find(item=>item.actionId==='original');
       if(!prior)return proposal(invocation,action('original','effect'));
-      if(!invocation.context.some(item=>item.ref==='followup-9'))
+      if(context.userTurns.latest.ref!=='followup-9')
         return final(invocation,{finalAssessment:undefined,clarification:{question:'Continue?'}});
       if(!context.outcomes.some(item=>item.actionId==='independent'))
         return proposal(invocation,action('replacement','effect',{

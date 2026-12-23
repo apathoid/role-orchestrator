@@ -8,10 +8,11 @@ import {decision,outcome,request} from '../fixtures/core.js';
 test('C11R.11 direct native Controller replans from worker failure and changes worker efforts',async()=>{
   const profile={profileId:'primary',providerId:'fixture',model:'default-native'};
   const catalog=createCatalog({schemaVersion:1,providers:{fixture:{adapter:'fixture'}},
+    roles:{review:{instructions:'Review fixture evidence.',preferredProfiles:['worker']}},
     features:{reasoningEffort:{reasoning1:{default:'low',options:[{id:'low',nativeValue:'small'},{id:'high',nativeValue:'large'}]}}},
     profiles:{primary:{provider:'fixture',model:'default-native'},
       worker:{provider:'fixture',model:'reviewer',features:{reasoningEffort:'reasoning1'}}},controllerProfile:'primary'});
-  const worker=(id,level)=>({actionId:id,kind:'delegate',profileId:'worker',reasoningLevel:level,
+  const worker=(id,level)=>({actionId:id,kind:'delegate',roleId:'review',profileId:'worker',reasoningLevel:level,
     objective:'Investigate '+id,expectedResult:'Evidence',contextRefs:[],dependsOn:[]});
   const propose=(i,actions)=>({dispatchCertainty:'sent',outcome:outcome(i.attemptId),output:decision({
     operationId:i.operationId,decisionId:'plan-'+i.attemptId,finalAssessment:undefined,additions:actions,

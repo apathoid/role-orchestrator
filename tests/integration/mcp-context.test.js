@@ -89,6 +89,7 @@ for(const adapter of ['codex-cli','acp']){
   test('C34 '+adapter+' Worker independently publishes its own live support through negotiated MCP',options,()=>withOwnedRun('C34-worker-'+adapter,async cwd=>{
     const config={schemaVersion:1,controllerProfile:'primary',
       profiles:{primary:{provider:'fixture',model:'fixture'},specialist:{provider:'fixture',model:'fixture'}},
+      roles:{review:{instructions:'Review fixture evidence.',preferredProfiles:['specialist']}},
       providers:{fixture:{adapter,mcpBridge:true,launch:{command:process.execPath,args:adapter==='acp'?[fixture('acp-contract-agent.js'),'mcp']:[fixture('codex-mcp-child.js')]}}},
       plugins:[{id:'fixture-tools',module:fixture('tools-plugin.js')}],tools:[{id:'echo_text'}]};
     const extensions=await loadExtensions(config,{clock:{now:Date.now},ids:{newId:randomUUID}});
@@ -100,7 +101,7 @@ for(const adapter of ['codex-cli','acp']){
       maxInvocations:3,async respond(inv){
         const contextCursor=inv.context.find(i=>i.ref==='host:invocation-context').value.contextCursor;
         if(++controllers===1)return final(inv,{contextCursor,finalAssessment:undefined,
-          additions:[{kind:'delegate',actionId:'worker',profileId:'specialist',objective:'Inspect fixture',expectedResult:'report',dependsOn:[],contextRefs:[]}],
+          additions:[{kind:'delegate',actionId:'worker',roleId:'review',profileId:'specialist',objective:'Inspect fixture',expectedResult:'report',dependsOn:[],contextRefs:[]}],
           waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'worker'}]}});
         assert.ok(inv.context.some(i=>i.ref==='finding:worker-native'));
         assert.ok(inv.context.some(i=>i.value==='Worker ordinary result'));

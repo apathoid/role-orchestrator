@@ -10,7 +10,7 @@ const operation = createOperation('op', decodeRequest(request({ userConstraints:
 const profile = { profileId: 'worker', providerId: 'other', model: 'other-model' };
 const catalog = [
   { kind: 'profile', value: profile },
-  { kind: 'role', value: { id: 'review', instructions: 'Review the result.' } },
+  { kind: 'role', value: { id: 'review', instructions: 'Review the result.', preferredProfiles: ['worker'] } },
   { kind: 'skill', value: { id: 'checks', instructions: 'Assess recorded checks.' } },
 ];
 const action = {
@@ -75,14 +75,14 @@ test('selected inline and loaded skills are attributed, bounded, and never dupli
 test('C12R.9.5: native execution needs no Host skill registration; explicit unknown Catalog skill rejects', () => {
   const operation=createOperation('native-skills', request(), 'grant',
     { maxInvocations: 3, maxConcurrentInvocations: 1 });
-  const native={ actionId:'native-execution',kind:'delegate',profileId:'worker',
+  const native={ actionId:'native-execution',kind:'delegate',roleId:'review',profileId:'worker',
     objective:'Use available native project files, scripts, skills and terminal',
     contextRefs:[],dependsOn:[],expectedResult:'A provider report',skills:[] };
-  const entries=[{kind:'profile',value:{profileId:'worker',providerId:'p',model:'m'}}];
+  const entries=catalog.filter(entry=>entry.kind!=='skill');
   const allowed=prepareHandoff(operation,native,entries);
   assert.equal(allowed.kind,'accepted');
   assert.equal(allowed.handoff.skillInstructions,undefined);
-  assert.deepEqual(allowed.handoff.instructions,[findingUseGuidance]);
+  assert.deepEqual(allowed.handoff.instructions,['Review the result.',findingUseGuidance]);
   assert.match(allowed.handoff.objective,/native project files/);
   const rejected=prepareHandoff(operation,{...native,skills:['catalog-does-not-exist']},entries);
   assert.equal(rejected.kind,'rejected');

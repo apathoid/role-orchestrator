@@ -535,7 +535,8 @@ test('C31/R5 scoped read and control hints follow actual aliases, never external
     for(const name of [bridge.contextListToolName,bridge.contextFetchToolName,bridge.evidenceListToolName,bridge.evidenceFetchToolName,bridge.contextBatchToolName,bridge.evidenceBatchToolName])
       assert.equal(entries.get(name).annotations.readOnlyHint,true);
     assert.deepEqual(entries.get(bridge.decisionToolName).annotations,{readOnlyHint:false,destructiveHint:false,openWorldHint:false});
-    assert.equal(entries.size,12);
+    assert.deepEqual(entries.get(bridge.helpToolName).annotations,{readOnlyHint:true,destructiveHint:false,openWorldHint:false});
+    assert.equal(entries.size,13);
   } finally {stop.abort();bridge.close();}
 });
 

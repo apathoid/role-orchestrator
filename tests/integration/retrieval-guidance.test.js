@@ -130,7 +130,7 @@ test('C34R4 recommended practice reaches actual Controller and Worker Invocation
   const aliases=['publish_findings','context_list','context_fetch','evidence_list','evidence_fetch','context_fetch_many','evidence_fetch_many','submit_decision'];
   const delivered=[];
   const fx=setup({maxInvocations:3,extraCatalog:[
-    {kind:'role',value:{id:'r4-role',instructions:originalRole}},
+    {kind:'role',value:{id:'r4-role',instructions:originalRole,preferredProfiles:['primary']}},
     {kind:'skill',value:{id:'r4-skill',instructions:originalSkill}}
   ],async respond(inv){
     assert.equal(inv.instructions.filter(i=>i===findingUseGuidance).length,1);
@@ -160,7 +160,7 @@ test('C34R4 recommended practice reaches actual Controller and Worker Invocation
       const detail=retrievalDetail(true,bridge,role);
       assert.match(detail,/Use known refs directly/);
       assert.match(detail,/reduce separate calls/);
-      assert.match(detail,/while your investigation continues/);
+      assert.match(detail,/continue working/);
       const input={...inv,...(role==='controller'&&{controllerDelivery:'intent_mcp',controllerDecisionToolName:bridge.decisionToolName})};
       const prompts=[renderInvocationPrompt(input,detail)];
       if(role==='delegate')prompts.push(renderCodexPrompt(inv,'fixture',true,undefined,bridge));

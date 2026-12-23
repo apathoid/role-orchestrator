@@ -7,12 +7,13 @@ import {decision, request, outcome} from '../fixtures/core.js';
 test('C11R.4 parallel workers on one model retain distinct selections and invalid peers do not block', async () => {
   const profile={profileId:'primary',providerId:'fixture',model:'base'};
   const config={schemaVersion:1,providers:{fixture:{adapter:'fixture'}},
+    roles:{review:{instructions:'Review fixture evidence.',preferredProfiles:['worker']}},
     features:{reasoningEffort:{reasoning1:{default:'low',options:[{id:'low',nativeValue:'lite'},{id:'high',nativeValue:'deep'}]}}},
     profiles:{primary:{provider:'fixture',model:'base'},worker:{provider:'fixture',model:'same',
       features:{reasoningEffort:'reasoning1'}}},controllerProfile:'primary'};
   const catalog=createCatalog(config);
   const actions=['low','high','invalid'].map((level,i)=>({
-    actionId:'a'+i,kind:'delegate',profileId:'worker',reasoningLevel:level,
+    actionId:'a'+i,kind:'delegate',roleId:'review',profileId:'worker',reasoningLevel:level,
     objective:'Review '+i,expectedResult:'Findings',contextRefs:[],dependsOn:[],
   }));
   const seen=[];

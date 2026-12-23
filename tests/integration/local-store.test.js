@@ -613,9 +613,12 @@ test('opposing findings and a model revision survive reopening alongside raw evi
   let controllers = 0;
   const { api, invocations } = setup({
     store, authority, maxInvocations: 5, maxConcurrentInvocations: 2,
-    extraCatalog: profileIds.slice(1).map(profileId => ({
-      kind: 'profile', value: { profileId, providerId: 'fixture', model: 'model-' + profileId },
-    })),
+    extraCatalog: [
+      ...profileIds.slice(1).map(profileId => ({
+        kind: 'profile', value: { profileId, providerId: 'fixture', model: 'model-' + profileId },
+      })),
+      { kind: 'role', value: { id: 'review', instructions: 'Review fixture evidence.', preferredProfiles: ['left', 'right'] } },
+    ],
     respond(invocation, count, observe) {
       if (invocation.kind === 'delegate') {
         const author = invocation.profile.profileId;
@@ -631,7 +634,7 @@ test('opposing findings and a model revision survive reopening alongside raw evi
       }
       if (++controllers === 1) {
         const additions = profileIds.slice(1).map(id => ({
-          actionId: id, kind: 'delegate', profileId: id, objective: 'Inspect', expectedResult: 'Finding',
+          actionId: id, kind: 'delegate', roleId: 'review', profileId: id, objective: 'Inspect', expectedResult: 'Finding',
           contextRefs: [], dependsOn: [],
         }));
         return final(invocation, {
@@ -747,7 +750,7 @@ test('bound context fetch recovers artifacts and model summaries with raw covera
         assert.deepEqual(foundSummary.item.summary, summary.summary);
         const action = {
           actionId: 'inspect', kind: 'delegate', objective: 'Inspect output', expectedResult: 'A result',
-          profileId: 'primary', contextRefs: [ref, missingRef], dependsOn: [],
+          profileId: 'primary', roleId: 'fixture-worker', contextRefs: [ref, missingRef], dependsOn: [],
         };
         return final(invocation, {
           additions: [action], finalAssessment: undefined,

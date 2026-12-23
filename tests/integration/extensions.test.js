@@ -9,6 +9,7 @@ const config = {
   schemaVersion: 1,
   providers: { base: { adapter: 'codex-cli' }, broken: { adapter: 'test-plugin' } },
   profiles: { primary: { provider: 'base', model: 'fixture' }, secondary: { provider: 'broken', model: 'fixture' } },
+  roles: { review: { instructions: 'Review the fixture input.', preferredProfiles: ['primary', 'secondary'] } },
   controllerProfile: 'primary',
 };
 
@@ -82,7 +83,7 @@ test('Controller discovers and selects a plugin profile through the normal deleg
           assert.equal(entry.value.capabilities['fixture.echo'].support, 'supported');
           return final(invocation, {
             finalAssessment: undefined, additions: [{
-              kind: 'delegate', actionId: 'echo', profileId: entry.value.profileId, objective: 'success',
+              kind: 'delegate', actionId: 'echo', roleId: 'review', profileId: entry.value.profileId, objective: 'success',
               contextRefs: [], dependsOn: [], expectedResult: 'echo', requiredCapabilities: ['fixture.echo'],
             }], waitPolicy: { kind: 'all_requested', targets: [{ kind: 'action', id: 'echo' }] },
           });
@@ -147,7 +148,7 @@ test('skill restrictions travel verbatim while a skill cannot grant a restricted
       respond(invocation, count) {
         if (count > 1) return final(invocation);
         const additions = ['primary', 'secondary'].map(profileId => ({
-          kind: 'delegate', actionId: profileId, profileId, skills: ['checks'],
+          kind: 'delegate', actionId: profileId, roleId: 'review', profileId, skills: ['checks'],
           objective: 'Review', expectedResult: 'Report', contextRefs: [], dependsOn: [],
         }));
         assert.equal(invocation.context[1].value.catalog.find(item => item.kind === 'skill').value.instructions, undefined);

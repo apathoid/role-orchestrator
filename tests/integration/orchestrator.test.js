@@ -50,7 +50,9 @@ test('malformed Decision is returned as a field error on the same shared budget'
   const state = await (await api.submit(request())).completion;
   assert.equal(state.status, 'finished');
   assert.equal(resourceSnapshot(state).charged, 2);
-  assert.equal(invocations[1].context[0].value, 'Literal task');
+  assert.equal(invocations[0].context[0].value, 'Literal task');
+  assert.equal(invocations[1].context[0].ref, 'request-1');
+  assert.equal(invocations[1].context[0].value, undefined);
   assert.equal(invocations[1].context.at(-1).value.path, '$.schemaVersion');
   assert.equal(invocations[1].context.at(-1).source, 'host_observed');
   const rejected=state.events.find(event=>event.kind==='controller.invalid_proposal');
