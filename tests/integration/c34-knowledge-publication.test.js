@@ -224,10 +224,13 @@ test('C34 definite preparation failure does not publish or block ordinary comple
       if(next.events.at(-1)?.kind==='findings.published')publicationCommits++;
       memory.set(id,structuredClone(next));return {kind:'committed'};
     }};
-  const fx=setup({store,maxInvocations:1,async respond(inv){
+  const fx=setup({store,maxInvocations:1,async respond(inv,_round,observe){
+    const ref=observeValue(observe,'transient-tool:1','body');
+    assert.equal(inv.evictObservationDescriptor(ref,true),true);
     rejectPrepare=true;
-    assert.deepEqual(await inv.publishFindings({findings:[note('unwritten')]}),{kind:'rejected',reason:'unavailable'});
+    assert.deepEqual(await inv.publishFindings({findings:[note('unwritten',[ref])]}),{kind:'rejected',reason:'unavailable'});
     assert.equal(publicationCommits,0);
+    assert.equal(inv.evictObservationDescriptor(ref,true),true);
     assert.equal((await inv.contextAccess.fetch('finding:unwritten')).reason,'missing');
     return final(inv,{contextCursor:cursor(inv)});
   }});
@@ -235,6 +238,24 @@ test('C34 definite preparation failure does not publish or block ordinary comple
     const state=await(await fx.api.submit(request())).completion;
     assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');
     assert.equal(published(state).length,0);assert.equal(publicationCommits,0);
+  }finally{await fx.api.close();}
+});
+
+test('C36R1 evicted provider refs cannot acquire a new body',async()=>{
+  const fx=setup({maxInvocations:1,async respond(inv,_round,observe){
+    const ordinary=observeValue(observe,'tool-a','ordinary');
+    const first=observeValue(observe,'transient-tool:1','first');
+    assert.equal(inv.evictObservationDescriptor(first),true);
+    assert.equal(observe({ref:'transient-tool:1',kind:'provider_tool',sourceId:'tool-a',
+      completeness:'complete',value:'replacement'}),undefined);
+    assert.equal((await inv.evidenceAccess.fetch(first)).kind,'unavailable');
+    assert.notEqual(observeValue(observe,'transient-tool:2','second'),first);
+    assert.equal(inv.evictObservationDescriptor(ordinary),false);
+    return final(inv,{contextCursor:cursor(inv)});
+  }});
+  try{
+    await (await fx.api.submit(request())).completion;
+    assert.deepEqual(fx.respondErrors,[]);
   }finally{await fx.api.close();}
 });
 
@@ -264,10 +285,11 @@ for(const fault of ['before_rename','after_rename'])test('C34R1 F02/F03 actual L
     }});
   await store.open();let ref;
   const fx=setup({store,maxInvocations:1,async respond(inv,_count,observe){
-    ref=observeValue(observe,'fault-support','durable support');
+    ref=observeValue(observe,'transient-tool:1','durable support');
     const input={findings:[note('fault-note',[ref])]};
     phase='fault';
     assert.deepEqual(await inv.publishFindings(input),{kind:'uncertain',reason:'durability_unconfirmed'});
+    assert.equal(inv.evictObservationDescriptor(ref,true),false);
     assert.equal(phase,'normal');
     const visible=await store.load(inv.operationId);
     assert.equal(published(visible).length,fault==='after_rename'?1:0);

@@ -919,7 +919,7 @@ test('C18N.8 actual ACP SDK accepted native observation is discoverable in-turn 
         .find(o=>o.provenance?.sourceId==='c18n-native-inspection'&&o.native?.status==='completed');
       assert.ok(native);
       assert.match(native.ref,/^evidence:[a-f0-9]{64}$/);
-      assert.equal(native.providerRef?.startsWith('acp-update-'),true);
+      assert.match(native.providerRef,/^transient-tool:[1-9]\d*$/);
       assert.equal(native.provenance.kind,'provider_tool');
       assert.equal(native.native.eventKind,'tool_call_update');
       assert.equal(native.native.kind,'read');

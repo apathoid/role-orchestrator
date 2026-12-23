@@ -24,7 +24,7 @@ import { createActivityStream } from './activity.js';
 import { bindControllerPreflight } from './controller-preflight.js';
 import { bindAssessmentEvidence, bindFindingEvidence, bindOutcomeEvidence, evidenceAliases, providerEvidenceRef,
   reservedEvidenceRef, scopedEvidenceAliases } from './evidence-identity.js';
-import { decodeSummaryReport, observation, receiveProviderObservation } from '../core/observation.js';
+import { decodeSummaryReport, observation, receiveProviderObservation, transientToolRefPrefix } from '../core/observation.js';
 
 /** @import {Action, CancellationSource, Decision, Outcome, ReasonCode} from '../core/contracts.js' */
 /** @import {OutcomeEvidence} from '../core/finding.js' */
@@ -62,6 +62,7 @@ function isAvailable(item) {
 }
 
 class PublicationPreparationError extends Error {}
+class PublicationBodyUnavailable extends Error {}
 
 export class OrchestrationError extends Error {
   /** @param {ReasonCode|'STALE_CANCELLATION'} code @param {string} message @param {string} [path] */
@@ -255,8 +256,8 @@ export function createOrchestrator(deps) {
     }
   }
 
-  /** @param {Operation} state @param {EventData<Event>} data @param {readonly import('../core/ports.js').UserPayload[]} [payloads] @param {string} [finalSourceCandidate] */
-  async function transition(state, data,payloads,finalSourceCandidate) {
+  /** @param {Operation} state @param {EventData<Event>} data @param {readonly import('../core/ports.js').UserPayload[]} [payloads] @param {string} [finalSourceCandidate] @param {() => void} [beforeCommit] */
+  async function transition(state, data,payloads,finalSourceCandidate,beforeCommit) {
     let event = /** @type {Event} */ ({
       ...data, operationId: state.operationId, eventId: ids.newId(), receivedAt: clock.now(),
     });
@@ -291,6 +292,7 @@ export function createOrchestrator(deps) {
     }
     const attemptId = event.kind === 'attempt.outcome' ? event.outcome.attemptId
       : 'attemptId' in event ? event.attemptId : undefined;
+    beforeCommit?.();
     const failure = await commit(result.state, state.revision, attemptId,payloads);
     if (failure) {
       const { observed, error } = failure;
@@ -1282,6 +1284,7 @@ export function createOrchestrator(deps) {
 
     /** @type {Map<string, Observation>} */
     const providerReports = new Map();
+    let transientToolHighWater = 0;
     /** @type {Set<string>} */
     const conflictingReports = new Set();
     /** @type {import('../core/operation.js').RejectedResultReference | undefined} */
@@ -1917,18 +1920,20 @@ export function createOrchestrator(deps) {
                 }
               }
               if(!authorized())return {kind:'rejected',reason:'closed'};
-              // A failed commit may still have made this body visible. Keep
-              // its original value until this invocation closes.
-              for (const body of bodies) {
-                if (!observations.includes(body)) return {kind:'rejected',reason:'payload'};
-                protectedObservations.add(body);
-              }
-              publicationAttempted=true;
               try{
-                const next=await transition(current,{kind:'findings.published',attemptId,findings:fresh,observations:bodies});
+                const next=await transition(current,{kind:'findings.published',attemptId,findings:fresh,observations:bodies},
+                  undefined,undefined,()=>{
+                    if(!authorized())throw new OrchestrationError('CANCELLED','Publication scope closed');
+                    if(!bodies.every(body=>observations.includes(body)))throw new PublicationBodyUnavailable();
+                    // From this point a commit failure may still leave the
+                    // exact body visible. Eviction must preserve it.
+                    for(const body of bodies)protectedObservations.add(body);
+                    publicationAttempted=true;
+                  });
                 rememberAcknowledged(next,next.events.at(-1)?.eventId);
                 return {kind:'committed',refs:requestedRefs};
               }catch(error){
+                if(error instanceof PublicationBodyUnavailable)return {kind:'rejected',reason:'payload'};
                 if(error instanceof PublicationPreparationError)return {kind:'rejected',reason:'unavailable'};
                 if(error instanceof OrchestrationError&&error.code==='INVALID_PROPOSAL')return {kind:'rejected',reason:'invalid_proposal'};
                 if(error instanceof OrchestrationError&&error.code==='CANCELLED')return {kind:'rejected',reason:'closed'};
@@ -2139,7 +2144,8 @@ export function createOrchestrator(deps) {
             if (!isActive() || !acceptingObservations || cleanupObservationOnly || outcomeReturned) return false;
             const position = observationPositions.get(ref);
             const item = position === undefined ? undefined : indexedObservations.get(position);
-            if (position === undefined || !item?.providerRef || item.provenance?.kind !== 'provider_tool' ||
+            if (position === undefined || !item?.providerRef?.startsWith(transientToolRefPrefix) ||
+                item.provenance?.kind !== 'provider_tool' ||
                 protectedObservations.has(item)) return false;
             if (checkOnly) return true;
             observations.splice(observations.indexOf(item),1);
@@ -2197,6 +2203,16 @@ export function createOrchestrator(deps) {
               const item = { ...received, ref, providerRef };
               const prior = providerReports.get(providerRef);
               if (!prior) {
+                if (providerRef.startsWith(transientToolRefPrefix)) {
+                  const suffix = providerRef.slice(transientToolRefPrefix.length);
+                  const ordinal = Number(suffix);
+                  if (received.provenance?.kind !== 'provider_tool' || !Number.isSafeInteger(ordinal) ||
+                      String(ordinal) !== suffix || ordinal <= transientToolHighWater) {
+                    trace(dispatched, 'attempt.observation_invalid', 'PROTOCOL_ERROR', attemptId);
+                    return;
+                  }
+                  transientToolHighWater = ordinal;
+                }
                 providerReports.set(providerRef, item);
                 receive(item, outcomeReturned);
                 if (cleanupObservationOnly && !outcomeReturned && !signal.aborted) cleanupRefs.push({ref,providerRef:undefined,source:'host_observed',kind:item.provenance?.exit?.kind==='agent_exit'?'agent_exit':'output'});

@@ -1,6 +1,10 @@
 /** @import {Outcome} from './contracts.js' */
 import { arrayOf, count, decode, id, invalid, jsonValue, measurement, oneOf, optional, record } from './decode.js';
 
+// Providers opt tool descriptors into eviction with ascending, invocation-local
+// ordinals. A high-water mark fences retired refs without retaining tombstones.
+export const transientToolRefPrefix = 'transient-tool:';
+
 /** @type {import('./decode.js').Decoder<number>} */
 const exitCode = (value, path) => typeof value === 'number' && Number.isSafeInteger(value)
   ? value : invalid(path, 'an integer exit code');

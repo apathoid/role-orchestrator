@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
+import { transientToolRefPrefix } from '../../core/observation.js';
 import { capturePrefix } from '../capture-prefix.js';
 import { startCliProcess } from '../cli/owned-process.js';
 import { launchEnvironment } from '../launch-environment.js';
@@ -484,7 +485,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // Keep opaque native payload as text to avoid recursive decoding of unbounded shapes.
       const contentKinds = extractedContentKinds(update.content);
       /** @type {import('../../core/observation.js').AdapterObservation} */
-      const descriptor = { ref: 'acp-update-' + ++line, sourceId: update.toolCallId, kind: 'provider_tool', completeness: 'complete',
+      const descriptor = { ref: (hybridTool && evictDescriptor ? transientToolRefPrefix : 'acp-update-') + ++line,
+        sourceId: update.toolCallId, kind: 'provider_tool', completeness: 'complete',
         native: { eventKind: update.sessionUpdate, nativeToolCallId: update.toolCallId,
           ...(sessionId&&{namespace:sessionId}),
           ...(contentKinds!==undefined&&{contentKinds}),
