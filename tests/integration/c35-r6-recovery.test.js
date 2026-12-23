@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
 import { createOperationStateStore } from '../../src/adapters/state/operation-store.js';
 import { operationRequestId } from '../../src/hosts/acp-history.js';
@@ -465,6 +466,13 @@ for (const kind of kinds) {
           pending = prompt(owner.remote.agent, sessionId, 'initial input', exact);
           void pending.catch(() => {});
           await ownerEntered.promise;
+          // Provider entry can precede the outer session membership write.
+          // Start the stale-read race after that association is visible,
+          // while ownerRelease still holds the Operation before its reply.
+          const journalPath = join(directory, 'sessions-v2', sessionId, 'journal.json');
+          const membershipDeadline = AbortSignal.timeout(5000);
+          while (!JSON.parse(await readFile(journalPath, 'utf8')).requests[0]?.operationId)
+            await delay(5, undefined, { signal: membershipDeadline });
           reader = await createLink({ ...common, idPrefix: 'reader-', sessionId, configureApi(api) {
             const findRequest = api.findRequest;
             api.findRequest = async (...args) => {

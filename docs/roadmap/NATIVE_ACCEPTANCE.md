@@ -2,6 +2,8 @@
 
 ## C36-R1 native rerun
 
+On `b38d9f1d52fe607aa18505d34210d8bbc896832f`, the same OpenCode selector, HTTP MCP bridge and outer SDK client completed four disposable turns with exact journal answers, including recall after restarting RO. The outer load replayed 18 updates. The first turn completed both a Catalog query and a Controller proposal. A separate disposable non-Git workspace returned the exact file marker and recorded completed OpenCode skill and file-read events. Both probes exited 0. These runs add partial SDK-client evidence for N36-01, N36-03, N36-04, N36-12 and C36R1-T30. They did not use Zed or exercise mutable workspace changes during execution.
+
 On `1e8c5fee3c7b2f68db456a53c31d093aef53661c`, a disposable RO ACP session driven by an ACP SDK 2.12.1 client used OpenCode 2.5.1 with `opencode/hy4-flash-free` and the HTTP MCP bridge. The process exited 0. Four turns ended normally and had the expected final bodies: an eligible role ID, a seeded test literal, recall in the same outer session, and recall after restarting RO. Outer session load reported 19 historical updates. This adds SDK-client evidence for parts of N36-01, N36-03, N36-04 and N36-12. Multiple Controller calls inside one user turn, Zed, larger catalogs, exact original retrieval, and the remaining native dimensions in the table stay UNVERIFIED at this revision.
 
 ## C36 native acceptance
