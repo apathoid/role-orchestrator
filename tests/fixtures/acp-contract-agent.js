@@ -137,6 +137,11 @@ agent()
     if (scenario.endsWith('rejected')) throw new RequestError(-32602,'Invalid session');
     await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'agent_message_chunk',
       content:{type:'text',text:'Historical replay must remain quarantined'}}});
+    if (scenario.endsWith('resume-disconnect')) process.exit(3);
+    if (scenario.endsWith('resume-hold')) {
+      await writeFile('c36-resume-held','');
+      return new Promise(()=>{});
+    }
     return {configOptions:configOptions('other')};
   })
   .onRequest(a.session.load, async ({ params, client }) => {

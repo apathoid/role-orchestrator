@@ -2353,6 +2353,31 @@ for (const mode of ['only','fallback','rejected']) {
     }));
 }
 
+for (const mode of ['disconnect','hold']) {
+  test('C36.9 ACP does not send a prompt after interrupted restoration: '+mode, linux, () =>
+    withOwnedRun('C36-restore-'+mode, async cwd => {
+      const stop = new AbortController();
+      await using call = await invoke(provider(cwd,'c36-continuity-resume-'+mode), {
+        kind:'controller', controllerBinding:JSON.stringify([cwd,'native-fixture']),signal:stop.signal,
+      });
+      if (mode === 'hold') {
+        await ready(cwd,'c36-resume-held');
+        stop.abort('user');
+      }
+      const result = await call.completion;
+      assert.equal(result.dispatchCertainty,'not_sent');
+      assert.equal(result.outcome.effect,'none');
+      assert.equal(result.outcome.diagnostics[0].code,mode === 'hold' ? 'CANCELLED' : 'PROVIDER_START_FAILED');
+      assert.equal(result.output,undefined);
+      assert.equal(await call.close(),undefined);
+      await access(join(cwd,'c36-resumed'));
+      await assert.rejects(access(join(cwd,'c36-new')),{code:'ENOENT'});
+      await assert.rejects(access(join(cwd,'c36-prompt')),{code:'ENOENT'});
+      assert.ok(!JSON.stringify(call.observations).includes('Historical replay'));
+      assert.ok(!call.observations.some(item=>item.ref==='acp-controller-resumed'));
+    }));
+}
+
 test('C36.9 ACP close rejection withholds the binding and preserves the completed result', linux, () =>
   withOwnedRun('C36-close', async cwd => {
     const call = await invoke(provider(cwd,'c36-continuity-close-failed'), {kind:'controller'});

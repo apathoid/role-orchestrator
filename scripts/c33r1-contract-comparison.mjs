@@ -5,7 +5,7 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {withOwnedRun,root} from './owned-run.mjs';
 
-// Matched synthetic inputs, actual historical reducers and current ports.
+// Matched synthetic inputs with historical reducers and provider ports.
 // Counts describe this fixture, not model latency, billing or all allocations.
 const versions=[['B','1772c804c4e8cfc8c2157054b2b9c7f194ef1141'],
  ['C','6ba737338cb01ee99c98942684850e0fbcea3c28'],
@@ -15,7 +15,9 @@ const versions=[['B','1772c804c4e8cfc8c2157054b2b9c7f194ef1141'],
  ['R2.2','7e208a1b29e3ec1178e2c51c3eb2363a85db9090'],
  ['R2.3','685ec4e69dbeb16b0306513a639b851f9e2db8e3'],
  ['R3','8e64ed1c3c850c0ec1cd64c2f40217dfb133ac79'],
- ['R3.1',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()]];
+ // This checkpoint measures C34 guidance against C33. C36 changes Worker
+ // eligibility and prompt delivery, which have their own regression cases.
+ ['R3.1','4fc110edfbe9fc8c336472f854715c597d9eea4f']];
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const profile={profileId:'primary',providerId:'fixture',model:'fake'};
 const action=id=>({kind:'delegate',actionId:id,profileId:'primary',objective:id,expectedResult:'Result',contextRefs:['request-1'],dependsOn:[]});
@@ -25,12 +27,10 @@ const elapsed=start=>Math.round((performance.now()-start)*1000)/1000;
 await withOwnedRun('C33R1-comparison',async directory=>{
  const builds=[];
  for(const [label,sha] of versions){
-   const source=label==='R3.1'?root:join(directory,label);
-   if(label!=='R3.1'){
-     await mkdir(source);
-     execFileSync('tar',['-xf','-','-C',source],{input:execFileSync('git',['archive',sha],{maxBuffer:32*1024*1024})});
-     await symlink(resolve(root,'node_modules'),join(source,'node_modules'),'dir');
-   }
+   const source=join(directory,label);
+   await mkdir(source);
+   execFileSync('tar',['-xf','-','-C',source],{input:execFileSync('git',['archive',sha],{maxBuffer:32*1024*1024})});
+   await symlink(resolve(root,'node_modules'),join(source,'node_modules'),'dir');
    for(const lock of ['package-lock.json','flake.lock'])
      assert.deepEqual(await readFile(join(source,lock)),await readFile(join(root,lock)));
    builds.push({label,sha,source,fixture:await at(source,'tests/fixtures/application.js'),
@@ -223,7 +223,7 @@ await withOwnedRun('C33R1-comparison',async directory=>{
  // preserve every other C33 cost assertion and log unnormalized bytes too.
  const priorBuild=builds.find(b=>b.label==='R3');
  const priorGuidance=await at(priorBuild.source,'src/application/controller-context.js');
- const currentGuidance=await at(root,'src/application/controller-context.js');
+ const currentGuidance=await at(builds.find(b=>b.label==='R3.1').source,'src/application/controller-context.js');
  for(const build of builds){
    const {label,sha,fixture,core,operation,snapshot,handoff,preflight,renderer}=build;
    const decode=serialized=>{const decoded=snapshot.decodeSnapshot(serialized);assert.equal(decoded.kind,'accepted',JSON.stringify(decoded));return decoded.value??decoded.state??decoded.snapshot;};
