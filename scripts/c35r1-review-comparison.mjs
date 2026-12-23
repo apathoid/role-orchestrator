@@ -9,12 +9,15 @@ const baseline='cc1dff931cbbb65065816a39d5f0ed86b2c809ad';
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 const bytes=value=>Buffer.byteLength(JSON.stringify(value));
 await withOwnedRun('C35R1-comparison',async directory=>{
-  const dir=join(directory,'baseline');await fs.mkdir(dir);
-  execFileSync('tar',['-xf','-','-C',dir],{input:execFileSync('git',['archive',baseline],{maxBuffer:32*1024*1024})});
-  await fs.symlink(resolve(root,'node_modules'),join(dir,'node_modules'),'dir');
-  for(const lock of ['package-lock.json','flake.lock'])assert.deepEqual(await fs.readFile(join(dir,lock)),await fs.readFile(join(root,lock)));
   const results=[],workloads=[];
-  for(const [label,sha,source] of [['baseline',baseline,dir],['candidate',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),root]]){
+  // The historic workloads predate explicit C36 role grants.
+  const candidate='9d0f32a4616dc871f97ee3a0a6cf473ab60dc8dd';
+  for(const [label,sha] of [['baseline',baseline],['candidate',candidate]]){
+    const source=join(directory,label);
+    await fs.mkdir(source);
+    execFileSync('tar',['-xf','-','-C',source],{input:execFileSync('git',['archive',sha],{maxBuffer:32*1024*1024})});
+    await fs.symlink(resolve(root,'node_modules'),join(source,'node_modules'),'dir');
+    for(const lock of ['package-lock.json','flake.lock'])assert.deepEqual(await fs.readFile(join(source,lock)),await fs.readFile(join(root,lock)));
     const fixture=await at(source,'tests/fixtures/application.js'),core=await at(source,'tests/fixtures/core.js');
     const {createOperation,applyEvent}=await at(source,'src/core/operation.js');
     const {operationHistory,operationWorkMap}=await at(source,'src/application/controller-context.js');

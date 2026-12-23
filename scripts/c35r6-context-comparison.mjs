@@ -7,16 +7,19 @@ import {root,withOwnedRun} from './owned-run.mjs';
 // R6-specific matched baseline: the exact pre-R6 HEAD. Do not attribute the
 // earlier C35 savings to R6.
 const baseline='b919b5f7fba90626e7d0378de5d5d888d40957a9';
+// Preserve the historical comparison's delivery contract. C36's different
+// delivery and retrieval costs are measured on the current tree separately.
+const candidate='9d0f32a4616dc871f97ee3a0a6cf473ab60dc8dd';
 const bytes=value=>Buffer.byteLength(JSON.stringify(value));
 const at=(dir,path)=>import(pathToFileURL(join(dir,path)).href);
 await withOwnedRun('C35-comparison',async directory=>{
-  const dir=join(directory,'baseline');
-  await fs.mkdir(dir);
-  execFileSync('tar',['-xf','-','-C',dir],{input:execFileSync('git',['archive',baseline],{maxBuffer:32*1024*1024})});
-  await fs.symlink(resolve(root,'node_modules'),join(dir,'node_modules'),'dir');
-  for(const lock of ['package-lock.json','flake.lock'])assert.deepEqual(await fs.readFile(join(dir,lock)),await fs.readFile(join(root,lock)));
   const builds=[];
-  for(const [label,sha,source] of [['baseline',baseline,dir],['candidate',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),root]]){
+  for(const [label,sha] of [['baseline',baseline],['candidate',candidate]]){
+    const source=join(directory,label);
+    await fs.mkdir(source);
+    execFileSync('tar',['-xf','-','-C',source],{input:execFileSync('git',['archive',sha],{maxBuffer:32*1024*1024})});
+    await fs.symlink(resolve(root,'node_modules'),join(source,'node_modules'),'dir');
+    for(const lock of ['package-lock.json','flake.lock'])assert.deepEqual(await fs.readFile(join(source,lock)),await fs.readFile(join(root,lock)));
     builds.push({label,sha,fixture:await at(source,'tests/fixtures/application.js'),core:await at(source,'tests/fixtures/core.js'),
       renderer:await at(source,'src/adapters/invocation-prompt.js'),snapshot:await at(source,'src/core/snapshot.js')});
   }

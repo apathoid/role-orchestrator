@@ -62,6 +62,8 @@ jobs:
         run: nix develop --no-update-lock-file --command node scripts/c35r7-acp-recovery-comparison.mjs
       - name: C35-R8 matched ACP recovery and Store lifecycle comparison
         run: nix develop --no-update-lock-file --command node scripts/c35r8-recovery-comparison.mjs
+      - name: C36 matched synthetic ACP wire and exact original reread
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c36-continuity-comparison.mjs 1 10
       - name: Verify committed lock files unchanged
         if: always()
         run: git diff --exit-code -- flake.lock package-lock.json

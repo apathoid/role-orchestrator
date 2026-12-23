@@ -11,9 +11,15 @@ await withOwnedRun('C35R2-comparison',async directory=>{
   await fs.symlink(resolve(root,'node_modules'),join(dir,'node_modules'),'dir');
   for(const lock of ['package-lock.json','flake.lock'])assert.deepEqual(await fs.readFile(join(dir,lock)),await fs.readFile(join(root,lock)));
   const fixture='tests/fixtures/c35r2-traversal.js';
-  await fs.copyFile(join(root,fixture),join(dir,fixture));
+  // Match the historical implicit-role and presentation contract on both revisions.
+  const candidate='9d0f32a4616dc871f97ee3a0a6cf473ab60dc8dd', compared=join(directory,'candidate');
+  await fs.mkdir(compared);
+  execFileSync('tar',['-xf','-','-C',compared],{input:execFileSync('git',['archive',candidate],{maxBuffer:32*1024*1024})});
+  await fs.symlink(resolve(root,'node_modules'),join(compared,'node_modules'),'dir');
+  for(const lock of ['package-lock.json','flake.lock'])assert.deepEqual(await fs.readFile(join(compared,lock)),await fs.readFile(join(root,lock)));
+  await fs.copyFile(join(compared,fixture),join(dir,fixture));
   const results=[];
-  for(const [label,sha,source] of [['baseline',baseline,dir],['candidate',execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),root]]){
+  for(const [label,sha,source] of [['baseline',baseline,dir],['candidate',candidate,compared]]){
     global.gc?.();
     const {publicationTraversal}=await import(pathToFileURL(join(source,fixture)).href);
     const result=await publicationTraversal(label==='candidate');

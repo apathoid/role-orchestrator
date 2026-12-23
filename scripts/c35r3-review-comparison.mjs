@@ -4,12 +4,13 @@ import {mkdtempSync,rmSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import * as current from '../src/adapters/mcp-bridge.js';
 
 // Pinned historical pre-removal checkpoint: never rewrite baseline evidence.
 const beforeSha='271123c36a49d0d2840a1681fce6d249a6e31e95';
 const cwd=process.cwd(),temporary=mkdtempSync(join(tmpdir(),'ro-c35r3-'));
-const baseline=join(temporary,'before');
+const baseline=join(temporary,'before'), candidate=join(temporary,'after');
+// The historical schema comparison predates C36 help and discovery tools.
+const candidateSha='9d0f32a4616dc871f97ee3a0a6cf473ab60dc8dd';
 function git(...args){return execFileSync('git',args,{cwd,encoding:'utf8'});}
 function getRows(root,phase){
   const stdout=execFileSync(process.execPath,['--expose-gc',join(root,'scripts/c35r3-retrieval-comparison.mjs')],
@@ -62,7 +63,10 @@ try{
   git('worktree','add','--detach',baseline,beforeSha);
   symlinkSync(join(cwd,'node_modules'),join(baseline,'node_modules'),'dir');
   const before=await import(pathToFileURL(join(baseline,'src/adapters/mcp-bridge.js')).href);
-  const a=await contract(before),b=await contract(current);
+  git('worktree','add','--detach',candidate,candidateSha);
+  symlinkSync(join(cwd,'node_modules'),join(candidate,'node_modules'),'dir');
+  const after=await import(pathToFileURL(join(candidate,'src/adapters/mcp-bridge.js')).href);
+  const a=await contract(before),b=await contract(after);
   assert.equal(a.count,b.count,'retrieval tool count unchanged');
   // R4 deliberately removed JSON Schema maxLength from bounded query strings:
   // JSON Schema counts code points, the existing receiver uses UTF-16 units.
@@ -103,7 +107,7 @@ try{
       toolsListBytes:b.toolsListBytes,count:b.count,
       controllerGuidanceBytes:b.controllerGuidanceBytes,workerGuidanceBytes:b.workerGuidanceBytes}}));
   const results=[];
-  for(const [phase,root] of [['before',baseline],['after',cwd],['after',cwd],['before',baseline]]){
+  for(const [phase,root] of [['before',baseline],['after',candidate],['after',candidate],['before',baseline]]){
     results.push({phase,rows:getRows(root,phase)});
   }
   for(const id of ['W3-01','W3-02','W3-03','W3-04','W3-05','W3-06','W3-07','W3-08','W3-09','W3-10','W3-11','W3-12']){
@@ -126,5 +130,6 @@ try{
   console.log('C35R3_RESULT synthetic/actual loopback contract and deterministic workload; native model inference, usability and token cost UNVERIFIED');
 }finally{
   try{git('worktree','remove','--force',baseline);}catch{}
+  try{git('worktree','remove','--force',candidate);}catch{}
   rmSync(temporary,{recursive:true,force:true});
 }

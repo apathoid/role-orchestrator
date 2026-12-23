@@ -32,6 +32,12 @@ Prepare a unique literal requirement, an independently checkable answer and a se
 
 Record each outcome as PASS, PARTIAL, OPEN or UNVERIFIED with precise evidence and limitations. Missing access, lack of a trigger or an unobserved model action cannot be reported as a successful exercise of that boundary.
 
+### C36 observations
+
+- OpenCode 2.5.1 direct ACP probes exercised resume after process restart, load replay, a native model selector change, MCP rebinding, compaction and cancellation in disposable sessions. These observations inform N36-02, N36-05, N36-06, N36-14 and N36-17. The corresponding RO-mediated scenarios remain UNVERIFIED.
+- At RO `829202f82ba13be7ef35de8b18aaa6a79bb34042`, direct OpenCode 2.5.1 with `opencode/hy4-flash-free` returned the exact arithmetic answer. A later direct continuation hit HTTP 429. The RO preflight used `opencode-go/hy4-flash-free` and returned `CAPABILITY_UNAVAILABLE` before a model prompt. The configured selector differed from the working direct control and the precise refusal reason is unavailable. N36-01–04 remain UNVERIFIED.
+- Codex ACP 2.14.1 and 2.16.2 advertised session capabilities during initialize. In isolated state, `session/new` required authentication. Post-authentication native acceptance remains UNVERIFIED.
+
 ## Earlier native obligations
 
 **Status: OPEN — C30 native failures observed; post-fix retest UNVERIFIED in the recorded evidence; C31 native comparison planned.** Engineering fixtures, actual SDK transport fixtures, Linux PTY tests, locked npm/Nix distribution and NixOS configuration evaluation verify only their stated technical boundaries. They do not establish native model task quality, client compatibility, actual native permission behavior or operation on an installed NixOS host.

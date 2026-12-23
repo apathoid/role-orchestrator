@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, readFile, readdir, stat, symlink } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { root, withOwnedRun } from './owned-run.mjs';
+
+const baseline = '9d0f32a4616dc871f97ee3a0a6cf473ab60dc8dd';
+const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+const load = (dir, file) => import(pathToFileURL(join(dir, file)).href);
+const sizes = process.argv.slice(2).map(Number);
+assert.ok(sizes.every(size => Number.isSafeInteger(size) && size >= 1 && size <= 100));
+const original = 'Original code: RHODODENDRON.\n' + 'Synthetic project plan.\n'.repeat(300);
+
+await withOwnedRun('C36-continuity-comparison', async directory => {
+  const archived = join(directory, 'baseline');
+  await mkdir(archived);
+  execFileSync('tar', ['-xf', '-', '-C', archived], {
+    input: execFileSync('git', ['archive', baseline], { maxBuffer: 32 * 1024 * 1024 }),
+  });
+  for (const lock of ['flake.lock', 'package-lock.json']) {
+    assert.deepEqual(await readFile(join(archived, lock)), await readFile(join(root, lock)));
+  }
+  await symlink(join(root, 'node_modules'), join(archived, 'node_modules'), 'dir');
+  const builds = new Map();
+  for (const [sha, dir] of [[baseline, archived], [head, root]]) {
+    const { setup } = await load(dir, 'tests/fixtures/application.js');
+    const { request } = await load(dir, 'tests/fixtures/core.js');
+    const { createAcpProvider } = await load(dir, 'src/main/index.js');
+    const { createOperationStateStore } = await load(dir, 'src/adapters/state/operation-store.js');
+    builds.set(sha, { setup, request, createAcpProvider, createOperationStateStore });
+  }
+
+  async function measure(variant, turns, sample) {
+    const sha = variant === 'A' ? baseline : head;
+    const { setup, request, createAcpProvider, createOperationStateStore } = builds.get(sha);
+    const cwd = join(directory, `${turns}-${variant}-${sample}`);
+    await mkdir(cwd);
+    const stateDir = join(cwd, 'state');
+    const store = createOperationStateStore(stateDir);
+    await store.open();
+    const endpoint = createAcpProvider({ providerId: 'acp', defaultCwd: cwd, configuration: {
+      adapter: 'acp', controllerIntent: 'text',
+      launch: { command: process.execPath, args: [join(root, 'tests/fixtures/c36-matched-agent.js'), String(turns)] },
+    } });
+    const userHistory = new Map();
+    const provider = {
+      ...endpoint,
+      invoke(handle, invocation, observe, activity) {
+        if (variant === 'B') invocation = { ...invocation, controllerBinding: undefined };
+        if (variant === 'C') {
+          // Experimental full user history for this Worker-free, no-MCP workload.
+          for (const item of invocation.context) {
+            if (item.source === 'user' && typeof item.value === 'string') userHistory.set(item.ref, item);
+          }
+          const catalogDiscovery = invocation.catalogDiscovery;
+          const repeatUserHistory = context => [
+            ...context.map(item => userHistory.get(item.ref) ?? item),
+            ...[...userHistory.values()].filter(item => !context.some(entry => entry.ref === item.ref)),
+          ];
+          invocation = { ...invocation, catalogDiscovery: { ...catalogDiscovery,
+            prepareContext: (context, discovery) => repeatUserHistory(catalogDiscovery.prepareContext(context, discovery)),
+          } };
+        }
+        return endpoint.invoke(handle, invocation, observe, activity);
+      },
+    };
+    const { api } = setup({ store, provider, profile: { providerId: 'acp', profileId: 'primary', model: 'fixture' },
+      maxInvocations: turns + 2 });
+    const cpu = process.cpuUsage();
+    const start = performance.now();
+    let firstUsefulMs;
+    let footprint = process.memoryUsage();
+    let invocations;
+    try {
+      let result = await (await api.submit(request({ text: original, workspaceContext: { cwd } }))).completion;
+      assert.equal(result.assessment?.answer, 'RHODODENDRON', JSON.stringify(result.attempts.map(item => item.outcome?.diagnostics)));
+      firstUsefulMs = performance.now() - start;
+      for (let index = 1; index < turns; index++) {
+        const reread = index === turns - 1;
+        result = await (await api.resume(result.operationId, { requestId: 'follow-' + index,
+          text: reread ? 'Reread the original. Return the exact code.' : 'Short follow-up ' + index })).completion;
+        assert.equal(result.assessment?.answer, reread ? 'RHODODENDRON' : 'ACK', `${variant} follow-up ${index}`);
+        const memory = process.memoryUsage();
+        footprint = Object.fromEntries(Object.keys(footprint).map(key => [key, Math.max(footprint[key], memory[key])]));
+      }
+      invocations = result.attempts.length;
+    } finally {
+      await api.close();
+      await store.close();
+    }
+    const elapsedMs = performance.now() - start;
+    const hostCpu = process.cpuUsage(cpu);
+    const metrics = { variant, sha, turns, sample, invocations, firstUsefulMs, elapsedMs, hostCpu,
+      hostSampledBytes: footprint, wireInBytes: 0, wireOutBytes: 0, promptBytes: 0, newSessions: 0, resumes: 0,
+      promptCalls: 0, nativeUsage: null, providerMemory: null, physicalIO: null };
+    for (const file of await readdir(cwd)) {
+      if (!file.startsWith('wire-')) continue;
+      const wire = await readFile(join(cwd, file), 'utf8');
+      if (file.endsWith('.out')) {
+        metrics.wireOutBytes += Buffer.byteLength(wire);
+        continue;
+      }
+      metrics.wireInBytes += Buffer.byteLength(wire);
+      for (const line of wire.trim().split('\n')) {
+        const message = JSON.parse(line);
+        if (message.method === 'session/new') metrics.newSessions++;
+        if (message.method === 'session/resume') metrics.resumes++;
+        if (message.method === 'session/prompt') {
+          metrics.promptCalls++;
+          metrics.promptBytes += message.params.prompt.reduce((total, block) => total + Buffer.byteLength(block.text), 0);
+        }
+      }
+    }
+    assert.equal(metrics.promptCalls, invocations);
+    assert.equal(invocations, turns + Number(turns > 1 && ['B', 'D'].includes(variant)));
+    assert.equal(metrics.resumes, ['C', 'D'].includes(variant) ? invocations - 1 : 0);
+    assert.equal(metrics.newSessions, metrics.promptCalls - metrics.resumes);
+    metrics.finalStateBytes = 0;
+    for (const file of await readdir(stateDir, { recursive: true })) {
+      const info = await stat(join(stateDir, file));
+      if (info.isFile()) metrics.finalStateBytes += info.size;
+    }
+    console.log('C36_WIRE ' + JSON.stringify(metrics));
+  }
+
+  console.log('C36_SETUP ' + JSON.stringify({ node: process.version, baseline, head, fixture: 'synthetic ACP v1',
+    variantC: 'full user history on the tested workload', missingVariants: ['E direct native'], mcp: false }));
+  for (const turns of sizes.length ? sizes : [1, 10, 25, 50, 100]) {
+    for (const [sample, order] of [[1, ['A', 'B', 'C', 'D']], [2, ['D', 'C', 'B', 'A']]]) {
+      for (const variant of order) await measure(variant, turns, sample);
+    }
+  }
+});
