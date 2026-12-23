@@ -740,7 +740,7 @@ Synthetic regression source: `tests/integration/c16-controller-reliability.test.
 | A348 | R14,R23,R26 | C36 — Slow preparation does not block the coordinator, cancellation or other Operations. Exercise timeout and failed cleanup. | I/E UNVERIFIED |
 | A349 | R05,R06,R08,R15 | C36 — Exactly one negotiated projection uses the reserved snapshot with a final authority check. Later journal changes remain due. | I/E UNVERIFIED |
 | A350 | R11,R18,R19 | C36 — Compaction updates respect patch, clear, chunk and replacement semantics, absent summaries, interruption and unknown events. | C/I UNVERIFIED |
-| A351 | R08,R19,R21,R26 | C36 — One outer ACP chat multiplexes independent native sessions without conflating IDs, lifecycle, progress, compaction or usage. | I/N UNVERIFIED |
+| A351 | R08,R19,R21,R26 | C36 — One outer ACP chat multiplexes independent native sessions without conflating IDs, lifecycle, progress, compaction or usage. | I partial: the outer ACP SDK fixture restores two independent native sessions on one chat, fences replay and scopes reused compaction IDs. Native provider, usage and broader progress coverage UNVERIFIED. |
 | A352 | R07,R08,R20 | C36 — Native unregistered skills, files, scripts, tools and subagents remain usable with normal provider permissions. | E/N UNVERIFIED |
 | A353 | R09,R10,R11 | C36 — Mutable workspace, absent Git and no-workspace requests cause no fingerprint checks, forced reset, invalidation or new gate. | E/N UNVERIFIED |
 | A354 | R10,R17,R18,R29,R30 | C36 — New runtime paths use portable APIs and provider-neutral contracts. Exercise distinct path conventions and non-shell execution. | C/I UNVERIFIED |

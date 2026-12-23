@@ -64,6 +64,68 @@ const prompt = (agent, sessionId, text, _meta) => agent.request(a.session.prompt
   sessionId, prompt: [{ type: 'text', text }], ...(_meta && { _meta }),
 });
 
+test('C36 A351/E16 one outer ACP chat restores independent sessions and can Stop during restore', {timeout: 20_000}, () =>
+  withOwnedRun('C36-outer-multiplex', async cwd => {
+    const config = await fixture(cwd, {
+      providers:{test:{adapter:'acp',controllerIntent:'text',launch:{command:process.execPath,args:[
+        fileURLToPath(new URL('../fixtures/acp-contract-agent.js',import.meta.url)), 'c36-continuity-multiplex',
+      ]}}}, plugins:[],
+    });
+    const host = launch(cwd,config);
+    try {
+      await initialize(host.agent);
+      const {sessionId} = await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      const lastText = () => host.messages.filter(item => item.sessionId === sessionId &&
+        item.update.sessionUpdate === 'agent_message_chunk' && !item.update._meta?.roleOrchestratorSource).at(-1)?.update.content.text;
+      assert.equal((await prompt(host.agent,sessionId,'First operation')).stopReason,'end_turn');
+      const first = lastText()?.slice('Continue '.length);
+      assert.match(first,/^[\da-f-]{36}$/u);
+      assert.equal((await prompt(host.agent,sessionId,'Second operation',{roleOrchestrator:{newOperation:true}})).stopReason,'end_turn');
+      const second = lastText()?.slice('Continue '.length);
+      assert.match(second,/^[\da-f-]{36}$/u);
+      assert.notEqual(first,second);
+      const snapshot = async operationId => {
+        const directory = join(cwd,'state');
+        const snapshots = await Promise.all((await snapshotFiles(directory)).map(async name =>
+          JSON.parse(await readFile(join(directory,name),'utf8'))));
+        return snapshots.find(item => item.operationId === operationId);
+      };
+      for (const id of [first,second]) {
+        const operationId = await readFile(join(cwd,'native-' + id),'utf8');
+        assert.equal((await prompt(host.agent,sessionId,'Continue',{roleOrchestrator:{continueOperationId:operationId}})).stopReason,'end_turn');
+        assert.equal(lastText(),'Restored ' + id);
+        const saved = await snapshot(operationId);
+        const patches = saved.events.flatMap(event => event.observations ?? [])
+          .filter(item => /^acp-compaction-\d+$/u.test(item.providerRef)).map(item => item.value);
+        assert.deepEqual(patches,[{kind:'compaction_update',compactionId:'same-compaction-id',status:'completed',
+          summary:[{type:'text',text:'Summary for ' + id}]}]);
+      }
+      assert.equal((await prompt(host.agent,sessionId,'Interrupt restore',{roleOrchestrator:{newOperation:true}})).stopReason,'end_turn');
+      const third = lastText()?.slice('Continue '.length);
+      assert.match(third,/^[\da-f-]{36}$/u);
+      const operationId = await readFile(join(cwd,'native-' + third),'utf8');
+      await writeFile(join(cwd,'c36-hold-native'),third);
+      const held = prompt(host.agent,sessionId,'Stop this turn');
+      held.catch(() => {});
+      let entered;
+      for (let i=0; i<200 && !entered; i++) {
+        entered = await readFile(join(cwd,'c36-multiplex-restore-held'),'utf8').catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        if (!entered) await delay(20);
+      }
+      assert.equal(entered,third);
+      await host.agent.notify(a.session.cancel,{sessionId});
+      assert.equal((await held).stopReason,'cancelled');
+      const saved = await snapshot(operationId);
+      const receipt = saved.events.filter(event => event.kind === 'attempt.outcome').at(-1);
+      assert.equal(receipt.dispatchCertainty,'not_sent');
+      assert.equal(receipt.outcome.effect,'none');
+      assert.ok(host.messages.every(item => item.sessionId === sessionId));
+      assert.doesNotMatch(JSON.stringify(host.messages),/Historical replay must remain quarantined/u);
+    } finally { await host.close(); }
+  }));
+
 test('external ACP v1 serves separate non-Git sessions, progress, cancellation and reload', { timeout: 12_000 }, () =>
   withOwnedRun('C10-acp', async cwd => {
     const config = await fixture(cwd);

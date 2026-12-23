@@ -9,6 +9,7 @@ import { agent, RequestError, methods, ndJsonStream, DEFAULT_MAX_MESSAGE_BYTES }
 import { Readable, Writable } from 'node:stream';
 import { access, readFile, writeFile, appendFile, rename } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { randomUUID } from 'node:crypto';
 
 const { agent: a, client: c } = methods;
 const scenario = process.argv[2];
@@ -43,7 +44,8 @@ function fixtureOutput() {
   });
 }
 const stop = Promise.withResolvers();
-const sessionId = 'native-fixture';
+const multiplex = scenario === 'c36-continuity-multiplex';
+let sessionId = multiplex ? randomUUID() : 'native-fixture';
 const configOptions = (currentValue, id = 'model') => [{
   id, name: 'Model', category: 'model', type: 'select', currentValue,
   options: [{ value: 'fixture', name: 'Fixture' }, { value: 'other', name: 'Other' }],
@@ -115,6 +117,10 @@ agent()
   })
   .onRequest(a.session.resume, async ({ params, client }) => {
     if (!scenario.startsWith('c36-continuity')) throw new RequestError(-32601, 'Unavailable');
+    if (multiplex) {
+      assert.match(params.sessionId,/^[\da-f-]{36}$/u);
+      sessionId = params.sessionId;
+    }
     assert.equal(params.sessionId,sessionId);
     assert.equal(params.cwd,process.cwd());
     await writeFile('c36-resumed','');
@@ -137,6 +143,13 @@ agent()
     if (scenario.endsWith('rejected')) throw new RequestError(-32602,'Invalid session');
     await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'agent_message_chunk',
       content:{type:'text',text:'Historical replay must remain quarantined'}}});
+    if (multiplex && await readFile('c36-hold-native','utf8').catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return '';
+    }) === sessionId) {
+      await writeFile('c36-multiplex-restore-held',sessionId);
+      return new Promise(()=>{});
+    }
     if (scenario.endsWith('resume-disconnect')) process.exit(3);
     if (scenario.endsWith('resume-hold')) {
       await writeFile('c36-resume-held','');
@@ -216,6 +229,21 @@ agent()
     } });
     if (scenario.startsWith('c36-continuity')) {
       await writeFile('c36-prompt',model);
+      if (multiplex) {
+        assert.equal(params.sessionId,sessionId);
+        const stored = 'native-' + sessionId;
+        if (!resumedController) await writeFile(stored,operationId,{flag:'wx'});
+        assert.equal(await readFile(stored,'utf8'),operationId);
+        if (resumedController) await client.notify(c.session.update,{sessionId,update:{
+          sessionUpdate:'compaction_update',compactionId:'same-compaction-id',status:'completed',
+          summary:[{type:'text',text:'Summary for ' + sessionId}],
+        }});
+        const output = resumedController
+          ? {finalAssessment:{overall:'complete',answer:'Restored ' + sessionId}}
+          : {clarification:{question:'Continue ' + sessionId}};
+        await message('c36-live',JSON.stringify(output));
+        return {stopReason:'end_turn'};
+      }
       if (scenario.endsWith('compaction')) {
         assert.ok(clientCapabilities.session.compaction);
         const send = update => client.notify(c.session.update,{sessionId,update});

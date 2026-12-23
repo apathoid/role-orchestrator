@@ -319,14 +319,17 @@ await withOwnedRun('C34R1-comparison',async directory=>{
   // Reproduce the actual missing committed presentation on exact R4 using
   // the same real Store acknowledgement and renderer regression, then R5.
   const prior=builds.find(b=>b.label==='R4').dir;
+  const corrected=builds.find(b=>b.label==='R5').dir;
   const recoveryTest='tests/integration/c34r2-recovery.test.js';
-  await fs.copyFile(join(root,recoveryTest),join(prior,recoveryTest));
+  await fs.copyFile(join(corrected,recoveryTest),join(prior,recoveryTest));
   const ackArgs=['--test','--test-reporter=spec','--test-name-pattern=^C34R2 own uncertain publication',recoveryTest];
   let ackRed;
   try{execFileSync(process.execPath,ackArgs,{cwd:prior,encoding:'utf8',timeout:30000});}catch(error){ackRed=error;}
   assert.equal(ackRed?.status,1);
   assert.match(ackRed.stdout+'\n'+ackRed.stderr,/Acknowledged publication missing or duplicated in committed presentation/);
   console.log('C34R5_ACK_RED '+ackRed.stdout);
-  const ackGreen=execFileSync(process.execPath,ackArgs,{cwd:root,encoding:'utf8',timeout:30000});
+  const ackGreen=execFileSync(process.execPath,ackArgs,{cwd:corrected,encoding:'utf8',timeout:30000});
   assert.match(ackGreen,/ℹ pass 1/);console.log('C34R5_ACK_GREEN '+ackGreen);
+  const current=execFileSync(process.execPath,ackArgs,{cwd:root,encoding:'utf8',timeout:30000});
+  assert.match(current,/ℹ pass 1/);console.log('C34R5_ACK_CURRENT '+current);
 });
