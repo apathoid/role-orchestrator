@@ -1,12 +1,13 @@
 # Current engineering status
 
-## C36-R1 worktree checkpoint
+## C36-R1 engineering verification
 
 - Implementation baseline `52fc177f23fb0d4d8195d7833716533ee01a1c43`. On Node 24.21.0 the unchanged attached diagnostic ran with `node --test --test-isolation=none` and produced 18 cases, 8 passed, 10 failed, none skipped. The ACP SDK fixture now exercises anonymous finality, a 700-update stream, sparse permission metadata and a 400-update descriptor window.
 - The stock `tests/integration/c36r1-controller-selection.test.js` produced 11 pass / 9 fail / 0 skip against an isolated archive of that exact baseline, and 20 pass / 0 fail / 0 skip in the candidate. It covers F05, F06, F07 and F08 at the generic provider and rendered-prompt boundaries. The separate `node --test tests/contracts/c36r1-attachments.test.js` produced 0/1 at baseline and 1/1 at candidate on Linux, with actual ACP native blocks and resolver order asserted. The `C36R1-T31|C36.7` loopback MCP focus passed 2/2 after a T31 RED at baseline behavior.
 - A synthetic ProviderPort probe measured complete packs and history walks falling from 2/3/4/4 to 1/1/1/1 for ordinary/history/catalog/combined selection. Packing JSON serializations fell from 44/87/100/118 to 22/31/25/31. Those counts describe the measured candidate, not a native run. Shared history projection is read-only over an Operation snapshot. The ACP current result owns native text, byte and completeness state for one invocation, and receives boundaries and history admission from the adapter.
 - Linux PTY passed 16/16 in the pinned devShell. Package, removal and NixOS evaluation checks also exited 0 on the worktree candidate. See the [acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r1-verification) for remaining scope.
-- The pinned Nix devShell reported Node 24.21.0 with local daemon access enabled. Full current regression, independent review, complete comparisons and exact-SHA push verification remain UNVERIFIED. No GitHub workflow ran locally.
+- On `1e8c5fee3c7b2f68db456a53c31d093aef53661c`, Static, Distribution, Resources and Comparative passed. The Regression integration job reported three failures. Local follow-up passed all three plus adjacent ACP capture coverage (9/9): native permission display after an uncaptured update, deterministic renderer parity with the new descriptor callback, and parallel Worker reasoning on separately captured profile snapshots. The ACP restore rejection group passed 5/5 including method absence, invalid session, denial, busy and internal protocol failure. Exact follow-up CI remains pending. No GitHub workflow ran locally.
+- The pinned Nix devShell reported Node 24.21.0. Nix flake and installed-package smoke checks passed at `1e8c5fe`. Current independent review and complete comparisons remain UNVERIFIED. [Native rerun](NATIVE_ACCEPTANCE.md#c36-r1-native-rerun) records the separate OpenCode SDK-client observations.
 
 
 ## C36 — Native Controller Continuity & Context Delivery Efficiency

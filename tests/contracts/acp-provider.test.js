@@ -2364,16 +2364,22 @@ test('C36.9 ACP disconnect after restored prompt receipt preserves unknown effec
     assert.ok(!JSON.stringify(call.observations).includes('Historical replay'));
   }));
 
-for (const [scenario, expected] of [['unsupported','sent'],['rejected','not_sent']]) {
+for (const [scenario, expected] of [
+  ['unsupported','sent'],['rejected','not_sent'],
+  ['resume-denied','not_sent'],['resume-busy','not_sent'],['resume-protocol','not_sent'],
+]) {
   test('C36.9 ACP resume ' + scenario + ' has a definitive prompt boundary', linux, () =>
     withOwnedRun('C36-resume-' + scenario, async cwd => {
       const call = await invoke(provider(cwd,'c36-continuity-' + scenario), {
         kind:'controller', controllerBinding:JSON.stringify([cwd,'native-fixture']),
       });
-      assert.equal((await call.completion).dispatchCertainty,expected);
+      const result = await call.completion;
+      assert.equal(result.dispatchCertainty,expected);
       assert.equal(await call.close(),undefined);
       await access(join(cwd,'c36-resumed'));
       if (expected === 'not_sent') {
+        assert.equal(result.outcome.effect,'none');
+        assert.equal(result.outcome.diagnostics[0].code,'PROVIDER_START_FAILED');
         await assert.rejects(access(join(cwd,'c36-new')),{code:'ENOENT'});
         await assert.rejects(access(join(cwd,'c36-prompt')),{code:'ENOENT'});
       } else {

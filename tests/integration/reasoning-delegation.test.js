@@ -36,7 +36,8 @@ test('C11R.4 parallel workers on one model retain distinct selections and invali
   assert.equal(completed.status,'finished');
   assert.equal(seen.length,2);
   assert.deepEqual(seen.map(x=>x.level.nativeValue).sort(),['deep','lite']);
-  assert.equal(seen[0].profile,seen[1].profile);
+  assert.deepEqual(seen[0].profile,seen[1].profile);
+  assert.equal(seen[0].profile.profileId,'worker');
   assert.equal(completed.events.filter(e=>e.kind==='action.rejected'&&e.actionId==='a2').length,1);
   const routes=completed.attempts.filter(x=>x.route?.profileId==='worker').map(x=>x.route.reasoning);
   assert.deepEqual(routes.map(x=>x.nativeValue).sort(),['deep','lite']);

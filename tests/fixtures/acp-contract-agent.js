@@ -142,6 +142,9 @@ agent()
     }
     if (scenario.endsWith('unsupported') || scenario.endsWith('load-fallback')) throw new RequestError(-32601,'Unavailable');
     if (scenario.endsWith('rejected')) throw new RequestError(-32602,'Invalid session');
+    if (scenario.endsWith('resume-denied')) throw new RequestError(-32001,'Access denied');
+    if (scenario.endsWith('resume-busy')) throw new RequestError(-32002,'Session busy');
+    if (scenario.endsWith('resume-protocol')) throw new RequestError(-32603,'Internal error');
     await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'agent_message_chunk',
       content:{type:'text',text:'Historical replay must remain quarantined'}}});
     if (scenario === 'c36-continuity-reopen') {

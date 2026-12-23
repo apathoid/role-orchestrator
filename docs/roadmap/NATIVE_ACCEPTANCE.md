@@ -1,5 +1,9 @@
 # Native acceptance — open verification
 
+## C36-R1 native rerun
+
+On `1e8c5fee3c7b2f68db456a53c31d093aef53661c`, a disposable RO ACP session driven by an ACP SDK 2.12.1 client used OpenCode 2.5.1 with `opencode/hy4-flash-free` and the HTTP MCP bridge. The process exited 0. Four turns ended normally and had the expected final bodies: an eligible role ID, a seeded test literal, recall in the same outer session, and recall after restarting RO. Outer session load reported 19 historical updates. This adds SDK-client evidence for parts of N36-01, N36-03, N36-04 and N36-12. Multiple Controller calls inside one user turn, Zed, larger catalogs, exact original retrieval, and the remaining native dimensions in the table stay UNVERIFIED at this revision.
+
 ## C36 native acceptance
 
 **N36-01–21 · UNVERIFIED at planning.** See the [C36 plan](C36_NATIVE_CONTROLLER_CONTINUITY.md) and [matrix](../../tests/ACCEPTANCE_MATRIX.md). Use authorized disposable Operations, test data and supported provider controls. Keep the user's real sessions intact. Record actual client/provider/model versions, SDK, platform, build SHA, effort, permissions, transport and capabilities. Distinguish cold and warm starts, process restart, native session identity and outer chat identity. Use redacted correlation labels.

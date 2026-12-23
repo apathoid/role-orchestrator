@@ -453,7 +453,6 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             toolIdentityBytes += bytes;
           } else toolIdentityIncomplete = true;
         }
-        retainPermissionMetadata(mergeToolCall(identity, update));
       } else if (retained) {
         // Previously accepted metadata remains available for permission requests.
         if (!known) toolIdentityBytes += Buffer.byteLength(JSON.stringify(update.toolCallId)) + 16;
@@ -503,6 +502,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       const bytes = Buffer.byteLength(JSON.stringify(value));
       const saturated = captureEntries >= 512 || metadataBytes + descriptorBytes > metadataLimit;
       if ((saturated && bytes > payloadLimit - outputBytes) || !makeDescriptorRoom(descriptorBytes)) {
+        retainPermissionMetadata(unrecordedPermissionMetadata(identity, update));
         omittedDescriptors++;
         return;
       }
@@ -510,6 +510,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       if (!hasPayload) uncapturedPayloads++;
       const ref = publish(hasPayload ? {...descriptor,value} :
         {...descriptor,completeness:'unavailable',captureState:'never_captured'});
+      retainPermissionMetadata(ref && hasPayload
+        ? mergeToolCall(identity, update) : unrecordedPermissionMetadata(identity, update));
       if (!ref) {
         omittedDescriptors++;
         return;
@@ -1122,6 +1124,16 @@ function omittedToolCall(previous, update) {
     rawInput: update.rawInput == null || update.rawInput === previous?.rawInput ? previous?.rawInput : undefined,
     content: update.content == null ? previous?.content : update.content.length === 0 ? [] : undefined,
   };
+}
+
+/** @param {ToolCallUpdate | undefined} previous
+ * @param {ToolCallUpdate & {sessionUpdate:string}} update */
+function unrecordedPermissionMetadata(previous, update) {
+  const retained = omittedToolCall(previous, update);
+  // A new call can contribute its short identity independently. A sparse
+  // request following an unrecorded patch must not pick up superseded details.
+  return update.sessionUpdate === 'tool_call'
+    ? {...retained, title:update.title, kind:update.kind} : retained;
 }
 
 /** @param {string | undefined} binding @param {string} cwd @returns {string | undefined} */
