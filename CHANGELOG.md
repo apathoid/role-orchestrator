@@ -21,6 +21,11 @@
 
 Current operational status: [roadmap STATUS](https://github.com/apathoid/role-orchestrator/blob/master/docs/roadmap/STATUS.md). Historical entries link to their recorded verification evidence, not the current HEAD.
 
+## Unreleased — C36-R3 v2
+
+- An addressed ACP Stop can preserve a compatible native Controller session for the next turn after confirmed release. The stopped turn's execution authority expires.
+- ACP and Codex CLI recheck admission immediately before sending. ACP preserves accepted capture when a new observation is rejected and identifies attachment payload failures by ref.
+
 ## Unreleased — C35 — Context efficiency and operational continuity (candidate; verification pending)
 
 - C35-R2: distinguish invocation-local history views from portable journal prefixes, bind selected Worker history cursors, resolve historical positional correlation without borrowing newer filter facts, and include scan progress in the exact row budget. Preserve legacy cursor shapes, own publication ACK visibility, optional non-MCP retrieval and existing execution authority; verify concurrent scoped lookup and pending ACP identity without new runtime mechanisms.

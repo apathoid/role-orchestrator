@@ -139,10 +139,29 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
 
   /** @param {Invocation} invocation @param {AbortSignal} signal @param {Parameters<ProviderPort['invoke']>[2]} observe @param {Parameters<ProviderPort['invoke']>[3]} activity @param {(cleanup: Promise<unknown>) => void} registerCleanup @param {(result: ProviderResult) => void} complete @param {(binding:string) => void} saveBinding */
   async function run(invocation, signal, observe, activity, registerCleanup, complete, saveBinding) {
-    if (signal.aborted) return resultFor(invocation, 'CANCELLED', 'cancelled');
+    const cwd = resolve(defaultCwd, invocation.workspaceContext?.cwd ?? '.');
+    const previousBinding = invocation.kind === 'controller' ? invocation.controllerBinding : undefined;
+    const previousSession = readBinding(previousBinding, cwd);
+    let sessionRequestStarted = false;
+    function preserveUntouchedBinding() {
+      if (previousSession && previousBinding && !sessionRequestStarted && invocation.userStopped?.()) {
+        saveBinding(previousBinding);
+      }
+    }
+    const dispatchRefusal = () => invocation.dispatchRefusal?.() ??
+      ((signal.aborted || (!invocation.dispatchRefusal && invocation.isActive?.() === false)) ? 'CANCELLED' : undefined);
+    /** @param {NonNullable<ReturnType<typeof dispatchRefusal>>} reason */
+    const refusedDispatch = reason => resultFor(invocation, reason, reason === 'CANCELLED' ? 'cancelled' : 'failed');
+    if (signal.aborted) {
+      preserveUntouchedBinding();
+      return refusedDispatch(dispatchRefusal() ?? 'CANCELLED');
+    }
     const required = invocation.requiredCapabilities ?? [];
     const { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError, MessageTooLargeError, CreateElicitationRequest, CreateElicitationResponse } = await import('@agentclientprotocol/sdk');
-    if (signal.aborted) return resultFor(invocation, 'CANCELLED', 'cancelled');
+    if (signal.aborted) {
+      preserveUntouchedBinding();
+      return refusedDispatch(dispatchRefusal() ?? 'CANCELLED');
+    }
     const supported = new Set(['input.text', 'output.decision', 'cancel']);
     if (resolveAttachment||orderedContent) supported.add('input.image');
     if(orderedContent){supported.add('input.audio');supported.add('input.attachments');}
@@ -185,7 +204,6 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     if(legacy){if(typeof legacy.value!=='string')return settingFailure(legacy.kind,'native_value_type');mode=legacy.value;}
     if (!launch || !launch.command.trim() || Object.keys(nativeSettings).some(key => key !== 'mode') ||
         (mode !== undefined && (typeof mode !== 'string' || !mode.trim()))) return resultFor(invocation, 'PROVIDER_START_FAILED');
-    const cwd = resolve(defaultCwd, invocation.workspaceContext?.cwd ?? '.');
     let env;
     try { env = launchEnvironment(launch.env, environment); }
     catch { return resultFor(invocation, 'PROVIDER_START_FAILED'); }
@@ -503,17 +521,14 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       const selectedDescriptors = plannedPayloads === undefined
         ? planDescriptors(descriptorBytes, true) : plannedDescriptors;
       // An impossible body may use metadata-only space, never older bodies.
-      // Both plans are checked before either budget is changed.
-      if (selectedDescriptors) applyDescriptorEvictions(selectedDescriptors);
-      if (!selectedDescriptors || metadataBytes + descriptorBytes > metadataLimit || captureEntries >= 512) {
+      // Submit the incoming observation before applying the synchronous FIFO
+      // plan. The receiver can reject it (for example, a blank call ID).
+      if (!selectedDescriptors) {
         retainPermissionMetadata(unrecordedPermissionMetadata(identity, update));
         omittedDescriptors++;
         return;
       }
-      for (const ref of plannedPayloads ?? []) {
-        if (evictPayload?.(ref)) accountPayloadRemoval(ref);
-      }
-      const hasPayload = plannedPayloads !== undefined && outputBytes + retainedPayloadBytes + bytes <= payloadLimit;
+      const hasPayload = plannedPayloads !== undefined;
       const ref = publish(hasPayload ? {...descriptor,value} :
         {...descriptor,completeness:'unavailable',captureState:'never_captured'});
       retainPermissionMetadata(ref && hasPayload
@@ -521,6 +536,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       if (!ref) {
         omittedDescriptors++;
         return;
+      }
+      applyDescriptorEvictions(selectedDescriptors);
+      for (const ref of plannedPayloads ?? []) {
+        if (evictPayload?.(ref)) accountPayloadRemoval(ref);
       }
       if (!hasPayload) uncapturedPayloads++;
       metadataBytes += descriptorBytes;
@@ -585,7 +604,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const a = methods.agent;
     /** @type {NodeJS.Timeout | undefined} */
     let cancelDeadline;
+    let promptEnded = false;
     const cancellation = addAbortListener(signal, () => {
+      if (invocation.userStopped?.() && (promptEnded || (sessionId && !sent))) return;
       if (!active || !sessionId) {
         // Setup and post-end-turn finalization may have an owned process but
         // no active native prompt. Do not rely on a child execution timer.
@@ -708,8 +729,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         if (initialized.agentCapabilities?.loadSession === true) restorationMethods.push('load');
       }
       resumable = restorationMethods.length > 0;
-      const binding = invocation.kind === 'controller' && readBinding(invocation.controllerBinding, cwd);
-      const restore = resumable && binding ? binding : undefined;
+      const restore = resumable ? previousSession : undefined;
       /** @type {{requestId:string,ref:string,reason:string}[]} */ const omittedContent=[];
       /** @type {{requestId:string,startBlock:number,count:number,literalText:boolean,refs:{ref:string,block:number}[]}[]} */ const deliveredTurns=[];
       /** @type {{ref:string,block:number}[]} */ const deliveredAttachments=[];
@@ -741,7 +761,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         // This adapter opens exactly one native session and accepts updates only
         // from that session; its tool-call IDs have invocation-local scope.
         mcp = await startMcpBridge({ ...invocation, controllerDelivery, signal, nativeToolCallIdsScoped:true,
-          ...(restore && {callsActive:() => active}) });
+          callsActive:() => active });
       }
       signal.throwIfAborted();
       if (required.includes('tools.bridge') && !clientToolBridge && !mcp?.hasExternalTools) {
@@ -758,8 +778,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         // ACP load replays history before its response. Keep sessionId unset
         // through restoration and gate bridge calls until the current prompt.
         for (const method of restorationMethods) {
-          signal.throwIfAborted();
+          const refusal = dispatchRefusal();
+          if (refusal) return refusedDispatch(refusal);
           try {
+            sessionRequestStarted = true;
             const restored = /** @type {Omit<NewSessionResponse, 'sessionId'> | undefined} */ (
               /** @type {unknown} */ (await agent.request(a.session[method], {...sessionInput,sessionId:restore}, setup)));
             session = {...restored,sessionId:restore};
@@ -782,11 +804,17 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             completeness:'complete',value:{status:'fresh',reason:'method_unavailable'}});
         }
       }
-      signal.throwIfAborted();
-      session ??= await agent.request(a.session.new, sessionInput, setup);
+      if (!session) {
+        const refusal = dispatchRefusal();
+        if (refusal) return refusedDispatch(refusal);
+        sessionRequestStarted = true;
+        session = await agent.request(a.session.new, sessionInput, setup);
+      }
       if (typeof session?.sessionId !== 'string' || !session.sessionId.trim()) return resultFor(invocation, 'PROTOCOL_ERROR');
       sessionId = session.sessionId;
       try {
+        const sessionRefusal = dispatchRefusal();
+        if (sessionRefusal) return refusedDispatch(sessionRefusal);
         const model = invocation.profile.model;
         const initialMode=session.modes?.currentModeId;
         if(legacy&&mode!==initialMode&&!session.modes?.availableModes.some(item=>item.id===mode))return settingFailure(legacy.kind,'native_mode_unavailable');
@@ -890,14 +918,15 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         // The SDK maxMessageBytes bounds reception, not outbound writes.
         // Decoded acceptance/projection limits are not a provider frame limit.
         // Send the assembled prompt through the actual native transport.
-        signal.throwIfAborted();
-        if (invocation.isActive?.() === false) return resultFor(invocation, 'CANCELLED', 'cancelled');
-        active = true;
-        sent = true;
         const sendStarted=performance.now();
         reportPrompt(promptReporter,invocation,'send_attempted',{transport:'acp',nativeSessionId:sessionId});
+        const refusal = dispatchRefusal();
+        if (refusal) return refusedDispatch(refusal);
+        active = true;
+        sent = true;
         const reply = await agent.request(a.session.prompt, { sessionId, prompt: [{ type: 'text', text: prompt }, ...blocks] });
         const stopReason = reply?.stopReason;
+        promptEnded = stopReason === 'end_turn' || stopReason === 'cancelled';
         reportPrompt(promptReporter,invocation,'reply',{transport:'acp',nativeSessionId:sessionId,
           elapsedMs:performance.now()-sendStarted,stopReason:stopReason??null,observedToolCount:tools.size});
         clearTimeout(cancelDeadline);
@@ -1010,10 +1039,11 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           completeness: text.length > maxErrorBytes ? 'truncated' : 'complete',
           value: { message: text.subarray(0, maxErrorBytes).toString('utf8'), code: error instanceof RequestError ? error.code : null } });
       }
-      const code = signal.aborted || (sent && error instanceof RequestError && error.code === -32800) ? 'CANCELLED' :
+      const refusal = sent ? undefined : dispatchRefusal();
+      const code = refusal ?? (signal.aborted || (sent && error instanceof RequestError && error.code === -32800) ? 'CANCELLED' :
         resourceFailure ? 'RESOURCE_LIMIT' :
         error instanceof RequestError && !connection?.signal.aborted && sent ? 'PROTOCOL_ERROR' :
-          sent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED';
+          sent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED');
       result = resultFor(invocation, code, sent ? 'unknown' : signal.aborted ? 'cancelled' : 'failed', sent ? 'unknown' : 'not_sent');
       if (code === 'RESOURCE_LIMIT') result.outcome.diagnostics[0].ref = errorRef;
     } finally {
@@ -1044,7 +1074,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     }
     const processResult = cleanupOutcome?.kind === 'finished' ? cleanupOutcome.process : undefined;
     const cleanupCode = cleanupOutcome?.kind === 'cleanup_failed' ? cleanupOutcome.code : processResult?.errors.cleanup;
-    if (signal.reason === 'deadline' && result.outcome.terminal !== 'completed') {
+    if (signal.reason === 'deadline' && result.dispatchCertainty !== 'not_sent' && result.outcome.terminal !== 'completed') {
       result.outcome.diagnostics = [{ code: 'DEADLINE_EXCEEDED', ref: undefined }];
     }
     currentResult.finish(false);
@@ -1062,11 +1092,13 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       ...(processResult.exitCode === null ? { kind: 'host_transport' } : { kind: 'agent_exit', exitCode: processResult.exitCode }),
       value: { reason: processResult.reason, exitCode: processResult.exitCode, signal: processResult.signal,
         errors: processResult.errors, cancelRequested: signal.aborted, ...(teardown === undefined ? {} : { teardown }) } });
-    if (resumable && closeConfirmed && processResult && !cleanupCode && !signal.aborted &&
-        sessionId && result.dispatchCertainty === 'sent' && result.outcome.terminal === 'completed') {
+    const completed = !signal.aborted && result.dispatchCertainty === 'sent' && result.outcome.terminal === 'completed';
+    const stopped = invocation.userStopped?.() && (promptEnded || !sent);
+    if (resumable && closeConfirmed && processResult && !cleanupCode && sessionId && (completed || stopped)) {
       const binding = JSON.stringify([cwd, sessionId]);
       if (Buffer.byteLength(binding) <= 4096) saveBinding(binding);
     }
+    if (processResult && !cleanupCode) preserveUntouchedBinding();
     for (const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stderrRef || errorRef || processRef || cleanupRef;
     result.outcome.outputRefs = refs;
     return result;

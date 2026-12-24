@@ -135,6 +135,8 @@ export function createOrchestrator(deps) {
   // yet to detach. Such a connection still consumes its concurrency slot.
   /** @type {Set<string>} */
   const undetached = new Set();
+  /** @type {Map<string, Promise<void>>} */
+  const stoppedControllerCleanup = new Map();
   /** @type {Set<string>} */
   const liveAttempts = new Set();
   // Only actual received, not-yet-acknowledged confirmed effects. This volatile
@@ -297,7 +299,7 @@ export function createOrchestrator(deps) {
     const failure = await commit(result.state, state.revision, attemptId,payloads);
     if (failure) {
       const { observed, error } = failure;
-      if (!observed || (event.kind !== 'attempt.outcome' && event.kind !== 'operation.finished' &&
+      if (!observed || (event.kind !== 'attempt.outcome' && event.kind !== 'controller.released' && event.kind !== 'operation.finished' &&
           !(event.kind==='operation.waiting'&&sameRecord(observed,result.state)))) throw error;
       // Retry only the local record, using the original event identity.
       // An already visible record still needs a durability acknowledgement.
@@ -1159,10 +1161,16 @@ export function createOrchestrator(deps) {
         throw new OrchestrationError('STALE_CANCELLATION','The addressed work request has completed');
       if ((source === 'shutdown'||attachmentClose) && state.status === 'finished') return state;
       if(attachmentClose&&state.status==='waiting'&&!workers.get(operationId)?.size)return state;
-      const next = await transition(state, { kind: 'operation.cancelled', source }).finally(() => {
+      const preserveControllerSession = !attachmentClose && (source === 'user' || source === 'client');
+      const next = await transition(state, { kind: 'operation.cancelled', source,
+        ...(preserveControllerSession && {preserveControllerSession: /** @type {const} */ (true)}) }).finally(() => {
         if (source === 'shutdown') stopOperation(operationId, source);
       });
-      if (source !== 'shutdown') stopOperation(operationId, next.cancellation??source);
+      if (source !== 'shutdown') {
+        const cancellation = next.events.findLast(event => event.kind === 'operation.cancelled');
+        stopOperation(operationId, next.cancellation??source, cancellation?.kind === 'operation.cancelled' &&
+          cancellation.preserveControllerSession === true);
+      }
       return settleOrphans(next);
       },ownedOnly||workRequestId!==undefined);
   }
@@ -1192,9 +1200,13 @@ export function createOrchestrator(deps) {
     });
   }
 
-  /** @param {string} operationId @param {CancellationSource} source */
-  function stopOperation(operationId, source) {
-    running.get(operationId)?.signal.abort(source);
+  /** Execution-local marker for an addressed Stop committed to the journal. */
+  const userStops = new WeakSet();
+  /** @param {string} operationId @param {CancellationSource} source @param {boolean} [preserveControllerSession] */
+  function stopOperation(operationId, source, preserveControllerSession = false) {
+    const controller = running.get(operationId)?.signal;
+    if (controller && preserveControllerSession && !controller.signal.aborted) userStops.add(controller.signal);
+    controller?.abort(source);
     for (const worker of workers.get(operationId)?.values() ?? []) worker.stop.abort(source);
     releaseSlot();
   }
@@ -1240,7 +1252,8 @@ export function createOrchestrator(deps) {
     let session;
     /** @type {string | undefined} */
     let controllerBinding;
-    /** @type {ContextItem[] | undefined} */
+    /** @type {string | undefined} */
+    let untouchedControllerBinding;    /** @type {ContextItem[] | undefined} */
     let preparedControllerContext;
     /** @type {AttemptPermissions | undefined} */
     let boundPermissions;
@@ -1256,6 +1269,8 @@ export function createOrchestrator(deps) {
     /** @param {string} ref */
     const liveAlias = ref => reservedEvidenceRef(ref) ? ref : providerReports.get(ref)?.ref ?? ref;
     let publicationAttempted=false;
+    /** @type {WeakMap<object, ReadonlyMap<string,string>>} */
+    const proposalAttachmentAliases = new WeakMap();
     let acceptingObservations = true;
     let cleanupObservationOnly = false;
     let outcomeReturned = false;
@@ -1639,22 +1654,32 @@ export function createOrchestrator(deps) {
       const attachments = handoff ? handoff.attachments ?? [] : userAttachments(state);
       const turns = handoff ? undefined : orderedTurns(state);
       const latestUserId=state.transcriptRefs.at(-1)??state.request.requestId;
-      const userDispatchBoundary = handoff ? 0 : previousUserDispatch(state, attemptId);
+      const userDispatchBoundary = handoff ? 0 : Math.max(previousUserDispatch(state, attemptId),
+        state.events.findLastIndex(event => event.kind === 'operation.cancelled' &&
+          event.preserveControllerSession) + 1);
       const dueUserTurns = new Set([...(userDispatchBoundary ? [] : [state.request.requestId]),
         ...state.events.slice(userDispatchBoundary).flatMap(event => event.kind === 'operation.continued'
           ? [event.input.requestId] : [])]);
       const selectedHistoryRequest=!handoff?pendingControllerHistoryRequest(state,attemptId):undefined;
       const historyRefs=selectedHistoryRequest?.refs??[];
       const explicitAttachmentRefs = new Set(historyRefs.filter(ref => typeof ref === 'string'));
-      const invocationAttachments = handoff ? attachments : state.request.attachments.filter(attachment =>
-        !userDispatchBoundary || explicitAttachmentRefs.has(attachment.ref));
       const standaloneRefs = new Set(state.request.attachments.map(attachment => attachment.ref));
+      const needsPositions = historyRefs.some(ref => typeof ref !== 'string' && !('offset' in ref));
+      const mightCollide = !handoff && [...explicitAttachmentRefs].some(ref =>
+        standaloneRefs.has(ref) && ref.startsWith('evidence:'));
+      const positions = needsPositions || mightCollide ? operationHistory(state) : [];
       if (!handoff && standaloneRefs.size && historyRefs.length) {
+        // A canonical evidence selection addresses the journal record even
+        // when a standalone attachment happens to carry the same string.
+        for (const item of positions) {
+          if (item.ref.startsWith('evidence:') && explicitAttachmentRefs.has(item.ref)) standaloneRefs.delete(item.ref);
+        }
         standaloneRefs.delete(state.request.requestId);
         for (const ref of state.transcriptRefs) standaloneRefs.delete(ref);
       }
+      const invocationAttachments = handoff ? attachments : state.request.attachments.filter(attachment =>
+        !userDispatchBoundary || explicitAttachmentRefs.has(attachment.ref));
       const orderedRefs=new Set(turns?.flatMap(turn=>turn.content.flatMap(item=>item.kind==='text'?[]:[item.ref])));
-      const positions=historyRefs.some(ref=>typeof ref!=='string'&&!('offset' in ref))?operationHistory(state):[];
       const requestedContent=new Set(historyRefs.flatMap(ref=>{
         const id=typeof ref==='string'?ref:'offset' in ref?undefined:positions.find(item=>item.receivedSequence?.revision===ref.revision&&item.receivedSequence.index===ref.index)?.ref;
         return id&&orderedRefs.has(id)?[id]:[];
@@ -1749,19 +1774,24 @@ export function createOrchestrator(deps) {
         const prior = handoff ? undefined : current.attempts.findLast(item =>
           item.attemptId === item.actionId && item.dispatchedAt !== undefined);
         const priorRoute = prior?.route;
-        const bindingIndex = prior && priorRoute && prior.status === 'terminal' &&
+        const compatiblePrior = prior && priorRoute && prior.status === 'terminal' &&
           !undetached.has(prior.attemptId) && priorRoute.configurationRef === configurationRef &&
           priorRoute.providerId === selectedProfile.providerId && priorRoute.profileId === selectedProfile.profileId
-          ? current.events.findLastIndex(event => event.kind === 'attempt.outcome' && !event.late &&
-            event.outcome.attemptId === prior.attemptId)
-          : -1;
-        const priorReceipt = current.events[bindingIndex];
-        const priorBindingValue = priorReceipt?.kind === 'attempt.outcome' && priorReceipt.controllerBinding &&
-          !current.events.some((event,index) => index > bindingIndex && (
-            event.kind === 'operation.cancelled' ||
+          ? prior : undefined;
+        const priorDispatchIndex = compatiblePrior ? current.events.findLastIndex(event =>
+          event.kind === 'attempt.dispatched' && event.attemptId === compatiblePrior.attemptId) : -1;
+        const priorReceipt = compatiblePrior && current.events.findLast(event =>
+          (event.kind === 'controller.released' && event.attemptId === compatiblePrior.attemptId) ||
+          (event.kind === 'attempt.outcome' && !event.late && event.controllerBinding &&
+            event.outcome.attemptId === compatiblePrior.attemptId));
+        const priorBindingValue = priorReceipt &&
+          (priorReceipt.kind === 'attempt.outcome' || priorReceipt.kind === 'controller.released') &&
+          !current.events.some((event,index) => index > priorDispatchIndex && (
+            (event.kind === 'operation.cancelled' && !event.preserveControllerSession) ||
             ((event.kind === 'operation.recovered' || event.kind === 'operation.continued') && event.trusted &&
               (event.trusted.configurationRef !== configurationRef || event.trusted.authorityRef !== current.authorityRef))))
           ? priorReceipt.controllerBinding : undefined;
+        untouchedControllerBinding = priorBindingValue;
         const dispatched = await transition(current, {
           kind: 'attempt.dispatched', attemptId, route: {
             configurationRef, profileId: selectedProfile.profileId, providerId: selectedProfile.providerId, model: selectedProfile.model,
@@ -1991,11 +2021,29 @@ export function createOrchestrator(deps) {
         // discovers native capabilities or writes a second evidence journal.
         const evidenceAccess = bindLiveEvidenceAccess({observations, isActive, positions:live.positions,
           scopeId:JSON.stringify([state.operationId,attemptId]),attemptId});
-        const preflightIntent = !handoff
+        const adviseIntent = !handoff
           ? bindControllerPreflight({
             requestId: dispatched.request.requestId, attachments: userAttachments(dispatched), events: dispatched.events,
             observations, lookup: liveObservation, resolveAlias: liveAlias, profileId: selectedProfile.profileId, isActive,ownFindingRefs,
           }) : undefined;
+        // The MCP registry delivers the same decoded candidate object to
+        // advisory preflight and finalization. Bind only addresses that can
+        // switch between a standalone attachment and a live observation.
+        /** @type {import('../core/ports.js').ControllerPreflight | undefined} */
+        const preflightIntent = adviseIntent && (candidate => {
+          const proposal = /** @type {import('../core/contracts.js').Decision} */ (candidate);
+          if (isActive() && standaloneRefs.size && Array.isArray(proposal?.additions)) {
+            const bindings = new Map();
+            for (const action of proposal.additions) {
+              if (!Array.isArray(action?.contextRefs) || (action.accessibleRefs !== undefined && !Array.isArray(action.accessibleRefs))) continue;
+              for (const ref of [...action.contextRefs, ...(action.accessibleRefs ?? [])]) {
+                if (standaloneRefs.has(ref)) bindings.set(ref, liveAlias(ref));
+              }
+            }
+            if (bindings.size) proposalAttachmentAliases.set(proposal, bindings);
+          }
+          return adviseIntent(candidate);
+        });
         const externalTools = tools?.bind({
           attemptId, operationId: dispatched.operationId, isActive, signal: AbortSignal.any([signal, toolStop.signal]),
           retainWrite:()=>retainWrite(state.operationId),
@@ -2070,9 +2118,15 @@ export function createOrchestrator(deps) {
             });
           }
           let preparationStarted = false;
+          /** @type {ReturnType<typeof invocationInactivity>} */
+          let preparationRefusal;
           /** @param {string} [discoveredTool] */
           function prepareContext(discoveredTool) {
-            requireActiveInvocation();
+            preparationRefusal = invocationInactivity();
+            if (preparationRefusal) {
+              if (preparationRefusal === 'REVOKED' || preparationRefusal === 'PERMISSION_DENIED') denied = preparationRefusal;
+              throw new OrchestrationError(preparationRefusal, 'Controller preparation admission closed');
+            }
             if (preparationStarted) throw new OrchestrationError('PROTOCOL_ERROR', 'Controller context already prepared');
             preparationStarted = true;
             const visible = visibleCatalog();
@@ -2136,6 +2190,7 @@ export function createOrchestrator(deps) {
           return executor.invoke(owned, {
           ...context, reasoning, collaborationMode, approvalMode, ...(deferred && {prepareContext}),
           ...(priorBindingValue && {controllerBinding:priorBindingValue}),
+          ...(!handoff && {userStopped: () => userStops.has(stop) && signal.reason === stop.reason}),
           ...(turns?.length||attachments.some(item=>'kind' in item)?{userContentMaxBytes}:{}),
           ...(projected?.selected.length&&{orderedTurns:projected.selected}),
           ...(attachments.some(item=>'payload' in item&&item.payload)&&{readUserPayload:async (/** @type {string} */ ref)=>{
@@ -2144,7 +2199,8 @@ export function createOrchestrator(deps) {
             if(!item||!('payload' in item)||!item.payload)return;
             const read=await store.readArtifact?.(item.payload,item.payload.size,state.operationId);
             return isActive()&&read?.kind==='available'?read.bytes:undefined;
-          }}), isActive, contextAccess, catalogDiscovery, evidenceAccess,
+          }}), isActive, dispatchRefusal: () => preparationRefusal ?? invocationInactivity(),
+          contextAccess, catalogDiscovery, evidenceAccess,
           evictObservationDescriptor(ref, checkOnly) {
             if (!isActive() || !acceptingObservations || cleanupObservationOnly || outcomeReturned) return false;
             const item = liveObservation(ref);
@@ -2301,12 +2357,25 @@ export function createOrchestrator(deps) {
       if (opening) {
         let closed = false;
         let cleanupFailed = false;
+        let graceElapsed = false;
+        const stoppedController = !handoff && signal.aborted && userStops.has(stop) && signal.reason === stop.reason;
         // A late open still transfers a session to this cleanup path.
         const releaseDetached=retainWrite(state.operationId);
-        const detached = opening.then(owned => executor.close(owned), () => {}).then(receipt => {
-          if (!handoff && !signal.aborted && typeof receipt?.controllerBinding === 'string' &&
+        const detached = opening.then(owned => executor.close(owned), () => {}).then(async receipt => {
+          if (!handoff && (!signal.aborted || (userStops.has(stop) && signal.reason === stop.reason)) && typeof receipt?.controllerBinding === 'string' &&
               receipt.controllerBinding.trim() && Buffer.byteLength(receipt.controllerBinding) <= 4096) {
-            controllerBinding = receipt.controllerBinding;
+            if (graceElapsed && stoppedController) {
+              const binding = receipt.controllerBinding;
+              try {
+                await serialize(async () => {
+                  await transition(await inspect(state.operationId),{
+                    kind:'controller.released',attemptId,controllerBinding:binding,
+                  });
+                });
+              } catch {
+                trace(state,'provider.cleanup_release','STORE_UNAVAILABLE',attemptId);
+              }
+            } else controllerBinding = receipt.controllerBinding;
           }
           closed = true;
           acceptingObservations = false;
@@ -2327,10 +2396,17 @@ export function createOrchestrator(deps) {
         });
         /** @type {{promise: Promise<void>, resolve: () => void}} */
         const cleanupDeadline = Promise.withResolvers();
+        if (stoppedController) {
+          stoppedControllerCleanup.set(state.operationId,detached);
+          void detached.then(() => {
+            if (stoppedControllerCleanup.get(state.operationId) === detached) stoppedControllerCleanup.delete(state.operationId);
+          });
+        }
         // Technical post-stop detachment grace only; no independent execution
         // deadline or renewed invocation budget. ACP close (300 ms) and owned
         // process post-exit drain (1000 ms) fit within this local wait.
         const clearCleanup = schedule(2_000, () => {
+          graceElapsed = true;
           trace(state, 'provider.cleanup', 'CLEANUP_NOT_CONFIRMED', attemptId);
           cleanupDeadline.resolve();
         });
@@ -2345,10 +2421,21 @@ export function createOrchestrator(deps) {
       }
     }
     outcomeReturned = true;
+    if (signal.aborted && userStops.has(stop) && signal.reason === stop.reason) {
+      if (!mayHaveSent && contextCursor > state.revision) controllerBinding ??= untouchedControllerBinding;
+      const cancelled = lateReply?.outcome.terminal === 'cancelled' ? lateReply : undefined;
+      if (cancelled) {
+        certainty = cancelled.dispatchCertainty;
+        outcome = {...cancelled.outcome, outputRefs: []};
+      }
+    }
     if (cleanupRefs.length) outcome = {...outcome,outputRefs:[...outcome.outputRefs,...cleanupRefs]};
+    const declaredIntent = controllerDeclaration?.kind === 'intent' ? controllerDeclaration.value : undefined;
+    const attachmentAliases = declaredIntent && typeof declaredIntent === 'object'
+      ? proposalAttachmentAliases.get(declaredIntent) : undefined;
     return {
       outcome, certainty, output, contextCursor, recordLate, reportedFindings, decisionTextError, controllerDeclaration,
-      reasoningFailure,featureFailure,contentFailure,publicationAttempted,controllerBinding,
+      reasoningFailure,featureFailure,contentFailure,publicationAttempted,controllerBinding,attachmentAliases,
       resultRef: validModelResult(state.events,{outcome,observations,dispatchCertainty:certainty,resultRef}) ? resultRef : undefined,
       declaredResult: outcome.terminal === 'completed' ? declaredResult : undefined,
       observations: certainty === 'not_sent' ? observations.filter(item => !item.summary) : observations,
@@ -2643,6 +2730,21 @@ export function createOrchestrator(deps) {
       event.kind === 'controller.invalid_proposal' || event.kind === 'controller.responded' || event.kind === 'operation.continued');
     if (lastCorrection?.kind === 'controller.invalid_proposal') correction = lastCorrection.reason;
     while (!stop.aborted) {
+      const cleanup = stoppedControllerCleanup.get(operationId);
+      let remainingTimeout = execution.invocationTimeoutMs;
+      if (cleanup) {
+        const startedWaiting = clock.monotonicNow();
+        const waiting = Promise.withResolvers();
+        const endWait = () => waiting.resolve(undefined);
+        const clearWait = schedule(Math.min(execution.invocationTimeoutMs ?? 2_000,2_000),endWait);
+        stop.addEventListener('abort',endWait,{once:true});
+        try { await Promise.race([cleanup,waiting.promise]); }
+        finally {
+          clearWait();
+          stop.removeEventListener('abort',endWait);
+        }
+        if (remainingTimeout !== null) remainingTimeout = Math.max(0,remainingTimeout - (clock.monotonicNow() - startedWaiting));
+      }
       const reserved = await reserve(operationId, stop);
       if (!reserved.attemptId) return reserved.state;
       const attemptId = reserved.attemptId;
@@ -2651,7 +2753,8 @@ export function createOrchestrator(deps) {
       let selection;
       /** @type {Promise<boolean>[]} */
       let settleCancellation = [];
-      const response = await invoke(reserved.state, attemptId, stop, execution, correction, undefined, undefined, lookups)
+      const response = await invoke(reserved.state, attemptId, stop, remainingTimeout === execution.invocationTimeoutMs
+        ? execution : {...execution,invocationTimeoutMs:remainingTimeout}, correction, undefined, undefined, lookups)
         .catch(error => {
           releaseAttempt(attemptId);
           throw error;
@@ -2660,7 +2763,14 @@ export function createOrchestrator(deps) {
         const current=await inspect(operationId);
         const stale=stop.aborted||current.generation!==reserved.state.generation;
         const stopController=!stale&&current.status==='active'&&response.outcome.terminal!=='completed';
-        let state=await transition(current,{...ordinaryReceipt(current,response),...(!stale && response.outcome.terminal === 'completed' && response.certainty === 'sent' && response.controllerBinding &&
+        const cancellation = current.events.findLast(event => event.kind === 'operation.cancelled');
+        const stoppedBinding = current.generation === reserved.state.generation && current.status === 'cancelled' &&
+          cancellation?.kind === 'operation.cancelled' && cancellation.preserveControllerSession === true &&
+          userStops.has(stop) && (response.outcome.diagnostics[0]?.code === 'CANCELLED' ||
+            (response.outcome.terminal === 'completed' && response.certainty === 'sent'));
+        const keepBinding = response.controllerBinding && (stoppedBinding ||
+          (!stale && response.outcome.terminal === 'completed' && response.certainty === 'sent'));
+        let state=await transition(current,{...ordinaryReceipt(current,response),...(keepBinding &&
           {controllerBinding:response.controllerBinding}),...(stopController&&{controllerStop:/** @type {const} */(true)})});
         if (!stale && state.status === 'active' && response.outcome.terminal !== 'completed') {
           state = await technicalWait(state, {
@@ -2699,6 +2809,8 @@ export function createOrchestrator(deps) {
           const refs = evidenceRefs(state.request.requestId, state.events);
           const scope = scopedEvidenceAliases(response.observations, response.outcome.outputRefs, refs);
           const { resolve } = scope;
+          const changedAttachmentAlias = response.attachmentAliases &&
+            [...response.attachmentAliases].some(([ref, bound]) => resolve(ref) !== bound);
           const value = {
             ...parsed.value,
             additions: parsed.value.additions.map(action => {
@@ -2726,6 +2838,9 @@ export function createOrchestrator(deps) {
           } else if (value.acceptedActionIds?.some(id => !state.attempts.some(attempt =>
             attempt.actionId === id && attempt.status === 'terminal' && attempt.attemptId !== attempt.actionId))) {
             correction = { code: 'INVALID_PROPOSAL', path: '$.acceptedActionIds', expected: 'ids of terminal actions' };
+          } else if (changedAttachmentAlias) {
+            correction = {code:'INVALID_PROPOSAL', path:'$.additions',
+              expected:'a currently available canonical reference for a selection whose live identity changed'};
           } else if (scope.ambiguous) {
             correction = { code: 'INVALID_PROPOSAL', path: '$', expected: 'explicit internal references for ambiguous evidence names' };
           } else if (evidenceError) {

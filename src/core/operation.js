@@ -35,6 +35,7 @@ import { admitPublication, evidenceRefs } from './finding.js';
  *   {kind: 'attempt.dispatched', attemptId: string, route?: DispatchRoute} |
  *   {kind: 'attempt.cancel_requested', attemptId: string, source: CancellationSource} |
  *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true, statusLookup?: true, controllerStop?: true, controllerBinding?: string} |
+ *   {kind:'controller.released',attemptId:string,controllerBinding:string} |
  *   {kind:'findings.published',attemptId:string,findings:readonly Finding[],observations?:readonly Observation[]} |
  *   {kind: 'controller.responded', decision: Decision, attemptId?: string, admissions?: readonly Admission[]} |
  *   {kind: 'controller.invalid_proposal', attemptId: string, decisionId?: string, reason: FieldError,
@@ -45,7 +46,7 @@ import { admitPublication, evidenceRefs } from './finding.js';
  *   {kind: 'operation.continued', input: ReturnType<typeof import('./contracts.js').followup>, trusted?: ResumeAuthority} |
  *   {kind: 'operation.recovered', trusted: ResumeAuthority} |
  *   {kind: 'operation.finished', assessment: Assessment, sourceDecisionId?: string} |
- *   {kind: 'operation.cancelled', source: CancellationSource}
+ *   {kind: 'operation.cancelled', source: CancellationSource, preserveControllerSession?: true}
  * )} Event
  * @typedef {{kind: 'cancel', attemptId: string, source: CancellationSource}} Intent
  * @typedef {{kind: 'applied', state: Operation, diagnostic: DiagnosticEvent, intents: Intent[]} |
@@ -331,14 +332,37 @@ export function validOutcomeOrigin(prior,event){
   return true;
 }
 
-/** @param {Attempt} attempt @param {Extract<Event, {kind:'attempt.outcome'}>} event @param {number} generation */
-export function validControllerBinding(attempt, event, generation) {
-  return typeof event.controllerBinding === 'string' && event.controllerBinding.length > 0 &&
+/** @param {Attempt} attempt @param {Extract<Event, {kind:'attempt.outcome'}>} event @param {number} generation @param {boolean} [preserveAfterStop] */
+export function validControllerBinding(attempt, event, generation, preserveAfterStop = false) {
+  return typeof event.controllerBinding === 'string' && event.controllerBinding.trim().length > 0 &&
     Buffer.byteLength(event.controllerBinding) <= 4096 &&
     attempt.actionId === attempt.attemptId && attempt.status === 'dispatched' &&
-    attempt.generation === generation && !attempt.cancellation &&
-    event.dispatchCertainty === 'sent' && event.outcome.terminal === 'completed' &&
-    !event.late && !event.statusLookup && !event.controllerStop;
+    attempt.generation === generation && !event.late && !event.statusLookup && !event.controllerStop &&
+    (!attempt.cancellation || preserveAfterStop &&
+      (attempt.cancellation === 'client' || attempt.cancellation === 'user')) &&
+    ((event.dispatchCertainty === 'sent' && event.outcome.terminal === 'completed') ||
+      (preserveAfterStop && attempt.cancellation &&
+        (event.outcome.terminal === 'cancelled' || event.outcome.terminal === 'unknown') &&
+        event.outcome.diagnostics[0]?.code === 'CANCELLED'));
+}
+
+/** @param {Attempt|undefined} attempt @param {Extract<Event,{kind:'controller.released'}>} event @param {readonly Event[]} events @param {number} [end] */
+export function validControllerRelease(attempt, event, events, end = events.length) {
+  if (!attempt || attempt.attemptId !== attempt.actionId || attempt.dispatchedAt === undefined ||
+      !attempt.route || (attempt.cancellation !== 'client' && attempt.cancellation !== 'user') ||
+      typeof event.controllerBinding !== 'string' || !event.controllerBinding.trim() ||
+      Buffer.byteLength(event.controllerBinding) > 4096) return false;
+  let dispatched = false;
+  for (let index = 0; index < end; index++) {
+    const item = events[index];
+    if (item.kind === 'attempt.dispatched' && item.attemptId === attempt.attemptId) dispatched = true;
+    if (!dispatched) continue;
+    if (item.kind === 'operation.continued' || item.kind === 'operation.recovered') return false;
+    if (item.kind === 'operation.cancelled') {
+      return item.preserveControllerSession === true && item.source === attempt.cancellation;
+    }
+  }
+  return false;
 }
 
 /** Shared technical classification of a report against its actual prior Attempt.
@@ -410,6 +434,7 @@ export function journalReasonCode(event) {
     case 'operation.cancelled': return 'CANCELLED';
     case 'attempt.outcome': return event.outcome.diagnostics[0]?.code ?? event.outcome.terminal.toUpperCase();
     case 'controller.responded': return 'ACCEPTED';
+    case 'controller.released': return 'CONTROLLER_SESSION_RELEASED';
     case 'findings.published': return 'FINDINGS_RECORDED';
     case 'controller.invalid_proposal': return event.reason.code;
     case 'action.rejected':
@@ -638,6 +663,14 @@ export function applyEvent(state, event, finalSourceCandidate) {
       if (attempt.cancellation || attempt.status === 'terminal') return duplicate;
       return apply(updateAttempt({ ...attempt, cancellation: event.source }), 'CANCELLED',
         attempt.status === 'dispatched' ? [{ kind: 'cancel', attemptId: attempt.attemptId, source: event.source }] : []);
+    case 'controller.released': {
+      const recorded = state.events.find(item => item.kind === 'controller.released' && item.attemptId === event.attemptId);
+      if (recorded?.kind === 'controller.released') {
+        return recorded.controllerBinding === event.controllerBinding ? duplicate : reject('IDENTITY_CONFLICT');
+      }
+      return validControllerRelease(attempt,event,state.events)
+        ? apply({}, 'CONTROLLER_SESSION_RELEASED') : reject('INVALID_PROPOSAL');
+    }
     case 'attempt.outcome': {
       if (!attempt || !validOutcomeOrigin(attempt,event) || !validRegisteredObservationRefs(state.events,event) || !validModelResult(state.events,event)) return reject('INVALID_PROPOSAL');
       if (attempt.status === 'terminal') {
@@ -647,7 +680,8 @@ export function applyEvent(state, event, finalSourceCandidate) {
           item.resultRef===event.resultRef && item.statusLookup===event.statusLookup && item.controllerStop===event.controllerStop && item.controllerBinding===event.controllerBinding);
         if (recorded) return duplicate;
       }
-      if (event.controllerBinding !== undefined && !validControllerBinding(attempt,event,state.generation)) return reject('INVALID_PROPOSAL');
+      if (event.controllerBinding !== undefined && !validControllerBinding(attempt,event,state.generation,state.status === 'cancelled' &&
+        state.events.findLast(item => item.kind === 'operation.cancelled')?.preserveControllerSession === true)) return reject('INVALID_PROPOSAL');
       const report=classifyOutcomeReport(attempt,event,state.status==='cancelled',state.generation);
       if(report.kind==='duplicate')return duplicate;
       if(report.kind!=='resolved')return apply({},report.reasonCode,[],report.eventName);
@@ -727,6 +761,7 @@ export function applyEvent(state, event, finalSourceCandidate) {
       if (state.attempts.some(item => item.status !== 'terminal')) return reject('INVALID_PROPOSAL');
       return apply({ status: 'finished', assessment: event.assessment }, 'ASSESSMENT_RECORDED');
     case 'operation.cancelled': {
+      if (event.preserveControllerSession && event.source !== 'user' && event.source !== 'client') return reject('INVALID_PROPOSAL');
       if (state.status === 'cancelled') return duplicate;
       if (state.status === 'finished') return reject('INVALID_PROPOSAL');
       /** @type {Intent[]} */

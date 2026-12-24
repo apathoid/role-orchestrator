@@ -101,6 +101,8 @@ agent()
     if (scenario === 'c36-continuity-operation' && params.mcpServers[0]) {
       mcpUrl = params.mcpServers[0].url;
       await writeFile('first-mcp',mcpUrl);
+      const blocked = await continuityRpc(mcpUrl,'tools/call',{name:'context_list',arguments:{}});
+      assert.equal(blocked.error?.code,-32000);
     }
     if(scenario.startsWith('c33r1-')){
       await writeFile('c33r1-session.json',JSON.stringify(params.mcpServers));
@@ -979,6 +981,16 @@ agent()
       const declaration=JSON.stringify({finalAssessment:{overall:'complete',answer}});
       await message(undefined,declaration.slice(0,-4));
       await message(undefined,declaration.slice(-4));
+      return {stopReason:'end_turn'};
+    }
+    if (scenario === 'c36r3-rejected-capture' || scenario === 'c36r3-valid-capture') {
+      const emit = (toolCallId,size) => client.notify(c.session.update,{sessionId,update:{
+        sessionUpdate:'tool_call',toolCallId,title:'Fixture capture',status:'completed',
+        rawOutput:'x'.repeat(size),
+      }});
+      await emit('known-large',500000);
+      await emit(scenario === 'c36r3-rejected-capture' ? ' ' : 'accepted-large',400000);
+      await message('final',JSON.stringify({finalAssessment:{overall:'complete',answer:'Independent result'}}));
       return {stopReason:'end_turn'};
     }
     if (['c36-hybrid-capture','c36r2-protected-window'].includes(scenario)) {

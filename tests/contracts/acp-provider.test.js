@@ -1224,6 +1224,32 @@ test('C36.1 ACP FIFO preserves canonical addresses, published bodies and indepen
     }finally{await api.close();}
   }));
 
+for (const accepted of [false,true]) {
+  test('C36R3-T14 ACP capture changes the FIFO only on receiver acceptance: '+accepted,linux,()=>
+    withOwnedRun('C36R3-capture',async cwd=>{
+      const scenario = accepted ? 'c36r3-valid-capture' : 'c36r3-rejected-capture';
+      const {api}=setup({provider:provider(cwd,scenario,{controllerIntent:'text'}),
+        profile,maxInvocations:1,invocationTimeoutMs:null});
+      try {
+        const state=await(await api.submit(request({workspaceContext:{cwd}}))).completion;
+        assert.equal(state.assessment?.answer,'Independent result');
+        const saved=state.events.flatMap(event=>event.observations??[]);
+        const original=saved.find(item=>item.native?.nativeToolCallId==='known-large');
+        assert.ok(original);
+        if (accepted) {
+          assert.equal(original.captureState,'evicted');
+          assert.ok(saved.find(item=>item.native?.nativeToolCallId==='accepted-large')?.value);
+        } else {
+          assert.ok(original.value?.json.includes('x'.repeat(500000)), 'Earlier accepted payload was lost');
+        }
+        const coverage=saved.find(item=>item.value?.kind==='native_capture_coverage').value;
+        assert.equal(coverage.observedToolUpdates,2);
+        assert.equal(coverage.evictedUpdates,accepted?1:0);
+        assert.equal(coverage.omittedDescriptors,accepted?0:1);
+      } finally {await api.close();}
+    }));
+}
+
 test('C36R2 F04 ACP impossible bodies preserve the protected FIFO window',linux,()=>
   withOwnedRun('C36R2-capture',async cwd=>{
     const endpoint=provider(cwd,'c36r2-protected-window',{mcpBridge:true,controllerIntent:'text'});

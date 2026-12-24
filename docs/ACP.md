@@ -41,6 +41,8 @@ A close acknowledgement refers to the current local attachment and its execution
 
 Ordinary `session/cancel` uses the existing exact-Turn admission signal as well as correlated cancellation. If no Operation has been accepted, normal early Stop returns `stopReason: cancelled` without fabricating a cancellation event; real storage or identity failures remain errors. Concurrent durable acceptance is retained and cancelled without provider dispatch. The attachment itself remains available for another prompt without load. The SDK request-abort response semantics and runtime disconnect scope are unchanged.
 
+An addressed Stop ends the current work and retires its permissions and pending Controller proposals. A later prompt in the same Operation may reuse a compatible native Controller session after confirmed release. A detached Controller can remain eligible when Stop interrupts a Worker. The follow-up presents the new input once. The stopped input remains available for explicit historical selection.
+
 If load discovers that its attachment closed during settings or membership discovery, it must not start a new journal normalization. A journal publication that already started can finish, without rollback of authoritative facts. Existing replay abort and attachment-identity checks fence stale presentation and skill advertisements. No new persisted lifecycle fields or provider calls.
 
 ### Stale cancellation and final response integrity (C30-R9.2)

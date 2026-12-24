@@ -1,5 +1,14 @@
 # Current engineering status
 
+## C36-R3 v2 engineering verification
+
+- Implementation baseline `f193e1f708917f7dd70c731b3d283201789c5b16`. The unchanged external suite produced 8 PASS, 14 FAIL, 0 SKIP on Node.js 24.21.0. The integrated worktree subsequently produced 22 PASS, 0 FAIL, 0 SKIP with actual local CLI and loopback available.
+- The focused admission and attachment suite passed 11/11. At the last synchronous launch callback, deadline and revocation produced zero CLI stdin bytes or ACP prompts and preserved the exact reason.
+- The new outer ACP test on an exact baseline archive passed its normal continuation control and reproduced both Stop failures. The stopped Controller and stopped Worker paths each created a fresh Controller session on the follow-up. The candidate passed all three and resumed the existing session in both Stop cases. These checks use a test SDK peer and LocalStateStore.
+- The extended outer ACP group reproduced a separate failure at end-turn followed by Stop during close. The outcome preserves the actual completed native response and the Operation rejects its cancelled turn Decision. After the fix, the addressed Stop tests passed in six modes, including restart with confirmed close, restart with rejected close and Stop while native close was held. C15 renderer parity passed after excluding the new invocation-scoped callbacks from value equality.
+- Independent integrated review identified a second continuity gap before any native session request. The new T34 test failed on the exact R2 archive and passed on the candidate: two Stops during SDK initialization sent zero prompts, then the follow-up resumed the original detached session. The focused ACP run passed 25/25 on Node 24.21.0. Two ProviderPort tests cover late release beyond the local cleanup grace, cancellation of the waiting follow-up, neighbor progress and exact journal snapshot decoding. Native late release and Store fault injection remain open.
+- Candidate changes and evidence remain worktree-scoped. Full regression, the remaining lifecycle combinations, independent integrated review, resource comparisons, native acceptance and exact-SHA remote workflows are pending.
+
 ## C36-R2 engineering verification
 
 - Started on clean `ea1c7c7ff572d92db77d5a55e15fdbda9c9c463a`. Node 24.21.0 ran the unchanged attached diagnostic with `node --test --test-isolation=none`: 9 PASS, 8 FAIL, 0 SKIP (exit 1).
@@ -7,7 +16,7 @@
 - Independent review of `cb7232066191b41880fd0b9b7261e1042a16763c` passed 19/19 R2 Application tests and reproduced two false handoff refusals. The first context item was charged for a separator at an exact 104-byte limit. The omission-only representation was likewise refused at its 132-byte minimum. Both stock tests failed on the archived review SHA and passed after accounting for actual JSON array separators. The R2 Application and handoff focus passed 26/26. T29 combines a published summary and its source, eviction and corrected selection, then verifies the durable identities after reopening LocalStateStore.
 - The T27 string-collision ACP test failed on the archived baseline because the explicit reread lost the original text. On the follow-up the SDK peer saw the original and both native blocks on the first and third turns, with neither on the second. The standalone control and collision case passed 2/2.
 - The matched protected-window scenario is runnable with `node scripts/c36r2-capture-comparison.mjs` on Linux. With the same current fixture and one warmup per revision, the first A/B/B/A measurement lost a known small body in both baseline samples and preserved it in both candidate samples. The baseline aborted its preservation checks early. Sampled Host RSS and CPU describe this particular workload; peer resources, physical I/O and equal-completed-work timing remain UNVERIFIED.
-- The [R2 verification map](../../tests/ACCEPTANCE_MATRIX.md#c36-r2-verification) records the remaining compound cases. The exact final push and the five remote workflow conclusions require an approved source transfer. No workflow was run locally.
+- The [R2 verification map](../../tests/ACCEPTANCE_MATRIX.md#c36-r2-verification) records the remaining compound cases. GitHub reports five successful push workflows on exact R2 SHA `f193e1f7`: Static 51552155942, Regression 51552155903, Comparative 51552155885, Resources 51552156016 and Distribution 51552155894. No workflow was run locally.
 
 ## C36-R1 engineering verification
 

@@ -25,7 +25,7 @@ Prepare a unique literal requirement, an independently checkable answer and a se
 | N36-02 | Request multiple Controller turns within one Operation | Correlate distinct Invocations and processes with one compatible native binding. Count repeated payloads. |
 | N36-03 | Send a follow-up in the same ACP chat | Verify intended Operation continuation, new content once and eligible native reuse. |
 | N36-04 | Close and reopen Zed and restart RO, then continue | Distinguish client replay, Operation restore and provider resume. No duplicate progress, tool effects or grants. |
-| N36-05 | Stop active work and submit an ordinary follow-up | Same Operation where applicable, old authority withdrawn, no overlapping native owner or resurrected Worker. |
+| N36-05 | Stop active Controller or Worker work and submit an ordinary follow-up | Same Operation where applicable, confirmed release and reuse when supported, old authority withdrawn, no overlapping native owner or resurrected Worker. R3 v2 requires a separate installed-provider trace of reuse and exact recall. |
 | N36-06 | Change to another supported model in OpenCode | Check actual model, effort, mode, permissions and tools. Report compatible reuse or explicit limitation. |
 | N36-07 | Change to an incompatible provider and back | Check fresh binding and preserved RO history. No stale branch revival. |
 | N36-08 | Remove only a disposable saved session using supported controls | Observe a safe pre-send fallback and retained Operation, without repeated effects. |

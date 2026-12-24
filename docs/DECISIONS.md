@@ -368,3 +368,10 @@ For an interruption after an accepted Decision, keep the existing lifecycle sema
 The accepted turn and its response events come from the Operation journal. The confirmed association belongs to the existing session journal and is written only on an explicit exact retry when there is one proved candidate. A later input seals its predecessor. Otherwise use the existing scoped writer without maintenance to exclude a competing producer while confirming the binding. A confirmed ID missing entirely from the already-read Operation permits one addressed reread. A visible journal rename is weaker than an acknowledged binding. Delivery and human visibility remain separate facts.
 
 Load stays passive and technical resume retains its management semantics. Confirming from load or resume would change their guarantees. Selecting the first or last event after multiple transitions could invent the original response. Waiting or polling for a producer would change duplicate admission semantics. This resolves the explicit-redelivery parts of R6 A1/A5. A2/A3 and any stronger delivery acknowledgement remain open.
+
+
+## Addressed Stop and native Controller ownership
+
+An addressed Stop cancels work while preserving the option to reuse a compatible native Controller session. The existing operation journal records Stop provenance and the binding of the releasing Controller attempt. A completed native prompt and an interrupted prompt keep their separate outcome and effect states.
+
+The ACP adapter issues a release receipt only after correlated native release and owned-process cleanup. RO selects the latest compatible attempt under current authority. Closing the client attachment, accepting a fresh follow-up or restarting the Host cannot supply a release receipt. Unconditional reuse risks overlapping owners. Unconditional reset discards available native context after a confirmed release.

@@ -2,7 +2,7 @@ import { admitFindings, admitPublication, eventFindings, evidenceRefs, findingRe
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, acceptedAssessmentSource } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, validControllerRelease, acceptedAssessmentSource } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, Operation} from './operation.js' */
@@ -94,6 +94,7 @@ const event = tagged('kind', {
     controllerBinding: optional(id),
     controllerStop:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
   }),
+  'controller.released': record({...eventFields,kind:oneOf('controller.released'),attemptId:id,controllerBinding:id}),
   'findings.published':record({...eventFields,kind:oneOf('findings.published'),attemptId:id,findings,observations:optional(arrayOf(contextItem))}),
   'controller.responded': record({
     ...eventFields, kind: oneOf('controller.responded'), decision, attemptId: optional(id), admissions: optional(arrayOf(admission)),
@@ -121,7 +122,7 @@ const event = tagged('kind', {
   'operation.continued': record({ ...eventFields, kind: oneOf('operation.continued'), input: followup, trusted: optional(trusted) }),
   'operation.recovered': record({ ...eventFields, kind: oneOf('operation.recovered'), trusted }),
   'operation.finished': record({ ...eventFields, kind: oneOf('operation.finished'), assessment, sourceDecisionId: optional(id) }),
-  'operation.cancelled': record({ ...eventFields, kind: oneOf('operation.cancelled'), source: cancellation }),
+  'operation.cancelled': record({ ...eventFields, kind: oneOf('operation.cancelled'), source: cancellation, preserveControllerSession: optional((input,path)=>input===true?/** @type {const} */ (true):invalid(path,'true')) }),
 });
 const operation = record({
   schemaVersion: version, operationId: id, request, generation: count, revision: count,
@@ -195,15 +196,23 @@ function validateSnapshot(value,path,onOutcome) {
   const acceptedActions = new Map(value.events.flatMap(item => item.kind === 'controller.responded'
     ? (item.admissions ?? []).flatMap(admission => admission.kind === 'accepted'
       ? [[admission.action.actionId, admission.action]] : []) : []));
+  let preserveAfterStop = false;
+  const releasedControllers = new Set();
   for (const [index, item] of value.events.entries()) {
     const at = path + '.events[' + index + ']';
     if (item.operationId !== value.operationId) invalid(at + '.operationId', 'the enclosing operation id');
     if (events.has(item.eventId)) invalid(at + '.eventId', 'a unique event id');
     events.add(item.eventId);
+    if (item.kind === 'controller.released') {
+      if (releasedControllers.has(item.attemptId) || !validControllerRelease(ledger.get(item.attemptId),item,value.events,index)) {
+        invalid(at+'.controllerBinding','one acknowledged release for the addressed Controller Stop');
+      }
+      releasedControllers.add(item.attemptId);
+    }
     if (item.kind === 'attempt.outcome') {
       const boundAttempt = ledger.get(item.outcome.attemptId);
-      if (item.controllerBinding !== undefined && (!boundAttempt || !validControllerBinding(boundAttempt,item,generation))) {
-        invalid(at+'.controllerBinding','a completed detached Controller binding');
+      if (item.controllerBinding !== undefined && (!boundAttempt || !validControllerBinding(boundAttempt,item,generation,cancelled && preserveAfterStop))) {
+        invalid(at+'.controllerBinding','a detached Controller binding for a completed attempt or confirmed user Stop');
       }
       if (!validRegisteredObservationRefs(value.events,item,index)) invalid(at+'.registeredObservationRefs','unique previously published observations of this attempt');
       if (!validModelResult(value.events,item,index)) invalid(at+'.resultRef','a correlated model result in this attempt');
@@ -247,6 +256,9 @@ function validateSnapshot(value,path,onOutcome) {
     }
     const batch = item.kind==='findings.published'?undefined:eventFindings(item);
     if(item.kind==='operation.cancelled'){
+      if(item.preserveControllerSession && item.source!=='client' && item.source!=='user')
+        invalid(at+'.preserveControllerSession','an addressed user Stop');
+      preserveAfterStop = item.preserveControllerSession === true;
       cancelled=true;cancellationGeneration=generation;
       lifecycleStatus='cancelled';lifecycleWaiting=undefined;lifecycleCancellation=item.source;
       for(const actionId of priorAdmissions.keys())operationWithdrawnActions.add(actionId);

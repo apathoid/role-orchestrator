@@ -110,8 +110,16 @@ export async function attachmentBlocks(invocation, capabilities, resolve, signal
     /** @type {PromiseWithResolvers<never>} */
     const stopped = Promise.withResolvers();
     const listener = addAbortListener(signal, () => stopped.reject(signal.reason));
-    const block = await Promise.race([stopped.promise, Promise.resolve().then(() => resolve(attachment, signal))])
-      .finally(() => listener[Symbol.dispose]());
+    let block;
+    try {
+      block = await Promise.race([stopped.promise, Promise.resolve().then(() => resolve(attachment, signal))]);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      onFailure?.({ref:attachment.ref,cause:'payload_unavailable'});
+      return undefined;
+    } finally {
+      listener[Symbol.dispose]();
+    }
     if (!block || (image ? block.type !== 'image' || block.mimeType !== attachment.mediaType :
       block.type !== 'resource_link' && (block.type !== 'resource' || !capabilities?.promptCapabilities?.embeddedContext))) {
       onFailure?.({ref:attachment.ref,cause:!block?'payload_unavailable':!image&&block.type==='resource'&&!capabilities?.promptCapabilities?.embeddedContext?'resource_transport_unavailable':'user_content_not_deliverable'});
@@ -174,7 +182,13 @@ export async function renderContentAttachment(item,read,capabilities,signal,onFa
     const {mimeType:_mime,...opaque}=meta;
     return /** @type {ContentBlock} */ ({...opaque,type:'resource_link',uri:item.uri,...(!item.mimeTypeOmitted&&{mimeType:item.mediaType}),name:typeof meta.name==='string'?meta.name:item.uri});
   }
-  const bytes=await read?.(item.ref);
+  let bytes;
+  try { bytes=await read?.(item.ref); }
+  catch(error) {
+    if(signal.aborted)throw error;
+    onFailure?.({ref:item.ref,cause:'payload_unavailable'});
+    return;
+  }
   signal.throwIfAborted();
   if(!bytes){onFailure?.({ref:item.ref,cause:'payload_unavailable'});return;}
   if(item.kind==='image'||item.kind==='audio'){

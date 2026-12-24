@@ -66,6 +66,8 @@ jobs:
         run: nix develop --no-update-lock-file --command node --expose-gc scripts/c36-continuity-comparison.mjs 1 10
       - name: C36-R2 matched restored ACP wire comparison against R1
         run: nix develop --no-update-lock-file --command node --expose-gc scripts/c36-continuity-comparison.mjs --r2 1 10
+      - name: C36-R3 matched restored ACP wire comparison against R2
+        run: nix develop --no-update-lock-file --command node --expose-gc scripts/c36-continuity-comparison.mjs --r3 1 10
       - name: C36-R1 Controller preparation, Worker reports and Catalog presentation
         run: nix develop --no-update-lock-file --command node --test tests/integration/c36r1-application.test.js tests/integration/c36r1-controller-selection.test.js tests/integration/c36-incremental-results.test.js
       - name: Verify committed lock files unchanged

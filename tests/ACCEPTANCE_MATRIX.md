@@ -1606,3 +1606,22 @@ R2 starts at `ea1c7c7ff572d92db77d5a55e15fdbda9c9c463a`. The unchanged supplied 
 | C36R2-T29–T31 | The T29 Application regression combines protected publication, rotation, corrected preflight, final evidence selection and LocalStateStore reopen. The individual admission and selection boundaries are covered above. | MCP proposal replacement in the T29 sequence and the combined T30–T31 lifecycle sequences remain UNVERIFIED. |
 | C36R2-T32–T33 | Matched restored ACP wire comparison wired into Comparative checks. [Protected-window comparison](../scripts/c36r2-capture-comparison.mjs) reproduces baseline loss and samples Host RSS and CPU. | Full resource and quality workload matrix UNVERIFIED. |
 | C36R2-T34–T36 | Focused Application and actual SDK tests, recorded in [engineering status](../docs/roadmap/STATUS.md#c36-r2-engineering-verification). | Independent review reproduced both T22 failures and the follow-up passes their stock regressions. Final SHA CI and complete native acceptance remain UNVERIFIED. |
+
+## C36-R3 v2 verification
+
+The R3 v2 baseline is `f193e1f708917f7dd70c731b3d283201789c5b16`. The supplied diagnostic covers F01–F06. Its 22 cases are auxiliary evidence to the SDK and Application tests.
+
+| Criteria | Recorded boundary | Remaining verification |
+|---|---|---|
+| C36R3-T01–T04 | Baseline diagnostic 8 PASS / 14 FAIL, initial integrated candidate 22 PASS / 0 FAIL. Actual CLI and SDK controls check the final callback and zero prompt delivery on deadline and revoke. R2 pins the monotonic deadline boundary. | Full cross-transport clock matrix UNVERIFIED. |
+| C36R3-T05–T07 | Pre-send admission and existing restore cancellation controls. Native cancellation during active Controller and Worker prompts is exercised with an SDK peer. | Compound adjacent Worker, late reply and cause-precedence cases UNVERIFIED. |
+| C36R3-T08–T13 | Stock loopback MCP covers positive Worker selection, rotation refusal with a precise reason, and replacement by canonical ref. The Worker receives the exact selected body and zero colliding attachments. R2 stock tests exercise original text and attachment transport. | Broader scoped read surfaces and reopened-store collision cases UNVERIFIED. |
+| C36R3-T14–T17 | Stock ACP SDK rejection preserves a previously accepted body. The valid-update control evicts it and records FIFO coverage. The protected-window case retains its earlier SDK coverage. | Simultaneous exact bounds and uncertain publication combinations UNVERIFIED. |
+| C36R3-T18–T19 | Attachment resolver tests record the affected ref and cover cancellation with a late rejection. | Complete provider-wire and mixed blocking causes UNVERIFIED. |
+| C36R3-T20–T25 | Existing SDK continuation and independent scope controls plus the R3 outer ACP Stop tests. | Full compound cases and installed-provider R3 acceptance UNVERIFIED. |
+| C36R3-T26–T30 | See [R3 engineering status](../docs/roadmap/STATUS.md#c36-r3-v2-engineering-verification) for commands and revision-scoped evidence. | Final integrated results and complete resource coverage pending. |
+| C36R3-T31, T33, T37, T41 | [Outer ACP SDK tests](integration/host-acp.test.js) exercise active Controller Stop, active Worker Stop, Stop with acknowledged close after end-turn, and reopen after both acknowledged and refused close. | Pending proposal combined with Stop and all restart/recovery permutations UNVERIFIED. |
+| C36R3-T34 | Outer ACP SDK test stops two consecutive Controller attempts during initialization. Both attempts send zero prompts and the third turn resumes the original session. Exact R2 starts a fresh session in the same test. | Remaining local dispatch and provider-contact interleavings UNVERIFIED. |
+| C36R3-T32, T35–T36, T39, T42–T45 | Existing cancellation, replay and recovery controls apply to their tested boundaries. | Dedicated R3 phase, race, Store failure, stale-stop and context-cost combinations UNVERIFIED. |
+| C36R3-T38, T40 | Controlled ProviderPort release after local grace, unrelated progress, cancellable waiting and one correlated receipt with unchanged old outcome. | Native late close, stale route permutations and Store faults UNVERIFIED. |
+| C36R3-T46 | Installed-provider Stop and restart are tracked in [native acceptance](../docs/roadmap/NATIVE_ACCEPTANCE.md#c36-native-acceptance). | Integrated R3 evidence UNVERIFIED. |

@@ -69,7 +69,10 @@ export function createCodexProvider({ providerId, configuration, environment = p
       state.invoked = true;
       state.attemptId = request.attemptId;
       request = { ...request, signal: AbortSignal.any([request.signal, state.stop.signal]) };
-      if (request.signal.aborted) return unstartedCodexResult(request.attemptId, 'CANCELLED');
+      const dispatchRefusal = () => request.dispatchRefusal?.() ??
+        ((request.signal.aborted || (!request.dispatchRefusal && request.isActive?.() === false)) ? 'CANCELLED' : undefined);
+      const initialRefusal = dispatchRefusal();
+      if (initialRefusal) return unstartedCodexResult(request.attemptId, initialRefusal);
       if(request.reasoning?.mode==='selectable'&&!supportsCodexReasoningBinding(configuration)){
         const result=unstartedCodexResult(request.attemptId,'CAPABILITY_UNAVAILABLE');
         result.outcome.diagnostics[0].ref=observe({ref:'codex-reasoning-binding',kind:'host_transport',sourceId:request.attemptId,completeness:'complete',value:{reason:'unsupported_explicit_binding'}});
@@ -100,11 +103,11 @@ export function createCodexProvider({ providerId, configuration, environment = p
         if (bridgeEnabled && (request.contextAccess || request.evidenceAccess || request.publishFindings || request.externalTools)) {
           mcp = await (state.bridgeStartup = startMcpBridge({ ...request, controllerDelivery }));
         }
-        if (request.signal.aborted) return unstartedCodexResult(request.attemptId, 'CANCELLED');
+        const preparationRefusal = dispatchRefusal();
+        if (preparationRefusal) return unstartedCodexResult(request.attemptId, preparationRefusal);
         const preparationStarted=performance.now();
         /** @type {Record<string,number>} */
         let componentSizes={};
-        if (request.isActive?.() === false) return unstartedCodexResult(request.attemptId, 'CANCELLED');
         const context = request.prepareContext?.() ?? request.context;
         const promptedRequest = {...request, context, controllerDelivery: /** @type {'intent_text' | undefined} */ (controllerDelivery)};
         const prompt = renderCodexPrompt(promptedRequest, interactiveApprovalDetail, Boolean(mcp?.contextListToolName),
@@ -114,9 +117,10 @@ export function createCodexProvider({ providerId, configuration, environment = p
           model: state.profile.model, cwd: request.workspaceContext?.cwd, prompt, mcpUrl: mcp?.url,
           reasoning: request.reasoning,
         }, environment);
-        if (request.isActive?.() === false) return unstartedCodexResult(request.attemptId, 'CANCELLED');
         const sendStarted=performance.now();
         reportPrompt(promptReporter,request,'launch_attempted',{transport:'codex-cli'});
+        const launchRefusal = dispatchRefusal();
+        if (launchRefusal) return unstartedCodexResult(request.attemptId, launchRefusal);
         const process = startCodexProcess(launch, { timeoutMs: null, signal: request.signal,
           onFrame: activity ? event => {
             if (request.signal.aborted || !['item.started', 'item.updated', 'item.completed'].includes(event.type)) return;
@@ -144,8 +148,9 @@ export function createCodexProvider({ providerId, configuration, environment = p
         }
         return result;
       } catch (error) {
-        if (request.signal.aborted) return unstartedCodexResult(request.attemptId, 'CANCELLED');
         if (state.process) throw error;
+        const refusal = dispatchRefusal();
+        if (refusal) return unstartedCodexResult(request.attemptId, refusal);
         const result = unstartedCodexResult(request.attemptId, 'PROVIDER_START_FAILED');
         const ref = observe({ ref: 'codex-launch', kind: 'host_transport', sourceId: request.attemptId,
           completeness: 'complete', value: { message: error instanceof TypeError ? error.message : 'MCP or process startup failed.' } });

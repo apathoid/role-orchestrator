@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, fork } from 'node:child_process';
 import { getEventListeners, once } from 'node:events';
-import { mkdir, readdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile, rm, watch } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readDescriptor } from '../../src/hosts/local-control.js';
@@ -5444,4 +5444,119 @@ test('C35-R8 session/load renders accepted user payload while its writer closes'
       await Promise.all(links.map(({host})=>host.drain()));
       await runtime.close();
     }
+  }));
+
+for (const [stop, closeMode, restart] of [
+  ['none','normal',false], ['controller','normal',false], ['worker','normal',false],
+  ['controller','normal',true], ['controller','reject',true], ['close','hold',false],
+]) {
+  test('C36R3-T31/T33/T37/T41 Controller session survives an addressed Stop: ' + [stop,closeMode,restart?'restart':'same process'].join(', '),{timeout:15_000},() =>
+    withOwnedRun('c36r3-stop',async cwd => {
+      const trace = join(cwd,'inner.jsonl');
+      const config = await fixture(cwd,{
+        plugins:[],
+        providers:{test:{adapter:'acp',controllerIntent:'text',launch:{command:process.execPath,args:[
+          fileURLToPath(new URL('../fixtures/c36r3-stop-agent.js',import.meta.url)),trace,closeMode,
+        ]}}},
+      });
+      let host = launch(cwd,config);
+      try {
+        await initialize(host.agent);
+        const {sessionId} = await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+        const first = prompt(host.agent,sessionId,
+          stop==='controller'?'hold-current-prompt':stop==='worker'?'assign-held-worker':'Answer first');
+        first.catch(()=>{});
+        if (stop!=='none') {
+          // Observe the peer boundary rather than depend on whether the
+          // outer client renders Worker progress.
+          const entered = async () => {
+            const changes = watch(cwd,{signal:AbortSignal.timeout(5000)});
+            try {
+              for (;;) {
+                const log = await readFile(trace,'utf8').catch(error => {
+                  if(error.code!=='ENOENT') throw error;
+                  return '';
+                });
+                if (log.split('\n').filter(line=>line.includes('"method":"ready_to_cancel"')).length) return;
+                await changes.next();
+              }
+            } finally { await changes.return(); }
+          };
+          await Promise.race([entered(),first.then(result=>{assert.fail('Turn ended before Stop: '+result.stopReason);})]);
+          await host.agent.notify(a.session.cancel,{sessionId});
+          if (stop==='close') {
+            // The close grace is intentionally short. Synchronize release
+            // with the persisted Stop so it cannot race ahead of cancellation.
+            for (;;) {
+              const [path] = await snapshotFiles(join(cwd,'state'));
+              const saved = JSON.parse(await readFile(join(cwd,'state',path),'utf8'));
+              if (saved.status==='cancelled') break;
+              await delay(5);
+            }
+            await writeFile(trace+'.release','');
+          }
+        }
+        assert.equal((await first).stopReason,stop==='none'?'end_turn':'cancelled');
+        const before = (await snapshotFiles(join(cwd,'state')));
+        assert.equal(before.length,1);
+        if (restart) {
+          await host.close();
+          host = launch(cwd,config);
+          await initialize(host.agent);
+          await host.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
+        }
+        assert.equal((await prompt(host.agent,sessionId,'Answer follow-up')).stopReason,'end_turn');
+        assert.deepEqual(await snapshotFiles(join(cwd,'state')),before);
+        const calls = (await readFile(trace,'utf8')).trim().split('\n').map(JSON.parse);
+        const nativeId = calls[0].sessionId;
+        assert.deepEqual(calls.filter(call=>call.sessionId===nativeId && call.method!=='ready_to_cancel').map(call=>call.method),
+          ['new','prompt',...(stop==='controller'?['cancel']:[]),
+            ...(closeMode==='reject'?['close_rejected']:['close','resume','prompt','close'])]);
+        assert.deepEqual(calls.filter(call=>call.sessionId!==nativeId && call.method!=='ready_to_cancel').map(call=>call.method),
+          stop==='worker'?['new','prompt','cancel','close']:closeMode==='reject'?['new','prompt','close']:[]);
+        const saved = JSON.parse(await readFile(join(cwd,'state',before[0]),'utf8'));
+        if (stop==='controller' || stop==='close') {
+          const firstAttempt = saved.attempts[0];
+          assert.equal(firstAttempt.outcome.terminal,stop==='close'?'completed':'cancelled');
+          assert.equal(firstAttempt.outcome.effect,'unknown');
+          assert.ok(!saved.events.some(event=>event.kind==='controller.responded'&&event.attemptId===firstAttempt.attemptId));
+        }
+      } finally { await host.close(); }
+    }));
+}
+
+test('C36R3-T34 two Stops during ACP initialization retain the untouched Controller session',{timeout:15_000},() =>
+  withOwnedRun('c36r3-early-stop',async cwd => {
+    const trace = join(cwd,'inner.jsonl');
+    const config = await fixture(cwd,{
+      plugins:[],
+      providers:{test:{adapter:'acp',controllerIntent:'text',launch:{command:process.execPath,args:[
+        fileURLToPath(new URL('../fixtures/c36r3-stop-agent.js',import.meta.url)),trace,'early',
+      ]}}},
+    });
+    const host = launch(cwd,config);
+    try {
+      await initialize(host.agent);
+      const {sessionId} = await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+      assert.equal((await prompt(host.agent,sessionId,'Answer first')).stopReason,'end_turn');
+      await writeFile(trace+'.hold-init','');
+      for (const count of [1,2]) {
+        const turn = prompt(host.agent,sessionId,'Stop before native attachment '+count);
+        turn.catch(()=>{});
+        const changes = watch(cwd,{signal:AbortSignal.timeout(5000)});
+        try {
+          while ((await readFile(trace,'utf8')).split('initialize_held').length <= count) {
+            await Promise.race([changes.next(),turn.then(()=>assert.fail('Turn ended before initialization barrier'))]);
+          }
+        } finally { await changes.return(); }
+        await host.agent.notify(a.session.cancel,{sessionId});
+        assert.equal((await turn).stopReason,'cancelled');
+      }
+      await rm(trace+'.hold-init');
+      assert.equal((await prompt(host.agent,sessionId,'Answer follow-up')).stopReason,'end_turn');
+      const calls = (await readFile(trace,'utf8')).trim().split('\n').map(JSON.parse);
+      assert.deepEqual(calls.map(call=>call.method),
+        ['new','prompt','close','initialize_held','initialize_held','resume','prompt','close']);
+      assert.equal(calls[5].sessionId,calls[0].sessionId);
+    } finally { await host.close(); }
   }));

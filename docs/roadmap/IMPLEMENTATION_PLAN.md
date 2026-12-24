@@ -1,6 +1,10 @@
 # Active implementation plan
 
-**C36-R2 · Observation Integrity & Dispatch Consistency** is active on `feature/native-controller-continuity` from `ea1c7c7ff572d92db77d5a55e15fdbda9c9c463a`. It covers accepted summary dependencies, final ProviderPort admission, live advisory reference checks, joint ACP capture budgeting, Worker handoff packing and explicit user original addresses. Use the [R2 acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r2-verification) and [engineering status](STATUS.md#c36-r2-engineering-verification) for verification.
+**C36-R3 v2** is active on `feature/native-controller-continuity` from `f193e1f708917f7dd70c731b3d283201789c5b16`. It covers final native dispatch admission, stable context reference resolution, ACP capture rejection and attachment diagnostics, and compatible Controller continuation after addressed Stop. Track the [R3 acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r3-v2-verification), [engineering status](STATUS.md#c36-r3-v2-engineering-verification) and native acceptance independently.
+
+## Prior C36-R2 scope
+
+**C36-R2 · Observation Integrity & Dispatch Consistency** started on `feature/native-controller-continuity` from `ea1c7c7ff572d92db77d5a55e15fdbda9c9c463a`. It covers accepted summary dependencies, final ProviderPort admission, live advisory reference checks, joint ACP capture budgeting, Worker handoff packing and explicit user original addresses. Use the [R2 acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r2-verification) and [engineering status](STATUS.md#c36-r2-engineering-verification) for verification.
 
 ## Prior C36-R1 scope
 
