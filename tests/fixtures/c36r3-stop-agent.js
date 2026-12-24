@@ -10,6 +10,7 @@ const configOptions = [{id:'model',name:'Model',category:'model',type:'select',c
   options:[{value:'fixture',name:'Fixture'}]}];
 const log = (method, sessionId) => appendFile(process.argv[2], JSON.stringify({method,sessionId}) + '\n');
 const closeMode = process.argv[3];
+const loadOnly = process.argv[4] === 'load';
 let closeAfterPrompt = false;
 let pending;
 let restored = false;
@@ -22,7 +23,9 @@ agent()
       await log('initialize_held');
       await setTimeout(10_000);
     }
-    return {protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{},close:{}}}};
+    return {protocolVersion:1,agentCapabilities:loadOnly
+      ? {loadSession:true,sessionCapabilities:{close:{}}}
+      : {sessionCapabilities:{resume:{},close:{}}}};
   })
   .onRequest(a.session.new, async () => {
     const sessionId = randomUUID();
@@ -30,7 +33,14 @@ agent()
     return {sessionId,configOptions};
   })
   .onRequest(a.session.resume, async ({params:{sessionId}}) => {
+    if (loadOnly) throw new Error('Resume was not advertised');
     await log('resume',sessionId);
+    restored = true;
+    return {configOptions};
+  })
+  .onRequest(a.session.load, async ({params:{sessionId}}) => {
+    if (!loadOnly) throw new Error('Load was not advertised');
+    await log('load',sessionId);
     restored = true;
     return {configOptions};
   })
@@ -63,7 +73,8 @@ agent()
     const text = prompt[0]?.text ?? '';
     const worker = text.includes('Invocation (JSON):\n{"kind":"delegate"');
     const followUp = prompt.some(block => block.type === 'text' && block.text.includes('Answer follow-up'));
-    if ((!followUp && text.includes('hold-current-prompt')) || worker) {
+    if (prompt.some(block => block.type === 'text' && block.text.includes('Stop this restored prompt')) ||
+        (!followUp && text.includes('hold-current-prompt')) || worker) {
       closeAfterPrompt = !worker;
       pending = {sessionId,...Promise.withResolvers()};
       await log('ready_to_cancel',sessionId);

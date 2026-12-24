@@ -53,6 +53,12 @@ Record each outcome as PASS, PARTIAL, OPEN or UNVERIFIED with precise evidence a
 - On `867d893dbe12bff6c21fb59a31eab70269324312`, an additional single-sample controlled OpenCode comparison used the same four inputs. Both runs exited 0 and returned all four exact answers. The fresh control suppressed resume/load advertisement and recorded four Controller outcomes without any saved binding. The continued run kept one binding and observed three native resumes across four Controller outcomes. Outer prompt round trips were 5.11–22.09 s fresh and 4.38–10.58 s continued. The single samples and unverified inner-wire counters cannot establish a latency or cost improvement.
 - Codex ACP 2.14.1 and 2.16.2 advertised session capabilities during initialize. In isolated state, `session/new` required authentication. Post-authentication native acceptance remains UNVERIFIED.
 
+### C36-R3 v2 Stop and restart
+
+On runtime `70a38bd73a40d09e436ca75e9196aa357e2e2914`, a headless ACP SDK 2.12.1 client and Node 24.21.0 exercised OpenCode 2.5.1 with `opencode/hy4-flash-free`, text intents and MCP disabled. Three disposable Operations covered ordinary follow-up, Stop with an immediate follow-up, and Stop followed by RO restart and outer session load. In each Stop run the inner peer emitted live prompt activity before the outer client sent `session/cancel`. The trace recorded a correlated native `cancelled` response, acknowledged `session/close`, then one `session/resume` and one new prompt for the follow-up. Each Operation kept a single distinct binding in its journal. Both Stop follow-ups and the ordinary control returned the exact synthetic marker in their persisted assessments. The probe's final reporting/cleanup code exited 1 after these observations because of a script reference error.
+
+N36-04 and N36-05 are PARTIAL at this boundary. Installed-provider Worker Stop, Zed Stop and post-authentication Codex ACP Stop remain UNVERIFIED.
+
 ## Earlier native obligations
 
 **Status: OPEN — C30 native failures observed; post-fix retest UNVERIFIED in the recorded evidence; C31 native comparison planned.** Engineering fixtures, actual SDK transport fixtures, Linux PTY tests, locked npm/Nix distribution and NixOS configuration evaluation verify only their stated technical boundaries. They do not establish native model task quality, client compatibility, actual native permission behavior or operation on an installed NixOS host.

@@ -5446,25 +5446,28 @@ test('C35-R8 session/load renders accepted user payload while its writer closes'
     }
   }));
 
-for (const [stop, closeMode, restart] of [
+for (const [stop, closeMode, restart, restoreMethod = 'resume'] of [
   ['none','normal',false], ['controller','normal',false], ['worker','normal',false],
   ['controller','normal',true], ['controller','reject',true], ['close','hold',false],
+  ['restored','normal',false,'resume'], ['restored','normal',true,'load'],
 ]) {
-  test('C36R3-T31/T33/T37/T41 Controller session survives an addressed Stop: ' + [stop,closeMode,restart?'restart':'same process'].join(', '),{timeout:15_000},() =>
+  test('C36R3-T31/T32/T33/T37/T41 Controller session survives an addressed Stop: ' + [stop,closeMode,restart?'restart':'same process',restoreMethod].join(', '),{timeout:15_000},() =>
     withOwnedRun('c36r3-stop',async cwd => {
       const trace = join(cwd,'inner.jsonl');
       const config = await fixture(cwd,{
         plugins:[],
         providers:{test:{adapter:'acp',controllerIntent:'text',launch:{command:process.execPath,args:[
-          fileURLToPath(new URL('../fixtures/c36r3-stop-agent.js',import.meta.url)),trace,closeMode,
+          fileURLToPath(new URL('../fixtures/c36r3-stop-agent.js',import.meta.url)),trace,closeMode,restoreMethod,
         ]}}},
       });
       let host = launch(cwd,config);
       try {
         await initialize(host.agent);
         const {sessionId} = await host.agent.request(a.session.new,{cwd,mcpServers:[]});
+        if (stop==='restored') assert.equal((await prompt(host.agent,sessionId,'Answer first')).stopReason,'end_turn');
         const first = prompt(host.agent,sessionId,
-          stop==='controller'?'hold-current-prompt':stop==='worker'?'assign-held-worker':'Answer first');
+          stop==='restored'?'Stop this restored prompt':stop==='controller'?'hold-current-prompt':
+            stop==='worker'?'assign-held-worker':'Answer first');
         first.catch(()=>{});
         if (stop!=='none') {
           // Observe the peer boundary rather than depend on whether the
@@ -5509,14 +5512,15 @@ for (const [stop, closeMode, restart] of [
         assert.deepEqual(await snapshotFiles(join(cwd,'state')),before);
         const calls = (await readFile(trace,'utf8')).trim().split('\n').map(JSON.parse);
         const nativeId = calls[0].sessionId;
+        const openingCalls = stop==='restored' ? ['new','prompt','close',restoreMethod] : ['new'];
         assert.deepEqual(calls.filter(call=>call.sessionId===nativeId && call.method!=='ready_to_cancel').map(call=>call.method),
-          ['new','prompt',...(stop==='controller'?['cancel']:[]),
-            ...(closeMode==='reject'?['close_rejected']:['close','resume','prompt','close'])]);
+          [...openingCalls,'prompt',...(stop==='controller'||stop==='restored'?['cancel']:[]),
+            ...(closeMode==='reject'?['close_rejected']:['close',restoreMethod,'prompt','close'])]);
         assert.deepEqual(calls.filter(call=>call.sessionId!==nativeId && call.method!=='ready_to_cancel').map(call=>call.method),
           stop==='worker'?['new','prompt','cancel','close']:closeMode==='reject'?['new','prompt','close']:[]);
         const saved = JSON.parse(await readFile(join(cwd,'state',before[0]),'utf8'));
-        if (stop==='controller' || stop==='close') {
-          const firstAttempt = saved.attempts[0];
+        if (stop==='controller' || stop==='close' || stop==='restored') {
+          const firstAttempt = saved.attempts[stop==='restored'?1:0];
           assert.equal(firstAttempt.outcome.terminal,stop==='close'?'completed':'cancelled');
           assert.equal(firstAttempt.outcome.effect,'unknown');
           assert.ok(!saved.events.some(event=>event.kind==='controller.responded'&&event.attemptId===firstAttempt.attemptId));
