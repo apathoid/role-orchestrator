@@ -1776,7 +1776,8 @@ export function createOrchestrator(deps) {
         const priorRoute = prior?.route;
         const compatiblePrior = prior && priorRoute && prior.status === 'terminal' &&
           !undetached.has(prior.attemptId) && priorRoute.configurationRef === configurationRef &&
-          priorRoute.providerId === selectedProfile.providerId && priorRoute.profileId === selectedProfile.profileId
+          priorRoute.providerId === selectedProfile.providerId && priorRoute.profileId === selectedProfile.profileId &&
+          (priorRoute.authorityRef === undefined || priorRoute.authorityRef === current.authorityRef)
           ? prior : undefined;
         const priorDispatchIndex = compatiblePrior ? current.events.findLastIndex(event =>
           event.kind === 'attempt.dispatched' && event.attemptId === compatiblePrior.attemptId) : -1;
@@ -1789,12 +1790,13 @@ export function createOrchestrator(deps) {
           !current.events.some((event,index) => index > priorDispatchIndex && (
             (event.kind === 'operation.cancelled' && !event.preserveControllerSession) ||
             ((event.kind === 'operation.recovered' || event.kind === 'operation.continued') && event.trusted &&
-              (event.trusted.configurationRef !== configurationRef || event.trusted.authorityRef !== current.authorityRef))))
+              (event.trusted.configurationRef !== configurationRef || event.trusted.authorityRef !== priorRoute?.authorityRef))))
           ? priorReceipt.controllerBinding : undefined;
         untouchedControllerBinding = priorBindingValue;
         const dispatched = await transition(current, {
           kind: 'attempt.dispatched', attemptId, route: {
             configurationRef, profileId: selectedProfile.profileId, providerId: selectedProfile.providerId, model: selectedProfile.model,
+            ...(!handoff && {authorityRef:current.authorityRef}),
             idempotencyKey, requestHash: currentRequestHash, reasoning,
             ...(reasoningBinding!==undefined?{reasoningBinding}:{}), collaborationMode, approvalMode,
           },

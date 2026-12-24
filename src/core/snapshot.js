@@ -57,7 +57,7 @@ const reasoning = tagged('mode', {
   selectable: record({mode: oneOf('selectable'), level: id, nativeValue: id,
     selectionSource: oneOf('model','default','user')}),
 });
-const route = record({ configurationRef: id, profileId: id, providerId: id, model: id,
+const route = record({ configurationRef: id, authorityRef: optional(id), profileId: id, providerId: id, model: id,
   idempotencyKey: optional(id), requestHash: optional(id), reasoning: optional(reasoning), reasoningBinding:optional(jsonValue),
   collaborationMode:optional(nativeSetting),approvalMode:optional(nativeSetting) });
 const attemptFields = {

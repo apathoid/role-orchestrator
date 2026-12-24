@@ -11,7 +11,7 @@ import { admitPublication, evidenceRefs } from './finding.js';
 
 /**
  * @typedef {'not_sent' | 'sent' | 'unknown'} DispatchCertainty
- * @typedef {{configurationRef: string, profileId: string, providerId: string, model: string, idempotencyKey?: string, requestHash?: string,
+ * @typedef {{configurationRef: string, profileId: string, providerId: string, model: string, authorityRef?: string, idempotencyKey?: string, requestHash?: string,
  *   reasoning?: import('./ports.js').ReasoningSelection, reasoningBinding?:unknown, collaborationMode?:import('./ports.js').NativeSetting, approvalMode?:import('./ports.js').NativeSetting}} DispatchRoute
  * @typedef {{authorityRef: string, configurationRef: string, limits: Limits, settings?: import('./ports.js').AcceptedSettings}} ResumeAuthority
  * @typedef {{attemptId: string, actionId: string, generation: number, reservedAt: number, reasoningDecisionId?: string,
