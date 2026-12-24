@@ -185,9 +185,10 @@ export function handoffContext(operation, refs, maxBytes, lookups, projectText =
       /** @param {number} count @returns {ContextItem} */
       const summary = count => ({ ref: 'host:context-budget', source: 'host_observed',
         completeness: 'complete', value: { omitted: count, selected: records.length, maxBytes } });
-      const summaryBytes = Buffer.byteLength(JSON.stringify(summary(records.length))) + 1;
-      if (contextBytes - summaryBytes < 2) return undefined;
-      bounded = compactContext(records, contextBytes - summaryBytes, true, [], false);
+      const requiredBytes = Buffer.byteLength(JSON.stringify([...mandatory, summary(records.length)]));
+      if (requiredBytes > maxBytes) return undefined;
+      // Any retained record also needs a separator before the summary.
+      bounded = compactContext(records, Math.max(2, maxBytes - requiredBytes + 1), true, [], false);
       bounded.context.push(summary(bounded.unrepresented));
     }
     const { context } = bounded;

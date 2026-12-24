@@ -26,7 +26,8 @@ agent()
       return '';
     });
     const turn = previous.trim() ? previous.trim().split('\n').length + 1 : 1;
-    await appendFile(wire, JSON.stringify({ blocks, unavailable: invocation.context.filter(item =>
+    const originalCopies = prompt.text.split('attachment original marker ' + 'x'.repeat(70_000)).length - 1;
+    await appendFile(wire, JSON.stringify({ blocks, originalCopies, unavailable: invocation.context.filter(item =>
       item.unavailableReason === 'missing').map(item => item.ref) }) + '\n');
     const selection = { refs: ['standalone-text', 'standalone-image'] };
     const output = {

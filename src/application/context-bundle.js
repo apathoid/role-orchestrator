@@ -215,11 +215,12 @@ export function compactContext(items, maxBytes, keepRefs, priorityEnds=[], keepL
     }
     const {resultAttribution,...withoutAttribution}=item;
     const base=resultAttribution?withoutAttribution:item;
-    const bounded = boundContextItem(base, remaining - 1);
+    const separator = context.length ? 1 : 0;
+    const bounded = boundContextItem(base, remaining - separator);
     if (bounded) {
       if(resultAttribution)pendingAttribution.push({index:context.length,attribution:resultAttribution,shortened:bounded!==base});
       context.push(bounded);
-      remaining -= jsonBytes(bounded) + 1;
+      remaining -= jsonBytes(bounded) + separator;
       if (bounded !== base) excerpted++;
       continue;
     }
@@ -234,7 +235,7 @@ export function compactContext(items, maxBytes, keepRefs, priorityEnds=[], keepL
         ref: item.ref, source: item.source, completeness: 'unavailable',
         unavailableReason: item.unavailableReason,
       }) : unavailableContext(item.ref, 'budget');
-    const markerBytes = marker ? jsonBytes(marker) + 1 : Infinity;
+    const markerBytes = marker ? jsonBytes(marker) + separator : Infinity;
     if (marker && markerBytes <= remaining) {
       context.push(marker);
       remaining -= markerBytes;

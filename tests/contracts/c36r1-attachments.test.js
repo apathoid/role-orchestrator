@@ -8,7 +8,9 @@ import { withOwnedRun } from '../../scripts/owned-run.mjs';
 import { setup } from '../fixtures/application.js';
 import { request } from '../fixtures/core.js';
 
-test('C36R1-T12 standalone selections are resolved into actual ACP image and resource blocks', {
+for (const collision of [false, true]) test(collision
+  ? 'C36R2 T27 a shared string address delivers both the original text and the selected ACP attachment'
+  : 'C36R1-T12 standalone selections are resolved into actual ACP image and resource blocks', {
   skip: process.platform !== 'linux', timeout: 12_000,
 }, () => withOwnedRun('C36R1-attachments', async cwd => {
   const attachments = [
@@ -35,13 +37,17 @@ test('C36R1-T12 standalone selections are resolved into actual ACP image and res
   });
   const { api } = setup({ profile, provider, maxInvocations: 4 });
   try {
-    const state = await (await api.submit(request({ attachments }))).completion;
+    const text = 'attachment original marker ' + 'x'.repeat(70_000);
+    const state = await (await api.submit(request({
+      attachments, ...(collision && { requestId: 'standalone-image', text }),
+    }))).completion;
     assert.equal(state.status, 'finished', JSON.stringify({waiting:state.waiting, corrections:state.events.filter(item=>item.kind==='controller.invalid_proposal').map(item=>item.reason), resolved}));
     assert.equal(state.assessment.answer, 'Attachment fixture complete');
     assert.deepEqual(resolved, [...attachments, ...attachments]);
     const wire = (await readFile(join(cwd, 'attachment-wire.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
     assert.deepEqual(wire.map(item => item.blocks), [blocks, [], blocks]);
     assert.ok(wire.every(item => !item.unavailable.some(ref => attachments.some(attachment => attachment.ref === ref))));
+    if (collision) assert.deepEqual(wire.map(item => item.originalCopies), [1, 0, 1]);
   } finally {
     await api.close();
   }

@@ -8,6 +8,7 @@ import {request,assessment,outcome} from '../fixtures/core.js';
 import {encodeSnapshot,decodeSnapshot} from '../../src/core/snapshot.js';
 import {transientToolRefPrefix} from '../../src/core/observation.js';
 import {createLocalStateStore} from '../../src/adapters/state/local-store.js';
+import {handoffContext} from '../../src/application/handoff.js';
 
 async function run(options, input=request()) {
   const f=setup({maxInvocations:8,...options});
@@ -27,6 +28,36 @@ const assign=(n,extra={})=>{
     waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:action.actionId}]}};
 };
 const report=(i,effect='none')=>({dispatchCertainty:'sent',outcome:outcome(i.attemptId,{effect}),output:'Report'});
+
+test('C36R2 T22 dispatches a Worker with an exact-fit first budget marker',async()=>{
+  const marker={ref:'request-1',source:'host_observed',completeness:'unavailable',unavailableReason:'budget'};
+  const exact=Buffer.byteLength(JSON.stringify([marker]));
+  for(const size of [exact,exact+1]){
+    const {state,invocations}=await run({context:{handoffMaxBytes:size},respond(i,n){
+      if(i.kind==='delegate')return report(i);
+      return n===1?final(i,assign(1,{contextRefs:['request-1']})):final(i);
+    }},request({text:'x'.repeat(1000)}));
+    assert.equal(state.attempts.find(a=>a.actionId==='task1').dispatchCertainty,'sent');
+    assert.deepEqual(invocations.find(i=>i.actionId==='task1').context,[marker]);
+  }
+});
+
+test('C36R2 T22 admits an exact-fit omission receipt without a trailing comma',async()=>{
+  const {state}=await run({});
+  const refs=['missing-"Ж\\'.repeat(100)];
+  const expected=[{ref:'host:context-budget',source:'host_observed',completeness:'complete',
+    value:{omitted:1,selected:1,maxBytes:100}}];
+  const exact=Buffer.byteLength(JSON.stringify(expected));
+  expected[0].value.maxBytes=exact;
+  assert.equal(Buffer.byteLength(JSON.stringify(expected)),exact);
+  assert.equal(handoffContext(state,refs,exact-1),undefined);
+  assert.deepEqual(handoffContext(state,refs,exact),expected);
+  for(let size=exact+1;size<=exact+20;size++){
+    const context=handoffContext(state,refs,size);
+    assert.ok(context);
+    assert.ok(Buffer.byteLength(JSON.stringify(context))<=size);
+  }
+});
 
 for (const rotate of [false,true]) test('C36R2 F01 accepted summary stays serializable, rotate='+rotate,async()=>{
   let summary;
@@ -118,7 +149,7 @@ for(const rotate of [false,true]) test('C36R2 F01 LocalStateStore completion and
       const first=emit(observe,1);
       const summary=observe({kind:'model_summary',text:'Summary',coveredObservationRefs:[first]});
       assert.ok(summary);
-        if (rotate) {
+      if (rotate) {
         assert.equal(i.evictObservationDescriptor(first,true),false);
         assert.equal(i.evictObservationDescriptor(first),false);
         assert.equal(i.evictObservationPayload(first),true);
@@ -159,6 +190,48 @@ test('C36R2 F01 summary dependency retains identity independently of payload and
   assert.equal(observations.filter(item=>item.ref===retained).length,1);
   assert.deepEqual(observations.find(item=>item.ref===firstSummary).summary.coveredObservationRefs,[retained]);
   assert.deepEqual(observations.find(item=>item.ref===secondSummary).summary.coveredObservationRefs,[retained]);
+});
+
+test('C36R2 T29 corrected evidence selection and published summary survive rotation and reopen',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'ro-c36r2-rotation-'));
+  let raw, summary, fresh, removed;
+  try {
+    const store=createLocalStateStore(directory);
+    await store.open();
+    const {state}=await run({store,async respond(i,n,observe){
+      raw=emit(observe,1);
+      removed=emit(observe,2);
+      summary=observe({kind:'model_summary',text:'Retained summary',coveredObservationRefs:[raw]});
+      assert.ok(summary);
+      const proposal=ref=>final(i,{finalAssessment:assessment({observationRefs:[ref]})});
+      assert.deepEqual(i.preflightIntent(proposal(removed).output).issues,[]);
+      assert.equal((await i.publishFindings({findings:[{
+        findingId:'rotation',subject:'Observation capture',claim:'Summary is available',supports:[summary],
+      }]})).kind,'committed');
+      assert.equal(i.evictObservationDescriptor(raw),false);
+      assert.equal(i.evictObservationPayload(raw),false);
+      assert.equal(i.evictObservationDescriptor(removed),true);
+      fresh=emit(observe,3);
+      assert.equal(i.preflightIntent(proposal(removed).output).issues.length,1);
+      assert.deepEqual(i.preflightIntent(proposal(fresh).output).issues,[]);
+      assert.equal((await i.evidenceAccess.fetch(raw)).value,'body1');
+      assert.equal((await i.evidenceAccess.fetch(fresh)).value,'body3');
+      return proposal(fresh);
+    }}).finally(()=>store.close());
+    const reader=createLocalStateStore(directory);
+    await reader.open();
+    try {
+      const loaded=await reader.load(state.operationId);
+      const items=loaded.events.flatMap(event=>event.observations??[]);
+      assert.equal(items.filter(item=>item.ref===raw).length,1);
+      assert.equal(items.find(item=>item.ref===raw).value,'body1');
+      assert.deepEqual(items.find(item=>item.ref===summary).summary.coveredObservationRefs,[raw]);
+      assert.equal(items.find(item=>item.ref===fresh).value,'body3');
+      assert.equal(items.some(item=>item.ref===removed),false);
+      assert.deepEqual(loaded.events.find(event=>event.kind==='findings.published').findings[0].supports,[summary]);
+      assert.deepEqual(loaded.assessment.observationRefs,[fresh]);
+    } finally {await reader.close();}
+  } finally {await rm(directory,{recursive:true,force:true});}
 });
 
 for (const deferred of [false,true]) test('C36R2 F02 Controller deadline during open, deferred='+deferred,async()=>{
