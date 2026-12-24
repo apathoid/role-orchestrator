@@ -1224,6 +1224,27 @@ test('C36.1 ACP FIFO preserves canonical addresses, published bodies and indepen
     }finally{await api.close();}
   }));
 
+test('C36R2 F04 ACP impossible bodies preserve the protected FIFO window',linux,()=>
+  withOwnedRun('C36R2-capture',async cwd=>{
+    const endpoint=provider(cwd,'c36r2-protected-window',{mcpBridge:true,controllerIntent:'text'});
+    const {api}=setup({provider:endpoint,profile,maxInvocations:1,invocationTimeoutMs:null});
+    try {
+      const state=await(await api.submit(request({workspaceContext:{cwd}}))).completion;
+      const saved=state.events.flatMap(event=>event.observations??[]);
+      assert.equal(state.assessment?.answer,'Protected window preserved',
+        await readFile(join(cwd,'protected-window-error.txt'),'utf8').catch(()=>
+          JSON.stringify(saved.filter(item=>item.providerRef==='acp-error'))));
+      const anchor=saved.find(item=>item.native?.nativeToolCallId==='protected');
+      assert.equal(saved.filter(item=>item.ref===anchor.ref).length,1);
+      assert.ok(anchor.value.json.includes('x'.repeat(500000)));
+      assert.equal(saved.some(item=>item.value!==undefined&&item.native?.nativeToolCallId?.startsWith('cannot-fit-')),false);
+      const coverage=saved.find(item=>item.value?.kind==='native_capture_coverage').value;
+      assert.equal(coverage.observedToolUpdates,740);
+      assert.ok(coverage.retainedPayloadBytes>500000);
+      assert.ok(coverage.omittedDescriptors>0);
+    } finally {await api.close();}
+  }));
+
 for (const mode of ['anonymous','many','permission','window']) {
   test('C36-R1 ACP SDK capture '+mode,linux,()=>withOwnedRun('C36R1-'+mode,async cwd=>{
     const authority=createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:[profile.profileId]});

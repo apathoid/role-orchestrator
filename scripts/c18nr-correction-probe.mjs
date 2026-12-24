@@ -1,3 +1,4 @@
+import { invocationObservations } from '../src/application/invocation-observations.js';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { bindControllerPreflight } from '../src/application/controller-preflight.js';
@@ -36,7 +37,9 @@ for(const size of [1000,6000,20000]){
     const assessment={...bindAssessmentEvidence(input.finalAssessment,aliases.resolve),author:'controller'};
     return checkAssessment(refs,assessment,'controller');
   };
-  const preflight=bindControllerPreflight({requestId:'request',events,observations,
+  const live=invocationObservations();
+  for(const item of observations)live.append(item);
+  const preflight=bindControllerPreflight({lookup:live.lookup,resolveAlias:ref=>ref,requestId:'request',events,observations,
     profileId:'controller',isActive:()=>true});
   const startBuild=performance.now();
   const first=preflight(input);

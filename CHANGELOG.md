@@ -1,5 +1,7 @@
 # Changelog
 
+- C36-R2: preserve live summaries and proposal references during rotation, enforce deadlines at ProviderPort admission, retain old ACP tool bodies when incoming payloads cannot fit, and preserve Worker context and user originals at handoff and attachment selection boundaries.
+
 - C36-R1: preserve ACP result boundaries and sparse permission metadata under capture pressure, allow bounded descriptor rotation, revalidate Worker grants before invocation, and prepare Controller context once with the authorized Catalog projection. Correct explicit attachment and original selection, Worker report delivery during correction, and invocation-specific MCP help.
 
 - C35-R8: confirm a response ID published during exact ACP redelivery and preserve authorized artifact and accepted attachment reads during scoped writer release.

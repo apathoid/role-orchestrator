@@ -1590,3 +1590,19 @@ Baseline `62be24593450bb02e007fd93383fff8fb476c0ad`. See [C35 roadmap](../docs/r
 | C35R8-E19 | UNVERIFIED | Final regression, static, PTY, package and comparison results tracked in STATUS. |
 | C35R8-E20 | UNVERIFIED | Requires all five successful workflows for the final pushed SHA. |
 | C35R8-E21 | OPEN | Native SDK evidence and its limits are tracked independently. Zed and broader N35 acceptance remain unverified. |
+
+## C36-R2 verification
+
+R2 starts at `ea1c7c7ff572d92db77d5a55e15fdbda9c9c463a`. The unchanged supplied diagnostic produced 9 PASS / 8 FAIL / 0 SKIP on Node 24.21.0. The first 14 stock Application cases produced 6 PASS / 8 FAIL at baseline. The expanded candidate suite produced 19 PASS / 0 FAIL / 0 SKIP. The unpinned SDK protected-window case reproduced the missing previously available payload on the same baseline and passed on the candidate. Earlier R1, A285–A356, E01–E32, N36-01–21, A283/A284 and C35-F05 dispositions remain separately tracked.
+
+| Criteria | Observed coverage | Outstanding |
+|---|---|---|
+| C36R2-T01–T05 | F01 in [Application tests](integration/c36r2-observation-dispatch.test.js): snapshot and LocalStateStore reopen, shared descriptor, independent payload eviction, rejected summary, successful publication through a summary. | Compound stop, conflicting generations and uncertain commits under summary rotation UNVERIFIED. |
+| C36R2-T06–T10 | F02 in Application tests: 999/1000/1001 monotonic boundary, no callback, exact certainty/effect and Controller refusal with both preparation modes. | Adapter delay and deadline combined with native interruption or independent sibling work UNVERIFIED. |
+| C36R2-T11–T14 | F03 in Application tests: old and new identities when live length is unchanged, live fetch and final canonical assessment reference. | Joint MCP replacement and repeated large-history rotation workload UNVERIFIED. |
+| C36R2-T15–T20 | F04 and prior capture controls in the [ACP provider contract](contracts/acp-provider.test.js): real SDK traffic, live MCP publication and 740-update pressure, previous bodies and independent final retained. | Mixed protection with uncertain ACK and precise ±1 boundaries across simultaneous budgets UNVERIFIED. |
+| C36R2-T21–T24 | F05 in Application tests: strict bound and intact totals at 300/400/500 bytes. | Full cutoff sweep and scale with retrieval grants, selected records and independent allocation measurements UNVERIFIED. |
+| C36R2-T25–T28 | F06 in Application tests: colliding and distinct strings, position only and combined addresses. Existing [standalone attachment SDK contract](contracts/c36r1-attachments.test.js) covers native delivery. | Native collision with later follow-up and mixed resolver failures UNVERIFIED. |
+| C36R2-T29–T31 | Individual snapshot, publication, admission and selection boundaries above. | Combined lifecycle sequences UNVERIFIED. |
+| C36R2-T32–T33 | Matched restored ACP wire comparison wired into Comparative checks. | Full resource and quality workload matrix UNVERIFIED. |
+| C36R2-T34–T36 | Focused Application and actual SDK tests, recorded in [engineering status](../docs/roadmap/STATUS.md#c36-r2-engineering-verification). | Final SHA CI, exact native acceptance and independent review pending. |

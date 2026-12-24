@@ -22,7 +22,8 @@ import { resolveRequestedReasoning, unavailableCapabilities } from './configurat
 import { runActionRound } from './action-round.js';
 import { createActivityStream } from './activity.js';
 import { bindControllerPreflight } from './controller-preflight.js';
-import { bindAssessmentEvidence, bindFindingEvidence, bindOutcomeEvidence, evidenceAliases, providerEvidenceRef,
+import { invocationObservations } from './invocation-observations.js';
+import { bindAssessmentEvidence, bindFindingEvidence, bindOutcomeEvidence, providerEvidenceRef,
   reservedEvidenceRef, scopedEvidenceAliases } from './evidence-identity.js';
 import { decodeSummaryReport, observation, receiveProviderObservation, transientToolRefPrefix } from '../core/observation.js';
 
@@ -1249,19 +1250,11 @@ export function createOrchestrator(deps) {
     let contextCursor = state.revision;
     /** @type {'PERMISSION_DENIED' | 'REVOKED' | 'RETRY_NOT_AUTHORIZED' | undefined} */
     let denied;
-    /** @type {Observation[]} */
-    const observations = [];
-    const indexedObservations = new Map();
-    const observationPositions = new Map();
-    let nextObservationPosition = 0;
-    /** @param {Observation} item */
-    function appendObservation(item) {
-      const position = nextObservationPosition++;
-      observations.push(item);
-      indexedObservations.set(position,item);
-      observationPositions.set(item.ref,position);
-    }
+    const live = invocationObservations();
+    const {observations,lookup:liveObservation} = live;
     const protectedObservations = new WeakSet();
+    /** @param {string} ref */
+    const liveAlias = ref => reservedEvidenceRef(ref) ? ref : providerReports.get(ref)?.ref ?? ref;
     let publicationAttempted=false;
     let acceptingObservations = true;
     let cleanupObservationOnly = false;
@@ -1301,7 +1294,7 @@ export function createOrchestrator(deps) {
     /** @param {Observation} item @param {boolean} [late] */
     function receive(item, late = false) {
       if(lateWritesClosed)return;
-      if (!late && !signal.aborted) appendObservation(item);
+      if (!late && !signal.aborted) live.append(item);
       else {
         lateObservations.push(item);
         scheduleLateCommit();
@@ -1548,7 +1541,7 @@ export function createOrchestrator(deps) {
       if (unavailableChoice) {
         const choice = unavailableChoice;
         const ref = 'host:reasoning:' + attemptId;
-        appendObservation(observation({ref, completeness: 'complete', value: {
+        live.append(observation({ref, completeness: 'complete', value: {
           profileId: choice.profileId, requestedLevel: choice.requestedLevel,
           availableLevels: choice.availableLevels,
           reason: adapterMissing ? 'adapter_without_selectable_support' : 'unavailable_reasoning_level',
@@ -1571,24 +1564,38 @@ export function createOrchestrator(deps) {
       const approvalMode=handoff?workerApproval?.(selectedProfile.profileId,approvalChoice):settings?.approvalMode;
       if(handoff&&acceptedApproval&&!sameRecord(acceptedApproval.setting,approvalMode)){
         const ref='host:setting:'+attemptId;
-        appendObservation(observation({ref,completeness:'complete',value:{feature:'approvalMode',reason:'accepted_worker_setting_changed',profileId:selectedProfile.profileId}},
+        live.append(observation({ref,completeness:'complete',value:{feature:'approvalMode',reason:'accepted_worker_setting_changed',profileId:selectedProfile.profileId}},
           {kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
         const failure=failedOutcome(attemptId,'CAPABILITY_UNAVAILABLE',false);failure.diagnostics[0].ref=ref;
         return {outcome:failure,certainty:/** @type {const} */('not_sent'),output,observations,contextCursor,recordLate,decisionTextError};
       }
       if(handoff&&approvalChoice&&approvalApplicability){
-        appendObservation(observation({ref:'host:approval-applicability:'+attemptId,completeness:'complete',value:{profileId:selectedProfile.profileId,option:approvalChoice.id,applicability:approvalApplicability(selectedProfile.profileId,approvalChoice)}},{kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
+        live.append(observation({ref:'host:approval-applicability:'+attemptId,completeness:'complete',value:{profileId:selectedProfile.profileId,option:approvalChoice.id,applicability:approvalApplicability(selectedProfile.profileId,approvalChoice)}},{kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
       }
       const missingFeature = collaborationMode?.nativeValue !== undefined && executor.supportsCollaborationMode !== true
         ? 'collaborationMode' : approvalMode?.nativeValue !== undefined && executor.supportsApprovalMode !== true ? 'approvalMode' : undefined;
       if (missingFeature) {
         const ref = 'host:setting:' + attemptId;
-        appendObservation(observation({ref,completeness:'complete',value:{profileId:selectedProfile.profileId,feature:missingFeature,option:missingFeature==='collaborationMode'?collaborationMode?.id:approvalMode?.id,reason:'adapter_without_setting_support'}},
+        live.append(observation({ref,completeness:'complete',value:{profileId:selectedProfile.profileId,feature:missingFeature,option:missingFeature==='collaborationMode'?collaborationMode?.id:approvalMode?.id,reason:'adapter_without_setting_support'}},
           {kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
         const failure=failedOutcome(attemptId,'CAPABILITY_UNAVAILABLE',false);
         failure.diagnostics[0].ref=ref;
         return {outcome:failure,certainty:/** @type {const} */ ('not_sent'),output,observations,contextCursor,recordLate,decisionTextError,
           featureFailure:/** @type {Pick<Reason,'profileId'|'feature'|'featureOption'|'featureCause'>} */ ({profileId:selectedProfile.profileId,feature:missingFeature,featureOption:missingFeature==='collaborationMode'?collaborationMode?.id:approvalMode?.id,featureCause:'adapter_without_setting_support'})};
+      }
+      function invocationInactivity() {
+        const grant = authority.authorize(state.authorityRef, selectedProfile.profileId);
+        if (grant !== 'ALLOWED') return grant;
+        if (signal.reason === 'deadline') return 'DEADLINE_EXCEEDED';
+        if (signal.aborted || !contextOpen || dispatchAdmission?.()) return 'CANCELLED';
+        if (deadline !== null && clock.monotonicNow() >= deadline) return 'DEADLINE_EXCEEDED';
+      }
+      function requireActiveInvocation() {
+        const reason = invocationInactivity();
+        if (!reason) return;
+        if (reason === 'REVOKED' || reason === 'PERMISSION_DENIED') denied = reason;
+        throw new OrchestrationError(reason, reason === 'DEADLINE_EXCEEDED'
+          ? 'Invocation deadline elapsed' : 'Invocation admission closed');
       }
       function requireAuthority() {
         const decision = authority.authorize(state.authorityRef, selectedProfile.profileId);
@@ -1642,6 +1649,10 @@ export function createOrchestrator(deps) {
       const invocationAttachments = handoff ? attachments : state.request.attachments.filter(attachment =>
         !userDispatchBoundary || explicitAttachmentRefs.has(attachment.ref));
       const standaloneRefs = new Set(state.request.attachments.map(attachment => attachment.ref));
+      if (!handoff && standaloneRefs.size && historyRefs.length) {
+        standaloneRefs.delete(state.request.requestId);
+        for (const ref of state.transcriptRefs) standaloneRefs.delete(ref);
+      }
       const orderedRefs=new Set(turns?.flatMap(turn=>turn.content.flatMap(item=>item.kind==='text'?[]:[item.ref])));
       const positions=historyRefs.some(ref=>typeof ref!=='string'&&!('offset' in ref))?operationHistory(state):[];
       const requestedContent=new Set(historyRefs.flatMap(ref=>{
@@ -1658,7 +1669,7 @@ export function createOrchestrator(deps) {
       }
       if(mandatoryAttachments.some(item=>'kind' in item)&&executor.supportsOrderedContent!==true){
         const ref='host:content:'+attemptId;
-        appendObservation(observation({ref,completeness:'complete',value:{reason:'adapter_without_ordered_content_support',profileId:selectedProfile.profileId,refs:mandatoryAttachments.filter(item=>'kind' in item).map(item=>item.ref)}},
+        live.append(observation({ref,completeness:'complete',value:{reason:'adapter_without_ordered_content_support',profileId:selectedProfile.profileId,refs:mandatoryAttachments.filter(item=>'kind' in item).map(item=>item.ref)}},
           {kind:'host_transport',sourceId:selectedProfile.providerId,receivedAt:clock.now()}));
         const failure=failedOutcome(attemptId,'CAPABILITY_UNAVAILABLE',false);failure.diagnostics[0].ref=ref;
         return {outcome:failure,certainty:/** @type {const} */('not_sent'),output,observations,contextCursor,recordLate,decisionTextError,contentFailure:{profileId:selectedProfile.profileId,resource:'user_content:adapter_without_ordered_content_support'}};
@@ -1673,7 +1684,7 @@ export function createOrchestrator(deps) {
         const context = handoffContext(current, action.contextRefs, handoffMaxBytes, lookups, true, action.accessibleRefs);
         if (context) return context;
         const ref = 'host:handoff-budget:' + attemptId;
-        appendObservation(observation({ ref, completeness: 'complete',
+        live.append(observation({ ref, completeness: 'complete',
           value: { reason: 'handoff_minimum_exceeds_budget', maxBytes: handoffMaxBytes } },
         { kind: 'host_transport', sourceId: selectedProfile.providerId, receivedAt: clock.now() }));
         throw new OrchestrationError('RESOURCE_LIMIT', ref);
@@ -1703,7 +1714,7 @@ export function createOrchestrator(deps) {
           item.support !== 'unknown' || !executor.negotiatesCapabilities?.includes(item.key));
         if (missing.length) {
           const ref = 'host:capability:' + attemptId;
-          appendObservation(observation({
+          live.append(observation({
             ref, completeness: 'complete', value: { profileId: selectedProfile.profileId, missing },
           }, { kind: 'host_transport', sourceId: selectedProfile.providerId, receivedAt: clock.now() }));
           const outcome = failedOutcome(attemptId, 'CAPABILITY_UNAVAILABLE', false);
@@ -1781,8 +1792,7 @@ export function createOrchestrator(deps) {
         if (handoff && action) traceHandoff(dispatched, attemptId, action, context.context);
         const selected = action ? new Set([...action.contextRefs, ...(action.accessibleRefs ?? [])]) : undefined;
         contextOpen = true;
-        const isActive = () => contextOpen && !signal.aborted && !dispatchAdmission?.() &&
-          (deadline === null || clock.monotonicNow() < deadline) && authority.authorize(dispatched.authorityRef, selectedProfile.profileId) === 'ALLOWED';
+        const isActive = () => invocationInactivity() === undefined;
         boundInteractions = interactions?.bind({ operationId: state.operationId, attemptId, profileId: selectedProfile.profileId,
           signal, isActive, deadline, clock, report: (event, reason) => trace(dispatched, event, reason, attemptId) });
         const reportActivity = activity.bind({ operationId: state.operationId, attemptId,
@@ -1979,14 +1989,12 @@ export function createOrchestrator(deps) {
         });
         // Both views borrow the existing accepted observation array. Neither
         // discovers native capabilities or writes a second evidence journal.
-        const evidenceAccess = bindLiveEvidenceAccess({observations, isActive, positions:{
-          total:()=>nextObservationPosition, at:index=>indexedObservations.get(index),
-          indexOf:ref=>observationPositions.get(ref)??-1,
-        }, scopeId:JSON.stringify([state.operationId,attemptId]),attemptId});
+        const evidenceAccess = bindLiveEvidenceAccess({observations, isActive, positions:live.positions,
+          scopeId:JSON.stringify([state.operationId,attemptId]),attemptId});
         const preflightIntent = !handoff
           ? bindControllerPreflight({
             requestId: dispatched.request.requestId, attachments: userAttachments(dispatched), events: dispatched.events,
-            observations, profileId: selectedProfile.profileId, isActive,ownFindingRefs,
+            observations, lookup: liveObservation, resolveAlias: liveAlias, profileId: selectedProfile.profileId, isActive,ownFindingRefs,
           }) : undefined;
         const externalTools = tools?.bind({
           attemptId, operationId: dispatched.operationId, isActive, signal: AbortSignal.any([signal, toolStop.signal]),
@@ -2064,10 +2072,7 @@ export function createOrchestrator(deps) {
           let preparationStarted = false;
           /** @param {string} [discoveredTool] */
           function prepareContext(discoveredTool) {
-            if (signal.aborted || !contextOpen || dispatchAdmission?.() || (deadline !== null && clock.monotonicNow() >= deadline)) {
-              throw new OrchestrationError('CANCELLED', 'Controller context preparation is closed');
-            }
-            requireAuthority();
+            requireActiveInvocation();
             if (preparationStarted) throw new OrchestrationError('PROTOCOL_ERROR', 'Controller context already prepared');
             preparationStarted = true;
             const visible = visibleCatalog();
@@ -2122,12 +2127,12 @@ export function createOrchestrator(deps) {
             }
             retryKey(dispatched, currentRequestHash);
           }
-          requireAuthority();
-          // The durable dispatch record may have raced a native close.
-          // Do not call the provider after attachment admission is closed.
-          if(dispatchAdmission?.())throw new OrchestrationError('CANCELLED','Work admission was closed');
+          requireActiveInvocation();
+          if (!handoff) {
+            trace(dispatched, 'controller.requested', 'DISPATCH_STARTED', attemptId);
+            requireActiveInvocation();
+          }
           mayHaveSent = true;
-          if (!handoff) trace(dispatched, 'controller.requested', 'DISPATCH_STARTED', attemptId);
           return executor.invoke(owned, {
           ...context, reasoning, collaborationMode, approvalMode, ...(deferred && {prepareContext}),
           ...(priorBindingValue && {controllerBinding:priorBindingValue}),
@@ -2142,30 +2147,24 @@ export function createOrchestrator(deps) {
           }}), isActive, contextAccess, catalogDiscovery, evidenceAccess,
           evictObservationDescriptor(ref, checkOnly) {
             if (!isActive() || !acceptingObservations || cleanupObservationOnly || outcomeReturned) return false;
-            const position = observationPositions.get(ref);
-            const item = position === undefined ? undefined : indexedObservations.get(position);
-            if (position === undefined || !item?.providerRef?.startsWith(transientToolRefPrefix) ||
-                item.provenance?.kind !== 'provider_tool' ||
-                protectedObservations.has(item)) return false;
+            const item = liveObservation(ref);
+            if (!item?.providerRef?.startsWith(transientToolRefPrefix) ||
+                item.provenance?.kind !== 'provider_tool' || protectedObservations.has(item) ||
+                live.requiredDescriptor(ref)) return false;
             if (checkOnly) return true;
-            observations.splice(observations.indexOf(item),1);
-            observationPositions.delete(ref);
-            indexedObservations.delete(position);
+            if (!live.remove(item)) return false;
             providerReports.delete(item.providerRef);
             return true;
           },
           evictObservationPayload(ref, checkOnly) {
             if (!isActive() || !acceptingObservations || cleanupObservationOnly || outcomeReturned) return false;
-            const index = observations.findIndex(item => item.ref === ref);
-            const item = observations[index];
+            const item = liveObservation(ref);
             if (!item?.providerRef || item.provenance?.kind !== 'provider_tool' || item.value === undefined ||
                 protectedObservations.has(item)) return false;
             if (checkOnly) return true;
             const descriptor = {...item, value:undefined, completeness:/** @type {const} */ ('unavailable'),
               captureState:/** @type {const} */ ('evicted')};
-            observations[index] = descriptor;
-            const position = observationPositions.get(ref);
-            if (position !== undefined) indexedObservations.set(position,descriptor);
+            live.replace(item,descriptor);
             providerReports.set(item.providerRef, descriptor);
             return true;
           }, publishFindings, preflightIntent, externalTools, idempotencyKey, attachments:invocationAttachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
@@ -2178,11 +2177,11 @@ export function createOrchestrator(deps) {
             const report = decodeSummaryReport(item);
             if (report && contextOpen && !signal.aborted) {
               rawRefs ??= evidenceRefs(dispatched.request.requestId, dispatched.events).rawObservations;
-              const covered = report.coveredObservationRefs.map(evidenceAliases(observations));
+              const covered = report.coveredObservationRefs.map(liveAlias);
               if (new Set(covered).size === covered.length && covered.every((ref, index) =>
                 !(ref !== report.coveredObservationRefs[index] && rawRefs?.has(report.coveredObservationRefs[index])) &&
                 (((!selected || selected.has(ref)) && rawRefs?.has(ref)) ||
-                  observations.some(item => item.ref === ref && !item.summary)))) {
+                  (liveObservation(ref) !== undefined && !liveObservation(ref)?.summary)))) {
                 const author = selectedProfile.profileId;
                 const ref = 'summary:' + ids.newId();
                 receive(observation({
@@ -2275,7 +2274,7 @@ export function createOrchestrator(deps) {
     } catch (error) {
       if (error instanceof OrchestrationError && ['STORE_CONFLICT', 'STORE_UNAVAILABLE'].includes(error.code)) throw error;
       const code = denied ?? (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : (signal.aborted||dispatchAdmission?.()||(error instanceof OrchestrationError && error.code==='CANCELLED')) ? 'CANCELLED'
-        : error instanceof OrchestrationError && (error.code === 'RESOURCE_LIMIT' ||
+        : error instanceof OrchestrationError && (error.code === 'RESOURCE_LIMIT' || error.code === 'DEADLINE_EXCEEDED' ||
           (!mayHaveSent && error.code === 'CAPABILITY_UNAVAILABLE')) ? error.code
         : mayHaveSent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED');
       certainty = mayHaveSent ? 'unknown' : 'not_sent';
@@ -2339,7 +2338,7 @@ export function createOrchestrator(deps) {
         clearCleanup();
         if (!closed) {
           undetached.add(attemptId);
-          appendObservation(observation({ref:'host:cleanup-pending:'+attemptId,completeness:'complete',
+          live.append(observation({ref:'host:cleanup-pending:'+attemptId,completeness:'complete',
             value:{status:'not_confirmed',reason:cleanupFailed?'close_failed':'cleanup_grace_elapsed',slotRetained:true}},
             {kind:'host_transport',sourceId:attemptId,receivedAt:clock.now()}));
         }

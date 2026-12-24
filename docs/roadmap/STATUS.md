@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C36-R2 engineering verification
+
+- Started on clean `ea1c7c7ff572d92db77d5a55e15fdbda9c9c463a`. Node 24.21.0 ran the unchanged attached diagnostic with `node --test --test-isolation=none`: 9 PASS, 8 FAIL, 0 SKIP (exit 1).
+- The first stock Application suite run on baseline gave 6 PASS / 8 FAIL / 0 SKIP. On the candidate the expanded suite passed 19/19. The new protected-window test failed on an archive of the baseline because a previously available small tool body disappeared. The pinned Nix devShell candidate SDK suite passed 6/6, including that scenario and the four previous capture controls.
+- The active [R2 verification map](../../tests/ACCEPTANCE_MATRIX.md#c36-r2-verification) distinguishes fixture evidence from incomplete compound coverage. Native R2 acceptance and exact final SHA verification are pending.
+
 ## C36-R1 engineering verification
 
 - Independent review of `1e8c5fe` reproduced provider ref reuse after transient eviction and leaked eviction protection after a definitive publication rejection. Stock ProviderPort regressions reproduced both defects on `365325c` (0 passed, 2 failed, 0 skipped) and passed after the identity fence and precommit protection fix (2 passed, 0 failed, 0 skipped). The LocalStateStore fault tests also assert that an uncertain commit protects the original support across both sides of rename.

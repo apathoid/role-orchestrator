@@ -80,6 +80,8 @@ Each operation processes incoming events sequentially, but provider attempts exe
 
 CAS conflict of owned state does not invoke provider again. Coordinator rereads snapshot, finds persisted attempt/event by ID and repeats only necessary local write. No source hashes to resolve such conflict.
 
+Before invoking ProviderPort, Application rechecks invocation admission and the original monotonic deadline after asynchronous preparation and the final Worker assignment check. The deadline is inclusive. When this boundary refuses an expired invocation, the outcome is `DEADLINE_EXCEEDED` with proven `not_sent` and effect `none`. After ProviderPort is entered, outbound and effect certainty continue to depend on the adapter and actual observations.
+
 ## Controller decisions, admission and correction
 
 <a name="decision-валидация-и-применение"></a>

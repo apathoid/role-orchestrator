@@ -243,71 +243,67 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     /** @type {Map<string,number>} */
     const descriptors = new Map();
     const evictDescriptor = invocation.evictObservationDescriptor;
-    /** @param {number} bytes */
-    function makeDescriptorRoom(bytes) {
-      if (bytes > metadataLimit) return false;
-      let neededBytes = Math.max(0, metadataBytes + bytes - metadataLimit);
-      let neededEntries = Math.max(0, captureEntries + 1 - 512);
-      if (!neededBytes && !neededEntries) return true;
-      if (!evictDescriptor) return false;
-      /** @type {string[]} */
-      const selected = [];
-      for (const [ref, size] of descriptors) {
-        if (!evictDescriptor(ref, true)) continue;
-        selected.push(ref);
-        neededBytes -= size;
-        neededEntries--;
-        if (neededBytes <= 0 && neededEntries <= 0) break;
-      }
-      if (neededBytes > 0 || neededEntries > 0) return false;
-      for (const ref of selected) {
-        if (!evictDescriptor(ref)) continue;
-        metadataBytes -= descriptors.get(ref) ?? 0;
-        descriptors.delete(ref);
-        captureEntries--;
-        evictedDescriptors++;
-        const payloadIndex = evictable.findIndex(item=>item.ref===ref);
-        if (payloadIndex !== -1) {
-          retainedPayloadBytes -= evictable[payloadIndex].bytes;
-          evictable.splice(payloadIndex,1);
-          evictedUpdates++;
-        }
-        const outputIndex = refs.findIndex(item=>item.ref===ref);
-        if (outputIndex !== -1) refs.splice(outputIndex,1);
-      }
-      return metadataBytes + bytes <= metadataLimit && captureEntries < 512;
-    }
     let evictedUpdates = 0;
     let uncapturedPayloads = 0;
     let omittedDescriptors = 0;
     let observedToolUpdates = 0;
     let observedTerminalUpdates = 0;
-    /** @type {{ref:string,bytes:number}[]} */
-    const evictable = [];
-    /** @param {number} bytes */
-    function makePayloadRoom(bytes) {
-      if (bytes > payloadLimit - outputBytes) return false;
+    /** @type {Map<string,number>} */
+    const evictable = new Map();
+
+    /** @param {number} bytes @param {boolean} metadataOnly */
+    function planDescriptors(bytes, metadataOnly) {
+      if (bytes > metadataLimit) return;
+      let neededBytes = metadataBytes + bytes - metadataLimit;
+      let neededEntries = captureEntries + 1 - 512;
+      const selected = new Set();
+      if (neededBytes <= 0 && neededEntries <= 0) return selected;
+      for (const [ref, size] of descriptors) {
+        if ((metadataOnly && evictable.has(ref)) || !evictDescriptor?.(ref, true)) continue;
+        selected.add(ref);
+        neededBytes -= size;
+        neededEntries--;
+        if (neededBytes <= 0 && neededEntries <= 0) return selected;
+      }
+    }
+
+    /** @param {number} bytes @param {ReadonlySet<string>} removedDescriptors */
+    function planPayloads(bytes, removedDescriptors) {
+      if (bytes > payloadLimit - outputBytes) return;
       let needed = outputBytes + retainedPayloadBytes + bytes - payloadLimit;
-      if (needed <= 0) return true;
+      for (const ref of removedDescriptors) needed -= evictable.get(ref) ?? 0;
+      /** @type {string[]} */
       const selected = [];
-      for (const candidate of evictable) {
-        if (!evictPayload?.(candidate.ref, true)) continue;
-        selected.push(candidate);
-        needed -= candidate.bytes;
-        if (needed <= 0) break;
+      if (needed <= 0) return selected;
+      for (const [ref, size] of evictable) {
+        if (removedDescriptors.has(ref) || !evictPayload?.(ref, true)) continue;
+        selected.push(ref);
+        needed -= size;
+        if (needed <= 0) return selected;
       }
-      if (needed > 0) return false;
-      const replaced = new Set(selected);
-      for (const candidate of selected) {
-        if (evictPayload?.(candidate.ref)) {
-          retainedPayloadBytes -= candidate.bytes;
-          evictedUpdates++;
-        }
+    }
+
+    /** @param {string} ref */
+    function accountPayloadRemoval(ref) {
+      const bytes = evictable.get(ref);
+      if (bytes === undefined) return;
+      retainedPayloadBytes -= bytes;
+      evictable.delete(ref);
+      evictedUpdates++;
+    }
+
+    /** @param {ReadonlySet<string>} selected */
+    function applyDescriptorEvictions(selected) {
+      for (const ref of selected) {
+        if (!evictDescriptor?.(ref)) continue;
+        metadataBytes -= descriptors.get(ref) ?? 0;
+        descriptors.delete(ref);
+        captureEntries--;
+        evictedDescriptors++;
+        accountPayloadRemoval(ref);
+        const outputIndex = refs.findIndex(item => item.ref === ref);
+        if (outputIndex !== -1) refs.splice(outputIndex,1);
       }
-      for(let index=evictable.length-1;index>=0;index--){
-        if(replaced.has(evictable[index]))evictable.splice(index,1);
-      }
-      return outputBytes + retainedPayloadBytes + bytes <= payloadLimit;
     }
     let outputBytes = 0;
     let truncated = false;
@@ -502,14 +498,22 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       }
       const descriptorBytes = Buffer.byteLength(JSON.stringify(descriptor)) + 384;
       const bytes = Buffer.byteLength(JSON.stringify(value));
-      const saturated = captureEntries >= 512 || metadataBytes + descriptorBytes > metadataLimit;
-      if ((saturated && bytes > payloadLimit - outputBytes) || !makeDescriptorRoom(descriptorBytes)) {
+      const plannedDescriptors = planDescriptors(descriptorBytes, false);
+      const plannedPayloads = plannedDescriptors && planPayloads(bytes, plannedDescriptors);
+      const selectedDescriptors = plannedPayloads === undefined
+        ? planDescriptors(descriptorBytes, true) : plannedDescriptors;
+      // An impossible body may use metadata-only space, never older bodies.
+      // Both plans are checked before either budget is changed.
+      if (selectedDescriptors) applyDescriptorEvictions(selectedDescriptors);
+      if (!selectedDescriptors || metadataBytes + descriptorBytes > metadataLimit || captureEntries >= 512) {
         retainPermissionMetadata(unrecordedPermissionMetadata(identity, update));
         omittedDescriptors++;
         return;
       }
-      const hasPayload = makePayloadRoom(bytes);
-      if (!hasPayload) uncapturedPayloads++;
+      for (const ref of plannedPayloads ?? []) {
+        if (evictPayload?.(ref)) accountPayloadRemoval(ref);
+      }
+      const hasPayload = plannedPayloads !== undefined && outputBytes + retainedPayloadBytes + bytes <= payloadLimit;
       const ref = publish(hasPayload ? {...descriptor,value} :
         {...descriptor,completeness:'unavailable',captureState:'never_captured'});
       retainPermissionMetadata(ref && hasPayload
@@ -518,12 +522,13 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         omittedDescriptors++;
         return;
       }
+      if (!hasPayload) uncapturedPayloads++;
       metadataBytes += descriptorBytes;
       captureEntries++;
       if (evictDescriptor) descriptors.set(ref,descriptorBytes);
       if (hasPayload) {
         retainedPayloadBytes += bytes;
-        evictable.push({ref,bytes});
+        evictable.set(ref,bytes);
       }
     }
     /** @param {ToolCallUpdate} candidate */

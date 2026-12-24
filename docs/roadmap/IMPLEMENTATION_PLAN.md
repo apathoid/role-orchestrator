@@ -1,5 +1,9 @@
 # Active implementation plan
 
+**C36-R2 · Observation Integrity & Dispatch Consistency** is active on `feature/native-controller-continuity` from `ea1c7c7ff572d92db77d5a55e15fdbda9c9c463a`. It covers accepted summary dependencies, final ProviderPort admission, live advisory reference checks, joint ACP capture budgeting, Worker handoff packing and explicit user original addresses. Use the [R2 acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r2-verification) and [engineering status](STATUS.md#c36-r2-engineering-verification) for verification.
+
+## Prior C36-R1 scope
+
 **C36-R1** addresses the extended review of Native Controller Continuity & Context Delivery Efficiency on `feature/native-controller-continuity`. The R1 implementation baseline is `52fc177f23fb0d4d8195d7833716533ee01a1c43`. The original C36 comparison baseline remains `9d0f32a4616dc871f97ee3a0a6cf473ab60dc8dd`.
 
 The [C36 plan](C36_NATIVE_CONTROLLER_CONTINUITY.md) records the underlying CP1–CP3 scope. The [engineering status](STATUS.md) and [subject contracts](../README.md) record the R1 implementation and evidence. The product keeps model-selected delegation and a direct one-call path. For development, the current trusted invocation catalog applies to any delegated work.

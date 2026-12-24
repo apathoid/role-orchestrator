@@ -1,3 +1,4 @@
+import { invocationObservations } from '../../src/application/invocation-observations.js';
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
@@ -61,14 +62,16 @@ test('C18N-R RED R1: registered External ToolPort runs 100+ independent calls wi
 });
 
 test('C18N-R RED R2: rechecking unchanged large live buffer makes no repeated indexed-record visits',()=>{
-  const underlying=Array.from({length:15000},(_,i)=>native('evidence:entry-'+i));
+  const live=invocationObservations();
+  for(let i=0;i<15000;i++)live.append(native('evidence:entry-'+i));
+  const underlying=live.observations;
   let indexedReads=0;
   const observations=new Proxy(underlying,{get(target,key,receiver){
     if(typeof key==='string' && /^[0-9]+$/.test(key))indexedReads++;
     return Reflect.get(target,key,receiver);
   }});
   const preflight=bindControllerPreflight({requestId:'request',events:[],observations,
-    profileId:'controller',isActive:()=>true});
+    lookup:live.lookup,resolveAlias:ref=>ref,profileId:'controller',isActive:()=>true});
   const parsed=decodeControllerIntent({finalAssessment:{
     overall:'complete',answer:'large context',observationRefs:['evidence:entry-14999']}});
   assert.equal(parsed.kind,'accepted');
@@ -76,18 +79,18 @@ test('C18N-R RED R2: rechecking unchanged large live buffer makes no repeated in
   assert.equal(first.kind,'checked');
   assert.deepEqual(first.issues,[]);
   const indexedInitially=indexedReads;
-  assert.ok(indexedInitially>=underlying.length);
+  assert.equal(indexedInitially,0,'preflight borrows the registered index');
   indexedReads=0;
   const start=performance.now();
   for(let n=0;n<12;n++)assert.deepEqual(preflight(parsed.value).issues,[]);
   const repeatMs=performance.now()-start;
   assert.equal(indexedReads,0,'every correction must avoid re-reading existing observations; ms='+repeatMs);
-  underlying.push(native('evidence:late-1'));
+  live.append(native('evidence:late-1'));
   const late=decodeControllerIntent({finalAssessment:{overall:'complete',answer:'later',
     observationRefs:['evidence:late-1']}});
   assert.equal(late.kind,'accepted');
   assert.deepEqual(preflight(late.value).issues,[]);
-  assert.ok(indexedReads<=2,'only newly accepted observations may be scanned');
+  assert.equal(indexedReads,0,'new observations use the same current index');
 });
 
 test('C18N-R RED R3: all external builtin-name collisions compile and remain reachable through real ToolPort',async()=>{

@@ -1,5 +1,5 @@
 import { admitFindings, checkAssessment, evidenceRefs, findingRef } from '../core/finding.js';
-import { bindAssessmentEvidence, bindFindingEvidence, reservedEvidenceRef } from './evidence-identity.js';
+import { bindAssessmentEvidence, bindFindingEvidence, evidenceAliases } from './evidence-identity.js';
 
 /** @import {Event} from '../core/operation.js' */
 /** @import {Observation} from '../core/observation.js' */
@@ -9,24 +9,19 @@ import { bindAssessmentEvidence, bindFindingEvidence, reservedEvidenceRef } from
  * Advisory technical reference check, called only AFTER the pending proposal
  * has been registered. No durable mutation, admission, or secondary journal.
  *
- * Historical refs are indexed once. Live accepted observations are indexed
- * monotonically; each new item is read at most once regardless of the number
- * of same-turn corrections. For each Intent we project just the referenced
- * identities into a temporary index so admitFindings cannot mutate shared
- * state. Nothing is indexed by relevance, content, effect or tool type.
+ * Historical refs are indexed once. Request only referenced identities from
+ * the live owner, since the observation window can rotate between proposals.
  *
  * @param {{requestId:string,attachments?:readonly {ref:string}[],events:readonly Event[],observations:readonly Observation[],
+ *   lookup?:(ref:string)=>Observation|undefined,resolveAlias?:(ref:string)=>string,
  *   profileId:string,isActive:()=>boolean,ownFindingRefs?:ReadonlySet<string>}} scope
  * @returns {ControllerPreflight}
  */
-export function bindControllerPreflight({requestId, attachments = [], events, observations, profileId, isActive,ownFindingRefs}) {
+export function bindControllerPreflight({requestId, attachments = [], events, observations, lookup, resolveAlias, profileId, isActive,ownFindingRefs}) {
   const historical = evidenceRefs(requestId, events);
   // Attachment identities are context selections, not evidence references.
   const attachmentRefs = new Set(attachments.map(item=>item.ref));
-  const live = new Set();
-  const rawLive = new Set();
-  const aliases = new Map();
-  let indexed = 0;
+  const current = lookup ?? (ref => observations.find(item => item.ref === ref));
   /** @param {unknown} candidate @returns {PreflightResult} */
   return candidate => {
     if (!isActive()) return {kind:'unchecked',reason:'closed',advisory:true};
@@ -43,22 +38,12 @@ export function bindControllerPreflight({requestId, attachments = [], events, ob
           value.additions.length > 128 || requirements.length > 128) {
         return {kind:'unchecked',reason:'budget',advisory:true};
       }
-      // The original accepted array remains the owner of each observation.
-      // Index only the suffix not visited by an earlier preflight.
-      for (const end = observations.length; indexed < end; indexed++) {
-        const item = observations[indexed];
-        live.add(item.ref);
-        if (!item.summary) rawLive.add(item.ref);
-        if (item.providerRef !== undefined && !reservedEvidenceRef(item.providerRef)) {
-          // Match evidenceAliases' last-accepted-wins provider-local lookup.
-          aliases.set(item.providerRef,item.ref);
-        }
-      }
+      const bind = resolveAlias ?? evidenceAliases(observations);
       let ambiguous = false;
       /** @param {string} ref */
       const resolve = ref => {
-        const mapped = aliases.get(ref) ?? ref;
-        if (mapped !== ref && (historical.observations.has(ref) || historical.findings.has(ref) || ownFindingRefs?.has(ref) || live.has(ref))) {
+        const mapped = bind(ref);
+        if (mapped !== ref && (historical.observations.has(ref) || historical.findings.has(ref) || ownFindingRefs?.has(ref) || current(ref))) {
           ambiguous = true;
         }
         return mapped;
@@ -87,8 +72,9 @@ export function bindControllerPreflight({requestId, attachments = [], events, ob
       /** @type {import('../core/finding.js').EvidenceRefs} */
       const refs = {observations:new Set(),rawObservations:new Set(),findings:new Set(),findingOutputs:new Set()};
       for (const ref of relevant) {
-        if (historical.observations.has(ref) || live.has(ref)) refs.observations.add(ref);
-        if (historical.rawObservations.has(ref) || rawLive.has(ref)) refs.rawObservations.add(ref);
+        const item = current(ref);
+        if (historical.observations.has(ref) || item) refs.observations.add(ref);
+        if (historical.rawObservations.has(ref) || (item && !item.summary)) refs.rawObservations.add(ref);
         if (historical.findings.has(ref)||ownFindingRefs?.has(ref)) refs.findings.add(ref);
         if (historical.findingOutputs.has(ref)) refs.findingOutputs.add(ref);
       }

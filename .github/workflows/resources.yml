@@ -36,8 +36,8 @@ jobs:
         run: nix develop --no-update-lock-file --command node --expose-gc scripts/c18n-mcp-memory-probe.mjs
       - name: C18N-R real ToolPort memory and preflight comparison (synthetic, GC)
         run: nix develop --no-update-lock-file --command node --expose-gc scripts/c18nr-correction-probe.mjs
-      - name: C36-R1 ACP capture pressure and MCP publication retention
-        run: nix develop --no-update-lock-file --command node --test --test-name-pattern='C36-R1 ACP SDK capture|C36.1' tests/contracts/acp-provider.test.js
+      - name: C36 ACP capture pressure and protected publication regression
+        run: nix develop --no-update-lock-file --command node --test --test-name-pattern='C36-R1 ACP SDK capture|C36.1|C36R2 F04' tests/contracts/acp-provider.test.js
       - name: Verify committed lock files unchanged
         if: always()
         run: git diff --exit-code -- flake.lock package-lock.json

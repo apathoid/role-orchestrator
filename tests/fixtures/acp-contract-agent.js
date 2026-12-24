@@ -89,7 +89,7 @@ agent()
     if (scenario === 'c25-limit-before') return { protocolVersion: 1, _meta: { payload: c25OverLimit() } };
     return { protocolVersion: scenario === 'bad-version' ? 2 : 1,
       agentCapabilities: { loadSession: scenario.startsWith('c36-continuity-load-'),
-        promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {}, ...(scenario.startsWith('c36-continuity') && !scenario.endsWith('load-only') && {resume:{}}) }, mcpCapabilities: { http: scenario === 'c36-hybrid-capture' || scenario === 'c36-continuity-operation' || ['c33r1-bridge-http','c33r1-correction-mcp'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario.startsWith('c35r6-mixed-execute') || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
+        promptCapabilities: { image: scenario === 'image', embeddedContext: scenario === 'resource' }, sessionCapabilities: { close: {}, ...(scenario.startsWith('c36-continuity') && !scenario.endsWith('load-only') && {resume:{}}) }, mcpCapabilities: { http: ['c36-hybrid-capture','c36r2-protected-window'].includes(scenario) || scenario === 'c36-continuity-operation' || ['c33r1-bridge-http','c33r1-correction-mcp'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario.startsWith('c35r6-mixed-execute') || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text' } } };
   })
   .onRequest(a.session.new, async ({ params }) => {
     if (scenario === 'c20-silent-session-new') {
@@ -107,7 +107,7 @@ agent()
       mcpUrl=params.mcpServers[0]?.url;
     }
     if (scenario==='c18-text'||scenario==='c32-r1-worker') assert.deepEqual(params.mcpServers,[]);
-    if (scenario === 'c36-hybrid-capture' || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario.startsWith('c35r6-mixed-execute') || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
+    if (['c36-hybrid-capture','c36r2-protected-window'].includes(scenario) || scenario === 'c27-alias' || scenario === 'c25-large-mcp' || scenario === 'mcp' || scenario === 'c34r3-held-close-mcp' || scenario === 'c18-mcp' || scenario === 'c18-large' || scenario === 'c18n-live' || scenario.startsWith('c35r6-mixed-execute') || scenario === 'c21r-compare-sparse' || scenario === 'c20-overflow-intent-mcp' || scenario.startsWith('c18-overflow-') && scenario !== 'c18-overflow-text') {
       assert.equal(params.mcpServers[0]?.type, 'http');
       mcpUrl = params.mcpServers[0].url;
     }
@@ -981,7 +981,7 @@ agent()
       await message(undefined,declaration.slice(-4));
       return {stopReason:'end_turn'};
     }
-    if (scenario === 'c36-hybrid-capture') {
+    if (['c36-hybrid-capture','c36r2-protected-window'].includes(scenario)) {
       if (context.some(item=>item.value?.kind==='native_capture_coverage')) {
         await message('final',JSON.stringify({finalAssessment:{overall:'complete',answer:'Coverage delivered'}}));
         return {stopReason:'end_turn'};
@@ -997,6 +997,36 @@ agent()
       }});
       const get=async nativeToolCallId=>(await call('evidence_list',{query:{nativeToolCallId}})).items[0];
       const fetchEvidence=ref=>call('evidence_fetch',{ref,representation:'value'});
+      if (scenario === 'c36r2-protected-window') {
+        try {
+          await send('protected',500000);
+          const anchor = await get('protected');
+          const finding = {findingId:'protected-window',subject:'Capture',claim:'Protected body',supports:[anchor.ref]};
+          assert.equal((await call('publish_findings',{findings:[finding]})).kind,'committed');
+          for (let index=1; index<400; index++) await send('small-'+index,10);
+          const before = new Map();
+          for (let index=1; index<400; index++) {
+            const item = await get('small-'+index);
+            if (item) before.set(item.ref,await fetchEvidence(item.ref));
+          }
+          assert.ok(before.size>250);
+          for (let index=0; index<340; index++) await send('cannot-fit-'+index,400000);
+          for (const [ref,value] of before) {
+            assert.equal(value.kind,'value');
+            assert.deepEqual(await fetchEvidence(ref),value);
+          }
+          const anchorBody = await call('evidence_fetch',{ref:anchor.ref,representation:'chunk',maxBytes:128});
+          assert.equal(anchorBody.kind,'chunk');
+          assert.ok(anchorBody.totalBytes>500000);
+          const newest = await get('cannot-fit-339');
+          if (newest) assert.equal(newest.captureState,'never_captured');
+        } catch (error) {
+          await writeFile('protected-window-error.txt',String(error));
+          throw error;
+        }
+        await message('final',JSON.stringify({finalAssessment:{overall:'complete',answer:'Protected window preserved'}}));
+        return {stopReason:'end_turn'};
+      }
       await send('published',16*1024);
       await send('old',16*1024);
       const published=await get('published');

@@ -147,9 +147,6 @@ export function handoffContext(operation, refs, maxBytes, lookups, projectText =
       totals.cancellations > facts.cancellations.length || totals.effectUncertainties > facts.effectUncertainties.length;
     factsItem = { ref: factsRef, source: 'host_observed', completeness: capped ? 'truncated' : 'complete',
       value: capped ? { totals, ...facts } : facts };
-    if (Buffer.byteLength(JSON.stringify([factsItem])) > maxBytes) {
-      factsItem = { ...factsItem, completeness: 'truncated', value: { totals } };
-    }
   }
   const additionalRefs = new Set(accessibleRefs.filter(ref => !selected.has(ref)));
   const additional = new Set();
@@ -167,32 +164,38 @@ export function handoffContext(operation, refs, maxBytes, lookups, projectText =
     ref: 'host:worker-history', source: 'host_observed', completeness: 'complete',
     value: { additionalContextRecords: additional.size },
   });
-  const minimumBytes = Buffer.byteLength(JSON.stringify(mandatory));
-  if (!selected.size) return minimumBytes <= maxBytes ? mandatory : undefined;
-  const contextBytes = maxBytes - (mandatory.length ? minimumBytes - 1 : 0);
-  const attachments = new Set(userAttachments(operation).map(item => item.ref));
-  const attribution=resultAttribution(operation);
+  const attachments = new Set(selected.size ? userAttachments(operation).map(item => item.ref) : []);
+  const attribution = selected.size ? resultAttribution(operation) : new Map();
   const records = [...selected].filter(ref => found.has(ref) || !attachments.has(ref))
     .map(ref => {
       const item=found.get(ref)??unavailableContext(ref,'missing');
       const report=attribution.get(ref);
       return report&&item.attemptId?{...item,resultAttribution:report}:item;
     });
-  if (!records.length) return minimumBytes <= maxBytes ? mandatory : undefined;
-  if (contextBytes < 2) return undefined;
-  let bounded = compactContext(records, contextBytes, true, [], false);
-  if (bounded.unrepresented > 0) {
-    // Reserve room for a single constant-size technical summary and compact
-    // again. Use the maximal possible count to reserve enough decimal digits.
-    /** @param {number} count @returns {ContextItem} */
-    const summary = count => ({ ref: 'host:context-budget', source: 'host_observed',
-      completeness: 'complete', value: { omitted: count, selected: records.length, maxBytes } });
-    const summaryBytes = Buffer.byteLength(JSON.stringify(summary(records.length))) + 1;
-    if (contextBytes - summaryBytes < 2) return undefined;
-    bounded = compactContext(records, contextBytes - summaryBytes, true, [], false);
-    bounded.context.push(summary(bounded.unrepresented));
+  /** @returns {ContextItem[] | undefined} */
+  function pack() {
+    const minimumBytes = Buffer.byteLength(JSON.stringify(mandatory));
+    if (!records.length) return minimumBytes <= maxBytes ? mandatory : undefined;
+    const contextBytes = maxBytes - (mandatory.length ? minimumBytes - 1 : 0);
+    if (contextBytes < 2) return undefined;
+    let bounded = compactContext(records, contextBytes, true, [], false);
+    if (bounded.unrepresented > 0) {
+      // Reserve room for a single constant-size technical summary and compact
+      // again. Use the maximal possible count to reserve enough decimal digits.
+      /** @param {number} count @returns {ContextItem} */
+      const summary = count => ({ ref: 'host:context-budget', source: 'host_observed',
+        completeness: 'complete', value: { omitted: count, selected: records.length, maxBytes } });
+      const summaryBytes = Buffer.byteLength(JSON.stringify(summary(records.length))) + 1;
+      if (contextBytes - summaryBytes < 2) return undefined;
+      bounded = compactContext(records, contextBytes - summaryBytes, true, [], false);
+      bounded.context.push(summary(bounded.unrepresented));
+    }
+    const { context } = bounded;
+    context.push(...mandatory);
+    return Buffer.byteLength(JSON.stringify(context)) <= maxBytes ? context : undefined;
   }
-  const { context } = bounded;
-  context.push(...mandatory);
-  return Buffer.byteLength(JSON.stringify(context)) <= maxBytes ? context : undefined;
+  const detailed = pack();
+  if (detailed || !factsItem) return detailed;
+  mandatory[0] = { ...factsItem, completeness: 'truncated', value: { totals } };
+  return pack();
 }

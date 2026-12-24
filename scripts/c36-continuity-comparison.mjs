@@ -5,11 +5,13 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { root, withOwnedRun } from './owned-run.mjs';
 
-const baseline = '9d0f32a4616dc871f97ee3a0a6cf473ab60dc8dd';
+const r2Comparison = process.argv[2] === '--r2';
+const baseline = r2Comparison ? 'ea1c7c7ff572d92db77d5a55e15fdbda9c9c463a'
+  : '9d0f32a4616dc871f97ee3a0a6cf473ab60dc8dd';
 const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 const dirty = Boolean(execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim());
 const load = (dir, file) => import(pathToFileURL(join(dir, file)).href);
-const sizes = process.argv.slice(2).map(Number);
+const sizes = process.argv.slice(r2Comparison ? 3 : 2).map(Number);
 assert.ok(sizes.every(size => Number.isSafeInteger(size) && size >= 1 && size <= 100));
 const original = 'Original code: RHODODENDRON.\n' + 'Synthetic project plan.\n'.repeat(300);
 
@@ -33,7 +35,7 @@ await withOwnedRun('C36-continuity-comparison', async directory => {
   }
 
   async function measure(variant, turns, sample) {
-    const sha = variant === 'A' ? baseline : head;
+    const sha = ['A','R1'].includes(variant) ? baseline : head;
     const { setup, request, createAcpProvider, createOperationStateStore } = builds.get(sha);
     const cwd = join(directory, `${turns}-${variant}-${sample}`);
     await mkdir(cwd);
@@ -116,8 +118,8 @@ await withOwnedRun('C36-continuity-comparison', async directory => {
       }
     }
     assert.equal(metrics.promptCalls, invocations);
-    assert.equal(invocations, turns + Number(turns > 1 && ['B', 'D'].includes(variant)));
-    assert.equal(metrics.resumes, ['C', 'D'].includes(variant) ? invocations - 1 : 0);
+    assert.equal(invocations, turns + Number(turns > 1 && ['B', 'D', 'R1'].includes(variant)));
+    assert.equal(metrics.resumes, ['C', 'D', 'R1'].includes(variant) ? invocations - 1 : 0);
     assert.equal(metrics.newSessions, metrics.promptCalls - metrics.resumes);
     metrics.finalStateBytes = 0;
     for (const file of await readdir(stateDir, { recursive: true })) {
@@ -127,11 +129,13 @@ await withOwnedRun('C36-continuity-comparison', async directory => {
     console.log('C36_WIRE ' + JSON.stringify(metrics));
   }
 
-  console.log('C36_SETUP ' + JSON.stringify({ node: process.version, baseline, head, dirty, fixture: 'synthetic ACP v1',
+  console.log('C36_SETUP ' + JSON.stringify({ node: process.version, baseline, head, dirty, fixture: 'synthetic ACP v1', comparison: r2Comparison?'R1 versus R2, restored path':'C35 versus C36',
+    originalBytes:Buffer.byteLength(original), samples:2, platform:process.platform, arch:process.arch,
     variantC: 'full user history on the tested workload', missingVariants: ['E direct native'], mcp: false }));
   for (const turns of sizes.length ? sizes : [1, 10, 25, 50, 100]) {
-    for (const [sample, order] of [[1, ['A', 'B', 'C', 'D']], [2, ['D', 'C', 'B', 'A']]]) {
-      for (const variant of order) await measure(variant, turns, sample);
+    const order = r2Comparison ? ['R1','D'] : ['A','B','C','D'];
+    for (const [sample, variants] of [[1, order], [2, [...order].reverse()]]) {
+      for (const variant of variants) await measure(variant, turns, sample);
     }
   }
 });
