@@ -1,5 +1,10 @@
 # Native acceptance — open verification
 
+## C36-R2 native rerun
+
+A disposable OpenCode 2.5.1 session with `opencode/hy4-flash-free`, HTTP MCP and ACP SDK 2.12.1 ran against the runtime sources recorded in `211373b681fb093e9dd95b10418317ed76952898`. Four Controller dispatches produced four exact persisted answers, including a Catalog lookup and exact recall after restarting the outer RO process. All four outcomes recorded the same detached Controller binding. Outer session load replayed 18 updates. The outer client was an SDK client. This is partial T35 and N36-01–04/12 evidence; the exact attachment collision was verified separately with the ACP SDK peer. Long native sessions, independent Workers, native permissions, Zed and a second provider remain UNVERIFIED.
+
+
 ## C36-R1 native rerun
 
 On `b38d9f1d52fe607aa18505d34210d8bbc896832f`, the same OpenCode selector, HTTP MCP bridge and outer SDK client completed four disposable turns with exact journal answers, including recall after restarting RO. The outer load replayed 18 updates. The first turn completed both a Catalog query and a Controller proposal. A separate disposable non-Git workspace returned the exact file marker and recorded completed OpenCode skill and file-read events. Both probes exited 0. These runs add partial SDK-client evidence for N36-01, N36-03, N36-04, N36-12 and C36R1-T30. They did not use Zed or exercise mutable workspace changes during execution.
