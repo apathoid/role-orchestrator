@@ -1627,3 +1627,19 @@ The R3 v2 baseline is `f193e1f708917f7dd70c731b3d283201789c5b16`. The supplied d
 | C36R3-T43 | [ProviderPort Store-reopen tests](integration/c36r3-stop-release.test.js) verify reuse within the same authority and exclusion after an authority change. | Full cancellation-reason and stale-request matrix UNVERIFIED. |
 | C36R3-T38, T40 | Controlled ProviderPort release after local grace, unrelated progress, cancellable waiting and one correlated receipt with unchanged old outcome. | Native late close, stale route permutations and Store faults UNVERIFIED. |
 | C36R3-T46 | [OpenCode with headless ACP](../docs/roadmap/NATIVE_ACCEPTANCE.md#c36-r3-v2-stop-and-restart) observed confirmed Controller cancellation and release, same-session reuse and exact persisted recall both immediately and after RO restart. | Installed-provider Worker Stop, Zed and Codex ACP remain UNVERIFIED. |
+
+
+## C36-R4 verification
+
+Baseline `a730201da6977c61a09a02f2fe3b2371522c4719`. The unchanged R2 diagnostic passed 22/22 and the unchanged R3 diagnostic reproduced 11 failures with 7 passing controls and no skips.
+
+| Cases | Current evidence |
+| --- | --- |
+| T01–T02 | Exact baseline diagnostics executed unchanged. |
+| T03–T09 | Deterministic ProviderPort cases exercise late release after active and completed prompts, cancellable follow-up and neighboring progress. Store fault injection and compound native cases remain UNVERIFIED. |
+| T10–T13 | [Core](core/c36r4-core.test.js) checks both confirmation orders, duplicate identities, rejection and UTF-8 bounds. [Disk-backed fault tests](integration/c36r4-core-store.test.js) check a late receipt with failures before and after rename. |
+| T14–T20 | The unchanged six-case capture diagnostic passes. The [SDK contract](contracts/acp-provider.test.js) advances the clock after FIFO planning. The [Application transaction tests](integration/c36r4-observation-rotation.test.js) reject the entire plan if either position contains a protected body. Simultaneous exact boundaries and uncertain publication combined with rotation remain UNVERIFIED. |
+| T21–T25 | Core and disk-backed tests reopen across same-grant Stop, changed-grant finished continuation and late release. Legacy snapshots with and without a route witness are covered. |
+| T26–T30 | [Loopback proposal tests](integration/c36r3-references.test.js) cover alias and canonical collision, access-only selection, independent attachment and correction across rotation. Compound restart remains UNVERIFIED. |
+| T31–T33 | The unchanged diagnostic and [ACP wire tests](integration/c36r4-attachment-admission.test.js) cover resolver failure, deadline at 999/1000/1001 ms and revocation. Installed-provider Stop during resolution remains UNVERIFIED. |
+| T34–T40 | Integrated regression, review, resources, native acceptance and exact-SHA CI remain pending. |

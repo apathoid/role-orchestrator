@@ -249,7 +249,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     });
     // History capture and current native result have independent byte bounds.
     // Both retain the existing 1 MiB ceiling; neither is a duration/count limit.
-    const evictPayload = invocation.evictObservationPayload;
+    const captureObservation = invocation.captureObservation;
+    const evictPayload = captureObservation && invocation.evictObservationPayload;
     const metadataLimit = 192 * 1024;
     const identityLimit = 32 * 1024;
     const permissionMetadataLimit = 32 * 1024;
@@ -311,9 +312,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     }
 
     /** @param {ReadonlySet<string>} selected */
-    function applyDescriptorEvictions(selected) {
+    function accountDescriptorRemovals(selected) {
       for (const ref of selected) {
-        if (!evictDescriptor?.(ref)) continue;
         metadataBytes -= descriptors.get(ref) ?? 0;
         descriptors.delete(ref);
         captureEntries--;
@@ -347,9 +347,11 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const permissionStop = new AbortController();
     const toolSignal = AbortSignal.any([signal, permissionStop.signal]);
 
-    /** @param {import('../../core/observation.js').AdapterObservation} item */
-    function publish(item) {
-      const ref = observe(item);
+    /** @param {import('../../core/observation.js').AdapterObservation} item
+     * @param {import('../../core/ports.js').ObservationRotation} [rotation] */
+    function publish(item, rotation) {
+      const ref = rotation && captureObservation
+        ? captureObservation(item, rotation) : observe(item);
       if (ref !== undefined) refs.push({ ref, providerRef: undefined,
         kind: item.kind === 'agent_exit' ? 'agent_exit' : 'output',
         source: item.kind === 'model' ? 'model_claim' :
@@ -521,8 +523,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       const selectedDescriptors = plannedPayloads === undefined
         ? planDescriptors(descriptorBytes, true) : plannedDescriptors;
       // An impossible body may use metadata-only space, never older bodies.
-      // Submit the incoming observation before applying the synchronous FIFO
-      // plan. The receiver can reject it (for example, a blank call ID).
+      // The receiver admits the observation and applies its FIFO plan together.
       if (!selectedDescriptors) {
         retainPermissionMetadata(unrecordedPermissionMetadata(identity, update));
         omittedDescriptors++;
@@ -530,16 +531,17 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       }
       const hasPayload = plannedPayloads !== undefined;
       const ref = publish(hasPayload ? {...descriptor,value} :
-        {...descriptor,completeness:'unavailable',captureState:'never_captured'});
+        {...descriptor,completeness:'unavailable',captureState:'never_captured'},
+      {descriptors:[...selectedDescriptors],payloads:plannedPayloads ?? []});
       retainPermissionMetadata(ref && hasPayload
         ? mergeToolCall(identity, update) : unrecordedPermissionMetadata(identity, update));
       if (!ref) {
         omittedDescriptors++;
         return;
       }
-      applyDescriptorEvictions(selectedDescriptors);
+      accountDescriptorRemovals(selectedDescriptors);
       for (const ref of plannedPayloads ?? []) {
-        if (evictPayload?.(ref)) accountPayloadRemoval(ref);
+        accountPayloadRemoval(ref);
       }
       if (!hasPayload) uncapturedPayloads++;
       metadataBytes += descriptorBytes;
@@ -736,6 +738,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       /** @type {ProviderResult['contentUnavailable']} */ let contentFailure;
       const blocks = await attachmentBlocks(invocation, initialized.agentCapabilities??{}, resolveAttachment, AbortSignal.any([signal, connection.signal]),(requestId,ref,reason)=>omittedContent.push({requestId,ref,reason:reason??'user_content_not_deliverable'}),
         (turn,startBlock,count,refs)=>deliveredTurns.push({requestId:turn.requestId,startBlock,count,literalText:turn.content.some(item=>item.kind==='text'),refs}),issue=>{contentFailure=issue;},(ref,block)=>deliveredAttachments.push({ref,block}));
+      const attachmentRefusal = dispatchRefusal();
+      if (attachmentRefusal) return refusedDispatch(attachmentRefusal);
       if (!blocks || (required.includes('input.image') && (!initialized.agentCapabilities?.promptCapabilities?.image))) {
         const refused=resultFor(invocation,'CAPABILITY_UNAVAILABLE');
         refused.outcome.diagnostics[0].ref=publish({ref:'acp-user-content',kind:'host_transport',sourceId:invocation.attemptId,completeness:'complete',

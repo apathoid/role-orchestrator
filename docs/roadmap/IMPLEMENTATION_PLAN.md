@@ -1,6 +1,8 @@
 # Active implementation plan
 
-**C36-R3 v2** is active on `feature/native-controller-continuity` from `f193e1f708917f7dd70c731b3d283201789c5b16`. It covers final native dispatch admission, stable context reference resolution, ACP capture rejection and attachment diagnostics, and compatible Controller continuation after addressed Stop. Track the [R3 acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r3-v2-verification), [engineering status](STATUS.md#c36-r3-v2-engineering-verification) and native acceptance independently.
+**C36-R4** is active on `feature/native-controller-continuity` from `a730201da6977c61a09a02f2fe3b2371522c4719`. It closes review findings on Stop during Controller close, capture admission and eviction, release identity, historical authority, Worker source selection, and attachment refusal precedence. Track [R4 acceptance](../../tests/ACCEPTANCE_MATRIX.md#c36-r4-verification) and [engineering verification](STATUS.md#c36-r4-engineering-verification).
+
+**C36-R3 v2** was implemented on `feature/native-controller-continuity` from `f193e1f708917f7dd70c731b3d283201789c5b16`. It covers final native dispatch admission, stable context reference resolution, ACP capture rejection and attachment diagnostics, and compatible Controller continuation after addressed Stop. Track the [R3 acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r3-v2-verification), [engineering status](STATUS.md#c36-r3-v2-engineering-verification) and native acceptance independently.
 
 ## Prior C36-R2 scope
 

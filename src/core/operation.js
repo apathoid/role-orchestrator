@@ -26,7 +26,7 @@ import { admitPublication, evidenceRefs } from './finding.js';
  *   profileId?: string, reasoningLevel?: string, availableLevels?: readonly string[], reasoningCause?: string, resource?: string, feature?:'collaborationMode'|'approvalMode',featureOption?:string,featureCause?:string}} Reason
  * @typedef {{kind: 'question', questionId: string, question: string} | {kind: 'technical', reason: Reason}} Waiting
  * @typedef {{schemaVersion: 1, operationId: string, request: Request, generation: number, revision: number,
- *   authorityRef: string, acceptedAt?: number, acceptedSettings?:import('./ports.js').AcceptedSettings, transcriptRefs: readonly string[], limits: Limits, attempts: readonly Attempt[],
+ *   authorityRef: string, initialAuthorityRef?: string, acceptedAt?: number, acceptedSettings?:import('./ports.js').AcceptedSettings, transcriptRefs: readonly string[], limits: Limits, attempts: readonly Attempt[],
  *   events: readonly Event[], assessment?: Assessment, waiting?: Waiting,
  *   cancellation?: CancellationSource, status: 'active' | 'waiting' | 'finished' | 'cancelled'}} Operation
  *
@@ -60,7 +60,7 @@ export function createOperation(operationId, request, authorityRef, limits, acce
     throw new RangeError('Operation limits must be positive safe integers (cumulative limit may be null)');
   }
   return {
-    schemaVersion: 1, operationId, request, authorityRef, limits: { ...limits },
+    schemaVersion: 1, operationId, request, authorityRef, initialAuthorityRef: authorityRef, limits: { ...limits },
     ...(acceptedAt === undefined ? {} : { acceptedAt }), ...(acceptedSettings && {acceptedSettings}), generation: 0, revision: 0,
     status: 'active', transcriptRefs: [], attempts: [], events: [],
   };
@@ -185,7 +185,7 @@ export function pendingControllerReasoning(operation){
 /**
  * A technical wait caused by a specific Controller invocation is local to
  * that invocation. It is not an operation-wide resource or user-input wait.
- * @param {Operation} state
+ * @param {Pick<Operation,'status'|'waiting'|'attempts'>} state
  */
 export function controllerFailureWaiting(state) {
   const reason = state.waiting?.kind === 'technical' ? state.waiting.reason : undefined;
@@ -332,10 +332,14 @@ export function validOutcomeOrigin(prior,event){
   return true;
 }
 
+/** @param {unknown} binding */
+function validBindingValue(binding) {
+  return typeof binding === 'string' && binding.trim().length > 0 && Buffer.byteLength(binding) <= 4096;
+}
+
 /** @param {Attempt} attempt @param {Extract<Event, {kind:'attempt.outcome'}>} event @param {number} generation @param {boolean} [preserveAfterStop] */
 export function validControllerBinding(attempt, event, generation, preserveAfterStop = false) {
-  return typeof event.controllerBinding === 'string' && event.controllerBinding.trim().length > 0 &&
-    Buffer.byteLength(event.controllerBinding) <= 4096 &&
+  return validBindingValue(event.controllerBinding) &&
     attempt.actionId === attempt.attemptId && attempt.status === 'dispatched' &&
     attempt.generation === generation && !event.late && !event.statusLookup && !event.controllerStop &&
     (!attempt.cancellation || preserveAfterStop &&
@@ -346,23 +350,21 @@ export function validControllerBinding(attempt, event, generation, preserveAfter
         event.outcome.diagnostics[0]?.code === 'CANCELLED'));
 }
 
-/** @param {Attempt|undefined} attempt @param {Extract<Event,{kind:'controller.released'}>} event @param {readonly Event[]} events @param {number} [end] */
-export function validControllerRelease(attempt, event, events, end = events.length) {
-  if (!attempt || attempt.attemptId !== attempt.actionId || attempt.dispatchedAt === undefined ||
-      !attempt.route || (attempt.cancellation !== 'client' && attempt.cancellation !== 'user') ||
-      typeof event.controllerBinding !== 'string' || !event.controllerBinding.trim() ||
-      Buffer.byteLength(event.controllerBinding) > 4096) return false;
-  let dispatched = false;
-  for (let index = 0; index < end; index++) {
-    const item = events[index];
-    if (item.kind === 'attempt.dispatched' && item.attemptId === attempt.attemptId) dispatched = true;
-    if (!dispatched) continue;
-    if (item.kind === 'operation.continued' || item.kind === 'operation.recovered') return false;
-    if (item.kind === 'operation.cancelled') {
-      return item.preserveControllerSession === true && item.source === attempt.cancellation;
-    }
+/** @param {Attempt|undefined} attempt @param {Extract<Event,{kind:'controller.released'}>} event
+ * @param {Extract<Event,{kind:'operation.cancelled'}>|undefined} stop Stop in the actual dispatch generation.
+ */
+export function validControllerRelease(attempt, event, stop) {
+  return Boolean(attempt && attempt.attemptId === attempt.actionId && attempt.dispatchedAt !== undefined &&
+    attempt.route && (attempt.cancellation === 'client' || attempt.cancellation === 'user') &&
+    stop?.preserveControllerSession && stop.source === attempt.cancellation && validBindingValue(event.controllerBinding));
+}
+
+/** @param {Event} event */
+export function controllerConfirmation(event) {
+  if (event.kind === 'controller.released') return { attemptId: event.attemptId, binding: event.controllerBinding };
+  if (event.kind === 'attempt.outcome' && event.controllerBinding !== undefined) {
+    return { attemptId: event.outcome.attemptId, binding: event.controllerBinding };
   }
-  return false;
 }
 
 /** Shared technical classification of a report against its actual prior Attempt.
@@ -561,12 +563,13 @@ export function validModelResult(events, receipt, throughRevision = events.lengt
   return pointers.length===1 && pointers[0].source==='model_claim' && pointers[0].kind==='output';
 }
 
-/** @param {Operation} state @param {Event} event @param {string} [finalSourceCandidate] Host-owned finalization candidate, not an accepted relation. @returns {Transition} */
-export function applyEvent(state, event, finalSourceCandidate) {
-  const attemptId = event.kind === 'attempt.outcome' ? event.outcome.attemptId
-    : event.kind === 'action.cancelled'
-      ? state.attempts.find(item => item.actionId === event.actionId && item.status !== 'terminal')?.attemptId
-      : 'attemptId' in event ? event.attemptId : undefined;
+/** @param {Operation} state @param {Event} incoming @param {string} [finalSourceCandidate] Host-owned finalization candidate, not an accepted relation. @returns {Transition} */
+export function applyEvent(state, incoming, finalSourceCandidate) {
+  let event = incoming;
+  const attemptId = incoming.kind === 'attempt.outcome' ? incoming.outcome.attemptId
+    : incoming.kind === 'action.cancelled'
+      ? state.attempts.find(item => item.actionId === incoming.actionId && item.status !== 'terminal')?.attemptId
+      : 'attemptId' in incoming ? incoming.attemptId : undefined;
   const attempt = state.attempts.find(item => item.attemptId === attemptId);
   const actionId = attempt?.actionId ?? ('actionId' in event ? event.actionId : undefined);
   const decisionId = event.kind === 'controller.responded' ? event.decision.decisionId :
@@ -618,13 +621,40 @@ export function applyEvent(state, event, finalSourceCandidate) {
   // Never add a second history traversal to the unused ordinary path.
   let publishedCollision=false;
   /** @type {Set<string>|undefined} */ let newObservationRefs;
+  const confirmation = controllerConfirmation(event);
+  /** @type {string|undefined} */ let recordedBinding;
+  /** @type {Extract<Event,{kind:'operation.cancelled'}>|undefined} */ let releaseStop;
+  let lookingForStop = false;
   const prior = state.events.find(item => {
+    if (item.eventId === event.eventId) return true;
+    if (confirmation) {
+      const recorded = controllerConfirmation(item);
+      if (recorded?.attemptId === confirmation.attemptId) recordedBinding ??= recorded.binding;
+    }
+    if (event.kind === 'controller.released' && !releaseStop) {
+      if (item.kind === 'attempt.dispatched' && item.attemptId === attemptId) lookingForStop = true;
+      if (item.kind === 'operation.continued' || item.kind === 'operation.recovered') lookingForStop = false;
+      if (lookingForStop && item.kind === 'operation.cancelled') releaseStop = item;
+    }
     if(item.kind==='findings.published'&&event.kind==='attempt.outcome'&&event.observations?.length){
       newObservationRefs??=new Set(event.observations.map(body=>body.ref));
       if(item.observations?.some(body=>newObservationRefs?.has(body.ref)))publishedCollision=true;
     }
-    return item.eventId===event.eventId;
+    return false;
   });
+  if (prior && sameRecord(prior, event)) return duplicate;
+  if (recordedBinding !== undefined && confirmation) {
+    if (recordedBinding !== confirmation.binding) return reject('IDENTITY_CONFLICT');
+    // The release evidence is already durable. An outcome can still settle
+    // the attempt or record new facts. Normalize its binding-only repetition
+    // before checking the identity of a retried commit.
+    if (event.kind === 'attempt.outcome') {
+      const { controllerBinding: _binding, ...outcome } = event;
+      event = outcome;
+    } else if (!prior) {
+      return duplicate;
+    }
+  }
   if (prior) return sameRecord(prior, event) ? duplicate : reject('IDENTITY_CONFLICT');
   if(publishedCollision)return reject('IDENTITY_CONFLICT');
 
@@ -655,6 +685,7 @@ export function applyEvent(state, event, finalSourceCandidate) {
       if (state.status === 'cancelled' || attempt.cancellation ||
           (attempt.actionId !== attempt.attemptId && workerAuthorityWithdrawn(state.events,attempt.actionId))) return reject('CANCELLED');
       if (state.status === 'finished') return reject('INVALID_PROPOSAL');
+      if (event.route?.authorityRef !== undefined && event.route.authorityRef !== state.authorityRef) return reject('IDENTITY_CONFLICT');
       return apply(updateAttempt({
         ...attempt, status: 'dispatched', dispatchedAt: event.receivedAt, route: event.route, dispatchCertainty: 'unknown',
       }), 'DISPATCH_STARTED');
@@ -663,14 +694,9 @@ export function applyEvent(state, event, finalSourceCandidate) {
       if (attempt.cancellation || attempt.status === 'terminal') return duplicate;
       return apply(updateAttempt({ ...attempt, cancellation: event.source }), 'CANCELLED',
         attempt.status === 'dispatched' ? [{ kind: 'cancel', attemptId: attempt.attemptId, source: event.source }] : []);
-    case 'controller.released': {
-      const recorded = state.events.find(item => item.kind === 'controller.released' && item.attemptId === event.attemptId);
-      if (recorded?.kind === 'controller.released') {
-        return recorded.controllerBinding === event.controllerBinding ? duplicate : reject('IDENTITY_CONFLICT');
-      }
-      return validControllerRelease(attempt,event,state.events)
+    case 'controller.released':
+      return validControllerRelease(attempt,event,releaseStop)
         ? apply({}, 'CONTROLLER_SESSION_RELEASED') : reject('INVALID_PROPOSAL');
-    }
     case 'attempt.outcome': {
       if (!attempt || !validOutcomeOrigin(attempt,event) || !validRegisteredObservationRefs(state.events,event) || !validModelResult(state.events,event)) return reject('INVALID_PROPOSAL');
       if (attempt.status === 'terminal') {

@@ -42,7 +42,7 @@ function provider(cwd, scenario, { nativeSettings, mcpBridge, controllerIntent, 
 // the original observation callback. The normal Host path uses C36 retention.
 function prefixCapture(endpoint) {
   return {...endpoint,invoke(handle,request,observe,activity){
-    return endpoint.invoke(handle,{...request,evictObservationPayload:undefined},observe,activity);
+    return endpoint.invoke(handle,{...request,captureObservation:undefined,evictObservationPayload:undefined},observe,activity);
   }};
 }
 
@@ -586,12 +586,14 @@ for (const mode of ['a', 'b', 'invalid', 'progress-b', 'only', 'prior-id', 'prio
       const wrapped = { ...endpoint, invoke(session, invocation, observe) {
         if (invocation.kind === 'delegate') workerCalls.push(invocation.actionId);
         else firstAttempt ??= invocation.attemptId;
-        return endpoint.invoke(session, invocation, item => {
-          const ref = observe(item);
+        const watch = (item, ref) => {
           if (item.kind === 'provider_tool' && item.sourceId === 'decision-shaped-tool' &&
               item.value?.status === 'completed') observed.resolve({ item, ref });
           return ref;
-        }).then(reply => {
+        };
+        return endpoint.invoke(session, {...invocation,
+          captureObservation: (item, rotation) => watch(item, invocation.captureObservation(item, rotation)),
+        }, item => watch(item, observe(item))).then(reply => {
           if (invocation.attemptId === firstAttempt) firstReply = reply;
           return reply;
         });
@@ -1249,6 +1251,34 @@ for (const accepted of [false,true]) {
       } finally {await api.close();}
     }));
 }
+
+test('C36R4-T15 ACP deadline after FIFO planning preserves the accepted payload',linux,()=>
+  withOwnedRun('C36R4-capture-deadline',async cwd=>{
+    let now = 0;
+    let reachedBarrier = false;
+    const endpoint = provider(cwd,'c36r3-valid-capture',{controllerIntent:'text'});
+    const wrapped = {...endpoint, invoke(session, invocation, observe, activity) {
+      return endpoint.invoke(session,{...invocation,evictObservationPayload(ref, checkOnly) {
+        const eligible = invocation.evictObservationPayload(ref, checkOnly);
+        if (checkOnly && eligible) {
+          reachedBarrier = true;
+          now = 1000;
+        }
+        return eligible;
+      }},observe,activity);
+    }};
+    const {api} = setup({provider:wrapped,profile,maxInvocations:1,now:()=>now,invocationTimeoutMs:1000});
+    try {
+      const state = await (await api.submit(request({workspaceContext:{cwd}}))).completion;
+      assert.ok(reachedBarrier);
+      const saved = state.events.flatMap(event=>event.observations??[]);
+      assert.ok(saved.find(item=>item.native?.nativeToolCallId==='known-large')?.value?.json.includes('x'.repeat(500000)));
+      assert.equal(saved.some(item=>item.native?.nativeToolCallId==='accepted-large'),false);
+      const capture = saved.find(item=>item.value?.kind==='native_capture_coverage')?.value;
+      assert.equal(capture?.evictedUpdates,0);
+      assert.equal(capture?.omittedDescriptors,1);
+    } finally {await api.close();}
+  }));
 
 test('C36R2 F04 ACP impossible bodies preserve the protected FIFO window',linux,()=>
   withOwnedRun('C36R2-capture',async cwd=>{

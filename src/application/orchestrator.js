@@ -2189,48 +2189,51 @@ export function createOrchestrator(deps) {
             requireActiveInvocation();
           }
           mayHaveSent = true;
-          return executor.invoke(owned, {
-          ...context, reasoning, collaborationMode, approvalMode, ...(deferred && {prepareContext}),
-          ...(priorBindingValue && {controllerBinding:priorBindingValue}),
-          ...(!handoff && {userStopped: () => userStops.has(stop) && signal.reason === stop.reason}),
-          ...(turns?.length||attachments.some(item=>'kind' in item)?{userContentMaxBytes}:{}),
-          ...(projected?.selected.length&&{orderedTurns:projected.selected}),
-          ...(attachments.some(item=>'payload' in item&&item.payload)&&{readUserPayload:async (/** @type {string} */ ref)=>{
-            if(!isActive())return;
-            const item=attachments.find(item=>item.ref===ref);
-            if(!item||!('payload' in item)||!item.payload)return;
-            const read=await store.readArtifact?.(item.payload,item.payload.size,state.operationId);
-            return isActive()&&read?.kind==='available'?read.bytes:undefined;
-          }}), isActive, dispatchRefusal: () => preparationRefusal ?? invocationInactivity(),
-          contextAccess, catalogDiscovery, evidenceAccess,
-          evictObservationDescriptor(ref, checkOnly) {
-            if (!isActive() || !acceptingObservations || cleanupObservationOnly || outcomeReturned) return false;
-            const item = liveObservation(ref);
-            if (!item?.providerRef?.startsWith(transientToolRefPrefix) ||
-                item.provenance?.kind !== 'provider_tool' || protectedObservations.has(item) ||
-                live.requiredDescriptor(ref)) return false;
-            if (checkOnly) return true;
-            if (!live.remove(item)) return false;
-            providerReports.delete(item.providerRef);
-            return true;
-          },
-          evictObservationPayload(ref, checkOnly) {
-            if (!isActive() || !acceptingObservations || cleanupObservationOnly || outcomeReturned) return false;
-            const item = liveObservation(ref);
-            if (!item?.providerRef || item.provenance?.kind !== 'provider_tool' || item.value === undefined ||
-                protectedObservations.has(item)) return false;
-            if (checkOnly) return true;
-            const descriptor = {...item, value:undefined, completeness:/** @type {const} */ ('unavailable'),
-              captureState:/** @type {const} */ ('evicted')};
-            live.replace(item,descriptor);
-            providerReports.set(item.providerRef, descriptor);
-            return true;
-          }, publishFindings, preflightIntent, externalTools, idempotencyKey, attachments:invocationAttachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
-          permissions: boundPermissions ? { request: boundPermissions.request } : undefined,
-          interactions: boundInteractions ? { request: boundInteractions.request, supports: boundInteractions.supports } : undefined,
-        }, item => {
+          /** @param {string} ref */
+        function descriptorCandidate(ref) {
+          const item = liveObservation(ref);
+          return item?.providerRef?.startsWith(transientToolRefPrefix) &&
+            item.provenance?.kind === 'provider_tool' && !protectedObservations.has(item) &&
+            !live.requiredDescriptor(ref) ? item : undefined;
+        }
+        /** @param {string} ref */
+        function payloadCandidate(ref) {
+          const item = liveObservation(ref);
+          return item?.providerRef && item.provenance?.kind === 'provider_tool' &&
+            item.value !== undefined && !protectedObservations.has(item) ? item : undefined;
+        }
+        /** @param {Observation} item */
+        function removeDescriptor(item) {
+          if (!live.remove(item)) return false;
+          if (item.providerRef) providerReports.delete(item.providerRef);
+          return true;
+        }
+        /** @param {Observation} item */
+        function removePayload(item) {
+          const descriptor = {...item, value:undefined, completeness:/** @type {const} */ ('unavailable'),
+            captureState:/** @type {const} */ ('evicted')};
+          live.replace(item,descriptor);
+          if (item.providerRef) providerReports.set(item.providerRef, descriptor);
+        }
+        /** @param {import('../core/observation.js').ProviderObservation} item
+         * @param {import('../core/ports.js').ObservationRotation} [rotation] */
+        function observeItem(item, rotation) {
           if (!acceptingObservations) return;
+          const commitEvictions = () => {
+            if (!rotation) return true;
+            if (outcomeReturned || cleanupObservationOnly || lateWritesClosed || !isActive() || signal.aborted ||
+                !acceptingObservations) return false;
+            const descriptors = rotation.descriptors.map(descriptorCandidate);
+            const payloads = rotation.payloads.map(payloadCandidate);
+            if (!descriptors.every(item => item !== undefined) || !payloads.every(item => item !== undefined) ||
+                new Set([...descriptors, ...payloads]).size !== descriptors.length + payloads.length) return false;
+            // No callbacks into the provider, authority, or clock after admission.
+            for (const item of descriptors) removeDescriptor(item);
+            for (const item of payloads) removePayload(item);
+            return true;
+          };
           const summary = item && typeof item === 'object' && 'kind' in item && item.kind === 'model_summary';
+          if (summary && rotation) return;
           if (summary) {
             const report = decodeSummaryReport(item);
             if (report && contextOpen && !signal.aborted) {
@@ -2268,19 +2271,52 @@ export function createOrchestrator(deps) {
                     trace(dispatched, 'attempt.observation_invalid', 'PROTOCOL_ERROR', attemptId);
                     return;
                   }
+                  if (!commitEvictions()) return;
                   transientToolHighWater = ordinal;
                 }
+                if (rotation && !providerRef.startsWith(transientToolRefPrefix)) return;
                 providerReports.set(providerRef, item);
                 receive(item, outcomeReturned);
                 if (cleanupObservationOnly && !outcomeReturned && !signal.aborted) cleanupRefs.push({ref,providerRef:undefined,source:'host_observed',kind:item.provenance?.exit?.kind==='agent_exit'?'agent_exit':'output'});
                 return ref;
               }
+              if (rotation) return;
               if (sameRecord(reportContent(prior), reportContent(item))) return ref;
               conflictingReports.add(providerRef);
             }
           }
           trace(dispatched, 'attempt.observation_invalid', 'PROTOCOL_ERROR', attemptId);
-        }, reportActivity);
+        }
+        return executor.invoke(owned, {
+          ...context, reasoning, collaborationMode, approvalMode, ...(deferred && {prepareContext}),
+          ...(priorBindingValue && {controllerBinding:priorBindingValue}),
+          ...(!handoff && {userStopped: () => userStops.has(stop) && signal.reason === stop.reason}),
+          ...(turns?.length||attachments.some(item=>'kind' in item)?{userContentMaxBytes}:{}),
+          ...(projected?.selected.length&&{orderedTurns:projected.selected}),
+          ...(attachments.some(item=>'payload' in item&&item.payload)&&{readUserPayload:async (/** @type {string} */ ref)=>{
+            if(!isActive())return;
+            const item=attachments.find(item=>item.ref===ref);
+            if(!item||!('payload' in item)||!item.payload)return;
+            const read=await store.readArtifact?.(item.payload,item.payload.size,state.operationId);
+            return isActive()&&read?.kind==='available'?read.bytes:undefined;
+          }}), isActive, dispatchRefusal: () => preparationRefusal ?? invocationInactivity(),
+          contextAccess, catalogDiscovery, evidenceAccess,
+          captureObservation: observeItem,
+          evictObservationDescriptor(ref, checkOnly) {
+            if (!isActive() || !acceptingObservations || cleanupObservationOnly || outcomeReturned) return false;
+            const item = descriptorCandidate(ref);
+            return item !== undefined && (checkOnly || removeDescriptor(item));
+          },
+          evictObservationPayload(ref, checkOnly) {
+            if (!isActive() || !acceptingObservations || cleanupObservationOnly || outcomeReturned) return false;
+            const item = payloadCandidate(ref);
+            if (!item) return false;
+            if (!checkOnly) removePayload(item);
+            return true;
+          }, publishFindings, preflightIntent, externalTools, idempotencyKey, attachments:invocationAttachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
+          permissions: boundPermissions ? { request: boundPermissions.request } : undefined,
+          interactions: boundInteractions ? { request: boundInteractions.request, supports: boundInteractions.supports } : undefined,
+        }, observeItem, reportActivity);
         })().then(acceptReply)) };
       });
       const reply = await invocation.response;
@@ -2360,13 +2396,13 @@ export function createOrchestrator(deps) {
         let closed = false;
         let cleanupFailed = false;
         let graceElapsed = false;
-        const stoppedController = !handoff && signal.aborted && userStops.has(stop) && signal.reason === stop.reason;
+        const stoppedController = () => !handoff && signal.aborted && userStops.has(stop) && signal.reason === stop.reason;
         // A late open still transfers a session to this cleanup path.
         const releaseDetached=retainWrite(state.operationId);
         const detached = opening.then(owned => executor.close(owned), () => {}).then(async receipt => {
           if (!handoff && (!signal.aborted || (userStops.has(stop) && signal.reason === stop.reason)) && typeof receipt?.controllerBinding === 'string' &&
               receipt.controllerBinding.trim() && Buffer.byteLength(receipt.controllerBinding) <= 4096) {
-            if (graceElapsed && stoppedController) {
+            if (graceElapsed && stoppedController()) {
               const binding = receipt.controllerBinding;
               try {
                 await serialize(async () => {
@@ -2398,12 +2434,16 @@ export function createOrchestrator(deps) {
         });
         /** @type {{promise: Promise<void>, resolve: () => void}} */
         const cleanupDeadline = Promise.withResolvers();
-        if (stoppedController) {
-          stoppedControllerCleanup.set(state.operationId,detached);
-          void detached.then(() => {
-            if (stoppedControllerCleanup.get(state.operationId) === detached) stoppedControllerCleanup.delete(state.operationId);
-          });
-        }
+        const trackStoppedCleanup = () => {
+          if (!stoppedController()) return;
+          stoppedControllerCleanup.set(state.operationId, detached);
+        };
+        if (!handoff) signal.addEventListener('abort', trackStoppedCleanup, {once:true});
+        trackStoppedCleanup();
+        void detached.then(() => {
+          signal.removeEventListener('abort', trackStoppedCleanup);
+          if (stoppedControllerCleanup.get(state.operationId) === detached) stoppedControllerCleanup.delete(state.operationId);
+        });
         // Technical post-stop detachment grace only; no independent execution
         // deadline or renewed invocation budget. ACP close (300 ms) and owned
         // process post-exit drain (1000 ms) fit within this local wait.

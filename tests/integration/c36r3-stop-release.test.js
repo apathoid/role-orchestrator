@@ -9,8 +9,11 @@ import { final, setup } from '../fixtures/application.js';
 import { request } from '../fixtures/core.js';
 import { decodeSnapshot, encodeSnapshot } from '../../src/core/snapshot.js';
 
-for (const stopWaiting of [false, true]) {
-  test('C36R3-T38/T40 late Controller release, waiting follow-up cancelled=' + stopWaiting, {timeout: 6000}, async () => {
+for (const {ended,stopWaiting} of [
+  {ended:false,stopWaiting:false}, {ended:false,stopWaiting:true},
+  {ended:true,stopWaiting:false}, {ended:true,stopWaiting:true},
+]) {
+  test('Late Controller release, ended=' + ended + ', waiting follow-up cancelled=' + stopWaiting, {timeout: 6000}, async () => {
     const entered = Promise.withResolvers();
     const stopped = Promise.withResolvers();
     const closing = Promise.withResolvers();
@@ -34,7 +37,7 @@ for (const stopWaiting of [false, true]) {
           if (sent.length === 1) {
             handle.first = true;
             entered.resolve();
-            return stopped.promise;
+            return ended ? final(invocation) : stopped.promise;
           }
           return final(invocation);
         },
@@ -54,11 +57,14 @@ for (const stopWaiting of [false, true]) {
     try {
       const first = await f.api.submit(request());
       await entered.promise;
+      if (ended) await closing.promise;
       await f.api.cancel(first.operation.operationId);
       await closing.promise;
       expireGrace();
       const cancelled = await first.completion;
       assert.equal(cancelled.status,'cancelled');
+      assert.equal(cancelled.attempts[0].outcome.terminal,ended?'completed':'cancelled');
+      assert.equal(cancelled.events.some(event => event.kind === 'controller.responded'),false);
       const follow = await f.api.resume(cancelled.operationId,{requestId:'follow-up',text:'Continue'});
       await waiting.promise;
       assert.equal(sent.length,1);

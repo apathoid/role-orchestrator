@@ -1,5 +1,13 @@
 # Current engineering status
 
+## C36-R4 engineering verification
+
+- Exact baseline `a730201da6977c61a09a02f2fe3b2371522c4719`, Node.js 24.21.0. Unchanged R2 diagnostic passed 22/22. Unchanged R3 diagnostic reported 7 PASS, 11 FAIL, 0 SKIP with local subprocess and loopback enabled.
+- The integrated Application and ACP candidate passed 16 of 18 unchanged R3 diagnostic cases before the Core and Store changes. The remaining cases reproduced conflicting release identity and denial of an authorized continuation after Store reopen.
+- Four deterministic ProviderPort cases passed for late release after active or completed Controller execution, with a successful or cancelled waiting follow-up. They assert the original outcome, a single release and continued progress in an independent operation.
+- After integration both unchanged diagnostic suites passed, R2 22/22 and R3 18/18, with zero skips. The R3 deadline variants retained 500,198 or 700,198 serialized body bytes against the 786,432-byte body budget. The deadline-free controls retained the new body at 400,198 or 700,198 bytes. The R2 diagnostic retained all 5,604 small and 60 large handoff checks.
+- The focused Node 24.21.0 Core, Store, Stop, Worker MCP selection, attachment and capture transaction run passed 33/33. Disk-backed cases inject commit failure before and after rename. Actual ACP SDK coverage advances the deadline after a successful FIFO eligibility check and verifies that the previous body survives with no eviction.
+
 ## C36-R3 v2 engineering verification
 
 - Implementation baseline `f193e1f708917f7dd70c731b3d283201789c5b16`. The unchanged external suite produced 8 PASS, 14 FAIL, 0 SKIP on Node.js 24.21.0. The integrated worktree subsequently produced 22 PASS, 0 FAIL, 0 SKIP with actual local CLI and loopback available.

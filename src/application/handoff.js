@@ -1,3 +1,4 @@
+import { evidenceRefs } from '../core/finding.js';
 import { userAttachments } from './user-content.js';
 import { workerEligibility } from './configuration/catalog.js';
 import { workspaceContextFor } from '../core/operation.js';
@@ -53,13 +54,18 @@ export function prepareHandoff(operation, action, catalog) {
       : { ...identity, status: 'unavailable', reason: 'not_loaded' });
   }
 
+  const attachments = userAttachments(operation).filter(attachment => action.contextRefs.includes(attachment.ref));
+  // A canonical observation is the Worker selection even if an attachment
+  // shares its address. Use durable history so recovery selects the same source.
+  const observations = attachments.length ? evidenceRefs(operation.request.requestId, operation.events).observations : undefined;
   return {
     kind: 'accepted', handoff: {
       kind: 'delegate', operationId: operation.operationId, actionId: action.actionId,
       objective: action.objective, instructions, ...(skillInstructions.length ? { skillInstructions } : {}),
       profile: eligibility.profile, workspaceContext: workspaceContextFor(operation),
       userConstraints: operation.request.userConstraints, authorityRef: operation.authorityRef,
-      attachments: userAttachments(operation).filter(attachment => action.contextRefs.includes(attachment.ref)),
+      attachments: attachments.filter(attachment =>
+        attachment.ref === operation.request.requestId || !observations?.has(attachment.ref)),
       requiredCapabilities: action.requiredCapabilities,
       expectedResult: action.expectedResult, continuationReference: action.continuationReference,
     },

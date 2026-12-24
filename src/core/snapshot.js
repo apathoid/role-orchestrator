@@ -2,7 +2,7 @@ import { admitFindings, admitPublication, eventFindings, evidenceRefs, findingRe
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, validControllerRelease, acceptedAssessmentSource } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, validControllerRelease, acceptedAssessmentSource, controllerConfirmation, controllerFailureWaiting } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, Operation} from './operation.js' */
@@ -126,7 +126,7 @@ const event = tagged('kind', {
 });
 const operation = record({
   schemaVersion: version, operationId: id, request, generation: count, revision: count,
-  authorityRef: id, transcriptRefs: arrayOf(id), acceptedAt: optional(measurement), acceptedSettings:optional(acceptedSettings),
+  authorityRef: id, initialAuthorityRef: optional(id), transcriptRefs: arrayOf(id), acceptedAt: optional(measurement), acceptedSettings:optional(acceptedSettings),
   limits,
   attempts: arrayOf(attempt), events: arrayOf(event), assessment: optional(assessment),
   waiting: optional(waiting), cancellation: optional(cancellation), status,
@@ -178,7 +178,13 @@ function validateSnapshot(value,path,onOutcome) {
   /** @type {Map<string, Extract<import('./operation.js').Event, {kind:'attempt.outcome'}>>} */
   const initialControllerReceipts = new Map();
   let generation = 0;
+  let openAttempts = 0;
+  // Legacy snapshots can leave the opening authority unwitnessed. A
+  // recorded route or same-authority continuation can constrain that prefix.
+  // The top-level authority describes only the last generation.
+  let authorityRef = value.initialAuthorityRef;
   let cancelled=false,finished=false;
+  /** @type {Operation['status']} */
   let lifecycleStatus='active', lifecycleWaiting, lifecycleCancellation;
   let cancellationGeneration=-1;
   const operationWithdrawnActions=new Set();
@@ -197,23 +203,40 @@ function validateSnapshot(value,path,onOutcome) {
     ? (item.admissions ?? []).flatMap(admission => admission.kind === 'accepted'
       ? [[admission.action.actionId, admission.action]] : []) : []));
   let preserveAfterStop = false;
+  /** @type {Map<string, string>} */
+  const controllerBindings = new Map();
+  /** @type {Map<string, number>} */
+  const controllerDispatchGenerations = new Map();
+  /** @type {Map<number, Extract<Event,{kind:'operation.cancelled'}>>} */
+  const controllerStops = new Map();
   const releasedControllers = new Set();
   for (const [index, item] of value.events.entries()) {
     const at = path + '.events[' + index + ']';
     if (item.operationId !== value.operationId) invalid(at + '.operationId', 'the enclosing operation id');
     if (events.has(item.eventId)) invalid(at + '.eventId', 'a unique event id');
     events.add(item.eventId);
-    if (item.kind === 'controller.released') {
-      if (releasedControllers.has(item.attemptId) || !validControllerRelease(ledger.get(item.attemptId),item,value.events,index)) {
-        invalid(at+'.controllerBinding','one acknowledged release for the addressed Controller Stop');
+    const confirmation = controllerConfirmation(item);
+    if (confirmation) {
+      const binding = controllerBindings.get(confirmation.attemptId);
+      if (binding !== undefined && binding !== confirmation.binding) {
+        invalid(at + '.controllerBinding', 'the Controller binding already recorded for this attempt');
       }
-      releasedControllers.add(item.attemptId);
+      if (item.kind === 'controller.released') {
+        const dispatchGeneration = controllerDispatchGenerations.get(item.attemptId);
+        const stop = dispatchGeneration === undefined ? undefined : controllerStops.get(dispatchGeneration);
+        if (releasedControllers.has(item.attemptId) || !validControllerRelease(ledger.get(item.attemptId), item, stop)) {
+          invalid(at + '.controllerBinding', 'one acknowledged release for the addressed Controller Stop');
+        }
+        releasedControllers.add(item.attemptId);
+      } else if (item.kind === 'attempt.outcome') {
+        const boundAttempt = ledger.get(confirmation.attemptId);
+        if (!boundAttempt || !validControllerBinding(boundAttempt, item, generation, cancelled && preserveAfterStop)) {
+          invalid(at + '.controllerBinding', 'a detached Controller binding for a completed attempt or confirmed user Stop');
+        }
+      }
+      controllerBindings.set(confirmation.attemptId, confirmation.binding);
     }
     if (item.kind === 'attempt.outcome') {
-      const boundAttempt = ledger.get(item.outcome.attemptId);
-      if (item.controllerBinding !== undefined && (!boundAttempt || !validControllerBinding(boundAttempt,item,generation,cancelled && preserveAfterStop))) {
-        invalid(at+'.controllerBinding','a detached Controller binding for a completed attempt or confirmed user Stop');
-      }
       if (!validRegisteredObservationRefs(value.events,item,index)) invalid(at+'.registeredObservationRefs','unique previously published observations of this attempt');
       if (!validModelResult(value.events,item,index)) invalid(at+'.resultRef','a correlated model result in this attempt');
       for (const [index, pointer] of item.outcome.outputRefs.entries()) {
@@ -256,9 +279,13 @@ function validateSnapshot(value,path,onOutcome) {
     }
     const batch = item.kind==='findings.published'?undefined:eventFindings(item);
     if(item.kind==='operation.cancelled'){
+      if (lifecycleStatus === 'cancelled' || lifecycleStatus === 'finished') {
+        invalid(at + '.kind', 'a cancellation from active or waiting');
+      }
       if(item.preserveControllerSession && item.source!=='client' && item.source!=='user')
         invalid(at+'.preserveControllerSession','an addressed user Stop');
       preserveAfterStop = item.preserveControllerSession === true;
+      if (!controllerStops.has(generation)) controllerStops.set(generation, item);
       cancelled=true;cancellationGeneration=generation;
       lifecycleStatus='cancelled';lifecycleWaiting=undefined;lifecycleCancellation=item.source;
       for(const actionId of priorAdmissions.keys())operationWithdrawnActions.add(actionId);
@@ -268,17 +295,24 @@ function validateSnapshot(value,path,onOutcome) {
       }
     }
     if(item.kind==='operation.waiting'){
+      if (lifecycleStatus !== 'active') invalid(at + '.kind', 'a wait from active');
       lifecycleStatus='waiting';lifecycleWaiting=item.waiting;
     }
     if(item.kind==='operation.finished'){
+      if (lifecycleStatus !== 'active' || openAttempts) {
+        invalid(at + '.kind', 'completion of an active Operation with settled attempts');
+      }
       if(item.sourceDecisionId!==undefined &&
          !acceptedAssessmentSource(value.events,item.assessment,item.sourceDecisionId,index))
         invalid(at+'.sourceDecisionId','the accepted Controller Decision producing this exact Assessment');
       finished=true;lifecycleStatus='finished';
     }
     if(item.kind==='operation.continued'){
-      if(cancelled&&(!item.trusted||item.trusted.authorityRef!==value.authorityRef))
-        invalid(at+'.trusted','current authority for cancelled Operation continuation');
+      if (lifecycleStatus === 'active') invalid(at + '.kind', 'a continuation from waiting, finished or cancelled');
+      if (lifecycleStatus === 'cancelled' &&
+          (!item.trusted || (authorityRef !== undefined && item.trusted.authorityRef !== authorityRef))) {
+        invalid(at + '.trusted', 'the authority in force before cancelled Operation continuation');
+      }
       cancelled=false;finished=false;
       lifecycleStatus='active';lifecycleWaiting=undefined;lifecycleCancellation=undefined;
     }
@@ -305,12 +339,20 @@ function validateSnapshot(value,path,onOutcome) {
         pendingController=undefined;restoredController=false;
         currentSettings=item.trusted?.settings;
       }else{
+        if (lifecycleStatus !== 'active') {
+          const attemptId = lifecycleWaiting?.kind === 'technical' ? lifecycleWaiting.reason.attemptId : undefined;
+          const waitingAttempt = attemptId ? ledger.get(attemptId) : undefined;
+          if (!controllerFailureWaiting({ status: lifecycleStatus, waiting: lifecycleWaiting, attempts: waitingAttempt ? [waitingAttempt] : [] })) {
+            invalid(at + '.kind', 'recovery from an active Operation or a Controller failure wait');
+          }
+        }
         currentSettings=item.trusted.settings??currentSettings;
         if(!pendingController){
           const selected=pendingControllerDecision(value.events,index+1);
           if(selected){pendingController={decisionId:selected.decisionId,reasoningLevel:selected.nextController?.reasoningLevel};restoredController=true;}
         }
       }
+      if (item.trusted) authorityRef = item.trusted.authorityRef;
     }
     if (item.kind === 'controller.responded') {
       restoredController=false;
@@ -374,6 +416,7 @@ function validateSnapshot(value,path,onOutcome) {
         reasoningDecisionId: item.reasoningDecisionId,
         status: 'reserved', dispatchCertainty: 'not_sent',
       });
+      openAttempts++;
     } else {
       if (!prior) invalid(at + '.attemptId', 'a preceding reservation');
       if (item.kind === 'controller.invalid_proposal' &&
@@ -392,6 +435,14 @@ function validateSnapshot(value,path,onOutcome) {
         if(cancelled||prior.cancellation||prior.generation<=cancellationGeneration||
           operationWithdrawnActions.has(prior.actionId))
           invalid(at+'.attemptId','a reservation with current execution authority');
+        const dispatchAuthority = item.route?.authorityRef;
+        if (dispatchAuthority !== undefined) {
+          if (authorityRef !== undefined && authorityRef !== dispatchAuthority) {
+            invalid(at + '.route.authorityRef', 'the authority in force at dispatch');
+          }
+          authorityRef = dispatchAuthority;
+        }
+        if (prior.actionId === attemptId && item.route) controllerDispatchGenerations.set(attemptId, generation);
         const admitted=priorAdmissions.get(prior.actionId);
         if(prior.actionId!==attemptId&&admitted?.approval&&
           (!item.route||item.route.profileId!==admitted.action.profileId||!sameRecord(item.route.approvalMode,admitted.approval.setting)))
@@ -455,8 +506,13 @@ function validateSnapshot(value,path,onOutcome) {
         ledger.set(attemptId, {
           ...prior, ...resolved, status: 'terminal', endedAt: item.receivedAt,
         });
+        if (prior.status !== 'terminal') openAttempts--;
       }
     }
+  }
+  if (value.generation !== generation) invalid(path + '.generation', 'the generation recorded by the events');
+  if (authorityRef !== undefined && value.authorityRef !== authorityRef) {
+    invalid(path + '.authorityRef', 'the authority recorded for the last generation');
   }
   if(value.status!==lifecycleStatus)invalid(path+'.status','the lifecycle state recorded by the events');
   if(!sameWaitingLifecycle(value.waiting,lifecycleWaiting))invalid(path+'.waiting','the lifecycle state recorded by the events');

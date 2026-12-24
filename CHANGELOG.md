@@ -1,5 +1,7 @@
 # Changelog
 
+- C36-R4: preserve confirmed Controller release when an addressed Stop arrives during close, admit ACP capture and FIFO removals as one operation, keep Worker observation grants separate from colliding attachments, and preserve current admission reasons when attachment resolution fails.
+
 - C36-R2: preserve live summaries and proposal references during rotation, enforce deadlines at ProviderPort admission, retain old ACP tool bodies when incoming payloads cannot fit, and preserve Worker context and user originals at handoff and attachment selection boundaries.
 
 - C36-R1: preserve ACP result boundaries and sparse permission metadata under capture pressure, allow bounded descriptor rotation, revalidate Worker grants before invocation, and prepare Controller context once with the authorized Catalog projection. Correct explicit attachment and original selection, Worker report delivery during correction, and invocation-specific MCP help.
