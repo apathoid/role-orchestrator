@@ -45,3 +45,25 @@ for (const protectedFirst of [false,true]) {
     }
   });
 }
+
+test('C36R4 rejects a sparse rotation without removing earlier candidates', async () => {
+  const fixture = setup({
+    async respond(invocation, _index, observe) {
+      const first = observe(tool(1));
+      assert.ok(first);
+      assert.equal(invocation.captureObservation(tool(2),{
+        descriptors:[first],payloads:Array(1),
+      }),undefined);
+      assert.equal((await invocation.evidenceAccess.fetch(first)).kind,'value');
+      assert.ok(invocation.captureObservation(tool(2),{descriptors:[first],payloads:[]}));
+      return final(invocation);
+    },
+  });
+  try {
+    const state = await (await fixture.api.submit(request())).completion;
+    assert.deepEqual(fixture.respondErrors,[]);
+    assert.equal(state.status,'finished');
+  } finally {
+    await fixture.api.close();
+  }
+});

@@ -250,7 +250,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     // History capture and current native result have independent byte bounds.
     // Both retain the existing 1 MiB ceiling; neither is a duration/count limit.
     const captureObservation = invocation.captureObservation;
-    const evictPayload = captureObservation && invocation.evictObservationPayload;
+    const evictDescriptor = invocation.evictObservationDescriptor;
+    const evictPayload = captureObservation && evictDescriptor && invocation.evictObservationPayload;
     const metadataLimit = 192 * 1024;
     const identityLimit = 32 * 1024;
     const permissionMetadataLimit = 32 * 1024;
@@ -261,7 +262,6 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     let evictedDescriptors = 0;
     /** @type {Map<string,number>} */
     const descriptors = new Map();
-    const evictDescriptor = invocation.evictObservationDescriptor;
     let evictedUpdates = 0;
     let uncapturedPayloads = 0;
     let omittedDescriptors = 0;
@@ -501,7 +501,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // Keep opaque native payload as text to avoid recursive decoding of unbounded shapes.
       const contentKinds = extractedContentKinds(update.content);
       /** @type {import('../../core/observation.js').AdapterObservation} */
-      const descriptor = { ref: (hybridTool && evictDescriptor ? transientToolRefPrefix : 'acp-update-') + ++line,
+      const descriptor = { ref: (hybridTool ? transientToolRefPrefix : 'acp-update-') + ++line,
         sourceId: update.toolCallId, kind: 'provider_tool', completeness: 'complete',
         native: { eventKind: update.sessionUpdate, nativeToolCallId: update.toolCallId,
           ...(sessionId&&{namespace:sessionId}),

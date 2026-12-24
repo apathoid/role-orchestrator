@@ -2223,8 +2223,11 @@ export function createOrchestrator(deps) {
             if (!rotation) return true;
             if (outcomeReturned || cleanupObservationOnly || lateWritesClosed || !isActive() || signal.aborted ||
                 !acceptingObservations) return false;
-            const descriptors = rotation.descriptors.map(descriptorCandidate);
-            const payloads = rotation.payloads.map(payloadCandidate);
+            if (!Array.isArray(rotation.descriptors) || !Array.isArray(rotation.payloads)) return false;
+            const descriptors = Array.from(rotation.descriptors, ref =>
+              typeof ref === 'string' ? descriptorCandidate(ref) : undefined);
+            const payloads = Array.from(rotation.payloads, ref =>
+              typeof ref === 'string' ? payloadCandidate(ref) : undefined);
             if (!descriptors.every(item => item !== undefined) || !payloads.every(item => item !== undefined) ||
                 new Set([...descriptors, ...payloads]).size !== descriptors.length + payloads.length) return false;
             // No callbacks into the provider, authority, or clock after admission.

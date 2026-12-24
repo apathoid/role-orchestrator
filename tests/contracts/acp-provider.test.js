@@ -1252,6 +1252,22 @@ for (const accepted of [false,true]) {
     }));
 }
 
+test('C36R4 ACP retains tool observations when the descriptor rotation hook is absent',linux,()=>
+  withOwnedRun('C36R4-capture-prefix-fallback',async cwd=>{
+    const endpoint = provider(cwd,'c36r3-valid-capture',{controllerIntent:'text'});
+    const wrapped = {...endpoint, invoke(session, invocation, observe, activity) {
+      return endpoint.invoke(session,{...invocation,evictObservationDescriptor:undefined},observe,activity);
+    }};
+    const {api} = setup({provider:wrapped,profile,maxInvocations:1,invocationTimeoutMs:null});
+    try {
+      const state = await (await api.submit(request({workspaceContext:{cwd}}))).completion;
+      assert.equal(state.assessment?.answer,'Independent result');
+      const saved = state.events.flatMap(event=>event.observations??[]);
+      assert.ok(saved.find(item=>item.native?.nativeToolCallId==='known-large')?.value?.json.includes('x'.repeat(500000)));
+      assert.ok(saved.find(item=>item.native?.nativeToolCallId==='accepted-large')?.value?.json);
+    } finally {await api.close();}
+  }));
+
 test('C36R4-T15 ACP deadline after FIFO planning preserves the accepted payload',linux,()=>
   withOwnedRun('C36R4-capture-deadline',async cwd=>{
     let now = 0;

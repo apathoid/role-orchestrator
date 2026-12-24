@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import * as fs from 'node:fs/promises';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -146,4 +148,114 @@ for (const changedAuthority of [false, true]) {
       await rm(directory, {recursive:true, force:true});
     }
   });
+}
+
+for (const lostAcknowledgement of [false,true]) {
+  test('C36R4-T08 detached release survives Store failure and process reopen, lost ACK=' + lostAcknowledgement,
+    {timeout:10000}, async () => {
+      const directory = await mkdtemp(join(tmpdir(),'ro-c36r4-release-'));
+      let armed = false;
+      let renamed = false;
+      let faults = 0;
+      let expireGrace;
+      const closing = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const acknowledged = Promise.withResolvers();
+      const fail = () => {
+        armed = false;
+        faults++;
+        throw new Error('Injected release commit failure');
+      };
+      const store = createLocalStateStore(directory, {
+        ...fs,
+        async rename(from,to) {
+          if (armed && !lostAcknowledgement) fail();
+          await fs.rename(from,to);
+          if (armed) renamed = true;
+        },
+        async open(path,...args) {
+          const file = await fs.open(path,...args);
+          if (path === directory) {
+            const sync = file.sync.bind(file);
+            file.sync = async () => {
+              if (armed && renamed) fail();
+              await sync();
+            };
+          }
+          return file;
+        },
+      });
+      const fixture = setup({
+        store:{...store,async commit(id,revision,snapshot,...args) {
+          const result = await store.commit(id,revision,snapshot,...args);
+          if (result.kind === 'committed' && snapshot.events.at(-1)?.kind === 'controller.released') {
+            acknowledged.resolve();
+          }
+          return result;
+        }},
+        schedule(ms,expire) {
+          if (ms === 2000) expireGrace ??= expire;
+          return () => {};
+        },
+        provider:{
+          async describe() { return {providerId:'fixture',maxConcurrency:1,capabilities:{}}; },
+          async open() { return {}; },
+          async invoke(_handle,invocation) { return final(invocation); },
+          async cancel() {},
+          async close() {
+            closing.resolve();
+            await release.promise;
+            return {controllerBinding:'detached-after-fault'};
+          },
+        },
+      });
+      try {
+        await store.open();
+        let cancelled;
+        try {
+          const first = await fixture.api.submit(request());
+          await closing.promise;
+          await fixture.api.cancel(first.operation.operationId);
+          expireGrace();
+          cancelled = await first.completion;
+          assert.equal(cancelled.status,'cancelled');
+          assert.equal(cancelled.attempts[0].outcome.terminal,'completed');
+          assert.equal(cancelled.events.some(event => event.kind === 'controller.released'),false);
+          armed = true;
+          release.resolve();
+          await acknowledged.promise;
+          assert.equal(faults,1);
+        } finally {
+          release.resolve();
+          await fixture.api.close();
+          await store.close();
+        }
+        const args = [directory,cancelled.operationId,JSON.stringify(cancelled.attempts[0].outcome)];
+        const storeUrl = new URL('../../src/adapters/state/local-store.js',import.meta.url).href;
+        const fixtureUrl = new URL('../fixtures/application.js',import.meta.url).href;
+        execFileSync(process.execPath,['--input-type=module','--eval',`
+          import assert from 'node:assert/strict';
+          import {createLocalStateStore} from ${JSON.stringify(storeUrl)};
+          import {setup} from ${JSON.stringify(fixtureUrl)};
+          const [directory,id,outcome] = process.argv.slice(1);
+          const store = createLocalStateStore(directory);
+          const fixture = setup({store,idPrefix:'reopened-'});
+          await store.open();
+          try {
+            const saved = await store.load(id);
+            assert.equal(saved.events.filter(event => event.kind === 'controller.released').length,1);
+            assert.deepEqual(saved.attempts[0].outcome,JSON.parse(outcome));
+            const result = await (await fixture.api.resume(id,{requestId:'reopened-follow-up',text:'Continue'})).completion;
+            assert.equal(result.status,'finished');
+            assert.equal(fixture.invocations.length,1);
+            assert.equal(fixture.invocations[0].controllerBinding,'detached-after-fault');
+          } finally {
+            await fixture.api.close();
+            await store.close();
+          }
+        `,...args],{timeout:4000});
+      } finally {
+        await rm(directory,{recursive:true,force:true});
+      }
+    });
 }
