@@ -1648,13 +1648,47 @@ Baseline `a730201da6977c61a09a02f2fe3b2371522c4719`. The unchanged R2 diagnostic
 
 Implementation baseline `9fdefb473a1d01b2717f36d480a47f1844cd256b`. Earlier C36 and C35 obligations retain their own evidence.
 
-| Criteria | Evidence and remaining boundary |
-|---|---|
-| T01–T02 | Unchanged external diagnostics at R4: 57 passed, 7 failed, zero skips. Stock tests reproduce the controlled and real-timer Stop race, correlated SDK update, receipt replay and Worker source collisions. |
-| T03–T10 | `c36r3-stop-release.test.js` covers close after grace while Stop commit is pending, separate-process reopen, outcome preservation, wait cancellation, neighboring work and release ACK faults. Full Stop fault and phase matrix remains PARTIAL. |
-| T11–T17 | `c36r5-acp-terminal.test.js` covers correlated terminal updates with an actual SDK peer. Full exact capture edge, uncertain publication and concurrent flush combinations remain PARTIAL. |
-| T18–T23 | `c36r5-core.test.js` covers the two receipt forms, duplicate event identities and new facts. Store and snapshot regressions verify separate portions of replay; full combined coverage remains PARTIAL. |
-| T24–T32 | Focused MCP and handoff tests exercise ambiguous standalone attachment addresses, proposal rotation and canonical selection. Combined recovery, scoped fetch and native resolver crossings remain PARTIAL. |
-| C36R5-T33 | PARTIAL. The [ACP SDK subprocess cases](integration/c36r5-acp-terminal.test.js) verify terminal history, close, disk reopen and actual resume with exactly one new input and no automatic replay of the cancelled input. Combined Worker rotation, Stop and neighboring cleanup cases remain open. |
-| C36R5-T34–T36 | See [engineering verification](../docs/roadmap/STATUS.md#c36-r5-engineering-verification). Engineering fixtures and installed-provider evidence are separate. |
-| T37–T40 | Track native checks, independent review and exact-SHA workflows in [engineering verification](../docs/roadmap/STATUS.md#c36-r5-engineering-verification). |
+| Criterion | Status | Evidence and remaining check |
+|---|---|---|
+| C36R5-T01 | PASS | Unchanged external suites reached the intended barriers on R4. R2 22/22, R3 18/18, R4 17/24 with the expected seven failures. |
+| C36R5-T02 | PASS | Stock RED/GREEN covers all five defects with separate controls. The terminal tool case uses an actual SDK subprocess. |
+| C36R5-T03 | PASS | Controlled grace, close, then successful Stop commit. Separate-process reopen finds one binding, a sent completed outcome and no accepted old Decision. |
+| C36R5-T04 | PASS | Real two-second grace reproduces the same loss on R4 and resumes the binding on R5 after reopen. |
+| C36R5-T05 | PARTIAL | Late and prompt-ended close controls pass. Exercise the other Store, grace and close permutations with explicit barriers to rule out omission or duplicate receipt. |
+| C36R5-T06 | PARTIAL | Stop failure before publication and lost ACK preserve distinct outcomes. Release faults pass separately. Combine writer conflict and repeated Stop to verify the acknowledged revision and reuse decision. |
+| C36R5-T07 | PARTIAL | Cancelled wait and neighboring work pass. Test waiting deadline and both slot limits to verify zero late dispatch and bounded resource retention. |
+| C36R5-T08 | PARTIAL | Rejected close and reopen take the fresh route. Exercise late acknowledgement after route change, shutdown and revoke to check old-owner fencing. |
+| C36R5-T09 | PARTIAL | Same- and changed-grant reopen controls pass. Run the full A/B/A sequence with Stops and legacy routes to verify all ownership boundaries. |
+| C36R5-T10 | PARTIAL | Outer ACP SDK exercises active Controller, Worker, close and early Stop. Add barriers for permission and pending proposal to verify those phases. |
+| C36R5-T11 | PASS | SDK completed-before/after-cancel controls preserve exactly one in-progress and terminal observation after reopen, with the Operation cancelled. |
+| C36R5-T12 | PARTIAL | Actual SDK Controller reports completed and failed before the prompt response. Add mixed concurrent tool reports and a Worker to verify their correlation and ordering. |
+| C36R5-T13 | PARTIAL | After Stop the tested tool bridge denies calls and the next native owner is separate. Exercise stale packets after detach and each independent deadline or revoke boundary. |
+| C36R5-T14 | PARTIAL | Protected and sparse rotation plans and missing callbacks have regression coverage. Test all nonempty, conflicting and full-window late plans under Stop to confirm unchanged retained records. |
+| C36R5-T15 | PARTIAL | All six unchanged R3 deadline capture controls pass. Exercise independently counted Unicode, metadata and record-count edges to verify exact loss accounting at the joint limits. |
+| C36R5-T16 | PARTIAL | The 740-update protected-window control passes. Hold the publication ACK through rotation and Stop, then reopen to verify the protected body and summary under an uncertain commit. |
+| C36R5-T17 | PARTIAL | Actual SDK late terminal evidence survives outcome and reopen. Fault the late flush on both sides of publication and compare canonical refs through retry. |
+| C36R5-T18 | PASS | Four archived receipt cases pass. Fresh-ID retry stays at revision 4 with one body. A new fact commits at revision 5. |
+| C36R5-T19 | PASS | Stock Core tests compare normal and stopped outcomes, envelope retries, registered observations and snapshot round-trip. |
+| C36R5-T20 | PASS | Both receipt orders accept one binding and reject conflicts. Changed content under an existing observation or event identity is rejected. |
+| C36R5-T21 | PASS | Stock Core test adds a confirmed late fact to an unknown outcome and preserves the earlier observation and knowledge references. The late-body collision regression rejects request and Finding refs before snapshot encoding. |
+| C36R5-T22 | PASS | Stock Core tests exercise addressed generation, wrong operation and role, missing dispatch, invalid Stop, and UTF-8 binding boundaries. |
+| C36R5-T23 | PASS | LocalStateStore tests inject faults before rename and after visibility, then retry and reopen. Application test confirms a visible receipt with one dispatch and one retained body. |
+| C36R5-T24 | PASS | Loopback coverage verifies retained canonical selection and rejects a canonical source switch after rotation. Prior alias scope controls also pass. |
+| C36R5-T25 | PARTIAL | Handoff tests select request, follow-up and Finding records over colliding standalone attachments. Exercise the full matrix with actual resolver calls and Worker provider input. |
+| C36R5-T26 | PARTIAL | Descriptor rotation and late same-address appearance are tested. Isolate payload-only loss and multiple rotations across submission, finalization and admission to confirm source stability. |
+| C36R5-T27 | PASS | Two registered replacements from the selected lineage choose the latest aliased source. Cloned final intent dispatches the new body once without the same-address attachment. A by-value ProviderPort declaration without a proposal ref preserves the source check under rotation. |
+| C36R5-T28 | PARTIAL | Direct handoff and existing text and Decision controls run without preflight. Repeat both collision classes through every declaration transport to confirm parity. |
+| C36R5-T29 | PARTIAL | Handoff refuses a post-admission source switch. Stop a separate process at the accepted-Decision barrier and recover to verify the same request identity and source. |
+| C36R5-T30 | PARTIAL | Scope and access-only regressions pass. Repeat list, batched fetch, filters, ranges and related records with colliding sources to rule out cross-scope metadata. |
+| C36R5-T31 | PARTIAL | ProviderPort attachments and existing ordered ACP controls pass. Verify the actual Worker resolver count, native blocks and refusal boundaries in one harness. |
+| C36R5-T32 | PASS | Unchanged R2 and R3 suites pass, with original reread, attachment collision, handoff bounds and one-time delivery controls. |
+| C36R5-T33 | PARTIAL | SDK end-to-end Stop, terminal update, close, Store reopen and one resumed prompt pass. Combine release ACK retry with delayed Stop, and Worker replacement with active Stop and concurrent cleanup. |
+| C36R5-T34 | PASS | Unchanged suites pass 64/64. The standard regression workflow covers foundation, Core, contracts, integration, acceptance and Linux PTY. Distribution covers the package and Nix. |
+| C36R5-T35 | PARTIAL | Matched wire and capture samples complete equal work. Handoff outputs match for 5,604 small and 60 large cases. Isolate phase costs, mixed reference resolution, peer peak memory and physical I/O for attribution. |
+| C36R5-T36 | PARTIAL | Actual SDK records cancel, terminal update, prompt response, close and resume with LocalStateStore reopen. Observe Worker replacement blocks at the native receiver and exercise unavailable route and bridge controls together. |
+| C36R5-T37 | PARTIAL | OpenCode Controller Stop and restart verified with HTTP MCP enabled and disabled, and active Worker Stop with HTTP MCP. Zed UI, a second authorized ACP provider and installed-provider terminal-update ordering need distinct probes. |
+| C36R5-T38 | PASS | Independent review at `d9a2748` reproduced two defects. Both were reproduced in stock tests, fixed, and rerun with the integrated R5 suite. See engineering verification. |
+| C36R5-T39 | PASS | All five push workflows succeeded on the production checkpoint. Exact runs are recorded under engineering verification. |
+| C36R5-T40 | PARTIAL | Engineering handoff separates implementation, integration and native evidence and records outstanding subcases. |
+
+See [engineering verification](../docs/roadmap/STATUS.md#c36-r5-engineering-verification) for revisions, commands, counts and resource samples.

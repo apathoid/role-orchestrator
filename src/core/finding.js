@@ -55,6 +55,16 @@ export function eventFindings(event) {
   if (event.kind === 'controller.responded') return event.decision.findings;
 }
 
+/** @param {Event} event */
+export function standaloneHistoryReference(event) {
+  if (event.kind === 'operation.continued') return { ref: event.input.requestId, field: '.input.requestId' };
+  if (event.kind === 'operation.waiting' && event.waiting.kind === 'question') {
+    return { ref: event.waiting.questionId, field: '.waiting.questionId' };
+  }
+  if (event.kind === 'controller.responded') return { ref: 'decision:' + event.decision.decisionId, field: '.decision.decisionId' };
+  if (event.kind === 'operation.finished') return { ref: 'assessment:' + event.eventId, field: '.eventId' };
+}
+
 /** @param {EvidenceRefs} refs @param {Event | OutcomeEvidence} event */
 export function recordObservationRefs(refs, event) {
   /** @param {string} ref */
@@ -71,14 +81,9 @@ export function recordObservationRefs(refs, event) {
       refs.observations.add(item.ref);
       if (item.kind === 'finding') refs.findingOutputs.add(item.ref);
     }
-  } else if (event.kind === 'operation.continued') {
-    raw(event.input.requestId);
-  } else if (event.kind === 'operation.waiting' && event.waiting.kind === 'question') {
-    raw(event.waiting.questionId);
-  } else if (event.kind === 'controller.responded') {
-    raw('decision:' + event.decision.decisionId);
-  } else if (event.kind === 'operation.finished') {
-    raw('assessment:' + event.eventId);
+  } else {
+    const standalone = standaloneHistoryReference(event);
+    if (standalone) raw(standalone.ref);
   }
 }
 

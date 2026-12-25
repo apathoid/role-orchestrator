@@ -1,4 +1,4 @@
-import { admitFindings, admitPublication, eventFindings, evidenceRefs, findingRef, findings, recordObservationRefs } from './finding.js';
+import { admitFindings, admitPublication, eventFindings, evidenceRefs, findingRef, findings, recordObservationRefs, standaloneHistoryReference } from './finding.js';
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
@@ -386,12 +386,8 @@ function validateSnapshot(value,path,onOutcome) {
         register(findingRef(finding), field + '[' + index + '].findingId');
       }
     }
-    if (item.kind === 'operation.continued') register(item.input.requestId, at + '.input.requestId');
-    if (item.kind === 'operation.waiting' && item.waiting.kind === 'question') {
-      register(item.waiting.questionId, at + '.waiting.questionId');
-    }
-    if (item.kind === 'controller.responded') register('decision:' + item.decision.decisionId, at + '.decision.decisionId');
-    if (item.kind === 'operation.finished') register('assessment:' + item.eventId, at + '.eventId');
+    const standalone = standaloneHistoryReference(item);
+    if (standalone) register(standalone.ref, at + standalone.field);
     if (item.kind !== 'attempt.outcome' && item.kind!=='findings.published') recordObservationRefs(refs, item);
     if (!attemptId) continue;
     if (!attempts.has(attemptId)) invalid(at + '.attemptId', 'an attempt in this snapshot');

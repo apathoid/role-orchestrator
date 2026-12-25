@@ -175,3 +175,15 @@ test('C36R5-T22 release belongs to the addressed dispatch generation', () => {
     }
   }
 });
+
+test('C36R5-T21 late body cannot reuse a reference owned by the original request or a Finding', () => {
+  const state = reopen(append(create(), reserve, dispatch, stop, {
+    ...receipt, observations: [sample('first')], findings: [finding('published', 'first')],
+  }));
+  for (const ref of [state.request.requestId, 'finding:published']) {
+    reject(state, at(state, { ...receipt, late: true, observations: [sample(ref)] }));
+  }
+  const next = reopen(append(state, { ...receipt, late: true, observations: [sample('second')] }));
+  assert.equal(next.revision, state.revision + 1);
+  assert.deepEqual(refs(next), ['first', 'second']);
+});

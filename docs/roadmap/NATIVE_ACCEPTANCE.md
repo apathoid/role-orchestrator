@@ -1,5 +1,13 @@
 # Native acceptance — open verification
 
+## C36-R5 Stop and reopen
+
+On production checkpoint `d9a27487cb141db3d1e75140333a3f18930454f2`, an outer ACP SDK 2.12.1 client used OpenCode 2.5.1 and `opencode/hy4-flash-free` with disposable workspaces and Stores. Text and HTTP MCP each covered ordinary continuation, active Controller Stop and Controller Stop followed by restarting RO. Each mode recorded six exact persisted assessments. The Stop traces reported a cancelled native prompt, acknowledged close and resume before one new prompt. The follow-up did not supply the seeded literal.
+
+A separate HTTP MCP probe waited for native activity correlated to the assigned Worker action before issuing the outer Stop. The Worker returned cancelled. The next Controller resumed and both persisted assessments matched the seeded literal. The probe exited 0. Exact answer comparison used the persisted assessments because the outer client also received presentation text.
+
+This is partial C36R5-T37 and N36-03–05 evidence. Zed UI Stop and an independently authenticated second ACP provider remain unverified. The installed-provider probes did not force terminal updates between native cancel and prompt response or delay the Store commit past close. Those orderings were covered separately at the SDK and ProviderPort boundaries.
+
 ## C36-R2 native rerun
 
 A disposable OpenCode 2.5.1 session with `opencode/hy4-flash-free`, HTTP MCP and ACP SDK 2.12.1 ran against the runtime sources recorded in `211373b681fb093e9dd95b10418317ed76952898`. Four Controller dispatches produced four exact persisted answers, including a Catalog lookup and exact recall after restarting the outer RO process. All four outcomes recorded the same detached Controller binding. Outer session load replayed 18 updates. The outer client was an SDK client. This is partial T35 and N36-01–04/12 evidence; the exact attachment collision was verified separately with the ACP SDK peer. Long native sessions, independent Workers, native permissions, Zed and a second provider remain UNVERIFIED.

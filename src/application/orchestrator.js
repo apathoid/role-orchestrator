@@ -1274,7 +1274,7 @@ export function createOrchestrator(deps) {
     let publicationAttempted=false;
     /** @type {WeakMap<object, ReadonlyMap<string,string>>} */
     const proposalAttachmentSources = new WeakMap();
-    /** @type {{ref:string,value:unknown,sources:ReadonlyMap<string,string>}|undefined} */
+    /** @type {{ref?:string,value:unknown,sources:ReadonlyMap<string,string>}|undefined} */
     let latestAttachmentSelection;
     let acceptingObservations = true;
     let cleanupObservationOnly = false;
@@ -2035,7 +2035,7 @@ export function createOrchestrator(deps) {
           }) : undefined;
         // Bind only addresses that can switch between a standalone attachment
         // and a history record. MCP supplies the selected proposal's identity.
-        // Custom providers can still pass the candidate directly.
+        // A custom provider can return its latest checked candidate by value.
         const attachmentAddresses = new Set(dispatched.request.attachments.map(attachment => attachment.ref));
         /** @type {ReturnType<typeof evidenceRefs>|undefined} */
         let historicalSources;
@@ -2057,7 +2057,7 @@ export function createOrchestrator(deps) {
               }
             }
             if (bindings.size) proposalAttachmentSources.set(proposal, bindings);
-            if (proposalRef !== undefined) latestAttachmentSelection = {ref:proposalRef,value:candidate,sources:bindings};
+            latestAttachmentSelection = {ref:proposalRef,value:candidate,sources:bindings};
           }
           return adviseIntent(candidate);
         });

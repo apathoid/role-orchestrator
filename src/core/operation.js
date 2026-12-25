@@ -1,4 +1,4 @@
-import { admitFindings, admitPublication, evidenceRefs, findingRef, recordObservationRefs } from './finding.js';
+import { admitFindings, admitPublication, eventFindings, evidenceRefs, findingRef, recordObservationRefs, standaloneHistoryReference } from './finding.js';
 
 /** @import {Assessment, CancellationSource, Decision, Outcome, ReasonCode, Request} from './contracts.js' */
 /** @import {DiagnosticEvent} from './diagnostics.js' */
@@ -629,7 +629,8 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
   // event-id scan, but allow an exact report retry before rejecting a repeat.
   const bodies = incoming.kind === 'attempt.outcome' ? incoming.observations : undefined;
   const bodyRefs = bodies?.length ? new Set(bodies.map(body => body.ref)) : undefined;
-  let observationCollision = bodyRefs !== undefined && bodyRefs.size !== bodies?.length;
+  let observationCollision = bodyRefs !== undefined &&
+    (bodyRefs.size !== bodies?.length || bodyRefs.has(state.request.requestId));
   const confirmation = controllerConfirmation(event);
   /** @type {string|undefined} */ let recordedBinding;
   /** @type {Extract<Event,{kind:'operation.cancelled'}>|undefined} */ let releaseStop;
@@ -645,8 +646,14 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
       if (item.kind === 'operation.continued' || item.kind === 'operation.recovered') lookingForStop = false;
       if (lookingForStop && item.kind === 'operation.cancelled') releaseStop = item;
     }
-    if (bodyRefs && !observationCollision && (item.kind === 'findings.published' || item.kind === 'attempt.outcome')) {
-      observationCollision = item.observations?.some(body => bodyRefs.has(body.ref)) ?? false;
+    if (bodyRefs && !observationCollision) {
+      const standalone = standaloneHistoryReference(item);
+      observationCollision = (standalone !== undefined && bodyRefs.has(standalone.ref)) ||
+        (eventFindings(item)?.some(finding => bodyRefs.has(findingRef(finding))) ?? false) ||
+        ((item.kind === 'findings.published' || item.kind === 'attempt.outcome') &&
+          (item.observations?.some(body => bodyRefs.has(body.ref)) ?? false)) ||
+        (item.kind === 'attempt.outcome' && item.outcome.attemptId !== attemptId &&
+          item.outcome.outputRefs.some(pointer => bodyRefs.has(pointer.ref)));
     }
     return false;
   });
