@@ -65,6 +65,47 @@ export function standaloneHistoryReference(event) {
   if (event.kind === 'operation.finished') return { ref: 'assessment:' + event.eventId, field: '.eventId' };
 }
 
+/** @typedef {{owner?: string, body: boolean}} ContextIdentity */
+
+/** Standalone addresses are exclusive. An Attempt may repeat its pointers
+ * and associate one body with each address it owns.
+ * @param {ContextIdentity | undefined} prior @param {string | undefined} owner @param {boolean} body
+ */
+export function contextIdentityConflict(prior, owner, body) {
+  return prior !== undefined && (owner === undefined || prior.owner !== owner || (body && prior.body));
+}
+
+/** @param {Map<string, ContextIdentity>} identities @param {string} ref
+ * @param {string | undefined} owner @param {boolean} body
+ */
+export function registerContextIdentity(identities, ref, owner, body) {
+  const prior = identities.get(ref);
+  if (contextIdentityConflict(prior, owner, body)) return false;
+  if (!prior || body) identities.set(ref, { owner, body });
+  return true;
+}
+
+/**
+ * Visit canonical journal addresses in their registration order. References
+ * to existing records (such as Finding supports) do not claim an address.
+ * @param {Event} event
+ * @param {(ref: string, owner: string | undefined, body: boolean, field: string, index?: number) => boolean} visit
+ */
+export function someContextIdentity(event, visit) {
+  if (event.kind === 'attempt.outcome') {
+    const { attemptId, outputRefs } = event.outcome;
+    if (outputRefs.some((pointer, index) => visit(pointer.ref, attemptId, false, '.outcome.outputRefs', index))) return true;
+  }
+  if (event.kind === 'attempt.outcome' || event.kind === 'findings.published') {
+    const owner = observationOwner(event);
+    if (event.observations?.some((body, index) => visit(body.ref, owner, true, '.observations', index))) return true;
+  }
+  const field = event.kind === 'controller.responded' ? '.decision.findings' : '.findings';
+  if (eventFindings(event)?.some((item, index) => visit(findingRef(item), undefined, false, field, index))) return true;
+  const standalone = standaloneHistoryReference(event);
+  return standalone !== undefined && visit(standalone.ref, undefined, false, standalone.field);
+}
+
 /** @param {EvidenceRefs} refs @param {Event | OutcomeEvidence} event */
 export function recordObservationRefs(refs, event) {
   /** @param {string} ref */

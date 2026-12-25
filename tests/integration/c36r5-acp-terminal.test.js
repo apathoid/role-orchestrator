@@ -20,6 +20,35 @@ async function waitReady(directory, trace) {
     }
   } finally { await changes.return(); }
 }
+
+test('C36R6-T10 SDK retains a known terminal update after identity saturation and disk reopen',{timeout:15000},async t => {
+  const root=await mkdtemp(join(tmpdir(),'c36r6-acp-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const trace=join(root,'trace');
+  await mkdir(join(root,'state'));
+  const store=createLocalStateStore(join(root,'state')); await store.open();
+  const provider=createAcpProvider({providerId:'fixture',bridge:{'fs/read_text_file':async()=>({content:'fixture'})},configuration:{controllerIntent:'text',launch:{command:process.execPath,args:[peer,trace,'completed','full-after']}}});
+  const f=setup({provider,store});
+  let closed=false;
+  try {
+    const first=await f.api.submit(request({text:'saturated identity'}));
+    await Promise.race([waitReady(root,trace),first.completion.then(async state=>assert.fail('prompt ended before barrier: '+JSON.stringify(state.attempts)+' trace '+await readFile(trace,'utf8').catch(()=>'')))]);
+    await f.api.cancel(first.operation.operationId);
+    await first.completion;
+    await f.api.close(); await store.close(); closed=true;
+    const reader=createLocalStateStore(join(root,'state')); await reader.open();
+    const saved=await reader.load(first.operation.operationId); await reader.close();
+    const observations=saved.events.flatMap(event=>event.observations??[]);
+    const tools=observations.filter(item=>item.provenance?.kind==='provider_tool');
+    const coverage=observations.find(item=>item.value?.kind==='native_capture_coverage')?.value;
+    assert.equal(saved.status,'cancelled');
+    assert.equal(tools.length,134);
+    assert.deepEqual(tools.filter(item=>item.native.nativeToolCallId==='tool-1').map(item=>item.native.status),['in_progress','completed']);
+    assert.equal(coverage?.distinctCalls,'unknown');
+    assert.equal(coverage?.omittedDescriptors,0);
+    assert.equal(coverage?.evictedDescriptors,0);
+  } finally { if(!closed){await f.api.close(); await store.close();} }
+});
 for (const [order,status] of [['before','completed'],['after','completed'],['after','failed']]) {
   test(`C36R5-T11/T12 SDK ${status} ${order} actual cancel`,{timeout:10000},async t => {
     const root=await mkdtemp(join(tmpdir(),'c36r5-acp-'));

@@ -1692,3 +1692,48 @@ Implementation baseline `9fdefb473a1d01b2717f36d480a47f1844cd256b`. Earlier C36 
 | C36R5-T40 | PARTIAL | Engineering handoff separates implementation, integration and native evidence and records outstanding subcases. |
 
 See [engineering verification](../docs/roadmap/STATUS.md#c36-r5-engineering-verification) for revisions, commands, counts and resource samples.
+
+## C36-R6 verification
+
+Implementation baseline `8acb2df67f1ad53c1496689400edf9ec8d9b69f5`. C36-R6 covers the four R5 review findings without changing the existing Stop contract. Commands and checked revisions are recorded under [engineering verification](../docs/roadmap/STATUS.md#c36-r6-engineering-verification).
+
+| Criterion | Status | Evidence and remaining check |
+|---|---|---|
+| C36R6-T01 | PASS | Clean baseline and remote branch matched before development. Node 24.21.0 used for the diagnostics. |
+| C36R6-T02 | PASS | Untouched R2/R3/R4 passed 22/18/24. Untouched R5 yielded 18 PASS and the expected 11 FAIL on the baseline, then 29 PASS after integration. |
+| C36R6-T03 | PASS | [Stock Stop matrix](integration/c36r6-stop-wait.test.js) releases at 999 ms with one or two slots, resumes the binding and receives a 1 ms execution budget. |
+| C36R6-T04 | PASS | Release-first at 1000 and 1001 ms produces technical waiting with no new attempt, open, dispatch or call. |
+| C36R6-T05 | PASS | Timer-first with one and two slots confirms the distinct resource and deadline outcomes. An early timer wake preserves the actual remaining time. |
+| C36R6-T06 | PASS | Each expired case retains the second input and reuses the confirmed binding after LocalStateStore reopen. |
+| C36R6-T07 | PASS | Real 160 ms wait confirms zero additional opens before release. Controlled null and 2500 ms cases preserve the appropriate remaining budget. |
+| C36R6-T08 | PARTIAL | Existing stopped waiter, delayed acknowledgement and independent Operation controls plus the new expiry matrix. Verify shutdown, generation change and invocation-budget exhaustion in a combined schedule. |
+| C36R6-T09 | PARTIAL | Prior Stock Stop, authority and lifecycle regressions exercise refusal and reuse. Native route switches during an expired wait remain to be exercised. |
+| C36R6-T10 | PASS | [SDK saturation test](integration/c36r5-acp-terminal.test.js) verifies the exact native tool through cancel and LocalStateStore reopen. Untouched full-before and full-after controls pass. |
+| C36R6-T11 | PARTIAL | Unchanged Worker saturation diagnostic records the failed second tool and completed first tool after cancel. Repeat the simultaneous Worker sequence on the real SDK peer with reopen. |
+| C36R6-T12 | PARTIAL | Exact long identifiers and retained descriptors are covered. Exercise multibyte saturation, metadata-only start and payload eviction together. |
+| C36R6-T13 | PARTIAL | Unrelated terminal IDs and post-Stop tool execution are rejected on tested paths. Exercise deadline, wrong session and post-window notifications together. |
+| C36R6-T14 | PARTIAL | Metadata-only and omission controls pass. Exercise protected records at simultaneous exact limits with independent byte counts. |
+| C36R6-T15 | PARTIAL | SDK and LocalStateStore cover the saturated Controller. Repeat with prefix capture and consecutive calls reusing native IDs. |
+| C36R6-T16 | PASS | [Core and Store regressions](integration/c36r6-core-store.test.js) reject both reserved context pointers before revision advancement. |
+| C36R6-T17 | PASS | The same-address own observation and a fresh pointer both commit through revision five and reopen. |
+| C36R6-T18 | PASS | [Core regressions](core/c36r6-core.test.js) cover owned bodies, pointers, publications and durable standalone identities. The Store fixture checks normal ProviderPort namespacing. |
+| C36R6-T19 | PASS | Both registration orders and mixed receipts reject collisions atomically. |
+| C36R6-T20 | PASS | Exact and reissued reports remain idempotent, and compatible release and new facts still commit. |
+| C36R6-T21 | PASS | LocalStateStore tests check each accepted prefix, CAS, reopen and continued writes after rejection. |
+| C36R6-T22 | PARTIAL | [Worker receiver tests](integration/c36r6-worker-receiver.test.js) verify the selected skill body and zero standalone resolver calls. Confirm all no-MCP variants. |
+| C36R6-T23 | PASS | The SDK receiver sees the selected ordered link once and the unrelated standalone descriptor and resolver zero times. |
+| C36R6-T24 | PARTIAL | Unchanged MCP and SDK control cases cover independent standalone attachments, ordered links and historical selections. Exercise mixed real SDK selections in one Worker. |
+| C36R6-T25 | PARTIAL | Access-only and inline controls run. Repeat filtered/batched context reads with a colliding native address. |
+| C36R6-T26 | PARTIAL | [Source regressions](integration/c36r6-worker-source.test.js) reject protected-source substitution and ambiguous history. Repeat over a process restart and delayed dispatch. |
+| C36R6-T27 | PARTIAL | Existing actual MCP replacement and live rotation suites run with exact selected addresses. Combine same-Decision Finding and late ordered collision with correction. |
+| C36R6-T28 | PARTIAL | Actual SDK and HTTP MCP receiver checks assert delivered blocks and resolver suppression. Add unavailable format and Controller reread in the same run. |
+| C36R6-T29 | PARTIAL | Controlled Stop, late status, store reopen and Worker source cases establish individual boundaries. Combined schedules remain unverified. |
+| C36R6-T30 | PARTIAL | The four untouched suites pass. See engineering verification for final standard and distribution checks. |
+| C36R6-T31 | PARTIAL | Matched wire comparison runs independently of physical I/O, isolated peer peak and joint Stop phase attribution. |
+| C36R6-T32 | UNVERIFIED | Exact-candidate installed-provider and Zed results are tracked separately in native acceptance. |
+| C36R6-T33 | UNVERIFIED | Independent integrated review and rerun tracked under engineering verification. |
+| C36R6-T34 | PARTIAL | Normative contracts and active plan updated. Verification records follow the checked revisions. |
+| C36R6-T35 | UNVERIFIED | Requires five successful push workflows on the final SHA. |
+| C36R6-T36 | UNVERIFIED | Final engineering handoff follows verification of the final SHA. |
+
+R6 adds evidence to the expiry portion of C36R5-T07, saturation and exact correlation portions of C36R5-T11–T15, pointer ownership portion of C36R5-T21/T23, and skill/link receiver portions of C36R5-T25–T32. The other subcases retain their earlier status.

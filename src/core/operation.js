@@ -1,4 +1,4 @@
-import { admitFindings, admitPublication, eventFindings, evidenceRefs, findingRef, recordObservationRefs, standaloneHistoryReference } from './finding.js';
+import { admitFindings, admitPublication, contextIdentityConflict, evidenceRefs, recordObservationRefs, registerContextIdentity, someContextIdentity } from './finding.js';
 
 /** @import {Assessment, CancellationSource, Decision, Outcome, ReasonCode, Request} from './contracts.js' */
 /** @import {DiagnosticEvent} from './diagnostics.js' */
@@ -597,6 +597,7 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
   /** @param {Partial<Operation>} patch @param {string} reasonCode @param {Intent[]} [intents]
    * @param {string} [eventName] @returns {Transition} */
   function apply(patch, reasonCode, intents = [], eventName = event.kind) {
+    if (identityCollision) return reject('IDENTITY_CONFLICT');
     const revision = state.revision + 1;
     const events = [...state.events, event];
     // Validate against the already required journal copy. Do not reread loaded
@@ -625,12 +626,14 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
   /** @param {Attempt} updated */
   const updateAttempt = updated => ({ attempts: state.attempts.map(item => item === attempt ? updated : item) });
   if (event.operationId !== state.operationId) return reject('INVALID_PROPOSAL');
-  // A body belongs to its first receipt. Check overlap during the existing
-  // event-id scan, but allow an exact report retry before rejecting a repeat.
-  const bodies = incoming.kind === 'attempt.outcome' ? incoming.observations : undefined;
-  const bodyRefs = bodies?.length ? new Set(bodies.map(body => body.ref)) : undefined;
-  let observationCollision = bodyRefs !== undefined &&
-    (bodyRefs.size !== bodies?.length || bodyRefs.has(state.request.requestId));
+  // Index only the incoming addresses and check them in the existing event-ID
+  // scan. An exact event or report retry can still reuse its original body.
+  /** @type {Map<string, import('./finding.js').ContextIdentity> | undefined} */
+  let incomingIdentities;
+  let identityCollision = someContextIdentity(incoming, (ref, owner, body) =>
+    ref === state.request.requestId || !registerContextIdentity(incomingIdentities ??= new Map(), ref, owner, body));
+  /** @param {string} ref @param {string | undefined} owner @param {boolean} body */
+  const conflicts = (ref, owner, body) => contextIdentityConflict(incomingIdentities?.get(ref), owner, body);
   const confirmation = controllerConfirmation(event);
   /** @type {string|undefined} */ let recordedBinding;
   /** @type {Extract<Event,{kind:'operation.cancelled'}>|undefined} */ let releaseStop;
@@ -646,14 +649,8 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
       if (item.kind === 'operation.continued' || item.kind === 'operation.recovered') lookingForStop = false;
       if (lookingForStop && item.kind === 'operation.cancelled') releaseStop = item;
     }
-    if (bodyRefs && !observationCollision) {
-      const standalone = standaloneHistoryReference(item);
-      observationCollision = (standalone !== undefined && bodyRefs.has(standalone.ref)) ||
-        (eventFindings(item)?.some(finding => bodyRefs.has(findingRef(finding))) ?? false) ||
-        ((item.kind === 'findings.published' || item.kind === 'attempt.outcome') &&
-          (item.observations?.some(body => bodyRefs.has(body.ref)) ?? false)) ||
-        (item.kind === 'attempt.outcome' && item.outcome.attemptId !== attemptId &&
-          item.outcome.outputRefs.some(pointer => bodyRefs.has(pointer.ref)));
+    if (incomingIdentities && !identityCollision) {
+      identityCollision = someContextIdentity(item, conflicts);
     }
     return false;
   });
@@ -717,7 +714,7 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
         if (state.events.some(item => item.kind === 'attempt.outcome' && item.outcome.attemptId === attemptId &&
           sameRecord(outcomeReport(item), report))) return duplicate;
       }
-      if (observationCollision) return reject('IDENTITY_CONFLICT');
+      if (identityCollision) return reject('IDENTITY_CONFLICT');
       if (!validOutcomeOrigin(attempt,event) || !validRegisteredObservationRefs(state.events,event) || !validModelResult(state.events,event)) return reject('INVALID_PROPOSAL');
       if (event.findings?.length || event.observations?.some(body => body.summary)) {
         const refs = evidenceRefs(state.request.requestId, state.events);
@@ -731,7 +728,6 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
         }
         if (event.findings?.length) {
           recordObservationRefs(refs, event);
-          if (event.findings.some(item => refs.findings.has(findingRef(item)))) return reject('IDENTITY_CONFLICT');
           if (admitFindings(refs, event.findings, '$.findings', author)) return reject('INVALID_PROPOSAL');
         }
       }
@@ -756,6 +752,7 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
     }
     case 'findings.published': {
       if(!attempt?.route||!canPublishFindings(state,event.attemptId))return reject('CANCELLED');
+      if (identityCollision) return reject('IDENTITY_CONFLICT');
       if(!admitPublication(evidenceRefs(state.request.requestId,state.events),event,attempt.route.profileId))
         return reject('INVALID_PROPOSAL');
       return apply({},'FINDINGS_RECORDED');

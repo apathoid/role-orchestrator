@@ -1,6 +1,8 @@
 # Active implementation plan
 
-**C36-R5** is active on `feature/native-controller-continuity` from `9fdefb473a1d01b2717f36d480a47f1844cd256b`. It addresses late Controller close during Stop persistence, bounded terminal ACP observations, receipt identity and Worker source selection. Track [R5 acceptance](../../tests/ACCEPTANCE_MATRIX.md#c36-r5-verification) and [engineering verification](STATUS.md#c36-r5-engineering-verification).
+**C36-R6** is active on `feature/native-controller-continuity` from `8acb2df67f1ad53c1496689400edf9ec8d9b69f5`. It covers Controller reservation after Stop cleanup, late ACP status under tool ID saturation, persisted outcome pointer ownership and exact Worker source selection.
+
+**C36-R5** was implemented from `9fdefb473a1d01b2717f36d480a47f1844cd256b`. It addresses late Controller close during Stop persistence, bounded terminal ACP observations, receipt identity and Worker source selection. Track [R5 acceptance](../../tests/ACCEPTANCE_MATRIX.md#c36-r5-verification) and [engineering verification](STATUS.md#c36-r5-engineering-verification).
 
 **C36-R4** was implemented from `a730201da6977c61a09a02f2fe3b2371522c4719`. Track [R4 acceptance](../../tests/ACCEPTANCE_MATRIX.md#c36-r4-verification) and [engineering verification](STATUS.md#c36-r4-engineering-verification).
 

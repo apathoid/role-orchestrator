@@ -74,6 +74,8 @@ Operation: `active | waiting | finished | cancelled`. Waiting always has specifi
 
 Attempt: `reserved -> dispatched -> terminal`; crash in reserved does not establish no dispatch if process could send before next commit. `dispatchCertainty=not_sent | sent | unknown` is transport fact; late terminal outcome may refine unknown. Cancel requested does not establish effect termination.
 
+Outcome pointers and observation bodies share the snapshot's reference ownership rules. An Attempt can point to its own observation or reserve a new address with a pointer alone. Another Attempt or an independent context record cannot own the same address. Body uniqueness remains independent of pointer ownership. A conflicting report fails atomically with `IDENTITY_CONFLICT` before advancing the revision.
+
 Generation concerns model decision/operation continuation, not workspace version. Stale callback can still append factual observation; it cannot cancel newer user instruction or launch actions from superseded generation. Resuming finished operation with new requestId creates new generation; terminal attempts from previous one do not reopen.
 
 Each operation processes incoming events sequentially, but provider attempts execute in parallel within limit. One writer does not mean one active agent. Controller has no two competing decisions in one generation: events accumulate, new decision starts after prior completion. Superseded result does not launch actions but factual observations remain.

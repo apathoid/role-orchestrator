@@ -1,4 +1,4 @@
-import { evidenceRefs } from '../core/finding.js';
+import { workerSourceIdentities } from './worker-source.js';
 import { userAttachments } from './user-content.js';
 import { workerEligibility } from './configuration/catalog.js';
 import { workspaceContextFor } from '../core/operation.js';
@@ -57,20 +57,16 @@ export function prepareHandoff(operation, action, catalog) {
   const inline = new Set(action.contextRefs);
   const selected = new Set([...inline, ...(action.accessibleRefs ?? [])]);
   const attachments = userAttachments(operation).filter(attachment => selected.has(attachment.ref));
-  const standalone = attachments.filter(attachment => !('kind' in attachment));
-  const historyRefs = standalone.length ? evidenceRefs(operation.request.requestId, operation.events) : undefined;
-  /** @param {ReturnType<typeof evidenceRefs>|undefined} refs @param {string} ref */
-  const hasRecord = (refs, ref) => refs?.observations.has(ref) || refs?.findings.has(ref);
-  if (standalone.some(attachment => hasRecord(historyRefs,attachment.ref))) {
-    const admittedAt = operation.events.findIndex(event => event.kind === 'controller.responded' &&
-      event.decision.additions.some(candidate => candidate.actionId === action.actionId));
-    if (admittedAt !== -1) {
-      const admittedRefs = evidenceRefs(operation.request.requestId,operation.events.slice(0,admittedAt+1));
-      const changed = standalone.find(attachment => hasRecord(historyRefs,attachment.ref) &&
-        !hasRecord(admittedRefs,attachment.ref));
-      if (changed) return missing('worker_context_source_changed:' + changed.ref,'capability');
-    }
+  const sources = workerSourceIdentities(operation, selected);
+  const admittedAt = selected.size ? operation.events.findIndex(event => event.kind === 'controller.responded' &&
+    event.decision.additions.some(candidate => candidate.actionId === action.actionId)) : -1;
+  if (admittedAt !== -1) {
+    const admitted = workerSourceIdentities(operation, selected, admittedAt + 1);
+    for (const [ref, source] of admitted) if (source !== sources.get(ref))
+      return missing('worker_context_source_changed:' + ref, 'capability');
   }
+  for (const ref of selected) if (sources.get(ref) === 'ambiguous')
+    return missing('worker_context_source_ambiguous:' + ref, 'capability');
   return {
     kind: 'accepted', handoff: {
       kind: 'delegate', operationId: operation.operationId, actionId: action.actionId,
@@ -81,7 +77,7 @@ export function prepareHandoff(operation, action, catalog) {
       // source. A standalone attachment with a history address is a different
       // source and must not accompany that selected record.
       attachments: attachments.filter(attachment => inline.has(attachment.ref) &&
-        ('kind' in attachment || !hasRecord(historyRefs,attachment.ref))),
+        ('kind' in attachment || sources.get(attachment.ref)?.startsWith('attachment:'))),
       requiredCapabilities: action.requiredCapabilities,
       expectedResult: action.expectedResult, continuationReference: action.continuationReference,
     },

@@ -1,4 +1,4 @@
-import { admitFindings, admitPublication, eventFindings, evidenceRefs, findingRef, findings, recordObservationRefs, standaloneHistoryReference } from './finding.js';
+import { admitFindings, admitPublication, eventFindings, evidenceRefs, findings, recordObservationRefs, registerContextIdentity, someContextIdentity } from './finding.js';
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
@@ -162,17 +162,8 @@ function validateSnapshot(value,path,onOutcome) {
   }
   const events = new Set();
   const refs = evidenceRefs(value.request.requestId);
-  /** @type {Map<string, string | undefined>} */
-  const identities = new Map([[value.request.requestId, undefined]]);
-  const observations = new Set();
-
-  /** @param {string} ref @param {string} field @param {string} [owner] */
-  function register(ref, field, owner) {
-    if (identities.has(ref) && (owner === undefined || identities.get(ref) !== owner)) {
-      invalid(field, 'an unambiguous context reference in this operation');
-    }
-    identities.set(ref, owner);
-  }
+  /** @type {Map<string, import('./finding.js').ContextIdentity>} */
+  const identities = new Map([[value.request.requestId, { body: false }]]);
   /** @type {Map<string, Attempt>} */
   const ledger = new Map();
   /** @type {Map<string, Extract<import('./operation.js').Event, {kind:'attempt.outcome'}>>} */
@@ -239,14 +230,7 @@ function validateSnapshot(value,path,onOutcome) {
     if (item.kind === 'attempt.outcome') {
       if (!validRegisteredObservationRefs(value.events,item,index)) invalid(at+'.registeredObservationRefs','unique previously published observations of this attempt');
       if (!validModelResult(value.events,item,index)) invalid(at+'.resultRef','a correlated model result in this attempt');
-      for (const [index, pointer] of item.outcome.outputRefs.entries()) {
-        register(pointer.ref, at + '.outcome.outputRefs[' + index + '].ref', item.outcome.attemptId);
-      }
       for (const [index, observation] of (item.observations ?? []).entries()) {
-        const refPath = at + '.observations[' + index + '].ref';
-        if (observations.has(observation.ref)) invalid(refPath, 'a unique observation reference in this operation');
-        observations.add(observation.ref);
-        register(observation.ref, refPath, item.outcome.attemptId);
         const summary = observation.summary;
         if (!summary) {
           refs.rawObservations.add(observation.ref);
@@ -271,11 +255,6 @@ function validateSnapshot(value,path,onOutcome) {
         withdrawnActions.has(reporting.actionId)||operationWithdrawnActions.has(reporting.actionId))
         invalid(at+'.attemptId','an authorized dispatched attempt at this journal prefix');
       if(!admitPublication(refs,item,reporting.route.profileId))invalid(at+'.findings','new attributed Findings and necessary supporting observations');
-      for(const [position,body] of (item.observations??[]).entries()){
-        if(observations.has(body.ref))invalid(at+'.observations['+position+'].ref','a unique observation reference');
-        observations.add(body.ref);register(body.ref,at+'.observations['+position+'].ref',item.attemptId);
-      }
-      for(const [position,finding] of item.findings.entries())register(findingRef(finding),at+'.findings['+position+'].findingId');
     }
     const batch = item.kind==='findings.published'?undefined:eventFindings(item);
     if(item.kind==='operation.cancelled'){
@@ -382,12 +361,14 @@ function validateSnapshot(value,path,onOutcome) {
       }
       const error = admitFindings(refs, batch, field, reporting.route.profileId);
       if (error) invalid(error.path, error.expected);
-      for (const [index, finding] of batch.entries()) {
-        register(findingRef(finding), field + '[' + index + '].findingId');
-      }
     }
-    const standalone = standaloneHistoryReference(item);
-    if (standalone) register(standalone.ref, at + standalone.field);
+    someContextIdentity(item, (ref, owner, body, field, position) => {
+      if (registerContextIdentity(identities, ref, owner, body)) return false;
+      const refPath = at + field + (position === undefined ? '' :
+        '[' + position + '].' + (owner === undefined ? 'findingId' : 'ref'));
+      return invalid(refPath, body && identities.get(ref)?.body
+        ? 'a unique observation reference in this operation' : 'an unambiguous context reference in this operation');
+    });
     if (item.kind !== 'attempt.outcome' && item.kind!=='findings.published') recordObservationRefs(refs, item);
     if (!attemptId) continue;
     if (!attempts.has(attemptId)) invalid(at + '.attemptId', 'an attempt in this snapshot');

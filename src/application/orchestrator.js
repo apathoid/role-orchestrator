@@ -12,6 +12,7 @@ import { admitActions } from '../core/action-graph.js';
 import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, previousUserDispatch, workerResultProjectionGaps } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
 import { handoffContext, materializeSkillInstructions, prepareHandoff } from './handoff.js';
+import { workerSourceIdentities } from './worker-source.js';
 import { workerRequestHash } from './worker-request-identity.js';
 import { findingHistory } from './finding-history.js';
 import { bindContextAccess, materializeControllerHistory } from './context-access.js';
@@ -2037,24 +2038,27 @@ export function createOrchestrator(deps) {
         // and a history record. MCP supplies the selected proposal's identity.
         // A custom provider can return its latest checked candidate by value.
         const attachmentAddresses = new Set(dispatched.request.attachments.map(attachment => attachment.ref));
-        /** @type {ReturnType<typeof evidenceRefs>|undefined} */
-        let historicalSources;
         /** @type {import('../core/ports.js').ControllerPreflight | undefined} */
         const preflightIntent = adviseIntent && ((candidate, proposalRef) => {
           const proposal = /** @type {import('../core/contracts.js').Decision} */ (candidate);
           if (isActive() && attachmentAddresses.size && Array.isArray(proposal?.additions)) {
             const bindings = new Map();
             const proposedFindings = new Set(proposal.findings?.map(findingRef));
+            const selected = new Map();
             for (const action of proposal.additions) {
               if (!Array.isArray(action?.contextRefs) || (action.accessibleRefs !== undefined && !Array.isArray(action.accessibleRefs))) continue;
               for (const ref of [...action.contextRefs, ...(action.accessibleRefs ?? [])]) {
                 const address = liveAlias(ref);
                 if (!attachmentAddresses.has(ref) && !attachmentAddresses.has(address)) continue;
-                historicalSources ??= evidenceRefs(dispatched.request.requestId,dispatched.events);
-                const history = liveObservation(address) || historicalSources.observations.has(address) ||
-                  historicalSources.findings.has(address) || ownFindingRefs.has(address) || proposedFindings.has(address);
-                bindings.set(ref, (history ? 'record:' : 'attachment:') + address);
+                selected.set(ref,address);
               }
+            }
+            const sources = selected.size ? workerSourceIdentities(dispatched,selected.values()) : undefined;
+            for (const [ref,address] of selected) {
+              const source = sources?.get(address);
+              const history = liveObservation(address) || ownFindingRefs.has(address) || proposedFindings.has(address) ||
+                (source && !source.startsWith('attachment:'));
+              bindings.set(ref, (history ? 'record:' : 'attachment:') + address);
             }
             if (bindings.size) proposalAttachmentSources.set(proposal, bindings);
             latestAttachmentSelection = {ref:proposalRef,value:candidate,sources:bindings};
@@ -2544,8 +2548,10 @@ export function createOrchestrator(deps) {
     return {kind:'ready', existing};
   }
 
-  /** @param {string} operationId @param {AbortSignal} stop @param {string} [actionId] */
-  async function reserve(operationId, stop, actionId) {
+  /** @param {string} operationId @param {AbortSignal} stop @param {string} [actionId]
+   * @param {{deadline: number, generation: number}} [cleanupWait]
+   */
+  async function reserve(operationId, stop, actionId, cleanupWait) {
     let notified = false;
     const ticket = {operationId, actionId, stop};
     reservationQueue.push(ticket);
@@ -2555,7 +2561,7 @@ export function createOrchestrator(deps) {
       while (true) {
         const result = await serialize(async () => {
           const state = await inspect(operationId);
-          if (closing || stop.aborted) return {state};
+          if (closing || stop.aborted || (cleanupWait && state.generation !== cleanupWait.generation)) return {state};
           // Crash-gap guard: a durable threshold rejection may precede its
           // technical wait commit. Never reserve another Controller in that gap.
           if (!actionId && state.status === 'active') {
@@ -2585,6 +2591,10 @@ export function createOrchestrator(deps) {
               }
             }
           }
+          if (closing || stop.aborted) return {state};
+          if (cleanupWait && clock.monotonicNow() >= cleanupWait.deadline) {
+            return {state: await technicalWait(state, {code:'DEADLINE_EXCEEDED', operationId})};
+          }
           if (available.kind === 'busy' || earlierReady) {
             if (!notified && actionId) {
               notified = true;
@@ -2605,7 +2615,12 @@ export function createOrchestrator(deps) {
           return {attemptId, state:reserved};
         });
         if (!result.ready) return result;
-        await result.ready;
+        if (cleanupWait) {
+          const expired = Promise.withResolvers();
+          const clear = schedule(Math.max(0,cleanupWait.deadline - clock.monotonicNow()), () => expired.resolve(undefined));
+          try { await Promise.race([result.ready,expired.promise]); }
+          finally { clear(); }
+        } else await result.ready;
       }
     } finally {
       stop.removeEventListener('abort', wake);
@@ -2802,27 +2817,40 @@ export function createOrchestrator(deps) {
     const { profile } = execution;
     /** @type {FieldError | undefined} */
     let correction;
-    const lastCorrection = (await inspect(operationId)).events.findLast(event =>
+    const initial = await inspect(operationId);
+    const lastCorrection = initial.events.findLast(event =>
       event.kind === 'controller.invalid_proposal' || event.kind === 'controller.responded' || event.kind === 'operation.continued');
     if (lastCorrection?.kind === 'controller.invalid_proposal') correction = lastCorrection.reason;
     while (!stop.aborted) {
       const cleanup = stoppedControllerCleanup.get(operationId);
-      let remainingTimeout = execution.invocationTimeoutMs;
+      const timeout = execution.invocationTimeoutMs;
+      const cleanupDeadline = cleanup && timeout !== null ? clock.monotonicNow() + timeout : undefined;
       if (cleanup) {
-        const startedWaiting = clock.monotonicNow();
         const waiting = Promise.withResolvers();
         const endWait = () => waiting.resolve(undefined);
-        const clearWait = schedule(Math.min(execution.invocationTimeoutMs ?? 2_000,2_000),endWait);
+        const maxWait = Math.min(timeout ?? 2_000,2_000);
+        let clearWait = schedule(maxWait, expire);
+        function expire() {
+          // A real timer can wake slightly before the monotonic deadline.
+          // Recheck only when its limit was the finite invocation budget.
+          const remaining = timeout !== null && timeout <= 2_000 && cleanupDeadline !== undefined
+            ? cleanupDeadline - clock.monotonicNow() : 0;
+          if (remaining > 0 && !stop.aborted) clearWait = schedule(Math.ceil(remaining),expire);
+          else endWait();
+        }
         stop.addEventListener('abort',endWait,{once:true});
+        if (stop.aborted) endWait();
         try { await Promise.race([cleanup,waiting.promise]); }
         finally {
           clearWait();
           stop.removeEventListener('abort',endWait);
         }
-        if (remainingTimeout !== null) remainingTimeout = Math.max(0,remainingTimeout - (clock.monotonicNow() - startedWaiting));
       }
-      const reserved = await reserve(operationId, stop);
+      const reserved = await reserve(operationId, stop, undefined,
+        cleanupDeadline === undefined ? undefined : {deadline:cleanupDeadline,generation:initial.generation});
       if (!reserved.attemptId) return reserved.state;
+      const remainingTimeout = cleanupDeadline === undefined
+        ? timeout : Math.max(0,cleanupDeadline - clock.monotonicNow());
       const attemptId = reserved.attemptId;
       /** @type {{selected: Action[], newlyAdmitted: Action[], actions: ReadonlyMap<string, Action>,
        *   policy: 'all_requested' | 'next_completion', newResult: boolean} | undefined} */
@@ -2888,10 +2916,13 @@ export function createOrchestrator(deps) {
           const scope = scopedEvidenceAliases(response.observations, response.outcome.outputRefs, refs);
           const { resolve } = scope;
           const proposedFindings = response.attachmentSources && new Set(parsed.value.findings?.map(findingRef));
+          const selectedSources = response.attachmentSources &&
+            workerSourceIdentities(state,[...response.attachmentSources.keys()].map(resolve));
           const changedAttachmentSource = response.attachmentSources &&
             [...response.attachmentSources].find(([ref, bound]) => {
               const address = resolve(ref);
-              const history = refs.observations.has(address) || refs.findings.has(address) || proposedFindings?.has(address);
+              const source = selectedSources?.get(address);
+              const history = (source && !source.startsWith('attachment:')) || proposedFindings?.has(address);
               return (history ? 'record:' : 'attachment:') + address !== bound;
             });
           const value = {

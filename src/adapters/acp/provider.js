@@ -260,8 +260,13 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     let retainedPayloadBytes = 0;
     let captureEntries = 0;
     let evictedDescriptors = 0;
-    /** @type {Map<string,number>} */
+    /** @type {Map<string,{bytes:number,id:string}>} */
     const descriptors = new Map();
+    /** @param {string} id */
+    function hasCapturedIdentity(id) {
+      for (const entry of descriptors.values()) if (entry.id === id) return true;
+      return false;
+    }
     let evictedUpdates = 0;
     let uncapturedPayloads = 0;
     let omittedDescriptors = 0;
@@ -277,7 +282,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       let neededEntries = captureEntries + 1 - 512;
       const selected = new Set();
       if (neededBytes <= 0 && neededEntries <= 0) return selected;
-      for (const [ref, size] of descriptors) {
+      if (signal.aborted) return;
+      for (const [ref, {bytes:size}] of descriptors) {
         if ((metadataOnly && evictable.has(ref)) || !evictDescriptor?.(ref, true)) continue;
         selected.add(ref);
         neededBytes -= size;
@@ -294,6 +300,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       /** @type {string[]} */
       const selected = [];
       if (needed <= 0) return selected;
+      if (signal.aborted) return;
       for (const [ref, size] of evictable) {
         if (removedDescriptors.has(ref) || !evictPayload?.(ref, true)) continue;
         selected.push(ref);
@@ -314,7 +321,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     /** @param {ReadonlySet<string>} selected */
     function accountDescriptorRemovals(selected) {
       for (const ref of selected) {
-        metadataBytes -= descriptors.get(ref) ?? 0;
+        metadataBytes -= descriptors.get(ref)?.bytes ?? 0;
         descriptors.delete(ref);
         captureEntries--;
         evictedDescriptors++;
@@ -433,7 +440,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       if (signal.aborted && update.sessionUpdate !== 'agent_message_chunk' &&
           (!invocation.userStopped?.() || update.sessionUpdate !== 'tool_call_update' ||
             (update.status !== 'completed' && update.status !== 'failed') ||
-            !(evictPayload ? toolIds : tools).has(update.toolCallId))) return;
+            !update.toolCallId || !(evictPayload
+              ? hasCapturedIdentity(update.toolCallId)
+              : tools.has(update.toolCallId)))) return;
       // Once history is full, only protocol identity and current text are
       // consumed; do not serialize or retain further tool payloads.
       const hybridTool = Boolean(evictPayload && update.sessionUpdate !== 'agent_message_chunk');
@@ -550,7 +559,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       if (!hasPayload) uncapturedPayloads++;
       metadataBytes += descriptorBytes;
       captureEntries++;
-      if (evictDescriptor) descriptors.set(ref,descriptorBytes);
+      if (evictDescriptor) descriptors.set(ref,{bytes:descriptorBytes,id:update.toolCallId});
       if (hasPayload) {
         retainedPayloadBytes += bytes;
         evictable.set(ref,bytes);

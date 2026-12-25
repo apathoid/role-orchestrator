@@ -1,5 +1,12 @@
 # Current engineering status
 
+## C36-R6 engineering verification
+
+- Branch `feature/native-controller-continuity`. The clean local and remote baseline was `8acb2df67f1ad53c1496689400edf9ec8d9b69f5`. On Node 24.21.0, four unchanged diagnostics ran in separate Node test processes with subprocess and loopback access. Baseline: R2 22/22, R3 18/18, R4 24/24, R5 18 PASS and 11 expected failures. Integrated worktree: all 93 PASS with no skips.
+- The initial stock Stop matrix reproduced five failures on baseline Application. The expanded worktree suite passed 15 cases covering two slot counts, residual budget, release-first and timer-first order, early timer callback, null and longer budgets and a real 160 ms timeout. The expired turns produced no additional reservation or ProviderPort open. Confirmed release remained reusable after LocalStateStore reopen. The seven unchanged R5 Stop diagnostic cases also passed.
+- The focused worktree Core, Store, Worker SDK and MCP group passed 28 tests. A neighboring integrated group passed 33 Stop, ACP and Worker tests. During integration, the existing C22 advisory coverage caught an unnecessary change to advisory skill discovery. The existing C32 late-Finding cases caught refusal of a requested reference with no prior competing source. Focused reruns preserved both contracts.
+- See [R6 acceptance](../../tests/ACCEPTANCE_MATRIX.md#c36-r6-verification) for case-level evidence. Independent review, complete exact-SHA verification and installed-provider results are tracked separately.
+
 ## C36-R5 engineering verification
 
 - Branch `feature/native-controller-continuity`, baseline `9fdefb473a1d01b2717f36d480a47f1844cd256b`. On Node 24.21.0, the unchanged external suite produced 57 PASS, 7 FAIL, 0 SKIP on R4. The first integrated candidate reached 64 PASS, 0 FAIL, 0 SKIP. The separate-process Stop tests reproduced both grace schedules on the exact R4 archive and passed on the candidate.

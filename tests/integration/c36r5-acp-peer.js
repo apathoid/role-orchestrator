@@ -36,6 +36,10 @@ agent()
     };
     await client.request(c.fs.readTextFile,{sessionId,path:'/fixture'});
     await log({event:'tool_allowed',sessionId});
+    if (order === 'full-after') {
+      for (let i=0;i<132;i++) await client.notify(c.session.update,{sessionId,update:{
+        sessionUpdate:'tool_call',toolCallId:`${i}-`+'x'.repeat(230),title:'fill',status:'in_progress'}});
+    }
     await update('tool_call','in_progress');
     if (order === 'before') await update('tool_call_update',status);
     await log({event:'ready',sessionId});
@@ -44,7 +48,15 @@ agent()
       await client.request(c.fs.readTextFile,{sessionId,path:'/fixture'});
       await log({event:'tool_allowed_after_cancel',sessionId});
     } catch { await log({event:'tool_denied_after_cancel',sessionId}); }
-    if (order === 'after') await update('tool_call_update',status);
+    if (order === 'full-after') {
+      for (const update of [
+        {sessionUpdate:'tool_call_update',toolCallId:'tool-1-extra',status:'completed'},
+        {sessionUpdate:'tool_call_update',toolCallId:'tool-1',status:'in_progress'},
+        {sessionUpdate:'tool_call',toolCallId:'new-tool',title:'new',status:'in_progress'},
+      ]) await client.notify(c.session.update,{sessionId,update});
+      await client.notify(c.session.update,{sessionId:'other-session',update:{sessionUpdate:'tool_call_update',toolCallId:'tool-1',status:'failed'}});
+    }
+    if (order === 'after' || order === 'full-after') await update('tool_call_update',status);
     await log({event:'prompt_response',sessionId});
     return {stopReason:'cancelled'};
   })
