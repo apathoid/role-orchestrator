@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C36-R5 engineering verification
+
+- Branch `feature/native-controller-continuity`, baseline `9fdefb473a1d01b2717f36d480a47f1844cd256b`. On Node 24.21.0, the unchanged external suite produced 57 PASS, 7 FAIL, 0 SKIP on R4. The first integrated candidate reached 64 PASS, 0 FAIL, 0 SKIP. The separate-process Stop tests reproduced both grace schedules on the exact R4 archive and passed on the candidate.
+- On Node 24.21.0, the unchanged R2/R3/R4 diagnostics passed 22/22, 18/18 and 24/24 with separate test-file isolation. The actual ACP SDK subprocess suite passed three cases spanning terminal updates before and after cancel, bridge denial after cancel, close, disk reopen and one resume with only the new user input.
+- Final regression, native checks, independent review, resource comparison and exact-SHA CI are tracked separately from these results. See [R5 acceptance](../../tests/ACCEPTANCE_MATRIX.md#c36-r5-verification).
+
 ## C36-R4 engineering verification
 
 - Exact baseline `a730201da6977c61a09a02f2fe3b2371522c4719`, Node.js 24.21.0. Unchanged R2 diagnostic passed 22/22. Unchanged R3 diagnostic reported 7 PASS, 11 FAIL, 0 SKIP with local subprocess and loopback enabled.

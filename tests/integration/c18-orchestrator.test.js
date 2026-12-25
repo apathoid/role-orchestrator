@@ -374,7 +374,8 @@ test('C22-R2 actual MCP advisory attachment refs match resolved Worker handoff a
   let canonical;
   const {api,invocations,respondErrors}=setup({maxInvocations:5,async respond(invocation,count,observe){
     if(invocation.kind==='delegate'){
-      assert.deepEqual(invocation.attachments,attachments.slice(0,2));
+      assert.deepEqual(invocation.attachments,[attachments[0]]);
+      assert.ok(invocation.context.some(item=>item.ref==='request-attachment' && item.value===request().text));
       assert.ok(invocation.context.some(item=>item.ref===canonical && item.value==='observed alias'));
       assert.ok(invocation.context.some(item=>item.ref==='finding:local'));
       assert.ok(invocation.context.some(item=>item.ref==='host:user-skill:request-attachment'));

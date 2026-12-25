@@ -67,7 +67,7 @@
  *   settingUnavailable?: {feature:'collaborationMode'|'approvalMode',option:string,cause:string},
  *   contentUnavailable?: {cause:'native_modality_unavailable'|'resource_transport_unavailable'|'payload_unavailable'|'native_prompt_frame_limit'|'user_content_not_deliverable',ref?:string},
  *   decisionTextError?: 'invalid_json' | 'non_object' | 'depth',
- *   controllerDeclaration?: {kind:'intent',value:unknown,observationRef?:string,derivedFromOutput?:true} |
+ *   controllerDeclaration?: {kind:'intent',value:unknown,observationRef?:string,derivedFromOutput?:true,proposalRef?:string} |
  *     {kind:'missing'|'conflict'} | {kind:'invalid',reason:import('./decode.js').FieldError}}} ProviderResult
  * @typedef {{
  *   describe: () => Promise<ProviderDescription>,
@@ -166,7 +166,7 @@
  * @typedef {(input:unknown)=>Promise<FindingPublicationReceipt>} FindingPublicationPort
  * @typedef {{kind:'checked',issues:{path:string,expected:string,availability?:'not_in_snapshot'|'ambiguous'}[],
  *   omittedCount:number,advisory:true} | {kind:'unchecked',reason:'budget'|'closed'|'unavailable',advisory:true}} PreflightResult
- * @typedef {(intent:unknown)=>PreflightResult} ControllerPreflight
+ * @typedef {(intent:unknown, proposalRef?:string)=>PreflightResult} ControllerPreflight
  * @typedef {{
  *   list: (cursor?: import('./directory-query.js').HistoryListCursor, query?:import('./directory-query.js').DirectoryQuery) => ContextList,
  *   fetch: (ref: string | ContextPosition, sourceOperationId?: string, range?: {offset: number, maxBytes?: number}) => Promise<ContextFetch>,

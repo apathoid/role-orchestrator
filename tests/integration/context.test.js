@@ -124,8 +124,17 @@ test('C12R.4 ambiguous legacy refs never expose one of the conflicting payloads'
       {kind:'attempt.outcome',outcome:outcome(attemptId),dispatchCertainty:'sent',
         observations:[{ref:'same',source:'provider_reported',completeness:'complete',value:attemptId}]},
     ]){
-      const next=applyEvent(state,{...event,operationId:'op',eventId:'e'+(++n),receivedAt:n});
-      assert.equal(next.kind,'applied'); state=next.state;
+      const receipt={...event,operationId:'op',eventId:'e'+(++n),receivedAt:n};
+      const next=applyEvent(state,receipt);
+      if (attemptId==='b' && event.kind==='attempt.outcome') {
+        assert.equal(next.kind,'rejected');
+        assert.equal(next.reason.code,'IDENTITY_CONFLICT');
+        // Exercise retrieval defensively with the ambiguous legacy input,
+        // even though new receipts cannot create it.
+        state={...state,events:[...state.events,receipt]};
+      } else {
+        assert.equal(next.kind,'applied'); state=next.state;
+      }
     }
   }
   const port=bindContextAccess({state,store:{},maxBytes:4096,profileId:'primary',attemptId:'next',

@@ -54,18 +54,34 @@ export function prepareHandoff(operation, action, catalog) {
       : { ...identity, status: 'unavailable', reason: 'not_loaded' });
   }
 
-  const attachments = userAttachments(operation).filter(attachment => action.contextRefs.includes(attachment.ref));
-  // A canonical observation is the Worker selection even if an attachment
-  // shares its address. Use durable history so recovery selects the same source.
-  const observations = attachments.length ? evidenceRefs(operation.request.requestId, operation.events).observations : undefined;
+  const inline = new Set(action.contextRefs);
+  const selected = new Set([...inline, ...(action.accessibleRefs ?? [])]);
+  const attachments = userAttachments(operation).filter(attachment => selected.has(attachment.ref));
+  const standalone = attachments.filter(attachment => !('kind' in attachment));
+  const historyRefs = standalone.length ? evidenceRefs(operation.request.requestId, operation.events) : undefined;
+  /** @param {ReturnType<typeof evidenceRefs>|undefined} refs @param {string} ref */
+  const hasRecord = (refs, ref) => refs?.observations.has(ref) || refs?.findings.has(ref);
+  if (standalone.some(attachment => hasRecord(historyRefs,attachment.ref))) {
+    const admittedAt = operation.events.findIndex(event => event.kind === 'controller.responded' &&
+      event.decision.additions.some(candidate => candidate.actionId === action.actionId));
+    if (admittedAt !== -1) {
+      const admittedRefs = evidenceRefs(operation.request.requestId,operation.events.slice(0,admittedAt+1));
+      const changed = standalone.find(attachment => hasRecord(historyRefs,attachment.ref) &&
+        !hasRecord(admittedRefs,attachment.ref));
+      if (changed) return missing('worker_context_source_changed:' + changed.ref,'capability');
+    }
+  }
   return {
     kind: 'accepted', handoff: {
       kind: 'delegate', operationId: operation.operationId, actionId: action.actionId,
       objective: action.objective, instructions, ...(skillInstructions.length ? { skillInstructions } : {}),
       profile: eligibility.profile, workspaceContext: workspaceContextFor(operation),
       userConstraints: operation.request.userConstraints, authorityRef: operation.authorityRef,
-      attachments: attachments.filter(attachment =>
-        attachment.ref === operation.request.requestId || !observations?.has(attachment.ref)),
+      // Ordered content's descriptor and native block describe the same user
+      // source. A standalone attachment with a history address is a different
+      // source and must not accompany that selected record.
+      attachments: attachments.filter(attachment => inline.has(attachment.ref) &&
+        ('kind' in attachment || !hasRecord(historyRefs,attachment.ref))),
       requiredCapabilities: action.requiredCapabilities,
       expectedResult: action.expectedResult, continuationReference: action.continuationReference,
     },

@@ -1,4 +1,4 @@
-import { admitPublication, evidenceRefs } from './finding.js';
+import { admitFindings, admitPublication, evidenceRefs, findingRef, recordObservationRefs } from './finding.js';
 
 /** @import {Assessment, CancellationSource, Decision, Outcome, ReasonCode, Request} from './contracts.js' */
 /** @import {DiagnosticEvent} from './diagnostics.js' */
@@ -367,6 +367,14 @@ export function controllerConfirmation(event) {
   }
 }
 
+/** An outcome report has its own identity apart from its journal envelope and
+ * a release confirmation. The caller must reconcile any binding first.
+ * @param {Extract<Event,{kind:'attempt.outcome'}>} event */
+function outcomeReport(event) {
+  const { eventId: _id, receivedAt: _time, controllerBinding: _binding, ...report } = event;
+  return report;
+}
+
 /** Shared technical classification of a report against its actual prior Attempt.
  * Exact previously recorded event detection remains the caller's responsibility.
  * No authority, effects, or admission decisions are made here.
@@ -375,7 +383,7 @@ export function controllerConfirmation(event) {
  */
 export function classifyOutcomeReport(prior,event,cancelled,generation) {
   if(prior.status==='terminal'&&sameRecord(prior.outcome,event.outcome)&&prior.dispatchCertainty===event.dispatchCertainty){
-    return event.observations?.length||event.findings?.length||event.resultRef?
+    return event.observations?.length||event.registeredObservationRefs?.length||event.findings?.length||event.resultRef?
       {kind:/** @type {const} */('observations'),eventName:'attempt.late_outcome',reasonCode:'OBSERVATIONS_RECEIVED'}:
       {kind:/** @type {const} */('duplicate')};
   }
@@ -617,10 +625,11 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
   /** @param {Attempt} updated */
   const updateAttempt = updated => ({ attempts: state.attempts.map(item => item === attempt ? updated : item) });
   if (event.operationId !== state.operationId) return reject('INVALID_PROPOSAL');
-  // Fold publication collision detection into the existing event-id scan.
-  // Never add a second history traversal to the unused ordinary path.
-  let publishedCollision=false;
-  /** @type {Set<string>|undefined} */ let newObservationRefs;
+  // A body belongs to its first receipt. Check overlap during the existing
+  // event-id scan, but allow an exact report retry before rejecting a repeat.
+  const bodies = incoming.kind === 'attempt.outcome' ? incoming.observations : undefined;
+  const bodyRefs = bodies?.length ? new Set(bodies.map(body => body.ref)) : undefined;
+  let observationCollision = bodyRefs !== undefined && bodyRefs.size !== bodies?.length;
   const confirmation = controllerConfirmation(event);
   /** @type {string|undefined} */ let recordedBinding;
   /** @type {Extract<Event,{kind:'operation.cancelled'}>|undefined} */ let releaseStop;
@@ -636,27 +645,22 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
       if (item.kind === 'operation.continued' || item.kind === 'operation.recovered') lookingForStop = false;
       if (lookingForStop && item.kind === 'operation.cancelled') releaseStop = item;
     }
-    if(item.kind==='findings.published'&&event.kind==='attempt.outcome'&&event.observations?.length){
-      newObservationRefs??=new Set(event.observations.map(body=>body.ref));
-      if(item.observations?.some(body=>newObservationRefs?.has(body.ref)))publishedCollision=true;
+    if (bodyRefs && !observationCollision && (item.kind === 'findings.published' || item.kind === 'attempt.outcome')) {
+      observationCollision = item.observations?.some(body => bodyRefs.has(body.ref)) ?? false;
     }
     return false;
   });
   if (prior && sameRecord(prior, event)) return duplicate;
   if (recordedBinding !== undefined && confirmation) {
     if (recordedBinding !== confirmation.binding) return reject('IDENTITY_CONFLICT');
-    // The release evidence is already durable. An outcome can still settle
-    // the attempt or record new facts. Normalize its binding-only repetition
-    // before checking the identity of a retried commit.
+    // Normalize a redundant confirmation for storage and exact-ID retry.
+    // For exact-ID retries recordedBinding comes only from the earlier prefix.
     if (event.kind === 'attempt.outcome') {
       const { controllerBinding: _binding, ...outcome } = event;
       event = outcome;
-    } else if (!prior) {
-      return duplicate;
     }
   }
   if (prior) return sameRecord(prior, event) ? duplicate : reject('IDENTITY_CONFLICT');
-  if(publishedCollision)return reject('IDENTITY_CONFLICT');
 
   switch (event.kind) {
     case 'attempt.reserved': {
@@ -695,19 +699,35 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
       return apply(updateAttempt({ ...attempt, cancellation: event.source }), 'CANCELLED',
         attempt.status === 'dispatched' ? [{ kind: 'cancel', attemptId: attempt.attemptId, source: event.source }] : []);
     case 'controller.released':
-      return validControllerRelease(attempt,event,releaseStop)
-        ? apply({}, 'CONTROLLER_SESSION_RELEASED') : reject('INVALID_PROPOSAL');
+      if (!validControllerRelease(attempt, event, releaseStop)) return reject('INVALID_PROPOSAL');
+      return recordedBinding === undefined ? apply({}, 'CONTROLLER_SESSION_RELEASED') : duplicate;
     case 'attempt.outcome': {
-      if (!attempt || !validOutcomeOrigin(attempt,event) || !validRegisteredObservationRefs(state.events,event) || !validModelResult(state.events,event)) return reject('INVALID_PROPOSAL');
-      if (attempt.status === 'terminal') {
-        const recorded = state.events.some(item => item.kind === 'attempt.outcome' &&
-          item.dispatchCertainty === event.dispatchCertainty && sameRecord(item.outcome, event.outcome) &&
-          sameRecord(item.observations, event.observations) && sameRecord(item.registeredObservationRefs,event.registeredObservationRefs) && sameRecord(item.findings, event.findings) &&
-          item.resultRef===event.resultRef && item.statusLookup===event.statusLookup && item.controllerStop===event.controllerStop && item.controllerBinding===event.controllerBinding);
-        if (recorded) return duplicate;
-      }
+      if (!attempt) return reject('INVALID_PROPOSAL');
       if (event.controllerBinding !== undefined && !validControllerBinding(attempt,event,state.generation,state.status === 'cancelled' &&
         state.events.findLast(item => item.kind === 'operation.cancelled')?.preserveControllerSession === true)) return reject('INVALID_PROPOSAL');
+      if (attempt.status === 'terminal') {
+        const report = outcomeReport(event);
+        if (state.events.some(item => item.kind === 'attempt.outcome' && item.outcome.attemptId === attemptId &&
+          sameRecord(outcomeReport(item), report))) return duplicate;
+      }
+      if (observationCollision) return reject('IDENTITY_CONFLICT');
+      if (!validOutcomeOrigin(attempt,event) || !validRegisteredObservationRefs(state.events,event) || !validModelResult(state.events,event)) return reject('INVALID_PROPOSAL');
+      if (event.findings?.length || event.observations?.some(body => body.summary)) {
+        const refs = evidenceRefs(state.request.requestId, state.events);
+        const author = attempt.route?.profileId;
+        if (!author || event.dispatchCertainty === 'not_sent') return reject('INVALID_PROPOSAL');
+        for (const body of event.observations ?? []) {
+          if (!body.summary) refs.rawObservations.add(body.ref);
+          else if (body.summary.author !== author || body.summary.coveredObservationRefs.some(ref => !refs.rawObservations.has(ref))) {
+            return reject('INVALID_PROPOSAL');
+          }
+        }
+        if (event.findings?.length) {
+          recordObservationRefs(refs, event);
+          if (event.findings.some(item => refs.findings.has(findingRef(item)))) return reject('IDENTITY_CONFLICT');
+          if (admitFindings(refs, event.findings, '$.findings', author)) return reject('INVALID_PROPOSAL');
+        }
+      }
       const report=classifyOutcomeReport(attempt,event,state.status==='cancelled',state.generation);
       if(report.kind==='duplicate')return duplicate;
       if(report.kind!=='resolved')return apply({},report.reasonCode,[],report.eventName);

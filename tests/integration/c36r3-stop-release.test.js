@@ -11,6 +11,113 @@ import { final, setup } from '../fixtures/application.js';
 import { request } from '../fixtures/core.js';
 import { decodeSnapshot, encodeSnapshot } from '../../src/core/snapshot.js';
 
+for (const {realGrace,fault} of [
+  {realGrace:false}, {realGrace:true}, {realGrace:false,fault:'before_commit'}, {realGrace:false,fault:'lost_ack'},
+]) {
+  test('C36R5-T03/T04/T06 close after grace while Stop commit is pending, real grace=' + realGrace + ', fault=' + (fault??'none'),
+    {timeout:10000}, async () => {
+      const directory = await mkdtemp(join(tmpdir(), 'ro-c36r5-stop-'));
+      const local = createLocalStateStore(directory);
+      const closing = Promise.withResolvers();
+      const close = Promise.withResolvers();
+      const stopWriting = Promise.withResolvers();
+      const allowStop = Promise.withResolvers();
+      const graceElapsed = Promise.withResolvers();
+      let expireGrace;
+      let stopWrites = 0;
+      const fixture = setup({
+        store:{...local,async commit(id,revision,snapshot,...args) {
+          if (snapshot.events.at(-1)?.kind === 'operation.cancelled') {
+            stopWrites++;
+            stopWriting.resolve();
+            await allowStop.promise;
+            if (stopWrites === 1 && fault === 'before_commit') return {kind:'unavailable'};
+            const result = await local.commit(id,revision,snapshot,...args);
+            if (stopWrites === 1 && fault === 'lost_ack' && result.kind === 'committed') return {kind:'unavailable'};
+            return result;
+          }
+          return local.commit(id,revision,snapshot,...args);
+        }},
+        schedule(ms,run) {
+          if (ms !== 2000) return () => {};
+          expireGrace = () => { run(); graceElapsed.resolve(); };
+          const timer = realGrace ? setTimeout(expireGrace,ms) : undefined;
+          return () => clearTimeout(timer);
+        },
+        provider:{
+          async describe() { return {providerId:'fixture',maxConcurrency:1,capabilities:{}}; },
+          async open() { return {}; },
+          async invoke(_handle,invocation) { return final(invocation); },
+          async cancel() {},
+          async close() {
+            closing.resolve();
+            await close.promise;
+            return {controllerBinding:'close-before-stop-ack'};
+          },
+        },
+      });
+      try {
+        await local.open();
+        const first = await fixture.api.submit(request());
+        await closing.promise;
+        const stop = fixture.api.cancel(first.operation.operationId).then(state=>state,error=>error);
+        await stopWriting.promise;
+        if (!realGrace) expireGrace();
+        await graceElapsed.promise;
+        // Drain ready continuations while the Store commit remains blocked.
+        await new Promise(resolve => setImmediate(resolve));
+        close.resolve();
+        await new Promise(resolve => setImmediate(resolve));
+        allowStop.resolve();
+        const stopped = await stop;
+        const endStatus = fault === 'before_commit' ? 'finished' : 'cancelled';
+        if (fault) assert.equal(stopped.code,'STORE_UNAVAILABLE');
+        else assert.equal(stopped.status,'cancelled');
+        assert.equal(stopWrites,1);
+        const completed = await first.completion;
+        assert.equal(completed.status,endStatus);
+        await fixture.api.close();
+        await local.close();
+
+        const storeUrl = new URL('../../src/adapters/state/local-store.js',import.meta.url).href;
+        const fixtureUrl = new URL('../fixtures/application.js',import.meta.url).href;
+        execFileSync(process.execPath,['--input-type=module','--eval',`
+          import assert from 'node:assert/strict';
+          import {createLocalStateStore} from ${JSON.stringify(storeUrl)};
+          import {setup} from ${JSON.stringify(fixtureUrl)};
+          const [directory,id,endStatus,fault] = process.argv.slice(1);
+          const store = createLocalStateStore(directory);
+          const fixture = setup({store,idPrefix:'r5-reopened-'});
+          await store.open();
+          try {
+            const saved = await store.load(id);
+            assert.equal(saved.status,endStatus);
+            assert.equal(saved.attempts[0].outcome.terminal,'completed');
+            assert.equal(saved.attempts[0].dispatchCertainty,'sent');
+            assert.equal(saved.events.some(event => event.kind === 'controller.responded'),endStatus==='finished');
+            assert.equal(saved.events.filter(event => event.kind === 'operation.cancelled').length,
+              endStatus==='cancelled' ? 1 : 0);
+            const bindings = fault==='lost_ack' ? [] : ['close-before-stop-ack'];
+            assert.deepEqual(saved.events.flatMap(event => event.controllerBinding ? [event.controllerBinding] : []),
+              bindings);
+            const follow = await fixture.api.resume(id,{requestId:'r5-follow-up',text:'Continue'});
+            assert.equal((await follow.completion).status,'finished');
+            assert.equal(fixture.invocations[0].controllerBinding,bindings[0]);
+          } finally {
+            await fixture.api.close();
+            await store.close();
+          }
+        `,directory,completed.operationId,endStatus,fault??''],{timeout:4000});
+      } finally {
+        allowStop.resolve();
+        close.resolve();
+        await fixture.api.close();
+        await local.close();
+        await rm(directory,{recursive:true,force:true});
+      }
+    });
+}
+
 for (const {ended,stopWaiting} of [
   {ended:false,stopWaiting:false}, {ended:false,stopWaiting:true},
   {ended:true,stopWaiting:false}, {ended:true,stopWaiting:true},

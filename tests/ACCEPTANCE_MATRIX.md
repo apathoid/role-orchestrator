@@ -1643,3 +1643,18 @@ Baseline `a730201da6977c61a09a02f2fe3b2371522c4719`. The unchanged R2 diagnostic
 | T26–T30 | [Loopback proposal tests](integration/c36r3-references.test.js) cover alias and canonical collision, access-only selection, independent attachment and correction across rotation. Compound restart remains UNVERIFIED. |
 | T31–T33 | The unchanged diagnostic and [ACP wire tests](integration/c36r4-attachment-admission.test.js) cover resolver failure, deadline at 999/1000/1001 ms and revocation. Installed-provider Stop during resolution remains UNVERIFIED. |
 | T34–T40 | Independent integrated review completed and its findings have dedicated regressions. See [engineering verification](../docs/roadmap/STATUS.md#c36-r4-engineering-verification) and [native acceptance](../docs/roadmap/NATIVE_ACCEPTANCE.md#c36-r4-controller-stop-rerun). Composite Stop/capture resource and installed-provider coverage remain partial. |
+
+## C36-R5 verification
+
+Implementation baseline `9fdefb473a1d01b2717f36d480a47f1844cd256b`. Earlier C36 and C35 obligations retain their own evidence.
+
+| Criteria | Evidence and remaining boundary |
+|---|---|
+| T01–T02 | Unchanged external diagnostics at R4: 57 passed, 7 failed, zero skips. Stock tests reproduce the controlled and real-timer Stop race, correlated SDK update, receipt replay and Worker source collisions. |
+| T03–T10 | `c36r3-stop-release.test.js` covers close after grace while Stop commit is pending, separate-process reopen, outcome preservation, wait cancellation, neighboring work and release ACK faults. Full Stop fault and phase matrix remains PARTIAL. |
+| T11–T17 | `c36r5-acp-terminal.test.js` covers correlated terminal updates with an actual SDK peer. Full exact capture edge, uncertain publication and concurrent flush combinations remain PARTIAL. |
+| T18–T23 | `c36r5-core.test.js` covers the two receipt forms, duplicate event identities and new facts. Store and snapshot regressions verify separate portions of replay; full combined coverage remains PARTIAL. |
+| T24–T32 | Focused MCP and handoff tests exercise ambiguous standalone attachment addresses, proposal rotation and canonical selection. Combined recovery, scoped fetch and native resolver crossings remain PARTIAL. |
+| C36R5-T33 | PARTIAL. The [ACP SDK subprocess cases](integration/c36r5-acp-terminal.test.js) verify terminal history, close, disk reopen and actual resume with exactly one new input and no automatic replay of the cancelled input. Combined Worker rotation, Stop and neighboring cleanup cases remain open. |
+| C36R5-T34–T36 | See [engineering verification](../docs/roadmap/STATUS.md#c36-r5-engineering-verification). Engineering fixtures and installed-provider evidence are separate. |
+| T37–T40 | Track native checks, independent review and exact-SHA workflows in [engineering verification](../docs/roadmap/STATUS.md#c36-r5-engineering-verification). |

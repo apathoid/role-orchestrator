@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { root, withOwnedRun } from './owned-run.mjs';
 
-const previous = process.argv[2] === '--r4' ? {
+const previous = process.argv[2] === '--r5' ? {
+  variant: 'R4', baseline: '9fdefb473a1d01b2717f36d480a47f1844cd256b', label: 'R4 versus R5, restored path',
+} : process.argv[2] === '--r4' ? {
   variant: 'R3', baseline: 'a730201da6977c61a09a02f2fe3b2371522c4719', label: 'R3 versus R4, restored path',
 } : process.argv[2] === '--r3' ? {
   variant: 'R2', baseline: 'f193e1f708917f7dd70c731b3d283201789c5b16', label: 'R2 versus R3, restored path',

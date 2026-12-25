@@ -430,6 +430,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       }
       if (update.sessionUpdate !== 'agent_message_chunk' &&
           update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return;
+      if (signal.aborted && update.sessionUpdate !== 'agent_message_chunk' &&
+          (!invocation.userStopped?.() || update.sessionUpdate !== 'tool_call_update' ||
+            (update.status !== 'completed' && update.status !== 'failed') ||
+            !(evictPayload ? toolIds : tools).has(update.toolCallId))) return;
       // Once history is full, only protocol identity and current text are
       // consumed; do not serialize or retain further tool payloads.
       const hybridTool = Boolean(evictPayload && update.sessionUpdate !== 'agent_message_chunk');
@@ -608,7 +612,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     let cancelDeadline;
     let promptEnded = false;
     const cancellation = addAbortListener(signal, () => {
-      if (invocation.userStopped?.() && (promptEnded || (sessionId && !sent))) return;
+      if (invocation.kind === 'controller' && invocation.userStopped?.() && (promptEnded || (sessionId && !sent))) return;
       if (!active || !sessionId) {
         // Setup and post-end-turn finalization may have an owned process but
         // no active native prompt. Do not rely on a child execution timer.
@@ -955,7 +959,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
               if (selected.kind === 'intent') {
                 const receiptRef = publish({ref:'acp-decision-submission',sourceId:selected.proposalRef,
                   kind:'model',completeness:'complete',value:selected.value});
-                result.controllerDeclaration = {kind:'intent',value:selected.value,observationRef:receiptRef};
+                result.controllerDeclaration = {kind:'intent',value:selected.value,proposalRef:selected.proposalRef,
+                  observationRef:receiptRef};
               } else if (selected.kind === 'invalid') {
                 result.controllerDeclaration = {kind:'invalid',reason:selected.reason};
               } else {

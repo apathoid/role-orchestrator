@@ -91,7 +91,7 @@ export function createPendingControllerDecisions({ signal, isActive, attemptId, 
     // The candidate is already registered. Preflight is optional advisory
     // feedback, never a second admission, a veto or a delivery prerequisite.
     let feedback;
-    try { feedback = preflight?.(parsed.value); }
+    try { feedback = preflight?.(parsed.value,ref); }
     catch { feedback = {kind:'unchecked',reason:'unavailable',advisory:true}; }
     return {kind:'proposal_pending', proposalRef:ref, registered:true,
       note:'Structurally received; no Action is admitted before native turn completion.',
