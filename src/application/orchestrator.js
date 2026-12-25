@@ -2056,9 +2056,13 @@ export function createOrchestrator(deps) {
             const sources = selected.size ? workerSourceIdentities(dispatched,selected.values()) : undefined;
             for (const [ref,address] of selected) {
               const source = sources?.get(address);
-              const history = liveObservation(address) || ownFindingRefs.has(address) || proposedFindings.has(address) ||
-                (source && !source.startsWith('attachment:'));
-              bindings.set(ref, (history ? 'record:' : 'attachment:') + address);
+              const published = ownFindingRefs.has(address)
+                ? publishedItems.find(item => item.ref === address)?.receivedSequence : undefined;
+              const identity = liveObservation(address) ? 'record:attempt:' + attemptId
+                : published ? `record:${published.revision}:${published.index}`
+                : proposedFindings.has(address) ? 'proposed-finding'
+                : source;
+              bindings.set(ref, JSON.stringify([address,identity]));
             }
             if (bindings.size) proposalAttachmentSources.set(proposal, bindings);
             latestAttachmentSelection = {ref:proposalRef,value:candidate,sources:bindings};
@@ -2922,8 +2926,8 @@ export function createOrchestrator(deps) {
             [...response.attachmentSources].find(([ref, bound]) => {
               const address = resolve(ref);
               const source = selectedSources?.get(address);
-              const history = (source && !source.startsWith('attachment:')) || proposedFindings?.has(address);
-              return (history ? 'record:' : 'attachment:') + address !== bound;
+              const identity = proposedFindings?.has(address) ? 'proposed-finding' : source;
+              return identity === 'ambiguous' || JSON.stringify([address,identity]) !== bound;
             });
           const value = {
             ...parsed.value,

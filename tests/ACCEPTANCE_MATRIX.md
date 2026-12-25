@@ -1709,7 +1709,7 @@ Implementation baseline `8acb2df67f1ad53c1496689400edf9ec8d9b69f5`. C36-R6 cover
 | C36R6-T08 | PARTIAL | Existing stopped waiter, delayed acknowledgement and independent Operation controls plus the new expiry matrix. Verify shutdown, generation change and invocation-budget exhaustion in a combined schedule. |
 | C36R6-T09 | PARTIAL | Prior Stock Stop, authority and lifecycle regressions exercise refusal and reuse. Native route switches during an expired wait remain to be exercised. |
 | C36R6-T10 | PASS | [SDK saturation test](integration/c36r5-acp-terminal.test.js) verifies the exact native tool through cancel and LocalStateStore reopen. Untouched full-before and full-after controls pass. |
-| C36R6-T11 | PARTIAL | Unchanged Worker saturation diagnostic records the failed second tool and completed first tool after cancel. Repeat the simultaneous Worker sequence on the real SDK peer with reopen. |
+| C36R6-T11 | PASS | The unchanged diagnostic and the stock ACP SDK Worker regression preserve the failed second tool and completed first tool after cancel, in order. LocalStateStore reopens the cancelled operation with 136 tool records. The exact R5 archive retained 135. |
 | C36R6-T12 | PARTIAL | Exact long identifiers and retained descriptors are covered. Exercise multibyte saturation, metadata-only start and payload eviction together. |
 | C36R6-T13 | PARTIAL | Unrelated terminal IDs and post-Stop tool execution are rejected on tested paths. Exercise deadline, wrong session and post-window notifications together. |
 | C36R6-T14 | PARTIAL | Metadata-only and omission controls pass. Exercise protected records at simultaneous exact limits with independent byte counts. |
@@ -1725,7 +1725,7 @@ Implementation baseline `8acb2df67f1ad53c1496689400edf9ec8d9b69f5`. C36-R6 cover
 | C36R6-T24 | PARTIAL | Unchanged MCP and SDK control cases cover independent standalone attachments, ordered links and historical selections. Exercise mixed real SDK selections in one Worker. |
 | C36R6-T25 | PARTIAL | Access-only and inline controls run. Repeat filtered/batched context reads with a colliding native address. |
 | C36R6-T26 | PARTIAL | [Source regressions](integration/c36r6-worker-source.test.js) reject protected-source substitution and ambiguous history. Repeat over a process restart and delayed dispatch. |
-| C36R6-T27 | PARTIAL | Existing actual MCP replacement and live rotation suites run with exact selected addresses. Combine same-Decision Finding and late ordered collision with correction. |
+| C36R6-T27 | PARTIAL | Actual MCP replacement and live rotation suites exercise exact selected addresses. Separate receiver controls verify a same-proposal Finding and a Finding published during the turn. Combine a late ordered collision with correction. |
 | C36R6-T28 | PARTIAL | Actual SDK and HTTP MCP receiver checks assert delivered blocks and resolver suppression. Add unavailable format and Controller reread in the same run. |
 | C36R6-T29 | PARTIAL | Controlled Stop, late status, store reopen and Worker source cases establish individual boundaries. Combined schedules remain unverified. |
 | C36R6-T30 | PARTIAL | The four untouched suites pass. See engineering verification for final standard and distribution checks. |

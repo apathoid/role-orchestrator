@@ -30,13 +30,14 @@ agent()
         content:{type:'text',text:JSON.stringify({finalAssessment:{overall:'complete',answer:'restored'}})}}});
       return {stopReason:'end_turn'};
     }
-    const update = async (sessionUpdate, toolStatus) => {
-      await client.notify(c.session.update,{sessionId,update:{sessionUpdate,toolCallId:'tool-1',title:'Read fixture',kind:'read',status:toolStatus,rawInput:{body:'small'}}});
+    const update = async (sessionUpdate, toolStatus, toolCallId='tool-1') => {
+      await client.notify(c.session.update,{sessionId,update:{sessionUpdate,toolCallId,title:'Read fixture',kind:'read',status:toolStatus,rawInput:{body:'small'}}});
       await log({event:toolStatus,sessionId});
     };
     await client.request(c.fs.readTextFile,{sessionId,path:'/fixture'});
     await log({event:'tool_allowed',sessionId});
-    if (order === 'full-after') {
+    if (order === 'worker-pair') await update('tool_call','in_progress','early-tool');
+    if (order === 'full-after' || order === 'worker-pair') {
       for (let i=0;i<132;i++) await client.notify(c.session.update,{sessionId,update:{
         sessionUpdate:'tool_call',toolCallId:`${i}-`+'x'.repeat(230),title:'fill',status:'in_progress'}});
     }
@@ -57,6 +58,10 @@ agent()
       await client.notify(c.session.update,{sessionId:'other-session',update:{sessionUpdate:'tool_call_update',toolCallId:'tool-1',status:'failed'}});
     }
     if (order === 'after' || order === 'full-after') await update('tool_call_update',status);
+    if (order === 'worker-pair') {
+      await update('tool_call_update','failed');
+      await update('tool_call_update','completed','early-tool');
+    }
     await log({event:'prompt_response',sessionId});
     return {stopReason:'cancelled'};
   })
