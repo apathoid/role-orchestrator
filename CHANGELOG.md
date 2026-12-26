@@ -1,5 +1,7 @@
 # Changelog
 
+- C36-R8 delivers one history record for equivalent whole-record selectors, reads embedded user bytes from the selected invocation descriptor, and prevents reuse of a Controller session after a contradictory late receipt. Snapshot replay checks ownership in a single pass through its existing journal validation.
+
 - C36-R7 preserves a released Controller session across a proven local dispatch refusal, prioritizes explicit history selections that share an attachment address, and rejects new user-address collisions while preserving legacy snapshots. Controller timeout metadata reflects the remaining budget after Stop cleanup, and Worker handoff skips a repeated source projection at the admission tail.
 
 - C36-R6: enforce the remaining Controller budget before reservation after Stop cleanup, retain correlated terminal ACP statuses after tool identity saturation, validate outcome pointers against snapshot ownership and preserve the exact history source and native blocks selected for a Worker.

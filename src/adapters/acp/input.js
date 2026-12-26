@@ -183,7 +183,7 @@ export async function renderContentAttachment(item,read,capabilities,signal,onFa
     return /** @type {ContentBlock} */ ({...opaque,type:'resource_link',uri:item.uri,...(!item.mimeTypeOmitted&&{mimeType:item.mediaType}),name:typeof meta.name==='string'?meta.name:item.uri});
   }
   let bytes;
-  try { bytes=await read?.(item.ref); }
+  try { bytes=await read?.(item.ref,item); }
   catch(error) {
     if(signal.aborted)throw error;
     onFailure?.({ref:item.ref,cause:'payload_unavailable'});

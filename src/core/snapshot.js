@@ -2,7 +2,7 @@ import { admitFindings, admitPublication, eventFindings, evidenceRefs, findings,
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, validControllerNonTransfer, validControllerRelease, acceptedAssessmentSource, controllerConfirmation, controllerFailureWaiting } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, controllerOwnership, validControllerNonTransfer, validControllerRelease, acceptedAssessmentSource, controllerConfirmation, controllerFailureWaiting } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, Operation} from './operation.js' */
@@ -203,6 +203,7 @@ function validateSnapshot(value,path,onOutcome) {
   const controllerStops = new Map();
   const releasedControllers = new Set();
   const nonTransferredControllers = new Set();
+  const ownership = controllerOwnership();
   for (const [index, item] of value.events.entries()) {
     const at = path + '.events[' + index + ']';
     if (item.operationId !== value.operationId) invalid(at + '.operationId', 'the enclosing operation id');
@@ -373,7 +374,10 @@ function validateSnapshot(value,path,onOutcome) {
         ? 'a unique observation reference in this operation' : 'an unambiguous context reference in this operation');
     });
     if (item.kind !== 'attempt.outcome' && item.kind!=='findings.published') recordObservationRefs(refs, item);
-    if (!attemptId) continue;
+    if (!attemptId) {
+      ownership.observe(item);
+      continue;
+    }
     if (!attempts.has(attemptId)) invalid(at + '.attemptId', 'an attempt in this snapshot');
     const prior = ledger.get(attemptId);
     if (item.kind === 'attempt.reserved') {
@@ -468,10 +472,11 @@ function validateSnapshot(value,path,onOutcome) {
         ledger.set(attemptId, {
           ...prior, status: 'dispatched', dispatchCertainty: 'unknown', dispatchedAt: item.receivedAt, route: item.route,
         });
+        ownership.observe(item, prior.actionId === attemptId);
       } else if (item.kind === 'attempt.outcome') {
         if(!validOutcomeOrigin(prior,item))invalid(at+'.kind','a receipt origin consistent with the recorded attempt');
         if (item.controllerUntransferredFrom !== undefined) {
-          if (!validControllerNonTransfer(prior, item, generation, cancelled && preserveAfterStop, value.events, ledger.values(), index)) {
+          if (!validControllerNonTransfer(prior, item, generation, cancelled && preserveAfterStop, ownership, true)) {
             invalid(at + '.controllerUntransferredFrom', 'the released Controller eligible before this local dispatch refusal');
           }
           nonTransferredControllers.add(attemptId);
@@ -483,6 +488,7 @@ function validateSnapshot(value,path,onOutcome) {
           const report=classifyOutcomeReport(prior,item,cancelled,generation);
           if(report.kind!=='duplicate')onOutcome(item.eventId,{eventName:report.eventName,reasonCode:report.reasonCode});
         }
+        ownership.observe(item);
         const resolved = resolveOutcome(prior, item);
         if (!resolved) continue;
         if ((prior.status === 'reserved' && resolved.dispatchCertainty !== 'not_sent') ||
@@ -493,7 +499,7 @@ function validateSnapshot(value,path,onOutcome) {
           ...prior, ...resolved, status: 'terminal', endedAt: item.receivedAt,
         });
         if (prior.status !== 'terminal') openAttempts--;
-      }
+      } else ownership.observe(item);
     }
   }
   if (value.generation !== generation) invalid(path + '.generation', 'the generation recorded by the events');

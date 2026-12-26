@@ -576,3 +576,9 @@ Zed-specific behavior and wider matched N35 acceptance remain UNVERIFIED. This s
 The integrated R4 candidate was exercised with OpenCode 2.5.1, `opencode/hy4-flash-free`, and an outer ACP SDK 2.12.1 client using text delivery without MCP. A disposable run exited 0 after verifying six exact persisted answers in three Operations: ordinary continuation, active Controller Stop followed by a prompt, and active Controller Stop followed by an RO process restart and a prompt. Both stopped turns recorded native cancellation, acknowledged close and resume before the next prompt. The exact-marker assertion reads the saved Assessments. The outer presentation trace is not the answer comparison.
 
 The prolonged close race is verified independently at ProviderPort. Worker Stop on the installed model, MCP parity, Zed UI Stop, and a second installed ACP provider remain UNVERIFIED for R4.
+
+
+## C36-R8 Controller delivery and continuity
+
+- ACP SDK 2.12.1 controlled peers validate text and HTTP MCP prompts, exact Finding counts, independent standalone attachment selection, and UTF-8 resource delivery. Store reopen controls distinguish resume, load, fallback to new, and new-session selection after a controlled late contradiction. These are fixture-backed checks.
+- Installed OpenCode 2.6.7 is exercised with a disposable Store and ACP transport tracing. The R8 engineering handoff records exact source, prompt counts and observed results for available text, HTTP MCP and Stop scenarios. Zed Stop-button coverage, a second authenticated ACP provider, and the complete compaction and pressure combinations require separate verification.

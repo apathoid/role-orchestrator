@@ -236,9 +236,8 @@ for (const mode of ['canonical-first', 'position-first', 'ranges', 'fetch-excerp
         const rows = invocation.context.filter(item => !item.ref.startsWith('host:history-chunk:') &&
           item.receivedSequence?.revision === position.revision && item.receivedSequence?.index === position.index);
         if (partial) {
-          // A partial projection must not masquerade as a whole value or lose
-          // the independent requested aliases merely because their source agrees.
-          assert.equal(rows.length, 2);
+          // The shared representation preserves the source's incomplete delivery.
+          assert.equal(rows.length, 1);
           for (const row of rows) {
             assert.equal(row.completeness, 'truncated');
             assert.equal(row.value, undefined);
@@ -247,7 +246,7 @@ for (const mode of ['canonical-first', 'position-first', 'ranges', 'fetch-excerp
           }
           assert.ok(invocation.context.some(item => item.ref === other && item.completeness === 'truncated'));
         } else {
-          assert.equal(rows.length, 1, 'only a redundant complete self alias may disappear');
+          assert.equal(rows.length, 1, 'whole aliases select one source record');
           assert.equal(rows[0].value, value);
           assert.equal(rows[0].completeness, raw.completeness);
           assert.deepEqual(rows[0].provenance, raw.provenance);
@@ -268,7 +267,8 @@ for (const mode of ['canonical-first', 'position-first', 'ranges', 'fetch-excerp
         const coverage = host.historyRequestCoverage;
         assert.equal(coverage.requestedRefs, requested.length);
         assert.equal(coverage.materializedRefs, requested.length);
-        assert.equal(coverage.presentedRecords, requested.length);
+        assert.equal(coverage.materializedRecords, requested.length - 1);
+        assert.equal(coverage.presentedRecords, requested.length - 1);
         assert.equal(coverage.omittedDuringPresentation, 0);
         const optional = invocation.context.filter(item=>item.provenance?.kind!=='user'||item.attemptId);
         assert.equal(host.technicalBudget.mandatoryOverflow, false);
@@ -338,7 +338,7 @@ async function aliasBudgetFixture(value, budget) {
         // Observe the actual materialization boundary with the real scoped
         // port and the same request/budget. The Host independently executes
         // the accepted continuation; its delivered coverage is checked below.
-        materialized = await materializeControllerHistory(invocation.contextAccess,{refs},budget);
+        materialized = await materializeControllerHistory(invocation.contextAccess,{refs},budget,await fx.api.inspect(invocation.operationId));
         return final(invocation,{finalAssessment:undefined,nextController:{continue:true,contextRequest:{refs}}});
       }
       delivered = invocation;
@@ -372,12 +372,11 @@ async function aliasBudgetFixture(value, budget) {
       item.receivedSequence?.revision===raw.receivedSequence.revision &&
       item.receivedSequence?.index===raw.receivedSequence.index);
     assert.equal(coverage.requestedRefs,2);
-    assert.equal(coverage.materializedRefs,records.length);
+    assert.equal(coverage.materializedRefs,records.length ? 2 : 0);
     assert.equal(coverage.materializedRefs+coverage.omittedDuringMaterialization,2);
     assert.equal(coverage.materializedRecords,records.length);
     assert.equal(coverage.presentedRecords+coverage.omittedDuringPresentation,records.length);
-    // Counts describe represented materialized addresses, not unique rows
-    // or complete payloads. Both selections can have the same identity.
+    // Presentation counts the materialized record, including an excerpt.
     assert.equal(coverage.presentedRecords,records.filter(record=>rows.some(row=>
       row.ref===record.ref && JSON.stringify(row.receivedSequence)===JSON.stringify(record.receivedSequence))).length);
     assert.equal(delivered.context.some(item=>item.ref===other),false,
@@ -411,17 +410,16 @@ async function aliasBudgetFixture(value, budget) {
   } finally { await fx.api.close(); }
 }
 
-test('C29-R2: current aliases retain a self marker when final packing excerpts its target', async () => {
+test('C36-R8: equivalent C29-R2 aliases share one excerpt under final packing pressure', async () => {
   const calibration = await aliasBudgetFixture('x',1);
-  // Whole-record size just below the mandatory envelope: two copies fit
-  // materialization, but a full first copy cannot fit after mandatory facts.
+  // Materialization fits the whole record. Final packing includes the mandatory envelope.
   const length = calibration.host.technicalBudget.mandatoryBytes - 128 - (calibration.fetchedBytes-1);
   assert.ok(length>512,'calibrated body must be larger than an excerpt');
   const value = 'x'.repeat(length);
   const bytes = calibration.fetchedBytes-1+length;
   const result = await aliasBudgetFixture(value,2*bytes);
   assert.equal(result.fetchedBytes,bytes);
-  assert.equal(result.records.length,2);
+  assert.equal(result.records.length,1);
   for (const item of result.records) {
     assert.equal(item.completeness,'complete');
     assert.equal(item.value,value);
@@ -431,22 +429,21 @@ test('C29-R2: current aliases retain a self marker when final packing excerpts i
   assert.ok(2*bytes-result.host.technicalBudget.mandatoryBytes<bytes,
     'complete fetch and materialization succeeded, final packing cannot fit the body');
   assert.ok(result.rows.some(row=>row.excerpt && row.completeness==='truncated'));
-  // The actual marker has room alongside the excerpt. Removing it merely
-  // because the identity matches would lose a non-equivalent projection.
-  assert.ok(result.rows.some(row=>row.duplicateOf && row.completeness==='unavailable'));
-  assert.equal(result.coverage.presentedRecords,2);
+  assert.equal(result.rows.length,1);
+  assert.equal(result.coverage.materializedRefs,2);
+  assert.equal(result.coverage.presentedRecords,1);
 });
 
-test('C29-R2: one materialized alias does not count the omitted selection as delivered', async () => {
+test('C36-R8: one materialized body satisfies both C29-R2 selectors at the exact budget boundary', async () => {
   const value = 'Exact stored bytes 🧪 / '.repeat(300);
   const calibration = await aliasBudgetFixture(value,1);
-  const result = await aliasBudgetFixture(value,calibration.fetchedBytes+1);
+  const result = await aliasBudgetFixture(value,calibration.fetchedBytes);
   assert.equal(result.fetchedBytes,calibration.fetchedBytes);
   assert.equal(result.records.length,1);
   assert.equal(result.records[0].value,value);
   assert.equal(result.records[0].completeness,'complete');
-  assert.equal(result.coverage.materializedRefs,1);
-  assert.equal(result.coverage.omittedDuringMaterialization,1);
+  assert.equal(result.coverage.materializedRefs,2);
+  assert.equal(result.coverage.omittedDuringMaterialization,0);
   assert.equal(result.host.technicalBudget.mandatoryOverflow,false);
   assert.equal(result.coverage.presentedRecords,1);
   assert.equal(result.coverage.omittedDuringPresentation,0);
@@ -457,13 +454,13 @@ test('C29-R2: one materialized alias does not count the omitted selection as del
   // The same one-materialized boundary with a small source additionally
   // exhausts presentation space: distinguish omission at both stages.
   const small = await aliasBudgetFixture('x',1);
-  const omitted = await aliasBudgetFixture('x',small.fetchedBytes+1);
+  const omitted = await aliasBudgetFixture('x',small.fetchedBytes);
   assert.equal(omitted.fetchedBytes,small.fetchedBytes);
   assert.equal(omitted.records.length,1);
   assert.equal(omitted.records[0].value,'x');
   assert.equal(omitted.records[0].completeness,'complete');
-  assert.equal(omitted.coverage.materializedRefs,1);
-  assert.equal(omitted.coverage.omittedDuringMaterialization,1);
+  assert.equal(omitted.coverage.materializedRefs,2);
+  assert.equal(omitted.coverage.omittedDuringMaterialization,0);
   assert.equal(omitted.host.technicalBudget.mandatoryOverflow,true);
   assert.equal(omitted.coverage.presentedRecords,0);
   assert.equal(omitted.coverage.omittedDuringPresentation,1);

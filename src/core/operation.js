@@ -367,105 +367,144 @@ export function controllerConfirmation(event) {
   }
 }
 
-/** Select from the latest Controller dispatch in this accepted prefix. Only
- * its own confirmation or an admitted non-transfer receipt can lead to a
- * released session. Workers and undispatched reservations do not own it.
- * @param {readonly Event[]} events @param {Iterable<Attempt>} attempts
- * @param {Pick<DispatchRoute,'authorityRef'|'configurationRef'|'providerId'|'profileId'>} route
- * @param {number} [through]
- */
-export function releasedController(events, attempts, route, through = events.length) {
-  /** @type {Map<string, Attempt>} */
-  const controllers = new Map();
-  for (const attempt of attempts) {
-    if (attempt.attemptId === attempt.actionId) controllers.set(attempt.attemptId, attempt);
-  }
-  /** @param {DispatchRoute|undefined} saved */
-  const compatible = saved => saved && saved.configurationRef === route.configurationRef &&
+/** @typedef {Pick<DispatchRoute,'authorityRef'|'configurationRef'|'providerId'|'profileId'>} ControllerRoute */
+/** @typedef {{confirmation: NonNullable<ReturnType<typeof controllerConfirmation>>, route: DispatchRoute, contradicted: boolean}} ControllerRelease */
+/** @typedef {{route?: DispatchRoute, settled: boolean, executed: boolean, blocked: boolean,
+ * inheritedBlocked: boolean, inherited?: ControllerRelease, inheritedEligible: boolean,
+ * release?: ControllerRelease, forwarded: boolean}} ControllerDispatch */
+
+/** @param {DispatchRoute|undefined} saved @param {ControllerRoute|undefined} route */
+function compatibleControllerRoute(saved, route) {
+  return saved && route && saved.configurationRef === route.configurationRef &&
     saved.providerId === route.providerId && saved.profileId === route.profileId &&
     (saved.authorityRef === undefined || saved.authorityRef === route.authorityRef);
-  let dispatch, dispatchIndex = through - 1;
-  for (; dispatchIndex >= 0; dispatchIndex--) {
-    const item = events[dispatchIndex];
-    if (item.kind === 'attempt.dispatched' && controllers.has(item.attemptId)) {
-      dispatch = item;
-      break;
-    }
-  }
-  if (!dispatch) return;
-  const prior = controllers.get(dispatch.attemptId);
-  if (prior?.status !== 'terminal' || !compatible(dispatch.route)) return;
+}
 
-  let settled = false;
-  let confirmation, source;
-  for (let index = dispatchIndex + 1; index < through; index++) {
-    const item = events[index];
-    if (item.kind === 'attempt.outcome' && item.outcome.attemptId === prior.attemptId) {
-      settled = true;
-      source ??= item.controllerUntransferredFrom;
-    }
-    const recorded = controllerConfirmation(item);
-    if (recorded?.attemptId === prior.attemptId) confirmation = recorded;
-  }
-  if (!settled) return;
+/** @param {Extract<Event,{kind:'attempt.outcome'}>} event */
+function contradictsNonTransfer(event) {
+  const {outcome} = event;
+  return event.dispatchCertainty !== 'not_sent' || outcome.effect !== 'none' ||
+    outcome.terminal === 'completed' || outcome.terminal === 'unknown' ||
+    outcome.outputRefs.length > 0 || event.resultRef !== undefined || event.controllerBinding !== undefined ||
+    Boolean(event.findings?.length || event.registeredObservationRefs?.length ||
+      event.observations?.some(body => body.source === 'provider_reported' || body.source === 'model_claim')) ||
+    Object.values(outcome.usage).some(amount => amount !== null && amount > 0);
+}
 
-  let sourceDispatchIndex = dispatchIndex, sourceRoute = dispatch.route;
-  if (source !== undefined) {
-    if (confirmation || prior.dispatchCertainty !== 'not_sent') return;
-    sourceDispatchIndex = -1;
-    // The proof was already checked against the prefix at its own dispatch.
-    // Resolve the original release there, independent of later close receipts.
-    for (let index = dispatchIndex - 1; index >= 0; index--) {
-      const item = events[index];
-      const recorded = controllerConfirmation(item);
-      if (recorded?.attemptId === source) confirmation ??= recorded;
-      if (item.kind === 'attempt.dispatched' && item.attemptId === source) {
-        if (!compatible(item.route)) return;
-        sourceDispatchIndex = index;
-        sourceRoute = item.route;
-        break;
+/** A replay-local index. A dispatch captures its predecessor once. Forwarded
+ * releases share one contradiction flag, so a late receipt never walks the chain.
+ * Structural replay still recognizes R7 markers written after a contradiction.
+ */
+export function controllerOwnership() {
+  /** @type {Map<string, ControllerDispatch>} */
+  const dispatches = new Map();
+  /** @type {ControllerDispatch|undefined} */
+  let latest;
+
+  /** @param {ControllerRoute|undefined} route */
+  function candidate(route) {
+    if (!latest?.settled || !compatibleControllerRoute(latest.route, route)) return;
+    if (latest.forwarded) {
+      if (!latest.inheritedBlocked && compatibleControllerRoute(latest.inherited?.route, route)) return latest.inherited;
+    } else if (!latest.blocked) return latest.release;
+  }
+
+  /** @param {Event} event @param {boolean} [controllerDispatch] */
+  function observe(event, controllerDispatch = false) {
+    if (event.kind === 'attempt.dispatched' && controllerDispatch) {
+      const inherited = candidate(event.route);
+      latest = {
+        route: event.route, inherited, inheritedEligible: Boolean(inherited && !inherited.contradicted),
+        settled: false, executed: false, blocked: false, inheritedBlocked: false, forwarded: false,
+      };
+      dispatches.set(event.attemptId, latest);
+      return;
+    }
+    if ((event.kind === 'operation.cancelled' || event.kind === 'operation.recovered' ||
+        event.kind === 'operation.continued') && latest) {
+      /** @param {DispatchRoute|undefined} route */
+      const interrupts = route => event.kind === 'operation.cancelled' ? !event.preserveControllerSession :
+        Boolean(event.trusted && (event.trusted.configurationRef !== route?.configurationRef ||
+          event.trusted.authorityRef !== route?.authorityRef));
+      latest.blocked ||= interrupts(latest.route);
+      latest.inheritedBlocked ||= interrupts(latest.inherited?.route);
+      return;
+    }
+    const confirmation = controllerConfirmation(event);
+    if (confirmation) {
+      const entry = dispatches.get(confirmation.attemptId);
+      if (entry?.route) {
+        entry.release ??= { confirmation, route: entry.route, contradicted: false };
+        entry.executed = true;
+      }
+    }
+    if (event.kind === 'findings.published') {
+      const entry = dispatches.get(event.attemptId);
+      if (entry) entry.executed = true;
+    }
+    if (event.kind === 'attempt.outcome') {
+      const entry = dispatches.get(event.outcome.attemptId);
+      if (!entry) return;
+      entry.settled = true;
+      if (event.controllerUntransferredFrom !== undefined) entry.forwarded = true;
+      if (contradictsNonTransfer(event)) {
+        entry.executed = true;
+        if (entry.forwarded && entry.inherited) entry.inherited.contradicted = true;
       }
     }
   }
-  if (!confirmation || sourceDispatchIndex < 0) return;
-  for (let index = sourceDispatchIndex + 1; index < through; index++) {
-    const item = events[index];
-    if ((item.kind === 'operation.cancelled' && !item.preserveControllerSession) ||
-        ((item.kind === 'operation.recovered' || item.kind === 'operation.continued') && item.trusted &&
-          (item.trusted.configurationRef !== route.configurationRef || item.trusted.authorityRef !== sourceRoute?.authorityRef))) return;
-  }
-  return confirmation;
+
+  return {
+    observe,
+    /** @param {ControllerRoute} route */
+    released(route) {
+      const release = candidate(route);
+      return release?.contradicted ? undefined : release?.confirmation;
+    },
+    /** @param {string} attemptId @param {string} source @param {boolean} historical */
+    verifies(attemptId, source, historical) {
+      const entry = dispatches.get(attemptId);
+      return Boolean(entry && !entry.executed && entry.inherited?.confirmation.attemptId === source &&
+        (historical || entry.inheritedEligible));
+    },
+  };
 }
 
-/** A local receipt can attest that a recorded dispatch never crossed
- * ProviderPort. The released source must already have been eligible in the
- * exact prefix before that dispatch.
+/** @param {readonly Event[]} events @param {Iterable<Attempt>} attempts */
+function replayControllerOwnership(events, attempts) {
+  const controllers = new Set();
+  for (const attempt of attempts) {
+    if (attempt.attemptId === attempt.actionId) controllers.add(attempt.attemptId);
+  }
+  const ownership = controllerOwnership();
+  for (const event of events) {
+    ownership.observe(event, event.kind === 'attempt.dispatched' && controllers.has(event.attemptId));
+  }
+  return ownership;
+}
+
+/** @param {readonly Event[]} events @param {Iterable<Attempt>} attempts @param {ControllerRoute} route */
+export function releasedController(events, attempts, route) {
+  return replayControllerOwnership(events, attempts).released(route);
+}
+
+/** Validate a local receipt using the basis captured before its dispatch.
  * @param {Attempt} attempt @param {Extract<Event,{kind:'attempt.outcome'}>} event
- * @param {number} generation @param {boolean} preserveAfterStop @param {readonly Event[]} events
- * @param {Iterable<Attempt>} attempts @param {number} [through]
+ * @param {number} generation @param {boolean} preserveAfterStop
+ * @param {ReturnType<typeof controllerOwnership>} ownership @param {boolean} [historical]
  */
-export function validControllerNonTransfer(attempt, event, generation, preserveAfterStop, events, attempts, through = events.length) {
+export function validControllerNonTransfer(attempt, event, generation, preserveAfterStop, ownership, historical = false) {
   if (event.controllerUntransferredFrom === undefined) return true;
   const {outcome} = event;
   if (attempt.actionId !== attempt.attemptId || attempt.status !== 'dispatched' || !attempt.route ||
-      attempt.generation !== generation || event.late || event.statusLookup || event.controllerBinding !== undefined ||
-      event.dispatchCertainty !== 'not_sent' || outcome.effect !== 'none' || outcome.outputRefs.length || event.resultRef !== undefined) return false;
+      attempt.generation !== generation || event.late || event.statusLookup || contradictsNonTransfer(event)) return false;
   const code = outcome.diagnostics[0]?.code;
   const addressedStop = !event.controllerStop && preserveAfterStop &&
     (attempt.cancellation === 'client' || attempt.cancellation === 'user');
   const deadline = outcome.terminal === 'failed' && code === 'DEADLINE_EXCEEDED' &&
     ((event.controllerStop && !attempt.cancellation) || addressedStop);
   const stopped = outcome.terminal === 'cancelled' && code === 'CANCELLED' && addressedStop;
-  if (!deadline && !stopped) return false;
-  for (let index = through - 1; index >= 0; index--) {
-    const item = events[index];
-    if ((item.kind === 'controller.released' || item.kind === 'findings.published') &&
-        item.attemptId === attempt.attemptId) return false;
-    if (item.kind === 'attempt.dispatched' && item.attemptId === attempt.attemptId) {
-      return releasedController(events, attempts, attempt.route, index)?.attemptId === event.controllerUntransferredFrom;
-    }
-  }
-  return false;
+  return (deadline || stopped) && ownership.verifies(attempt.attemptId, event.controllerUntransferredFrom, historical);
 }
 
 /** An outcome report has its own identity apart from its journal envelope and
@@ -830,7 +869,7 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
       if (event.controllerUntransferredFrom !== undefined &&
           !validControllerNonTransfer(attempt, event, state.generation, state.status === 'cancelled' &&
           state.events.findLast(item => item.kind === 'operation.cancelled')?.preserveControllerSession === true,
-          state.events, state.attempts)) return reject('INVALID_PROPOSAL');
+          replayControllerOwnership(state.events, state.attempts))) return reject('INVALID_PROPOSAL');
       if (!validOutcomeOrigin(attempt,event) || !validRegisteredObservationRefs(state.events,event) || !validModelResult(state.events,event)) return reject('INVALID_PROPOSAL');
       if (event.findings?.length || event.observations?.some(body => body.summary)) {
         const refs = evidenceRefs(state.request.requestId, state.events);

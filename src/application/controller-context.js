@@ -736,9 +736,10 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
   // rows. Reserve only the bytes its actual bounded materialization would
   // consume, not a fixed percentage or a per-role allocation.
   const baseBytes = byteLength(correctionItem ? [host, correctionItem] : [host]);
-  // A range or excerpt does not replace a separately selected whole result.
+  // An explicit whole selection owns its presentation, even when its
+  // materialization is an excerpt. A range leaves the ordinary row eligible.
   const requestedWhole = requestedCandidates.filter(item => !item.ref.startsWith('host:history-chunk:') &&
-    item.excerpt === undefined && item.completeness !== 'unavailable' && item.value !== undefined);
+    item.completeness !== 'unavailable' && (item.value !== undefined || item.excerpt !== undefined));
   const requestedRefs = new Set(requestedWhole.map(item => item.ref));
   const requestedPositions = new Set(requestedWhole.flatMap(item => item.receivedSequence
     ? [JSON.stringify(item.receivedSequence)] : []));
@@ -1027,7 +1028,7 @@ export function controllerContext(state, catalog, correction, lookups, maxBytes 
     }
   }
   const selectedOrdinary = new Set(selectedHistory);
-  const selectedRequests = retained.filter(item => !selectedOrdinary.has(item)).reverse();
+  const selectedRequests = retained.filter(item => !selectedOrdinary.has(item));
   const selectedOriginal = request.value === undefined
     ? selectedRequests.findIndex(item => item.ref === request.ref) : -1;
   const initial = selectedOriginal >= 0 ? selectedRequests.splice(selectedOriginal, 1)[0] : request;

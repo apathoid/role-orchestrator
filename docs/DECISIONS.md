@@ -387,3 +387,10 @@ An adapter can return the same `not_sent` deadline outcome after entry. Using ou
 ### User history address ownership
 
 New Core events preserve the ownership of actual journal addresses for user skills and ordered content. Admission checks the affected addresses atomically. Historical snapshots can contain collisions that were admissible when written. Their reader keeps the recorded events and reports ambiguity. Rejecting those snapshots or assigning a winning historical owner would prevent safe continuation or misattribute existing records. Standalone attachments keep their separate delivery contract, and user metadata provides no new evidence authority.
+
+
+## C36-R8 — Dispatch-time proof and current Controller release eligibility
+
+A local non-transfer marker authenticates the source that qualified at the recorded dispatch boundary. Current reuse also depends on every intervening skipped dispatch maintaining evidence of local non-transfer. A late correlated report can contradict that evidence even if the outcome merge cannot change the authoritative Attempt. Preserve the report and its diagnostic classification, and disqualify the affected chain for future admission. Independently released sessions have independent eligibility.
+
+Replay uses one in-memory index per validation. It captures each dispatch's predecessor and associates forwarded receipts with the original release, so contradictions require no traversal of the chain. R7 could record a structurally legitimate reference after an earlier chain member had received a contradiction. Those snapshots keep their recorded references and diagnostics and lose reuse eligibility for that chain. New admission requires an eligible source at dispatch. Recomputing the prefix for each marker repeated journal work and did not preserve the distinction between structural history and current eligibility. Persisting another evolving owner projection would duplicate the journal's authority and require a new durability contract.

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 /** @import {Operation} from '../core/operation.js' */
 /** @import {ContentSegment} from '../core/contracts.js' */
+/** @import {ArtifactReference} from '../core/observation.js' */
 /** @import {UserAttachment,OrderedTurn} from '../core/ports.js' */
 export const defaultUserContentMaxBytes=16*1024*1024;
 export const maximumUserContentMaxBytes=64*1024*1024;
@@ -85,6 +86,29 @@ export function orderedTurns(operation){
 /** @param {Operation} operation @returns {UserAttachment[]} */
 export function userAttachments(operation){
   return [...operation.request.attachments,...orderedTurns(operation).flatMap(turn=>turn.content.filter(item=>item.kind!=='text'))];
+}
+
+/** Capture the authorized owners before handing descriptors to the adapter.
+ * @param {readonly UserAttachment[]} attachments
+ */
+export function bindUserPayloadOwners(attachments){
+  /** @type {Map<UserAttachment,{ref:string,payload:ArtifactReference}>} */
+  const byDescriptor=new Map();
+  /** @type {Map<string,ArtifactReference|undefined>} */
+  const byRef=new Map();
+  for(const descriptor of attachments){
+    if(!('kind' in descriptor)||!descriptor.payload||byDescriptor.has(descriptor))continue;
+    const {ref,payload}=descriptor;
+    const artifact={...payload};
+    byDescriptor.set(descriptor,{ref,payload:artifact});
+    byRef.set(ref,byRef.has(ref)?undefined:artifact);
+  }
+  if(!byDescriptor.size)return undefined;
+  return (/** @type {string} */ ref, /** @type {UserAttachment|undefined} */ descriptor=undefined)=>{
+    if(descriptor===undefined)return byRef.get(ref);
+    const owner=byDescriptor.get(descriptor);
+    return owner?.ref===ref?owner.payload:undefined;
+  };
 }
 
 /** Project ordered historical turns using the existing Controller history selection,

@@ -76,8 +76,10 @@ export function publicationContextItems(event,revision){
       kind:/** @type {const} */('finding'),attemptId:event.attemptId,receivedSequence:{revision,index:bodies.length+index}}))];
 }
 
-/** @param {Operation} state @param {number} [throughRevision] @param {boolean} [projectText] @returns {ContextItem[]} */
-export function operationHistory(state, throughRevision = state.events.length,projectText=false) {
+/** @typedef {{item:ContextItem,laterOutput:boolean}} ReplacedPointer */
+/** @param {Operation} state @param {number} [throughRevision] @param {boolean} [projectText]
+ * @param {Map<string,ReplacedPointer>} [replacedPointers] @returns {ContextItem[]} */
+export function operationHistory(state, throughRevision = state.events.length,projectText=false,replacedPointers) {
   const events = throughRevision === state.events.length ? state.events : state.events.slice(0, throughRevision);
   /** @type {ContextItem[]} */
   const items = [
@@ -134,15 +136,25 @@ export function operationHistory(state, throughRevision = state.events.length,pr
 
     if (event.kind === 'attempt.outcome') {
       offset += findings?.length ?? 0;
+      /** @type {ReplacedPointer | undefined} */
+      let lastReplaced;
       for (const { ref, providerRef, source, kind } of event.outcome.outputRefs) {
         if (owners.get(ref) === event.outcome.attemptId) continue;
         owners.set(ref, event.outcome.attemptId);
         // Reserve the event-local position even when a later observation
         // supersedes this output-only placeholder in the current projection.
         const position = offset++;
-        if (observedOwners.get(ref) === event.outcome.attemptId) continue;
-        items.push({ ref, ...(providerRef === undefined ? {} : { providerRef }), source, outputKind: kind, completeness: 'unavailable', unavailableReason: 'payload',
-          attemptId: event.outcome.attemptId, receivedSequence: { revision, index: position } });
+        if(lastReplaced)lastReplaced.laterOutput=true;
+        const replaced=observedOwners.get(ref)===event.outcome.attemptId;
+        if(replaced&&!replacedPointers)continue;
+        /** @type {ContextItem} */
+        const item={ref,...(providerRef===undefined?{}:{providerRef}),source,outputKind:kind,
+          completeness:'unavailable',unavailableReason:'payload',attemptId:event.outcome.attemptId,
+          receivedSequence:{revision,index:position}};
+        if(replaced){
+          lastReplaced={item,laterOutput:false};
+          replacedPointers?.set(revision+':'+position,lastReplaced);
+        }else items.push(item);
       }
     }
 

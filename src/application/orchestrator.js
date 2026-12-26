@@ -1,6 +1,6 @@
-import { operationHistory, publicationContextItems } from './operation-history.js';
+import { publicationContextItems } from './operation-history.js';
 import { bindCatalogDiscovery, controllerCatalogProjection } from './catalog-projection.js';
-import { prepareUserContent, userAttachments, orderedTurns, userTextProjection, projectOrderedTurns, defaultUserContentMaxBytes, maximumUserContentMaxBytes } from './user-content.js';
+import { prepareUserContent, userAttachments, orderedTurns, userTextProjection, projectOrderedTurns, bindUserPayloadOwners, defaultUserContentMaxBytes, maximumUserContentMaxBytes } from './user-content.js';
 import { executionFact } from './execution-facts.js';
 import { admitFindings, attemptObservations, checkAssessment, decodeFindingPublication, evidenceRefs, eventFindings, findingIdentityExpectation, findingRef, findings, recordObservationRefs } from '../core/finding.js';
 import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/contracts.js';
@@ -15,7 +15,7 @@ import { handoffContext, materializeSkillInstructions, prepareHandoff } from './
 import { workerSourceIdentities } from './worker-source.js';
 import { workerRequestHash } from './worker-request-identity.js';
 import { findingHistory } from './finding-history.js';
-import { bindContextAccess, materializeControllerHistory } from './context-access.js';
+import { bindContextAccess, localHistoryView, materializeControllerHistory } from './context-access.js';
 import { bindLiveEvidenceAccess } from './live-evidence.js';
 import { defaultContextBudgets, maximumContextBudgetBytes } from './context-bundle.js';
 import { lookupAttempt } from './recovery.js';
@@ -1993,10 +1993,11 @@ export function createOrchestrator(deps) {
           }catch{return {kind:'rejected',reason:'unavailable'};}
           finally{publicationCalls--;release();}
         };
+        const historyView = localHistoryView(dispatched);
         const contextAccess = bindContextAccess({
           state: dispatched, store, maxBytes: fetchMaxBytes, captureMaxBytes, profileId: selectedProfile.profileId, attemptId,
           selected, publishedItems, allowShare: allowContextShare, newId: () => ids.newId(), now: () => clock.now(), receive,
-          isActive,
+          isActive, historyView,
         });
         // Both views borrow the existing accepted observation array. Neither
         // discovers native capabilities or writes a second evidence journal.
@@ -2067,38 +2068,34 @@ export function createOrchestrator(deps) {
         return { response: withinDeadline((async () => {
           const requested = !handoff ? pendingControllerHistoryRequest(dispatched, attemptId) : undefined;
           const refs = requested?.refs ?? [];
-          const standaloneRefs = new Set(dispatched.request.attachments.map(attachment => attachment.ref));
           const orderedRefs = new Set(turns?.flatMap(turn => turn.content.flatMap(item => item.kind === 'text' ? [] : [item.ref])));
           const requestedContent = new Set();
           // A receipt can arrive during open. Use the same acknowledged
           // journal revision as ContextPort for both history and native blocks.
-          if (refs.some(ref => typeof ref === 'string'
-            ? standaloneRefs.has(ref) || orderedRefs.has(ref)
-            : !('offset' in ref) && orderedRefs.size > 0)) {
-            const positions = new Set(refs.flatMap(ref => typeof ref !== 'string' && !('offset' in ref)
-              ? [`${ref.revision}:${ref.index}`] : []));
-            const strings = new Set(refs.filter(ref => typeof ref === 'string'));
-            for (const item of operationHistory(dispatched)) {
-              const selectedByRef = strings.has(item.ref);
-              if (selectedByRef) standaloneRefs.delete(item.ref);
-              const position = item.receivedSequence;
-              if (item.completeness === 'complete' && orderedRefs.has(item.ref) &&
-                  (selectedByRef || position && positions.has(`${position.revision}:${position.index}`))) {
-                requestedContent.add(item.ref);
-              }
+          const historyRefs = refs.filter(ref => {
+            if (typeof ref !== 'string' && 'offset' in ref) return true;
+            const standalone = typeof ref === 'string' && attachmentAddresses.has(ref);
+            if (!standalone && !orderedRefs.size) return true;
+            const item = historyView.resolve(ref);
+            if (item?.completeness === 'complete' && item.source === 'user' && orderedRefs.has(item.ref) &&
+                item.value && typeof item.value === 'object' && 'nativeContent' in item.value &&
+                item.value.nativeContent === true) {
+              requestedContent.add(item.ref);
             }
-          }
+            return !standalone || item !== undefined;
+          });
           const records = requested ? await materializeControllerHistory(contextAccess, {
-            ...requested, refs: requested.refs?.filter(ref => typeof ref !== 'string' || !standaloneRefs.has(ref)),
-          }, controllerMaxBytes, dispatched) : [];
+            ...requested, refs: historyRefs,
+          }, controllerMaxBytes, dispatched, historyView) : [];
           if (requested) {
             signal.throwIfAborted();
             requireAuthority();
-            const unavailable = records.filter(item => item.completeness === 'unavailable').length;
+            const requestedRecords = records.filter(item => item.ref !== 'host:history-request-budget');
+            const unavailable = requestedRecords.filter(item => item.completeness === 'unavailable').length;
             trace(dispatched, 'context.history_requested', 'DELIVERY_OBSERVED', attemptId, {
-              details: { requestedRefs: requested.refs?.length ?? 0,
-                cursorRequested: requested.cursor !== undefined,
-                representedRecords: records.length, unavailableRecords: unavailable,
+              details: { requestedRefs: refs.length, requestedHistoryRefs: historyRefs.length,
+                cursorRequested: requested.cursor !== undefined || requested.query !== undefined,
+                representedRecords: requestedRecords.length, unavailableRecords: unavailable,
                 materializedBytes: Buffer.byteLength(JSON.stringify(records)) },
             });
           }
@@ -2307,6 +2304,9 @@ export function createOrchestrator(deps) {
           }
           trace(dispatched, 'attempt.observation_invalid', 'PROTOCOL_ERROR', attemptId);
         }
+        const payloadAttachments = handoff ? attachments :
+          projected?.selected.flatMap(turn => turn.content.filter(item => item.kind !== 'text')) ?? [];
+        const payloadOwner = bindUserPayloadOwners(payloadAttachments);
         /** @type {import('../core/ports.js').Invocation} */
         const request = {
           ...context, reasoning, collaborationMode, approvalMode, ...(deferred && {prepareContext}),
@@ -2314,11 +2314,12 @@ export function createOrchestrator(deps) {
           userStopped: () => userStops.has(stop) && signal.reason === stop.reason,
           ...(turns?.length||attachments.some(item=>'kind' in item)?{userContentMaxBytes}:{}),
           ...(projected?.selected.length&&{orderedTurns:projected.selected}),
-          ...(attachments.some(item=>'payload' in item&&item.payload)&&{readUserPayload:async (/** @type {string} */ ref)=>{
+          ...(payloadOwner&&{readUserPayload:async (
+            /** @type {string} */ ref, /** @type {import('../core/ports.js').UserAttachment | undefined} */ descriptor=undefined)=>{
             if(!isActive())return;
-            const item=attachments.find(item=>item.ref===ref);
-            if(!item||!('payload' in item)||!item.payload)return;
-            const read=await store.readArtifact?.(item.payload,item.payload.size,state.operationId);
+            const artifact=payloadOwner(ref, descriptor);
+            if(!artifact)return;
+            const read=await store.readArtifact?.(artifact,artifact.size,state.operationId);
             return isActive()&&read?.kind==='available'?read.bytes:undefined;
           }}), isActive, dispatchRefusal: () => preparationRefusal ?? invocationInactivity(),
           contextAccess, catalogDiscovery, evidenceAccess,

@@ -1709,7 +1709,7 @@ Implementation baseline `9d462ef644d887d2f957f379bfc87effb85760bb`. The [enginee
 | C36R7-T08 | PASS | Adapter-returned deadline, thrown exception and unknown effect preserve the ownership barrier. |
 | C36R7-T09 | PASS | Core route and authority controls, separate Operation and Worker controls, no release, revocation, shutdown and cancelled Decision checks. |
 | C36R7-T10 | PARTIAL | Store faults cover visible outcomes, failed acknowledgements, CAS and dispatch without outcome. An abrupt OS-level crash at the exact commit boundary remains unverified. |
-| C36R7-T11 | PASS | Core and decoder reject forged proof, wrong provenance, incompatible receipt or prior in-flight publication. R6 snapshots remain readable. |
+| C36R7-T11 | PASS (historical scope) | Core and decoder rejected forged proof, wrong provenance, incompatible receipt and prior in-flight publication in the recorded R7 controls. R8 review reproduced gaps for additional execution evidence and contradictions later in the journal. See C36R8-T19–T25. |
 | C36R7-T12 | PARTIAL | Stock R6 and R7 cases cover reserve, open, deadlines, slot pressure and timer cleanup. The full parallel-chat timing and writer combinations remain unverified. |
 | C36R7-T13 | PASS | SDK peer sees two prompts, the due literals once each and resume/load/fallback before the second prompt. Stock clarification checks preserve the due inputs. |
 | C36R7-T14 | PASS | 16 KiB pressure, prior fetch and exact Finding selection with independent standalone attachment. |
@@ -1737,7 +1737,7 @@ Implementation baseline `9d462ef644d887d2f957f379bfc87effb85760bb`. The [enginee
 | C36R7-T36 | PARTIAL | SDK peer and installed OpenCode results are tracked separately in [native acceptance](../docs/roadmap/NATIVE_ACCEPTANCE.md#c36-r7-controller-continuity). Zed UI and installed-provider deadline and history-pressure cases remain unverified. |
 | C36R7-T37 | PASS | Independent review reproduced four integration issues. Focused regressions cover the fixes. |
 | C36R7-T38 | PASS | Subject contracts, changelog, decisions, plan, status, native evidence and the single matrix are updated. |
-| C36R7-T39 | UNVERIFIED | Requires five successful push runs and job checks on the final commit. Observed runs belong in the handoff report. |
+| C36R7-T39 | PASS | All five R7 push workflows completed successfully at `261aa0f9f7915cc33783d00b3b01c34a9154c346`. See the R7 engineering status for job and run provenance. |
 | C36R7-T40 | PARTIAL | Engineering handoff includes exact verification and documented gaps. |
 
 R7 extends C36R6-T03–T09 with the acknowledged-dispatch refusal, conservative replay and remaining-budget controls. It extends T16–T21 with new user-address admission and legacy replay, and T22–T28 with explicit selection under pressure. T32 installed-provider verification, T33 comparative resource scope and T34–T36 exact-SHA handoff remain separately tracked. Historical R6 statuses below describe the evidence at that checkpoint.
@@ -1786,3 +1786,51 @@ Implementation baseline `8acb2df67f1ad53c1496689400edf9ec8d9b69f5`. C36-R6 cover
 | C36R6-T36 | UNVERIFIED | Final engineering handoff follows verification of the final SHA. |
 
 R6 adds evidence to the expiry portion of C36R5-T07, saturation and exact correlation portions of C36R5-T11–T15, pointer ownership portion of C36R5-T21/T23, and skill/link receiver portions of C36R5-T25–T32. The other subcases retain their earlier status.
+
+
+## C36-R8 verification
+
+Baseline `261aa0f9f7915cc33783d00b3b01c34a9154c346`. R7-T07–T13 feed ownership and recovery (R8-T18–T27). R7-T14–T26 feed alias selection and ordered bytes (R8-T04–T17). R7-T27–T36 feed the integration and measurements (R8-T28–T36). R8-T39 separately checks the new revision.
+
+| Criterion | Status | Evidence or remaining coverage |
+| --- | --- | --- |
+| C36R8-T01 | PASS | Local and remote matched the baseline. Catalog Workers split history, bytes and ownership/replay. The Controller resumed integration after provider limits interrupted the Workers. |
+| C36R8-T02 | PASS | Archive checksums and names were verified. Exact R7 reproduced 193 passes and all 33 expected failures, with zero skips. |
+| C36R8-T03 | PASS | Stock R7 history, attachment and ownership reproductions distinguish the functional failures from controls. R8 regression tests cover selection, payload bytes and contradiction. |
+| C36R8-T04 | PASS | `c36r8-history.test.js` covers both alias orders, both sizes and both attachment modes at 16 KiB, with single-address controls. |
+| C36R8-T05 | PASS | Stock history checks cover string and positional selectors, offset zero, byte ranges, out-of-range reason, UTF-8 and directory/work-map cursors. |
+| C36R8-T06 | PARTIAL | Decision and published Findings, user and skill records, observations, independent equal bodies and long refs covered. Full selector-by-source combinations remain unverified. |
+| C36R8-T07 | PARTIAL | Stock C29 and R8 history checks cover sufficient, exact and exhausted budgets, final excerpts and omissions, and a simultaneous directory and work map. The complete combination matrix is unverified. |
+| C36R8-T08 | PARTIAL | R7 history regression covers receipt during open and legacy ambiguity. R8 uses the acknowledged dispatch prefix. The replaced-pointer regression resolved 32 positions with zero additional prefix copies after review, compared with 32 before. The complete late pointer/body and wire combination is unverified. |
+| C36R8-T09 | PASS | R8 checks initial and continued skill bodies and exact positions with 16 additional Findings. |
+| C36R8-T10 | PASS | The 26 external history checks and SDK text and HTTP MCP prompts passed. The SDK tests verify exact Finding counts and independent standalone selection by string versus position. |
+| C36R8-T11 | PASS | `c36r8-user-bytes.test.js` covers Store bytes and ACP block rendering for image, audio and resource with standalone collisions, and link control. |
+| C36R8-T12 | PARTIAL | Stock collision and noncollision controls cover all four types in ACP rendering and multibyte resource bytes. The new SDK peer exercises embedded resource delivery. Other modalities were not rerun through the new SDK peer. |
+| C36R8-T13 | PARTIAL | External ref and position controls pass after primary delivery. Historical byte selection after a separate reopen for each modality is unverified. |
+| C36R8-T14 | PARTIAL | Stock history checks combine ranges and history. SDK delivery checks combine Findings, a positional ordered block and a standalone name. Full mixed-input projection and renumbering coverage remains unverified. |
+| C36R8-T15 | PARTIAL | Existing ACP controls cover unavailable modalities and payloads. A deliberately unavailable artifact combined with cancellation during its read and pressure remains unverified. |
+| C36R8-T16 | PARTIAL | Invocation owner tests preserve the admitted artifact and membership when adapter-visible descriptors change. Existing Worker receiver, source and scope regressions cover authorization. The full replacement and deferred cross-product with byte-owner collisions is unverified. |
+| C36R8-T17 | PASS | Unchanged external ACP block and ProviderPort controls, R7 address tests, legacy ambiguity and reopen regression. |
+| C36R8-T18 | PARTIAL | R7 Controller ownership fixtures and R8 Core validate clean chains and release across Stop and reopen. The complete ordinary/Stop pattern across two local refusals on a native peer is unverified. |
+| C36R8-T19 | PASS | R8 ownership checks exercise invalid primary receipt fields atomically in the reducer and decoder, and distinguish neutral Host transport evidence. |
+| C36R8-T20 | PARTIAL | Core tests exercise late observations, usage, pointers and outcome conflict, preserve the authoritative outcome and recheck decoding. Disk reopen and next SDK dispatch are covered for the controlled sent/confirmed case. The other variants were not all driven through disk. |
+| C36R8-T21 | PASS | R8 ownership tests cover interruption before, during and after C, conflict of C itself, subsequent neutral evidence and independent D. |
+| C36R8-T22 | PARTIAL | R8 ownership checks neutral, repeated and unrelated reports. Stock isolation controls cover other operations independently. Simultaneous two-chat execution with a conflicting receipt was not exercised as one case. |
+| C36R8-T23 | PARTIAL | R7 ownership and R6 external controls cover the real invocation boundary, cleanup and no revival from an adapter's not-sent outcome. Full provider failure cross-product is unverified. |
+| C36R8-T24 | PARTIAL | Existing authority/configuration/route and stop/recovery regressions plus R8 unrelated Worker controls cover route barriers. All combination cases are unverified. |
+| C36R8-T25 | PARTIAL | Actual R7 clean, contradictory, and pre-C fixtures decode. Invalid source fails. Safe new writes survive serialization and the controlled contradiction survives LocalStateStore reopen. A captured independent R6 snapshot is unverified. |
+| C36R8-T26 | PARTIAL | Existing Store acknowledgment, CAS and orphan fixtures cover failure schedules. A full R8 process-crash schedule with a conflicting chain remains unverified. |
+| C36R8-T27 | PASS | External ownership cases and stock SDK tests cover clean resume/load/fallback and new session after controlled contradiction and Store reopen. |
+| C36R8-T28 | UNVERIFIED | Matched archived replay runs and samples belong in the final handoff. |
+| C36R8-T29 | PASS | The decoder consumes its already validated forward prefix and reuses per-dispatch facts. Late contradictions affect a shared release without walking earlier dispatches. |
+| C36R8-T30 | PASS | Instrumented test counts indexed visits with and without markers on clean and broken chains, and checks live and replay decisions at successive prefixes. |
+| C36R8-T31 | PARTIAL | Fixture replay covers clean and broken chains and multiple sources. Peak-memory and matched handoff results belong in the final handoff. |
+| C36R8-T32 | PARTIAL | SDK, Store, history and Worker regression cover components of the integration flows. Full simultaneous Stop/Worker and installed-provider compaction flows remain unverified. |
+| C36R8-T33 | PARTIAL | All 226 unchanged external checks passed on the integrated worktree. Exact candidate regression and archive records belong in the final handoff. |
+| C36R8-T34 | PARTIAL | SDK ownership and byte probes complement the archive. Matched clean-SHA wire evidence belongs in the final handoff. |
+| C36R8-T35 | PARTIAL | OpenCode disposable probes available. Zed UI, independent second authenticated provider, and final native scenario coverage are tracked separately. |
+| C36R8-T36 | PASS | The independent catalog reviewer reproduced mutable payload descriptors and repeated projection for replaced pointers. Both have stock RED/GREEN regressions. Final verification provenance is recorded in the engineering handoff. |
+| C36R8-T37 | PARTIAL | Normative contracts, decision, changelog, plan and matrix updated. Final status and native probe provenance follow verification. |
+| C36R8-T38 | PASS | This matrix maps every R8 criterion to evidence or a gap and links the preceding R7 boundaries. |
+| C36R8-T39 | UNVERIFIED | Five push runs and required jobs must succeed on the final SHA. |
+| C36R8-T40 | UNVERIFIED | Final Russian engineering handoff after verification. |

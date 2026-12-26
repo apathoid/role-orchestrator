@@ -1,4 +1,4 @@
-import { boundContextItem } from './context-bundle.js';
+import { boundContextItem, isLiteralUserMessage } from './context-bundle.js';
 import { operationHistory } from './operation-history.js';
 import { observation } from '../core/observation.js';
 import { decode } from '../core/decode.js';
@@ -48,13 +48,57 @@ function resolveHistoricalPosition(state,ref,rows,throughRevision){
   return possibleLegacyCollision?{...original,completeness:/** @type {const} */('unavailable'),unavailableReason:/** @type {const} */('ambiguous')}:current;
 }
 
+/** One lazily projected, confirmed local prefix for fetch and Controller
+ * selection. Positional aliases resolve to the current body in this view.
+ * @param {Operation} state
+ */
+export function localHistoryView(state) {
+  /** @type {ContextItem[] | undefined} */
+  let history;
+  /** @type {Map<string,import('./operation-history.js').ReplacedPointer>} */
+  const replaced=new Map();
+  const items=()=>history??=operationHistory(state,undefined,false,replaced);
+  /** @type {Map<string, ContextItem> | undefined} */
+  let byRef;
+  /** @type {Map<string, ContextItem | undefined> | undefined} */
+  let byPosition;
+  /** @type {boolean|undefined} */
+  let legacyCollision;
+  const refs=()=>byRef??=new Map(items().map(item=>[item.ref,item]));
+  return {items,
+    /** @param {string | import('../core/ports.js').ContextPosition} ref @returns {ContextItem|undefined} */
+    resolve(ref) {
+      if(typeof ref==='string')return refs().get(ref);
+      byPosition??=new Map(items().flatMap(item=>item.receivedSequence
+        ? [[item.receivedSequence.revision+':'+item.receivedSequence.index,item]] : []));
+      const key=ref.revision+':'+ref.index;
+      if(byPosition.has(key))return byPosition.get(key);
+      const alias=replaced.get(key);
+      if(!alias)return undefined;
+      const current=refs().get(alias.item.ref);
+      if(current?.unavailableReason==='ambiguous')return current;
+      // Legacy collisions can change which pointer rows were visible at
+      // the original revision. Keep the conservative frozen-prefix check.
+      legacyCollision??=items().some(item=>item.unavailableReason==='ambiguous');
+      if(legacyCollision){
+        const resolved=resolveHistoricalPosition(state,ref,items(),state.events.length);
+        byPosition.set(key,resolved);
+        return resolved;
+      }
+      if(!current||current.attemptId!==alias.item.attemptId)return undefined;
+      return alias.laterOutput?{...alias.item,completeness:'unavailable',unavailableReason:'ambiguous'}:current;
+    },
+  };
+}
+
 /**
  * A hash names bytes in the store. Only a typed receipt in the source
  * operation identifies which bytes this invocation can actually retrieve.
  * @param {{
  *   state: Operation, store: StateStore, maxBytes: number, captureMaxBytes?: number, profileId: string, attemptId: string,
  *   selected?: ReadonlySet<string>, publishedItems?: readonly ContextItem[], allowShare?: ContextShare, isActive: () => boolean,
- *   newId: () => string, now: () => number, receive: (item: Observation) => void
+ *   newId: () => string, now: () => number, receive: (item: Observation) => void,
+ *   historyView?: ReturnType<typeof localHistoryView>
  * }} scope
  * @returns {ContextPort}
  */
@@ -74,9 +118,8 @@ export function bindContextAccess(scope) {
         scope.allowShare?.({sourceOperationId,targetOperationId:state.operationId,ref,profileId})===true?'allowed':'denied';
     }catch{return 'denied';}
   }
-  /** @type {ContextItem[] | undefined} */
-  let history;
-  const localHistory = () => history ??= operationHistory(state);
+  const historyView = scope.historyView ?? localHistoryView(state);
+  const localHistory = historyView.items;
   const latestRevision=()=>publishedItems.at(-1)?.receivedSequence?.revision??state.events.length;
   // Only invocation-local derived views; the cursor itself carries the
   // journal boundary and needs no persisted pagination state.
@@ -208,8 +251,7 @@ export function bindContextAccess(scope) {
           !Number.isSafeInteger(ref.revision) || !Number.isSafeInteger(ref.index)) return unavailable('denied');
       const own = sharedRequest ? undefined : publishedItems.find(item=>typeof ref==='string'?item.ref===ref:
         item.receivedSequence?.revision===ref.revision&&item.receivedSequence.index===ref.index);
-      const historical=typeof ref!=='string'&&!own
-        ? resolveHistoricalPosition(state,ref,localHistory(),state.events.length):undefined;
+      const historical=!sharedRequest&&typeof ref!=='string'&&!own ? historyView.resolve(ref) : undefined;
       if (selected && !own && !selected.has(historical?.ref ?? (typeof ref === 'string' ? ref : ''))) return unavailable('denied');
       const allowed = () => recheckSharedRead(ref,sourceOperationId)==='allowed';
       let source = state;
@@ -229,8 +271,8 @@ export function bindContextAccess(scope) {
           return unavailable(permission === 'allowed' ? 'payload' : permission);
         }
       }
-      const items = source === state ? localHistory() : operationHistory(source);
-      const item = own ?? historical ?? items.find(item => item.ref === ref);
+      const item = own ?? historical ?? (typeof ref === 'string' ? source === state
+        ? historyView.resolve(ref) : operationHistory(source).find(item => item.ref === ref) : undefined);
       if (!item) return unavailable('missing');
       if (range) {
         if (item.completeness === 'unavailable') {
@@ -365,41 +407,34 @@ export function bindContextAccess(scope) {
  *     {ref: string | import('../core/ports.js').ContextPosition, offset: number})[], cursor?: import('../core/directory-query.js').HistoryListCursor,query?:import('../core/directory-query.js').DirectoryQuery}} request
  * @param {number} maxBytes
  * @param {Operation} [state] trusted Controller dispatch snapshot
+ * @param {ReturnType<typeof localHistoryView>} [historyView] confirmed dispatch projection shared with fetch
  * @returns {Promise<ContextItem[]>}
  */
-export async function materializeControllerHistory(port, request, maxBytes, state) {
+export async function materializeControllerHistory(port, request, maxBytes, state, historyView = state && localHistoryView(state)) {
   /** @type {ContextItem[]} */
   const delivered = [];
   let bytes = 0;
   // An explicitly named raw result wins over a directory preview.
   // The latter retains the original journal-prefix cursor when shortened.
   const refs = request.refs ?? [];
-  const originals = state && refs.length ? [
-    { input: state.request, revision: 0, receivedAt: state.acceptedAt },
-    ...state.events.flatMap((event, index) => event.kind === 'operation.continued'
-      ? [{ input: event.input, revision: index + 1, receivedAt: event.receivedAt }] : []),
-  ] : [];
-  const originalsByRef = new Map(originals.map(row => [row.input.requestId, row]));
-  const originalsByRevision = new Map(originals.map(row => [row.revision, row]));
   let represented = 0;
-  const representedOriginals = new Set();
+  let exhausted = false;
+  /** @type {Set<ContextItem>} */
+  const representedWhole = new Set();
   for (const ref of refs) {
     const selection = typeof ref === 'object' && 'ref' in ref ? ref.ref : ref;
     let offset = typeof ref === 'object' && 'ref' in ref ? ref.offset : undefined;
-    const original = offset === undefined ? typeof selection === 'string' ? originalsByRef.get(selection)
-      : selection.index === 0 ? originalsByRevision.get(selection.revision) : undefined : undefined;
-    // The accepted revision identifies the same whole user record for both
-    // address forms. Explicit ranges retain their separate identities.
-    if (original && representedOriginals.has(original.revision)) {
+    const sourceRecord = offset === undefined ? historyView?.resolve(selection) : undefined;
+    // The projected source object proves common ownership before the body
+    // is read or its canonical ref is shortened for positional delivery.
+    const whole = sourceRecord?.receivedSequence && sourceRecord.completeness !== 'unavailable'
+      ? sourceRecord : undefined;
+    if (whole && representedWhole.has(whole)) {
       represented++;
       continue;
     }
-    if (bytes >= maxBytes) break;
-    const literal = original && {
-      ...observation({ ref: original.input.requestId, completeness: 'complete', value: original.input.text },
-        { kind: 'user', sourceId: original.input.requestId, receivedAt: original.receivedAt }),
-      receivedSequence: { revision: original.revision, index: 0 },
-    };
+    if (exhausted || bytes >= maxBytes) continue;
+    const literal = whole && isLiteralUserMessage(whole) ? whole : undefined;
     if (literal && Buffer.byteLength(JSON.stringify(literal)) > maxBytes - bytes) offset = 0;
     /** @type {ContextFetch} */
     const result = literal && offset === undefined ? {kind: 'available', item: literal} :
@@ -455,10 +490,13 @@ export async function materializeControllerHistory(port, request, maxBytes, stat
       item = boundContextItem(item, Math.max(0, maxBytes - bytes)) ?? unavailableItem('budget');
     }
     const sizeAfter = Buffer.byteLength(JSON.stringify(item));
-    if (bytes + sizeAfter > maxBytes) break;
+    if (bytes + sizeAfter > maxBytes) {
+      exhausted = true;
+      continue;
+    }
     bytes += sizeAfter;
     delivered.push(item);
-    if (original) representedOriginals.add(original.revision);
+    if (whole && item.completeness !== 'unavailable') representedWhole.add(whole);
     represented++;
   }
   const uniqueRecords = delivered.length;

@@ -1,5 +1,7 @@
 # Active implementation plan
 
+**C36-R8** starts at `261aa0f9f7915cc33783d00b3b01c34a9154c346` on `feature/native-controller-continuity`. Its scope is explicit history delivery, selected user bytes, Controller release eligibility after contradictory receipts, and ownership replay cost. Track the [single acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md), [engineering status](STATUS.md) and [native acceptance](NATIVE_ACCEPTANCE.md).
+
 **C36-R7** on `feature/native-controller-continuity` starts at `9d462ef644d887d2f957f379bfc87effb85760bb`. It covers confirmed Controller session ownership across a local pre-invoke refusal, explicit Controller history delivery, user address ownership, remaining timeout metadata, Worker handoff cost and matched comparison CI. Track [R7 acceptance](../../tests/ACCEPTANCE_MATRIX.md#c36-r7-verification), [engineering verification](STATUS.md#c36-r7-engineering-verification) and [native acceptance](NATIVE_ACCEPTANCE.md#c36-r7-controller-continuity) independently.
 
 **C36-R6** established Controller reservation after Stop cleanup, late ACP status under tool ID saturation, persisted outcome pointer ownership and exact Worker source selection. See [R6 acceptance](../../tests/ACCEPTANCE_MATRIX.md#c36-r6-verification).
