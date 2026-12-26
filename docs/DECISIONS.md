@@ -377,3 +377,13 @@ An addressed Stop cancels work while preserving the option to reuse a compatible
 The ACP adapter issues a release receipt only after correlated native release and owned-process cleanup. RO selects the latest compatible attempt under current authority. Closing the client attachment, accepting a fresh follow-up or restarting the Host cannot supply a release receipt. Unconditional reuse risks overlapping owners. Unconditional reset discards available native context after a confirmed release.
 
 A close receipt that arrives while Stop is being persisted remains associated with that invocation. The ordinary outcome or the late release transition consumes it through the existing serialized Store writer. Deciding at the cleanup timer or treating the pending Stop as acknowledged could lose an eligible binding or reuse one without a durable Stop. The cleanup wait does not hold the transition queue.
+
+### Local refusal after durable dispatch
+
+An acknowledged Controller dispatch reserves an ownership boundary before the coordinator enters ProviderPort. If a local deadline or addressed Stop prevents entry, the ordinary outcome may reference the exact earlier releasing Attempt. The reducer and snapshot decoder validate that the release was eligible at the dispatch boundary. A publication or release from the declined Attempt contradicts non-transfer. The original release retains the only opaque binding. Release, authority and route rules still apply at selection.
+
+An adapter can return the same `not_sent` deadline outcome after entry. Using outcome fields alone or copying the opaque binding to the declined Attempt would lose the provenance needed to tell these cases apart. An unresolved dispatch remains an ownership barrier after reopening the Store.
+
+### User history address ownership
+
+New Core events preserve the ownership of actual journal addresses for user skills and ordered content. Admission checks the affected addresses atomically. Historical snapshots can contain collisions that were admissible when written. Their reader keeps the recorded events and reports ambiguity. Rejecting those snapshots or assigning a winning historical owner would prevent safe continuation or misattribute existing records. Standalone attachments keep their separate delivery contract, and user metadata provides no new evidence authority.

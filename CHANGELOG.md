@@ -1,5 +1,7 @@
 # Changelog
 
+- C36-R7 preserves a released Controller session across a proven local dispatch refusal, prioritizes explicit history selections that share an attachment address, and rejects new user-address collisions while preserving legacy snapshots. Controller timeout metadata reflects the remaining budget after Stop cleanup, and Worker handoff skips a repeated source projection at the admission tail.
+
 - C36-R6: enforce the remaining Controller budget before reservation after Stop cleanup, retain correlated terminal ACP statuses after tool identity saturation, validate outcome pointers against snapshot ownership and preserve the exact history source and native blocks selected for a Worker.
 
 - C36-R5: retain a confirmed Controller close receipt while Stop is being written, preserve bounded terminal ACP tool evidence without evicting earlier records after Stop, deduplicate outcome receipts independently of release, and keep Worker source selection stable through proposal finalization and dispatch.

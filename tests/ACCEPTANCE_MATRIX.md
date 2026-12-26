@@ -1693,6 +1693,55 @@ Implementation baseline `9fdefb473a1d01b2717f36d480a47f1844cd256b`. Earlier C36 
 
 See [engineering verification](../docs/roadmap/STATUS.md#c36-r5-engineering-verification) for revisions, commands, counts and resource samples.
 
+## C36-R7 verification
+
+Implementation baseline `9d462ef644d887d2f957f379bfc87effb85760bb`. The [engineering checkpoint](../docs/roadmap/STATUS.md#c36-r7-engineering-verification) records command scope and the distinction between fixture and installed-provider evidence.
+
+| Criterion | Status | Evidence and remaining coverage |
+| --- | --- | --- |
+| C36R7-T01 | PASS | Local and remote started at the pinned SHA. Catalog Workers split sessions, addresses and Worker handoff. The Controller integrated CI and shared files. |
+| C36R7-T02 | PASS | Separate unchanged archive suites reproduced 147 passes and the ten named failures, with no skips. |
+| C36R7-T03 | PASS | Stock Controller ownership, explicit history and Core address tests reproduce F01–F03 on the baseline. F04–F06 have separate metadata, handoff and comparison checks. |
+| C36R7-T04 | PASS | Stock Stop schedules cross dispatch commit at 999/1001 ms with one and two slots and only one invoke. |
+| C36R7-T05 | PASS | Timer and no-timer schedules check reserve, open, dispatch, invoke, close and binding after reopen. SDK receiver tests count native prompts separately. |
+| C36R7-T06 | PASS | Unchanged real-timer R6 cases check expiry during delayed acknowledgement and the normal control. |
+| C36R7-T07 | PASS | Stock ordinary continuation verifies two local omissions, Store reopen and a newly released B superseding A. |
+| C36R7-T08 | PASS | Adapter-returned deadline, thrown exception and unknown effect preserve the ownership barrier. |
+| C36R7-T09 | PASS | Core route and authority controls, separate Operation and Worker controls, no release, revocation, shutdown and cancelled Decision checks. |
+| C36R7-T10 | PARTIAL | Store faults cover visible outcomes, failed acknowledgements, CAS and dispatch without outcome. An abrupt OS-level crash at the exact commit boundary remains unverified. |
+| C36R7-T11 | PASS | Core and decoder reject forged proof, wrong provenance, incompatible receipt or prior in-flight publication. R6 snapshots remain readable. |
+| C36R7-T12 | PARTIAL | Stock R6 and R7 cases cover reserve, open, deadlines, slot pressure and timer cleanup. The full parallel-chat timing and writer combinations remain unverified. |
+| C36R7-T13 | PASS | SDK peer sees two prompts, the due literals once each and resume/load/fallback before the second prompt. Stock clarification checks preserve the due inputs. |
+| C36R7-T14 | PASS | 16 KiB pressure, prior fetch and exact Finding selection with independent standalone attachment. |
+| C36R7-T15 | PARTIAL | Exact initial skill body and ref verified under pressure. Continued-skill delivery under the same pressure remains unverified. |
+| C36R7-T16 | PARTIAL | Existing original-plus-attachment and journal position controls pass. Per-entity and budget combinations remain unverified. |
+| C36R7-T17 | PARTIAL | Separate range, position and ordered content controls pass in the unchanged suites. The complete mixed request remains unverified. |
+| C36R7-T18 | PASS | Budget errors and legacy ambiguity retain coverage. A late receipt during open uses the acknowledged revision. Ambiguous ordered links are excluded by string and position. |
+| C36R7-T19 | PARTIAL | SDK Worker and ordered receiver controls pass. Matched Controller pressure and restart with and without MCP remain unverified. |
+| C36R7-T20 | PARTIAL | Existing SDK Worker receiver and source checks cover mixed, replacement, colliding Findings and exact ordered payload. Full access-only and resolver cross-product remains unverified. |
+| C36R7-T21 | PASS | Core refuses both late pointers at revision 4 and allows a safe revision 5. Unchanged Core cases pass. |
+| C36R7-T22 | PARTIAL | Reverse ownership and intra-event controls pass. All later-user modalities and publication/outcome combinations remain unverified. |
+| C36R7-T23 | PASS | Mixed fresh and conflicting refs are rejected atomically by the reducer. |
+| C36R7-T24 | PASS | Existing R6 pointer/body, late receipt and release duplicate controls pass. |
+| C36R7-T25 | PASS | Baseline-created ambiguous snapshots reopen, preserve ambiguity and permit a safe write. Existing corruption controls pass. |
+| C36R7-T26 | PARTIAL | Unchanged normalization and standalone-collision tests and SDK Worker controls pass. The complete Controller/Worker cross-product remains unverified. |
+| C36R7-T27 | PASS | Invocation reports the remaining finite budget after cleanup. Ordinary configured metadata, null and owner-signal cancellation remain supported. |
+| C36R7-T28 | PASS | Port tests cover fractional positive remainder, 1 ms, exact expiry, early callback, open and reservation cost, null and longer than cleanup grace. |
+| C36R7-T29 | PASS | Unchanged comparator and supplementary handoff shapes run on matched Node 24.21.0 roots. See the engineering checkpoint for label mapping. |
+| C36R7-T30 | PASS | Tail admission avoids one redundant projection. Deferred, late replacement, ambiguity and access-only controls preserve source identity. |
+| C36R7-T31 | PASS | Comparative workflow includes `--r6`. Historical R5/R6 and candidate R5/R7 are separately identified. |
+| C36R7-T32 | PASS | `--r7` pins the R6 starting SHA and compares against the checkout under matching locks. |
+| C36R7-T33 | PARTIAL | Matched ACP comparisons cover restored 1- and 10-turn workloads. Exact final branch and workflow evidence is tracked with the handoff. |
+| C36R7-T34 | PARTIAL | SDK Stop and reopen, late status capture, selection and Worker delivery have controlled evidence. The full combined sequences across those boundaries remain unverified. |
+| C36R7-T35 | PARTIAL | All 157 unchanged checks and full local regression passed on the integrated tree. Exact final CI is tracked separately. |
+| C36R7-T36 | PARTIAL | SDK peer and installed OpenCode results are tracked separately in [native acceptance](../docs/roadmap/NATIVE_ACCEPTANCE.md#c36-r7-controller-continuity). Zed UI and installed-provider deadline and history-pressure cases remain unverified. |
+| C36R7-T37 | PASS | Independent review reproduced four integration issues. Focused regressions cover the fixes. |
+| C36R7-T38 | PASS | Subject contracts, changelog, decisions, plan, status, native evidence and the single matrix are updated. |
+| C36R7-T39 | UNVERIFIED | Requires five successful push runs and job checks on the final commit. Observed runs belong in the handoff report. |
+| C36R7-T40 | PARTIAL | Engineering handoff includes exact verification and documented gaps. |
+
+R7 extends C36R6-T03–T09 with the acknowledged-dispatch refusal, conservative replay and remaining-budget controls. It extends T16–T21 with new user-address admission and legacy replay, and T22–T28 with explicit selection under pressure. T32 installed-provider verification, T33 comparative resource scope and T34–T36 exact-SHA handoff remain separately tracked. Historical R6 statuses below describe the evidence at that checkpoint.
+
 ## C36-R6 verification
 
 Implementation baseline `8acb2df67f1ad53c1496689400edf9ec8d9b69f5`. C36-R6 covers the four R5 review findings without changing the existing Stop contract. Commands and checked revisions are recorded under [engineering verification](../docs/roadmap/STATUS.md#c36-r6-engineering-verification).

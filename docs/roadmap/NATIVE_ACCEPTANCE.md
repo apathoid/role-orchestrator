@@ -1,5 +1,15 @@
 # Native acceptance — open verification
 
+## C36-R7 Controller continuity
+
+The installed ACP SDK 2.12.1 test peer and real LocalStateStore exercise Stop, an acknowledged dispatch expired before ProviderPort invoke, reopen and the subsequent resume, load or method-unavailable fallback. The peer sees two prompts, with the skipped and follow-up inputs each delivered once on the second prompt. The stopped literal is absent from it.
+
+An installed OpenCode 2.6.7 probe with `opencode/hy4-flash-free` and the outer ACP SDK 2.12.1 client exercised ordinary continuation, addressed Stop and Stop with RO restart on a disposable R7 worktree and Store. Text and HTTP MCP each verified six exact persisted answers (exit 0 in each mode). The trace recorded cancelled prompt, acknowledged close and resume before one new prompt. Persisted assessments were used for exact match because the outer client also received presentation text. This probe did not force the Store deadline or attribute recall solely to provider memory.
+
+A separate HTTP MCP probe waited for correlated Worker activity before addressed Stop. The Worker returned cancelled, the Controller resumed, and both of the persisted assessments contained the expected exact marker (exit 0).
+
+Zed UI Stop, the installed-provider Store deadline, pressure-driven selected history in the native prompt, and a second authenticated provider remain unverified. The SDK peer provides controlled evidence for the forced Store order and input boundaries.
+
 ## C36-R6 Controller Stop
 
 On `dec9d873bfd715e775d9204f5fce0aa9fceec5f9`, disposable Controller probes used OpenCode 2.5.1 with `opencode/hy4-flash-free` and an outer ACP SDK 2.12.1 client. Text and HTTP MCP modes each covered ordinary continuation, active Stop and active Stop followed by restarting RO. Both modes verified six exact persisted assessments. The native traces showed cancelled prompt, close acknowledgement and resume before the follow-up. The exact-answer check used the persisted assessment, since the outer client also received presentation text.
