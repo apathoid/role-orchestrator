@@ -1706,11 +1706,11 @@ Implementation baseline `8acb2df67f1ad53c1496689400edf9ec8d9b69f5`. C36-R6 cover
 | C36R6-T05 | PASS | Timer-first with one and two slots confirms the distinct resource and deadline outcomes. An early timer wake preserves the actual remaining time. |
 | C36R6-T06 | PASS | Each expired case retains the second input and reuses the confirmed binding after LocalStateStore reopen. |
 | C36R6-T07 | PASS | Real 160 ms wait confirms zero additional opens before release. Controlled null and 2500 ms cases preserve the appropriate remaining budget. |
-| C36R6-T08 | PARTIAL | Existing stopped waiter, delayed acknowledgement and independent Operation controls plus the new expiry matrix. Verify shutdown, generation change and invocation-budget exhaustion in a combined schedule. |
+| C36R6-T08 | PARTIAL | Reservation commit crossing the deadline produces a not-sent outcome without open or dispatch, and reopen preserves the earlier binding. Existing stopped waiter, delayed acknowledgement and independent Operation controls plus the new expiry matrix. Verify shutdown, generation change and invocation-budget exhaustion in a combined schedule. |
 | C36R6-T09 | PARTIAL | Prior Stock Stop, authority and lifecycle regressions exercise refusal and reuse. Native route switches during an expired wait remain to be exercised. |
 | C36R6-T10 | PASS | [SDK saturation test](integration/c36r5-acp-terminal.test.js) verifies the exact native tool through cancel and LocalStateStore reopen. Untouched full-before and full-after controls pass. |
 | C36R6-T11 | PASS | The unchanged diagnostic and the stock ACP SDK Worker regression preserve the failed second tool and completed first tool after cancel, in order. LocalStateStore reopens the cancelled operation with 136 tool records. The exact R5 archive retained 135. |
-| C36R6-T12 | PARTIAL | Exact long identifiers and retained descriptors are covered. Exercise multibyte saturation, metadata-only start and payload eviction together. |
+| C36R6-T12 | PARTIAL | Exact long identifiers, retained descriptors and an accepted identity surviving descriptor rotation are covered. Exercise multibyte saturation, metadata-only start and payload eviction together. |
 | C36R6-T13 | PARTIAL | Unrelated terminal IDs and post-Stop tool execution are rejected on tested paths. Exercise deadline, wrong session and post-window notifications together. |
 | C36R6-T14 | PARTIAL | Metadata-only and omission controls pass. Exercise protected records at simultaneous exact limits with independent byte counts. |
 | C36R6-T15 | PARTIAL | SDK and LocalStateStore cover the saturated Controller. Repeat with prefix capture and consecutive calls reusing native IDs. |
@@ -1721,7 +1721,7 @@ Implementation baseline `8acb2df67f1ad53c1496689400edf9ec8d9b69f5`. C36-R6 cover
 | C36R6-T20 | PASS | Exact and reissued reports remain idempotent, and compatible release and new facts still commit. |
 | C36R6-T21 | PASS | LocalStateStore tests check each accepted prefix, CAS, reopen and continued writes after rejection. |
 | C36R6-T22 | PARTIAL | [Worker receiver tests](integration/c36r6-worker-receiver.test.js) verify the selected skill body and zero standalone resolver calls. Confirm all no-MCP variants. |
-| C36R6-T23 | PASS | The SDK receiver sees the selected ordered link once and the unrelated standalone descriptor and resolver zero times. |
+| C36R6-T23 | PARTIAL | The SDK receiver sees the selected ordered link once and the unrelated standalone descriptor and resolver zero times. The assertion does not establish position relative to adjacent text or native blocks. |
 | C36R6-T24 | PARTIAL | Unchanged MCP and SDK control cases cover independent standalone attachments, ordered links and historical selections. Exercise mixed real SDK selections in one Worker. |
 | C36R6-T25 | PARTIAL | Access-only and inline controls run. Repeat filtered/batched context reads with a colliding native address. |
 | C36R6-T26 | PARTIAL | [Source regressions](integration/c36r6-worker-source.test.js) reject protected-source substitution and ambiguous history. Repeat over a process restart and delayed dispatch. |
@@ -1730,8 +1730,8 @@ Implementation baseline `8acb2df67f1ad53c1496689400edf9ec8d9b69f5`. C36-R6 cover
 | C36R6-T29 | PARTIAL | Controlled Stop, late status, store reopen and Worker source cases establish individual boundaries. Combined schedules remain unverified. |
 | C36R6-T30 | PARTIAL | The four untouched suites pass. See engineering verification for final standard and distribution checks. |
 | C36R6-T31 | PARTIAL | Matched wire comparison runs independently of physical I/O, isolated peer peak and joint Stop phase attribution. |
-| C36R6-T32 | UNVERIFIED | Exact-candidate installed-provider and Zed results are tracked separately in native acceptance. |
-| C36R6-T33 | UNVERIFIED | Independent integrated review and rerun tracked under engineering verification. |
+| C36R6-T32 | PARTIAL | Installed OpenCode text and HTTP MCP Controller Stop and restart checks passed on the recorded checkpoint. See native acceptance for scope. |
+| C36R6-T33 | PASS | Independent review of d839cb1 found reservation-write expiry and descriptor-rotation loss. The new controlled Store and SDK regressions reproduced both on dec9d87 and pass with the fixes. T23 remains partial. |
 | C36R6-T34 | PARTIAL | Normative contracts and active plan updated. Verification records follow the checked revisions. |
 | C36R6-T35 | UNVERIFIED | Requires five successful push workflows on the final SHA. |
 | C36R6-T36 | UNVERIFIED | Final engineering handoff follows verification of the final SHA. |

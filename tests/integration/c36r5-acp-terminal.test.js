@@ -21,13 +21,13 @@ async function waitReady(directory, trace) {
   } finally { await changes.return(); }
 }
 
-test('C36R6-T10 SDK retains a known terminal update after identity saturation and disk reopen',{timeout:15000},async t => {
+for (const order of ['full-after','descriptor-rotation']) test('C36R6-T10 SDK retains a known terminal update after '+order+' and disk reopen',{timeout:15000},async t => {
   const root=await mkdtemp(join(tmpdir(),'c36r6-acp-'));
   t.after(()=>rm(root,{recursive:true,force:true}));
   const trace=join(root,'trace');
   await mkdir(join(root,'state'));
   const store=createLocalStateStore(join(root,'state')); await store.open();
-  const provider=createAcpProvider({providerId:'fixture',bridge:{'fs/read_text_file':async()=>({content:'fixture'})},configuration:{controllerIntent:'text',launch:{command:process.execPath,args:[peer,trace,'completed','full-after']}}});
+  const provider=createAcpProvider({providerId:'fixture',bridge:{'fs/read_text_file':async()=>({content:'fixture'})},configuration:{controllerIntent:'text',launch:{command:process.execPath,args:[peer,trace,'completed',order]}}});
   const f=setup({provider,store});
   let closed=false;
   try {
@@ -42,11 +42,21 @@ test('C36R6-T10 SDK retains a known terminal update after identity saturation an
     const tools=observations.filter(item=>item.provenance?.kind==='provider_tool');
     const coverage=observations.find(item=>item.value?.kind==='native_capture_coverage')?.value;
     assert.equal(saved.status,'cancelled');
-    assert.equal(tools.length,134);
-    assert.deepEqual(tools.filter(item=>item.native.nativeToolCallId==='tool-1').map(item=>item.native.status),['in_progress','completed']);
-    assert.equal(coverage?.distinctCalls,'unknown');
-    assert.equal(coverage?.omittedDescriptors,0);
-    assert.equal(coverage?.evictedDescriptors,0);
+    if (order === 'descriptor-rotation') {
+      assert.deepEqual(tools.map(item=>[item.native.nativeToolCallId,item.native.status]),[
+        ['other-tool','in_progress'],['rotated-tool','completed'],
+      ]);
+      assert.equal(coverage?.distinctCalls,2);
+      assert.equal(coverage?.evictedDescriptors,1);
+    } else {
+      assert.equal(tools.length,134);
+      assert.deepEqual(tools.filter(item=>item.native.nativeToolCallId==='tool-1').map(item=>item.native.status),['in_progress','completed']);
+      assert.equal(coverage?.distinctCalls,'unknown');
+      assert.equal(coverage?.omittedDescriptors,0);
+      assert.equal(coverage?.evictedDescriptors,0);
+    }
+    assert.equal(coverage?.retainedPayloadBytes,tools.reduce((total,item)=>
+      total+Buffer.byteLength(JSON.stringify(item.value)),0));
   } finally { if(!closed){await f.api.close(); await store.close();} }
 });
 

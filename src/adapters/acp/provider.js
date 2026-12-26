@@ -334,8 +334,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     let truncated = false;
     let omittedEvents = 0;
     // Keep boundary identity independent of metadata used for permissions.
-    /** @type {Set<string>} */
-    const toolIds = new Set();
+    // The value records whether capture accepted a report for this exact ID.
+    /** @type {Map<string, boolean>} */
+    const toolIds = new Map();
     let permissionMetadataBytes = 0;
     let toolIdentityBytes = 0;
     let toolIdentityIncomplete = false;
@@ -441,7 +442,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           (!invocation.userStopped?.() || update.sessionUpdate !== 'tool_call_update' ||
             (update.status !== 'completed' && update.status !== 'failed') ||
             !update.toolCallId || !(evictPayload
-              ? hasCapturedIdentity(update.toolCallId)
+              ? toolIds.get(update.toolCallId) === true || hasCapturedIdentity(update.toolCallId)
               : tools.has(update.toolCallId)))) return;
       // Once history is full, only protocol identity and current text are
       // consumed; do not serialize or retain further tool payloads.
@@ -479,7 +480,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         if (!known && !toolIdentityIncomplete) {
           const bytes = Buffer.byteLength(JSON.stringify(update.toolCallId)) + 24;
           if (toolIdentityBytes + bytes <= identityLimit) {
-            toolIds.add(update.toolCallId);
+            toolIds.set(update.toolCallId,false);
             toolIdentityBytes += bytes;
           } else toolIdentityIncomplete = true;
         }
@@ -552,6 +553,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         omittedDescriptors++;
         return;
       }
+      if (toolIds.has(update.toolCallId)) toolIds.set(update.toolCallId,true);
       accountDescriptorRemovals(selectedDescriptors);
       for (const ref of plannedPayloads ?? []) {
         accountPayloadRemoval(ref);

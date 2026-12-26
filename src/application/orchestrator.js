@@ -1244,12 +1244,18 @@ export function createOrchestrator(deps) {
    * @param {Operation} state @param {string} attemptId @param {AbortSignal} stop
    * @param {Execution} execution @param {FieldError | undefined} correction @param {Handoff} [handoff] @param {ProviderPort} [executor]
    * @param {ReadonlyMap<string, LookupStatus>} [lookups] @param {Action} [action]
+   * @param {number} [cleanupDeadline]
    */
-  async function invoke(state, attemptId, stop, { catalog, profile, provider, invocationTimeoutMs, settings, workerApproval, approvalApplicability, reasoningBindingFor,dispatchAdmission }, correction, handoff, executor = provider, lookups, action) {
-    const deadline = invocationTimeoutMs === null ? null : clock.monotonicNow() + invocationTimeoutMs;
+  async function invoke(state, attemptId, stop, { catalog, profile, provider, invocationTimeoutMs, settings, workerApproval, approvalApplicability, reasoningBindingFor,dispatchAdmission }, correction, handoff, executor = provider, lookups, action, cleanupDeadline) {
+    const startedAt = clock.monotonicNow();
+    const deadline = cleanupDeadline ?? (invocationTimeoutMs === null ? null : startedAt + invocationTimeoutMs);
     const local = new AbortController();
     const signal = AbortSignal.any([stop, local.signal, shuttingDown.signal]);
-    const clear = invocationTimeoutMs === null ? () => {} : schedule(invocationTimeoutMs, () => local.abort('deadline'));
+    const clear = deadline === null ? () => {} : schedule(Math.max(0, deadline - startedAt), () => local.abort('deadline'));
+    const checkCleanupDeadline = () => {
+      if (cleanupDeadline !== undefined && clock.monotonicNow() >= cleanupDeadline) local.abort('deadline');
+      signal.throwIfAborted();
+    };
     /** @type {Promise<ProviderSession> | undefined} */
     let opening;
     /** @type {ProviderSession | undefined} */
@@ -1531,7 +1537,7 @@ export function createOrchestrator(deps) {
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) abort();
     try {
-      signal.throwIfAborted();
+      checkCleanupDeadline();
       const entries = handoff ? [] : structuredClone(await withinDeadline(catalog.list()));
       const preferences = handoff ? undefined : structuredClone(catalog.preferences);
       const selectedProfile = handoff?.profile ?? profile;
@@ -1757,14 +1763,14 @@ export function createOrchestrator(deps) {
           };
         }
       }
-      signal.throwIfAborted();
+      checkCleanupDeadline();
       if(dispatchAdmission?.())throw new OrchestrationError('CANCELLED','Work admission was closed');
       opening = executor.open(selectedProfile, signal);
       session = await withinDeadline(opening);
       const owned = session;
       const invocation = await serialize(async () => {
         const current = await inspect(state.operationId);
-        signal.throwIfAborted();
+        checkCleanupDeadline();
         if(dispatchAdmission?.())throw new OrchestrationError('CANCELLED','Work admission was closed');
         requireAuthority();
         // Re-evaluate at the durable dispatch boundary: independent workers
@@ -2853,16 +2859,13 @@ export function createOrchestrator(deps) {
       const reserved = await reserve(operationId, stop, undefined,
         cleanupDeadline === undefined ? undefined : {deadline:cleanupDeadline,generation:initial.generation});
       if (!reserved.attemptId) return reserved.state;
-      const remainingTimeout = cleanupDeadline === undefined
-        ? timeout : Math.max(0,cleanupDeadline - clock.monotonicNow());
       const attemptId = reserved.attemptId;
       /** @type {{selected: Action[], newlyAdmitted: Action[], actions: ReadonlyMap<string, Action>,
        *   policy: 'all_requested' | 'next_completion', newResult: boolean} | undefined} */
       let selection;
       /** @type {Promise<boolean>[]} */
       let settleCancellation = [];
-      const response = await invoke(reserved.state, attemptId, stop, remainingTimeout === execution.invocationTimeoutMs
-        ? execution : {...execution,invocationTimeoutMs:remainingTimeout}, correction, undefined, undefined, lookups)
+      const response = await invoke(reserved.state, attemptId, stop, execution, correction, undefined, undefined, lookups, undefined, cleanupDeadline)
         .catch(error => {
           releaseAttempt(attemptId);
           throw error;

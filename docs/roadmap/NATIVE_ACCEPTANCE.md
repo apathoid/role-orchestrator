@@ -1,5 +1,11 @@
 # Native acceptance — open verification
 
+## C36-R6 Controller Stop
+
+On `dec9d873bfd715e775d9204f5fce0aa9fceec5f9`, disposable Controller probes used OpenCode 2.5.1 with `opencode/hy4-flash-free` and an outer ACP SDK 2.12.1 client. Text and HTTP MCP modes each covered ordinary continuation, active Stop and active Stop followed by restarting RO. Both modes verified six exact persisted assessments. The native traces showed cancelled prompt, close acknowledgement and resume before the follow-up. The exact-answer check used the persisted assessment, since the outer client also received presentation text.
+
+This is partial C36R6-T32 evidence. Installed-provider saturation and reservation-write timing, Zed UI Stop and a second authenticated provider remain separate checks.
+
 ## C36-R5 Stop and reopen
 
 On production checkpoint `d9a27487cb141db3d1e75140333a3f18930454f2`, an outer ACP SDK 2.12.1 client used OpenCode 2.5.1 and `opencode/hy4-flash-free` with disposable workspaces and Stores. Text and HTTP MCP each covered ordinary continuation, active Controller Stop and Controller Stop followed by restarting RO. Each mode recorded six exact persisted assessments. The Stop traces reported a cancelled native prompt, acknowledged close and resume before one new prompt. The follow-up did not supply the seeded literal.

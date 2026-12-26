@@ -8,7 +8,7 @@ import { final, setup } from '../fixtures/application.js';
 import { request } from '../fixtures/core.js';
 
 for (const slots of [1, 2]) {
-  for (const [timeout, elapsed] of [[1000, 999], [1000, 1000], [1000, 1001], [1000, 'timer-first'], [1000, 'early-timer'],
+  for (const [timeout, elapsed] of [[1000, 999], [1000, 1000], [1000, 1001], [1000, 'timer-first'], [1000, 'early-timer'], [1000, 'reservation-write'],
     [null, 1999], [2500, 1999]]) {
     test(`C36R6-T03–T07 cleanup wait with ${slots} slots, budget ${timeout}, at ${elapsed}`, {timeout: 5000}, async () => {
       const directory = await mkdtemp(join(tmpdir(), 'ro-r6-wait-'));
@@ -47,6 +47,8 @@ for (const slots of [1, 2]) {
         store: {...store, async commit(id, revision, snapshot, ...args) {
           const result = await store.commit(id, revision, snapshot, ...args);
           if (result.kind === 'committed' && snapshot.events.at(-1)?.kind === 'controller.released') acknowledged.resolve();
+          if (elapsed === 'reservation-write' && snapshot.attempts.length === 2 &&
+              snapshot.events.at(-1)?.kind === 'attempt.reserved') now += 2;
           return result;
         }},
         now: () => now,
@@ -79,7 +81,7 @@ for (const slots of [1, 2]) {
           now++;
           schedules[3].expire();
         } else {
-          now += elapsed === 'timer-first' ? 1000 : elapsed;
+          now += elapsed === 'timer-first' ? 1000 : elapsed === 'reservation-write' ? 999 : elapsed;
           if (timerFirst) timer.expire();
           else close.resolve();
         }
@@ -97,17 +99,26 @@ for (const slots of [1, 2]) {
         }
 
         assert.equal(result.status, 'waiting');
-        assert.deepEqual(result.waiting.reason, slots === 1 && timerFirst
-          ? {code: 'RESOURCE_LIMIT', operationId: id, resource: 'provider_cleanup_pending'}
-          : {code: 'DEADLINE_EXCEEDED', operationId: id});
-        assert.equal(opened.length, 1);
-        assert.equal(sent.length, 1);
-        assert.equal(result.attempts.length, 1);
-        for (const kind of ['attempt.reserved', 'attempt.dispatched']) {
-          assert.equal(result.events.filter(event => event.kind === kind).length, 1, kind);
+        if (elapsed === 'reservation-write') {
+          assert.equal(result.waiting.reason.code, 'DEADLINE_EXCEEDED');
+          assert.equal(opened.length, 1);
+          assert.equal(sent.length, 1);
+          assert.equal(result.attempts.length, 2);
+          assert.equal(result.attempts[1].dispatchCertainty, 'not_sent');
+          assert.equal(result.events.filter(event => event.kind === 'attempt.dispatched').length, 1);
+        } else {
+          assert.deepEqual(result.waiting.reason, slots === 1 && timerFirst
+            ? {code: 'RESOURCE_LIMIT', operationId: id, resource: 'provider_cleanup_pending'}
+            : {code: 'DEADLINE_EXCEEDED', operationId: id});
+          assert.equal(opened.length, 1);
+          assert.equal(sent.length, 1);
+          assert.equal(result.attempts.length, 1);
+          for (const kind of ['attempt.reserved', 'attempt.dispatched']) {
+            assert.equal(result.events.filter(event => event.kind === kind).length, 1, kind);
+          }
+          assert.ok(result.events.every(event => event.kind !== 'attempt.outcome' ||
+            event.outcome.attemptId === result.attempts[0].attemptId));
         }
-        assert.ok(result.events.every(event => event.kind !== 'attempt.outcome' ||
-          event.outcome.attemptId === result.attempts[0].attemptId));
         close.resolve();
         await acknowledged.promise;
         await f.api.close();
@@ -123,7 +134,7 @@ for (const slots of [1, 2]) {
           assert.equal(opened.length, 2);
           assert.equal(sent.length, 2);
           assert.equal(sent[1].controllerBinding, 'session-A');
-          assert.equal(finished.attempts.length, 2);
+          assert.equal(finished.attempts.length, elapsed === 'reservation-write' ? 3 : 2);
           assert.equal(finished.events.filter(event => event.kind === 'operation.continued' &&
             event.input?.requestId === 'second').length, 1);
         } finally {

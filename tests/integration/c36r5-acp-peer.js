@@ -41,7 +41,12 @@ agent()
       for (let i=0;i<132;i++) await client.notify(c.session.update,{sessionId,update:{
         sessionUpdate:'tool_call',toolCallId:`${i}-`+'x'.repeat(230),title:'fill',status:'in_progress'}});
     }
-    await update('tool_call','in_progress');
+    if (order === 'descriptor-rotation') {
+      for (const toolCallId of ['rotated-tool','other-tool']) {
+        await client.notify(c.session.update,{sessionId,update:{sessionUpdate:'tool_call',toolCallId,
+          title:'x'.repeat(110 * 1024),status:'in_progress'}});
+      }
+    } else await update('tool_call','in_progress');
     if (order === 'before') await update('tool_call_update',status);
     await log({event:'ready',sessionId});
     await stopped.promise;
@@ -58,6 +63,7 @@ agent()
       await client.notify(c.session.update,{sessionId:'other-session',update:{sessionUpdate:'tool_call_update',toolCallId:'tool-1',status:'failed'}});
     }
     if (order === 'after' || order === 'full-after') await update('tool_call_update',status);
+    if (order === 'descriptor-rotation') await update('tool_call_update',status,'rotated-tool');
     if (order === 'worker-pair') {
       await update('tool_call_update','failed');
       await update('tool_call_update','completed','early-tool');
