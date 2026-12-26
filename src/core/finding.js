@@ -65,6 +65,16 @@ export function standaloneHistoryReference(event) {
   if (event.kind === 'operation.finished') return { ref: 'assessment:' + event.eventId, field: '.eventId' };
 }
 
+/** Additional user-owned journal addresses. Kept separate from replay's
+ * historical identity validation so snapshots accepted by older versions
+ * remain readable; admission checks these for every new event.
+ * @param {Pick<import('./contracts.js').Request,'requestId'|'content'|'agentSkill'>} input
+ * @param {(ref: string) => boolean} visit */
+export function someUserContextIdentity(input, visit) {
+  return Boolean(input.content?.some(item => item.kind !== 'text' && visit(item.ref)) ||
+    (input.agentSkill && visit('host:user-skill:' + input.requestId)));
+}
+
 /** @typedef {{owner?: string, body: boolean}} ContextIdentity */
 
 /** Standalone addresses are exclusive. An Attempt may repeat its pointers

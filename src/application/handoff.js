@@ -60,7 +60,11 @@ export function prepareHandoff(operation, action, catalog) {
   const sources = workerSourceIdentities(operation, selected);
   const admittedAt = selected.size ? operation.events.findIndex(event => event.kind === 'controller.responded' &&
     event.decision.additions.some(candidate => candidate.actionId === action.actionId)) : -1;
-  if (admittedAt !== -1) {
+  // When admission is the current tail, its source identities are exactly the
+  // identities already computed above. Avoid projecting the same event prefix
+  // a second time. If anything followed admission, retain the full comparison:
+  // a later body can make an earlier address ambiguous or replace its source.
+  if (admittedAt !== -1 && admittedAt + 1 < operation.events.length) {
     const admitted = workerSourceIdentities(operation, selected, admittedAt + 1);
     for (const [ref, source] of admitted) if (source !== sources.get(ref))
       return missing('worker_context_source_changed:' + ref, 'capability');

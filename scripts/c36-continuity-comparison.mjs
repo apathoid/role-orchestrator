@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { root, withOwnedRun } from './owned-run.mjs';
 
-const previous = process.argv[2] === '--r6' ? {
-  variant: 'R5', baseline: '8acb2df67f1ad53c1496689400edf9ec8d9b69f5', label: 'R5 versus R6, restored path',
+const previous = process.argv[2] === '--r7' ? {
+  variant: 'R6', baseline: '9d462ef644d887d2f957f379bfc87effb85760bb', label: 'R6 versus checkout, restored path',
+} : process.argv[2] === '--r6' ? {
+  variant: 'R5', baseline: '8acb2df67f1ad53c1496689400edf9ec8d9b69f5', label: 'R5 versus checkout, restored path',
 } : process.argv[2] === '--r5' ? {
   variant: 'R4', baseline: '9fdefb473a1d01b2717f36d480a47f1844cd256b', label: 'R4 versus R5, restored path',
 } : process.argv[2] === '--r4' ? {
@@ -34,18 +36,20 @@ await withOwnedRun('C36-continuity-comparison', async directory => {
     assert.deepEqual(await readFile(join(archived, lock)), await readFile(join(root, lock)));
   }
   await symlink(join(root, 'node_modules'), join(archived, 'node_modules'), 'dir');
-  const builds = new Map();
-  for (const [sha, dir] of [[baseline, archived], [head, root]]) {
+  async function loadBuild(dir) {
     const { setup } = await load(dir, 'tests/fixtures/application.js');
     const { request } = await load(dir, 'tests/fixtures/core.js');
     const { createAcpProvider } = await load(dir, 'src/main/index.js');
     const { createOperationStateStore } = await load(dir, 'src/adapters/state/operation-store.js');
-    builds.set(sha, { setup, request, createAcpProvider, createOperationStateStore });
+    return { setup, request, createAcpProvider, createOperationStateStore };
   }
+  const baselineBuild = await loadBuild(archived);
+  const checkoutBuild = await loadBuild(root);
 
   async function measure(variant, turns, sample) {
-    const sha = ['A',previous?.variant].includes(variant) ? baseline : head;
-    const { setup, request, createAcpProvider, createOperationStateStore } = builds.get(sha);
+    const usesBaseline = ['A', previous?.variant].includes(variant);
+    const sha = usesBaseline ? baseline : head;
+    const { setup, request, createAcpProvider, createOperationStateStore } = usesBaseline ? baselineBuild : checkoutBuild;
     const cwd = join(directory, `${turns}-${variant}-${sample}`);
     await mkdir(cwd);
     const stateDir = join(cwd, 'state');

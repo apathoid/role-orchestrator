@@ -28,6 +28,9 @@
  * before rendering and sending. Pass the Catalog lookup name only when available
  * to this invocation. Repeated or closed calls throw. A preparation error must
  * leave the native prompt unsent. Providers using context directly omit the flag.
+ * timeoutMs is nullable metadata. A call that waited for stopped Controller
+ * cleanup receives the remaining positive milliseconds rounded up at handoff.
+ * The owner signal enforces the invocation deadline.
  * @typedef {{attemptId: string, operationId: string, actionId: string, kind: 'controller' | 'delegate',
  *   objective: string, expectedResult?: string, continuationReference?: string, controllerBinding?: string, instructions: readonly string[], profile: Profile, workspaceContext?: Request['workspaceContext'],
  *   attachments?: readonly UserAttachment[], orderedTurns?:readonly OrderedTurn[], userContentMaxBytes?:number, readUserPayload?:(ref:string)=>Promise<Uint8Array|undefined>, requiredCapabilities?: readonly string[], reasoning?: ReasoningSelection, collaborationMode?: NativeSetting, approvalMode?: NativeSetting,

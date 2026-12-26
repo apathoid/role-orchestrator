@@ -2,7 +2,7 @@ import { admitFindings, admitPublication, eventFindings, evidenceRefs, findings,
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, validControllerRelease, acceptedAssessmentSource, controllerConfirmation, controllerFailureWaiting } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, validControllerNonTransfer, validControllerRelease, acceptedAssessmentSource, controllerConfirmation, controllerFailureWaiting } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, Operation} from './operation.js' */
@@ -92,6 +92,7 @@ const event = tagged('kind', {
     observations: optional(arrayOf(contextItem)), registeredObservationRefs:optional(arrayOf(id)), findings: optional(findings), resultRef: optional(id), late: optional((input, path) => input === true ? /** @type {const} */ (true) : invalid(path, 'true')),
     statusLookup:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
     controllerBinding: optional(id),
+    controllerUntransferredFrom: optional(id),
     controllerStop:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
   }),
   'controller.released': record({...eventFields,kind:oneOf('controller.released'),attemptId:id,controllerBinding:id}),
@@ -201,6 +202,7 @@ function validateSnapshot(value,path,onOutcome) {
   /** @type {Map<number, Extract<Event,{kind:'operation.cancelled'}>>} */
   const controllerStops = new Map();
   const releasedControllers = new Set();
+  const nonTransferredControllers = new Set();
   for (const [index, item] of value.events.entries()) {
     const at = path + '.events[' + index + ']';
     if (item.operationId !== value.operationId) invalid(at + '.operationId', 'the enclosing operation id');
@@ -215,7 +217,8 @@ function validateSnapshot(value,path,onOutcome) {
       if (item.kind === 'controller.released') {
         const dispatchGeneration = controllerDispatchGenerations.get(item.attemptId);
         const stop = dispatchGeneration === undefined ? undefined : controllerStops.get(dispatchGeneration);
-        if (releasedControllers.has(item.attemptId) || !validControllerRelease(ledger.get(item.attemptId), item, stop)) {
+        if (releasedControllers.has(item.attemptId) || nonTransferredControllers.has(item.attemptId) ||
+            !validControllerRelease(ledger.get(item.attemptId), item, stop)) {
           invalid(at + '.controllerBinding', 'one acknowledged release for the addressed Controller Stop');
         }
         releasedControllers.add(item.attemptId);
@@ -467,6 +470,12 @@ function validateSnapshot(value,path,onOutcome) {
         });
       } else if (item.kind === 'attempt.outcome') {
         if(!validOutcomeOrigin(prior,item))invalid(at+'.kind','a receipt origin consistent with the recorded attempt');
+        if (item.controllerUntransferredFrom !== undefined) {
+          if (!validControllerNonTransfer(prior, item, generation, cancelled && preserveAfterStop, value.events, ledger.values(), index)) {
+            invalid(at + '.controllerUntransferredFrom', 'the released Controller eligible before this local dispatch refusal');
+          }
+          nonTransferredControllers.add(attemptId);
+        }
         if (prior.actionId === attemptId && prior.status !== 'terminal' && !item.late) {
           initialControllerReceipts.set(attemptId, item);
         }

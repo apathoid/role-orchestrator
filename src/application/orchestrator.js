@@ -7,7 +7,7 @@ import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, workerAuthorityWithdrawn } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, releasedController, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, workerAuthorityWithdrawn } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
 import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, previousUserDispatch, workerResultProjectionGaps } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
@@ -1263,7 +1263,10 @@ export function createOrchestrator(deps) {
     /** @type {string | undefined} */
     let controllerBinding;
     /** @type {string | undefined} */
-    let untouchedControllerBinding;    /** @type {ContextItem[] | undefined} */
+    let priorControllerSource;
+    /** @type {string | undefined} */
+    let controllerUntransferredFrom;
+    /** @type {ContextItem[] | undefined} */
     let preparedControllerContext;
     /** @type {AttemptPermissions | undefined} */
     let boundPermissions;
@@ -1675,27 +1678,8 @@ export function createOrchestrator(deps) {
       const selectedHistoryRequest=!handoff?pendingControllerHistoryRequest(state,attemptId):undefined;
       const historyRefs=selectedHistoryRequest?.refs??[];
       const explicitAttachmentRefs = new Set(historyRefs.filter(ref => typeof ref === 'string'));
-      const standaloneRefs = new Set(state.request.attachments.map(attachment => attachment.ref));
-      const needsPositions = historyRefs.some(ref => typeof ref !== 'string' && !('offset' in ref));
-      const mightCollide = !handoff && [...explicitAttachmentRefs].some(ref =>
-        standaloneRefs.has(ref) && ref.startsWith('evidence:'));
-      const positions = needsPositions || mightCollide ? operationHistory(state) : [];
-      if (!handoff && standaloneRefs.size && historyRefs.length) {
-        // A canonical evidence selection addresses the journal record even
-        // when a standalone attachment happens to carry the same string.
-        for (const item of positions) {
-          if (item.ref.startsWith('evidence:') && explicitAttachmentRefs.has(item.ref)) standaloneRefs.delete(item.ref);
-        }
-        standaloneRefs.delete(state.request.requestId);
-        for (const ref of state.transcriptRefs) standaloneRefs.delete(ref);
-      }
       const invocationAttachments = handoff ? attachments : state.request.attachments.filter(attachment =>
         !userDispatchBoundary || explicitAttachmentRefs.has(attachment.ref));
-      const orderedRefs=new Set(turns?.flatMap(turn=>turn.content.flatMap(item=>item.kind==='text'?[]:[item.ref])));
-      const requestedContent=new Set(historyRefs.flatMap(ref=>{
-        const id=typeof ref==='string'?ref:'offset' in ref?undefined:positions.find(item=>item.receivedSequence?.revision===ref.revision&&item.receivedSequence.index===ref.index)?.ref;
-        return id&&orderedRefs.has(id)?[id]:[];
-      }));
       const mandatoryAttachments=handoff?attachments:[...invocationAttachments,...(turns?.filter(turn=>dueUserTurns.has(turn.requestId))
         .flatMap(turn=>turn.content.filter(item=>item.kind!=='text'))??[])];
       const requiredCapabilities = new Set(handoff?.requiredCapabilities);
@@ -1783,28 +1767,10 @@ export function createOrchestrator(deps) {
             instructions:workerInstructions, skillInstructions, attachments,
             requiredCapabilities:[...requiredCapabilities],approvalMode}) : undefined;
         const idempotencyKey = retryKey(current, currentRequestHash);
-        const prior = handoff ? undefined : current.attempts.findLast(item =>
-          item.attemptId === item.actionId && item.dispatchedAt !== undefined);
-        const priorRoute = prior?.route;
-        const compatiblePrior = prior && priorRoute && prior.status === 'terminal' &&
-          !undetached.has(prior.attemptId) && priorRoute.configurationRef === configurationRef &&
-          priorRoute.providerId === selectedProfile.providerId && priorRoute.profileId === selectedProfile.profileId &&
-          (priorRoute.authorityRef === undefined || priorRoute.authorityRef === current.authorityRef)
-          ? prior : undefined;
-        const priorDispatchIndex = compatiblePrior ? current.events.findLastIndex(event =>
-          event.kind === 'attempt.dispatched' && event.attemptId === compatiblePrior.attemptId) : -1;
-        const priorReceipt = compatiblePrior && current.events.findLast(event =>
-          (event.kind === 'controller.released' && event.attemptId === compatiblePrior.attemptId) ||
-          (event.kind === 'attempt.outcome' && !event.late && event.controllerBinding &&
-            event.outcome.attemptId === compatiblePrior.attemptId));
-        const priorBindingValue = priorReceipt &&
-          (priorReceipt.kind === 'attempt.outcome' || priorReceipt.kind === 'controller.released') &&
-          !current.events.some((event,index) => index > priorDispatchIndex && (
-            (event.kind === 'operation.cancelled' && !event.preserveControllerSession) ||
-            ((event.kind === 'operation.recovered' || event.kind === 'operation.continued') && event.trusted &&
-              (event.trusted.configurationRef !== configurationRef || event.trusted.authorityRef !== priorRoute?.authorityRef))))
-          ? priorReceipt.controllerBinding : undefined;
-        untouchedControllerBinding = priorBindingValue;
+        const candidate = handoff ? undefined : releasedController(current.events, current.attempts, {
+          configurationRef, authorityRef: current.authorityRef, providerId: selectedProfile.providerId, profileId: selectedProfile.profileId,
+        });
+        const priorRelease = candidate && !undetached.has(candidate.attemptId) ? candidate : undefined;
         const dispatched = await transition(current, {
           kind: 'attempt.dispatched', attemptId, route: {
             configurationRef, profileId: selectedProfile.profileId, providerId: selectedProfile.providerId, model: selectedProfile.model,
@@ -1814,6 +1780,7 @@ export function createOrchestrator(deps) {
           },
         });
         contextCursor = dispatched.revision;
+        priorControllerSource = priorRelease?.attemptId;
         signal.throwIfAborted();
         requireAuthority();
         boundPermissions = permissions?.bind({
@@ -2099,6 +2066,28 @@ export function createOrchestrator(deps) {
         let rawRefs;
         return { response: withinDeadline((async () => {
           const requested = !handoff ? pendingControllerHistoryRequest(dispatched, attemptId) : undefined;
+          const refs = requested?.refs ?? [];
+          const standaloneRefs = new Set(dispatched.request.attachments.map(attachment => attachment.ref));
+          const orderedRefs = new Set(turns?.flatMap(turn => turn.content.flatMap(item => item.kind === 'text' ? [] : [item.ref])));
+          const requestedContent = new Set();
+          // A receipt can arrive during open. Use the same acknowledged
+          // journal revision as ContextPort for both history and native blocks.
+          if (refs.some(ref => typeof ref === 'string'
+            ? standaloneRefs.has(ref) || orderedRefs.has(ref)
+            : !('offset' in ref) && orderedRefs.size > 0)) {
+            const positions = new Set(refs.flatMap(ref => typeof ref !== 'string' && !('offset' in ref)
+              ? [`${ref.revision}:${ref.index}`] : []));
+            const strings = new Set(refs.filter(ref => typeof ref === 'string'));
+            for (const item of operationHistory(dispatched)) {
+              const selectedByRef = strings.has(item.ref);
+              if (selectedByRef) standaloneRefs.delete(item.ref);
+              const position = item.receivedSequence;
+              if (item.completeness === 'complete' && orderedRefs.has(item.ref) &&
+                  (selectedByRef || position && positions.has(`${position.revision}:${position.index}`))) {
+                requestedContent.add(item.ref);
+              }
+            }
+          }
           const records = requested ? await materializeControllerHistory(contextAccess, {
             ...requested, refs: requested.refs?.filter(ref => typeof ref !== 'string' || !standaloneRefs.has(ref)),
           }, controllerMaxBytes, dispatched) : [];
@@ -2212,12 +2201,6 @@ export function createOrchestrator(deps) {
             }
             retryKey(dispatched, currentRequestHash);
           }
-          requireActiveInvocation();
-          if (!handoff) {
-            trace(dispatched, 'controller.requested', 'DISPATCH_STARTED', attemptId);
-            requireActiveInvocation();
-          }
-          mayHaveSent = true;
           /** @param {string} ref */
         function descriptorCandidate(ref) {
           const item = liveObservation(ref);
@@ -2324,9 +2307,10 @@ export function createOrchestrator(deps) {
           }
           trace(dispatched, 'attempt.observation_invalid', 'PROTOCOL_ERROR', attemptId);
         }
-        return executor.invoke(owned, {
+        /** @type {import('../core/ports.js').Invocation} */
+        const request = {
           ...context, reasoning, collaborationMode, approvalMode, ...(deferred && {prepareContext}),
-          ...(priorBindingValue && {controllerBinding:priorBindingValue}),
+          ...(priorRelease && {controllerBinding:priorRelease.binding}),
           userStopped: () => userStops.has(stop) && signal.reason === stop.reason,
           ...(turns?.length||attachments.some(item=>'kind' in item)?{userContentMaxBytes}:{}),
           ...(projected?.selected.length&&{orderedTurns:projected.selected}),
@@ -2353,7 +2337,19 @@ export function createOrchestrator(deps) {
           }, publishFindings, preflightIntent, externalTools, idempotencyKey, attachments:invocationAttachments, requiredCapabilities: [...requiredCapabilities], attemptId, timeoutMs: invocationTimeoutMs, signal,
           permissions: boundPermissions ? { request: boundPermissions.request } : undefined,
           interactions: boundInteractions ? { request: boundInteractions.request, supports: boundInteractions.supports } : undefined,
-        }, observeItem, reportActivity);
+        };
+        if (!handoff) {
+          requireActiveInvocation();
+          trace(dispatched, 'controller.requested', 'DISPATCH_STARTED', attemptId);
+        }
+        requireActiveInvocation();
+        if (cleanupDeadline !== undefined) {
+          const remaining = cleanupDeadline - clock.monotonicNow();
+          if (remaining <= 0) throw new OrchestrationError('DEADLINE_EXCEEDED', 'Invocation deadline elapsed');
+          request.timeoutMs = Math.ceil(remaining);
+        }
+        mayHaveSent = true;
+        return executor.invoke(owned, request, observeItem, reportActivity);
         })().then(acceptReply)) };
       });
       const reply = await invocation.response;
@@ -2410,6 +2406,10 @@ export function createOrchestrator(deps) {
         : mayHaveSent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED');
       certainty = mayHaveSent ? 'unknown' : 'not_sent';
       outcome = failedOutcome(attemptId, code, mayHaveSent);
+      if (!mayHaveSent && code === 'DEADLINE_EXCEEDED' && deadline !== null &&
+          (signal.reason === 'deadline' || clock.monotonicNow() >= deadline)) {
+        controllerUntransferredFrom = priorControllerSource;
+      }
       if ((code === 'RESOURCE_LIMIT' || code === 'CAPABILITY_UNAVAILABLE') && error instanceof OrchestrationError) {
         outcome.diagnostics[0].ref = error.message;
       }
@@ -2438,7 +2438,9 @@ export function createOrchestrator(deps) {
         const detached = opening.then(owned => executor.close(owned), () => {}).then(async receipt => {
           closed = true;
           acceptingObservations = false;
-          if (!handoff && (!signal.aborted || (userStops.has(stop) && signal.reason === stop.reason)) && typeof receipt?.controllerBinding === 'string' &&
+          // A handle that never received the earlier binding cannot release it.
+          if (!handoff && (mayHaveSent || priorControllerSource === undefined) &&
+              (!signal.aborted || (userStops.has(stop) && signal.reason === stop.reason)) && typeof receipt?.controllerBinding === 'string' &&
               receipt.controllerBinding.trim() && Buffer.byteLength(receipt.controllerBinding) <= 4096) {
             controllerBinding = receipt.controllerBinding;
             if (outcomeReturned) {
@@ -2504,7 +2506,7 @@ export function createOrchestrator(deps) {
     }
     outcomeReturned = true;
     if (signal.aborted && userStops.has(stop) && signal.reason === stop.reason) {
-      if (!mayHaveSent && contextCursor > state.revision) controllerBinding ??= untouchedControllerBinding;
+      if (!mayHaveSent && outcome.diagnostics[0]?.code === 'CANCELLED') controllerUntransferredFrom = priorControllerSource;
       const cancelled = lateReply?.outcome.terminal === 'cancelled' ? lateReply : undefined;
       if (cancelled) {
         certainty = cancelled.dispatchCertainty;
@@ -2524,6 +2526,7 @@ export function createOrchestrator(deps) {
     return {
       outcome, certainty, output, contextCursor, recordLate, reportedFindings, decisionTextError, controllerDeclaration,
       reasoningFailure,featureFailure,contentFailure,publicationAttempted,attachmentSources,
+      controllerUntransferredFrom,
       get controllerBinding() { return controllerBinding; },
       acknowledgeControllerBinding() { controllerBinding = undefined; },
       resultRef: validModelResult(state.events,{outcome,observations,dispatchCertainty:certainty,resultRef}) ? resultRef : undefined,
@@ -2875,15 +2878,17 @@ export function createOrchestrator(deps) {
         const stale=stop.aborted||current.generation!==reserved.state.generation;
         const stopController=!stale&&current.status==='active'&&response.outcome.terminal!=='completed';
         const cancellation = current.events.findLast(event => event.kind === 'operation.cancelled');
-        const stoppedBinding = current.generation === reserved.state.generation && current.status === 'cancelled' &&
-          cancellation?.kind === 'operation.cancelled' && cancellation.preserveControllerSession === true &&
-          userStops.has(stop) && (response.outcome.diagnostics[0]?.code === 'CANCELLED' ||
+        const addressedStop = current.generation === reserved.state.generation && current.status === 'cancelled' &&
+          cancellation?.preserveControllerSession === true && userStops.has(stop);
+        const stoppedBinding = addressedStop && (response.outcome.diagnostics[0]?.code === 'CANCELLED' ||
             (response.outcome.terminal === 'completed' && response.certainty === 'sent'));
         const keepBinding = (stoppedBinding ||
           (!stale && current.status === 'active' && response.outcome.terminal === 'completed' && response.certainty === 'sent'))
           ? response.controllerBinding : undefined;
+        const keepContinuity = addressedStop || stopController ? response.controllerUntransferredFrom : undefined;
         let state=await transition(current,{...ordinaryReceipt(current,response),...(keepBinding &&
-          {controllerBinding:keepBinding}),...(stopController&&{controllerStop:/** @type {const} */(true)})});
+          {controllerBinding:keepBinding}),...(keepContinuity && {controllerUntransferredFrom:keepContinuity}),
+          ...(stopController&&{controllerStop:/** @type {const} */(true)})});
         if (keepBinding) response.acknowledgeControllerBinding?.();
         if (!stale && state.status === 'active' && response.outcome.terminal !== 'completed') {
           state = await technicalWait(state, {
