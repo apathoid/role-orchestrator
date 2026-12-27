@@ -1853,9 +1853,9 @@ C36.5–C36.11 and A306–A324, A327–A339, A344–A356 carry forward. R9 selec
 | C36R9-T10 | PARTIAL | Five-series context diagnostic includes resumed, fresh and fallback. Combined correction and all pressure controls remain open. |
 | C36R9-T11 | PARTIAL | Eight archive historical attachment checks and outer typed replay in both display modes pass. A colliding standalone attachment in the same reopened outer chat remains open. |
 | C36R9-T12 | PARTIAL | Archive covers typed blocks with conflicting standalone refs. Full mixed ordering and ownership constraints remain open. |
-| C36R9-T13 | PARTIAL | Outer SDK tests replay ordered text, image, audio, an embedded resource and a link after process and Store reopen without provider traffic. Full mixed ordering and unavailable artifact coverage remains open. |
-| C36R9-T14 | PARTIAL | The new replay owner tests cover malformed or non-owner selections. Full corruption and missing-artifact combinations remain open. |
-| C36R9-T15 | UNVERIFIED | Cancellation and ownership changes while holding a historical artifact read. |
+| C36R9-T13 | PARTIAL | Replay-owner regressions cover malformed or non-owner selections. Full corruption and missing-artifact combinations remain open. |
+| C36R9-T14 | PARTIAL | Managed outer replay and archive cases cover typed modalities and scoped replay. Cancellation during a blocked historical artifact read and its interaction with quota or modality refusal remain open. |
+| C36R9-T15 | PASS | The outer SDK inline and notices regressions reopen the Store, replay ordered typed content, compare populated scoped snapshots before and after session/load and observe no provider traffic or readiness event until the next prompt. |
 | C36R9-T16 | PASS | The revised archive validates all seven R7 cases and the expected eligible/poisoned release state. |
 | C36R9-T17 | PARTIAL | The archive loads all seven R7 files through LocalStateStore. The full OperationStore write-and-reopen sequence across both older encodings remains open. |
 | C36R9-T18 | PARTIAL | Existing and amended R8 reducer and decoder controls preserve primary non-transfer rejection and historical reuse fencing. Full malformed marker combinations remain open. |
@@ -1897,9 +1897,9 @@ C36.5–C36.11 and A306–A324, A327–A339, A344–A356 carry forward. R9 selec
 | C36R9-T54 | UNVERIFIED | Empty and compacted native history, smaller model context and changed capabilities under controlled comparisons. |
 | C36R9-T55 | PARTIAL | Production retains full instructions and existing history bodies. Verified quality and cost trade-offs are still required for adoption. |
 | C36R9-T56 | PARTIAL | After the review fixes the unchanged archive passed 295/295 and the five candidate context series completed. Stock and exact-head evidence are tracked in STATUS. |
-| C36R9-T57 | PARTIAL | Outer ACP exercises typed prompts, fallback, Stop, reopen and cross-profile reuse in the same Operation. ACP text/MCP and local CLI provider tests separately cover explicit Finding and original selection. The two Workers, historical selection, negative send and concurrent isolation still need one shared outer scenario and CLI repetition. |
+| C36R9-T57 | PARTIAL | Disposable managed probes on e8b733d composed two staggered Workers, explicit history selection, Stop, cross-profile continuation, single fallback and reuse through outer ACP and CLI. A separate concurrent ACP branch exercised an incompatible provider, possible-send disconnect without retry and neighboring progress. Prior permission grants in the composed path remain open. |
 | C36R9-T58 | PARTIAL | Matched replay, handoff and restored-wire probes executed. Remaining system checks and exact-revision comparisons are tracked in STATUS. |
 | C36R9-T59 | PARTIAL | Managed peer evidence is distinct from real provider and Zed coverage. See native acceptance for outstanding cases. |
-| C36R9-T60 | PARTIAL | The independent integrated review reproduced half-open write loss and premature send diagnostics. Both issues have regression coverage and fixes. Independent review of the final commit remains open. |
+| C36R9-T60 | PARTIAL | Independent reviews reproduced half-open write loss, premature send diagnostics, readiness reentrancy and a throwing readiness publisher. Each has a managed regression. Independent review of the publisher fix is tracked in the engineering handoff. |
 | C36R9-T61 | UNVERIFIED | Five successful push workflows and required jobs on the final SHA. |
 | C36R9-T62 | UNVERIFIED | Final Russian handoff after integration verification. |

@@ -117,6 +117,27 @@ test('R9 ACP preserves B when load exists and resume becomes available on the ne
     [['resume','A'], ['load','A'], ['new','B'], ['prompt','B'], ['resume','B'], ['prompt','B']]);
   }));
 
+test('R9 ACP awaits the native reply when the readiness publisher throws', linux, () =>
+  withOwnedRun('R9-acp-ready-observer', async cwd => {
+    const {read, start} = await fixture(cwd, 'resume');
+    let publications = 0;
+    await using call = await start({
+      controllerReady() {
+        return () => {
+          publications++;
+          throw new Error('readiness observer failed');
+        };
+      },
+    });
+    const result = await call.running;
+    assert.equal(publications, 1);
+    assert.equal(result.dispatchCertainty, 'sent');
+    assert.equal(result.outcome.terminal, 'completed');
+    const receipt = await call.close();
+    assert.deepEqual(JSON.parse(receipt.controllerBinding), [cwd, 'A']);
+    assert.deepEqual((await read()).map(row => row.method), ['initialize', 'resume', 'set', 'prompt', 'close']);
+  }));
+
 test('R9 ACP keeps an uncertain sent prompt to one transmission', linux, () =>
   withOwnedRun('R9-acp-sent', async cwd => {
     const {read, start} = await fixture(cwd, 'disconnect-prompt');

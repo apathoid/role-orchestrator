@@ -1142,7 +1142,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         sent = true;
         const replyPending = agent.request(a.session.prompt, promptRequest);
         reportPrompt(promptReporter,invocation,'send_started',{transport:'acp',nativeSessionId:promptSessionId});
-        publishReady?.();
+        try { publishReady?.(); } catch { /* Presentation cannot interrupt the pending native turn. */ }
         const reply = await replyPending;
         const stopReason = reply?.stopReason;
         promptEnded = stopReason === 'end_turn' || stopReason === 'cancelled';

@@ -10,6 +10,7 @@ import {promisify} from 'node:util';
 import test from 'node:test';
 import {client, methods, ndJsonStream, PROTOCOL_VERSION} from '@agentclientprotocol/sdk';
 import {withOwnedRun} from '../../scripts/owned-run.mjs';
+import {readScopedOperation} from '../../src/adapters/state/operation-store.js';
 
 const cli = fileURLToPath(new URL('../../src/main/cli.js', import.meta.url));
 const peer = fileURLToPath(new URL('../fixtures/c36r9-acp-peer.js', import.meta.url));
@@ -107,7 +108,11 @@ for (const display of ['inline', 'notices']) {
       try {
         await init(second.agent);
         const beforeLoad = (await rows()).length;
+        const snapshotBeforeLoad = await readScopedOperation(join(cwd, 'state'), operationId);
+        assert.equal(snapshotBeforeLoad?.operationId, operationId);
+        assert.ok(snapshotBeforeLoad.events.length > 0);
         await second.agent.request(a.session.load, {sessionId, cwd, mcpServers: []});
+        assert.deepEqual(await readScopedOperation(join(cwd, 'state'), operationId), snapshotBeforeLoad);
         assert.equal((await rows()).length, beforeLoad, 'external replay must not invoke native peer');
         assert.equal(starts(second).length, 0);
         const replay = second.messages.filter(x => x.update.sessionUpdate === 'user_message_chunk').map(x => x.update.content);
