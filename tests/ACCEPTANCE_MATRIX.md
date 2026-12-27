@@ -1853,8 +1853,8 @@ C36.5–C36.11 and A306–A324, A327–A339, A344–A356 carry forward. R9 selec
 | C36R9-T10 | PARTIAL | Five-series context diagnostic includes resumed, fresh and fallback. Combined correction and all pressure controls remain open. |
 | C36R9-T11 | PARTIAL | Eight archive historical attachment checks and outer typed replay in both display modes pass. A colliding standalone attachment in the same reopened outer chat remains open. |
 | C36R9-T12 | PARTIAL | Archive covers typed blocks with conflicting standalone refs. Full mixed ordering and ownership constraints remain open. |
-| C36R9-T13 | PARTIAL | Replay-owner regressions cover malformed or non-owner selections. Full corruption and missing-artifact combinations remain open. |
-| C36R9-T14 | PARTIAL | Managed outer replay and archive cases cover typed modalities and scoped replay. Cancellation during a blocked historical artifact read and its interaction with quota or modality refusal remain open. |
+| C36R9-T13 | PARTIAL | Replay-owner regressions cover malformed or non-owner selections. An outer SDK probe reports an unavailable image for both missing and digest-mismatched artifacts, with the scoped Operation unchanged. The full mixed-modality corruption matrix remains open. |
+| C36R9-T14 | PARTIAL | The outer SDK regression cancels a blocked load by RPC ID, observes no further replay updates, completes an unrelated chat and reloads unchanged history. A separate probe holds the artifact read itself. The combined cancellation, quota and modality-refusal case remains open. |
 | C36R9-T15 | PASS | The outer SDK inline and notices regressions reopen the Store, replay ordered typed content, compare populated scoped snapshots before and after session/load and observe no provider traffic or readiness event until the next prompt. |
 | C36R9-T16 | PASS | The revised archive validates all seven R7 cases and the expected eligible/poisoned release state. |
 | C36R9-T17 | PARTIAL | The archive loads all seven R7 files through LocalStateStore. The full OperationStore write-and-reopen sequence across both older encodings remains open. |
@@ -1864,7 +1864,7 @@ C36.5–C36.11 and A306–A324, A327–A339, A344–A356 carry forward. R9 selec
 | C36R9-T21 | PARTIAL | Revised archive covers compatible profile changes, with and without Stop. Full profile/model selection through native UI remains separate. |
 | C36R9-T22 | PARTIAL | Managed peers and prior-run Store regressions exercise Stop and recovery. Stop during Worker with the new profile and outer replay remains open as one scenario. |
 | C36R9-T23 | PARTIAL | Existing route barriers and cwd checks. Two parallel chats reusing equal opaque native IDs remain open. |
-| C36R9-T24 | PARTIAL | Current attempt bindings and managed peer stale MCP isolation. Complete native standing grants and approval-mode downgrade coverage remains open. |
+| C36R9-T24 | PARTIAL | Current attempt bindings and managed peer stale MCP isolation. The composed managed probe selects open/allow on the first profile, then confirms safe/deny and a fresh permission request on the same native binding after Stop. Native-provider standing grants remain open. |
 | C36R9-T25 | PARTIAL | The managed peer exercises selection refusal, stale readback and model changes caused by later effort configuration. Real provider-specific settings remain separate. |
 | C36R9-T26 | PARTIAL | Core and Application Stop/deadline/late release controls. Combined cross-profile non-transfer and late contradiction across Store reopen remain open. |
 | C36R9-T27 | PARTIAL | Managed ACP tests cover resume, load and method unavailable. Full provider variation remains open. |
@@ -1897,7 +1897,7 @@ C36.5–C36.11 and A306–A324, A327–A339, A344–A356 carry forward. R9 selec
 | C36R9-T54 | UNVERIFIED | Empty and compacted native history, smaller model context and changed capabilities under controlled comparisons. |
 | C36R9-T55 | PARTIAL | Production retains full instructions and existing history bodies. Verified quality and cost trade-offs are still required for adoption. |
 | C36R9-T56 | PARTIAL | After the review fixes the unchanged archive passed 295/295 and the five candidate context series completed. Stock and exact-head evidence are tracked in STATUS. |
-| C36R9-T57 | PARTIAL | Disposable managed probes on e8b733d composed two staggered Workers, explicit history selection, Stop, cross-profile continuation, single fallback and reuse through outer ACP and CLI. A separate concurrent ACP branch exercised an incompatible provider, possible-send disconnect without retry and neighboring progress. Prior permission grants in the composed path remain open. |
+| C36R9-T57 | PARTIAL | Disposable managed probes compose two staggered Workers, explicit history selection, Stop, cross-profile continuation, single fallback and reuse through outer ACP and CLI. A concurrent ACP branch exercised an incompatible provider, possible-send disconnect without retry and neighboring progress. A separate composed ACP probe covered fresh permission selection and an outstanding permission cancelled by Stop. Combining that authority case with fallback, and full native acceptance, remains open. |
 | C36R9-T58 | PARTIAL | Matched replay, handoff and restored-wire probes executed. Remaining system checks and exact-revision comparisons are tracked in STATUS. |
 | C36R9-T59 | PARTIAL | Managed peer evidence is distinct from real provider and Zed coverage. See native acceptance for outstanding cases. |
 | C36R9-T60 | PARTIAL | Independent reviews reproduced half-open write loss, premature send diagnostics, readiness reentrancy and a throwing readiness publisher. Each has a managed regression. Independent review of the publisher fix is tracked in the engineering handoff. |

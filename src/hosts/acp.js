@@ -535,14 +535,20 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
       afterResponse.set(requestId,()=>publishSkills(client,session));
       return { sessionId: session.sessionId, configOptions: options };
     })
-    .onRequest(a.session.load, async ({ params, client,requestId }) => {
+    .onRequest(a.session.load, async ({ params, client,requestId,signal }) => {
       const { sessionId, cwd } = params;
       checkSession(cwd, params.mcpServers);
       if (closingSessions.has(sessionId)||turns.has(sessionId) || loading.has(sessionId) || changingSettings.has(sessionId)) throw invalid('Session is busy');
       const done=Promise.withResolvers();
       const abort=new AbortController();
+      const replaySignal=AbortSignal.any([signal,connection.signal,abort.signal]);
+      const checkLoad=()=>{
+        if(signal.aborted)throw new RequestError(-32800,'ACP historical delivery cancelled');
+        if(replaySignal.aborted)throw invalid('ACP session closed');
+      };
       loading.set(sessionId,{settled:done.promise,abort});
       try {
+        checkLoad();
         const file = sessionPath(sessionId);
         const present=await stat(dirname(file)).then(value=>{if(!value.isDirectory())throw invalid('Invalid session directory');return true;}).catch(error=>{if(error.code==='ENOENT')return false;if(error instanceof RequestError)throw error;throw sessionStorageError(error);});
         if(!present)legacySessions.add(sessionId);
@@ -550,6 +556,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         let session=await readSession(sessionId,present);
         const before=structuredClone(session);
         for (const request of session.requests) {
+          checkLoad();
           if (request.operationId) continue;
           const operation = await storedTurn(sessionId,request,session);
           if(operation){
@@ -559,7 +566,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         }
         session.cwd = cwd;
         let view=await settingsView(session);
-        if(connection.signal.aborted||abort.signal.aborted)throw invalid('ACP session closed');
+        checkLoad();
         const unavailable=view.controllerProfile.unavailable;
         if(unavailable&&session.controllerProfile!==undefined) {
           session.controllerProfile=undefined;
@@ -572,7 +579,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         // Discovery is advisory. Close may have arrived while resolving
         // settings or recovering membership. Do not start a new journal
         // mutation, but allow one already publishing to finish.
-        if(connection.signal.aborted||abort.signal.aborted)throw invalid('ACP session closed');
+        checkLoad();
         if(present){
           // The old object cannot overwrite an uncertain journal, but its
           // confirmed Operation membership still routes existing attempts.
@@ -580,7 +587,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             if(!sameRecord(before,session)){
               const normalized=session;
               session=await mutate(sessionId,latest=>{
-                if(abort.signal.aborted)throw invalid('ACP session closed');
+                checkLoad();
                 // Preferences are validated outside the lock. Refuse a raced
                 // preference change, but retain unrelated turns and boundaries.
                 if(latest.cwd!==before.cwd||latest.controllerProfile!==before.controllerProfile||
@@ -603,16 +610,19 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
             }
           }catch(error){
             const previous=sessions.get(sessionId);
-            if(previous)mutationUnavailable.add(previous);
+            if(previous&&!(error instanceof RequestError&&error.code===-32800))mutationUnavailable.add(previous);
             throw error;
           }
         }
-        if(connection.signal.aborted||abort.signal.aborted)throw invalid('ACP session closed');
+        checkLoad();
         sessions.set(sessionId, session);
         if(!attachmentAdmissions.has(sessionId))attachmentAdmissions.set(sessionId,new AbortController());
-        await replayHistory(session,id=>api.inspect(id),update=>sendUpdate(client,sessionId,update),mode,progressDisplay,AbortSignal.any([connection.signal,abort.signal]),replayContent);
-        if(abort.signal.aborted)throw invalid('ACP session closed');
+        await replayHistory(session,id=>api.inspect(id),async update=>{
+          if(!replaySignal.aborted)await sendUpdate(client,sessionId,update);
+        },mode,progressDisplay,replaySignal,replayContent);
+        checkLoad();
         if(changed.length)await sendUpdate(client,sessionId,acpOwnMessage('Stored settings no longer available for future prompts: '+changed.join('; '),{source:'history',recovered:true},sessionId));
+        checkLoad();
         afterResponse.set(requestId,()=>publishSkills(client,session));
         return { configOptions: options };
       } catch(error){if(!sessions.has(sessionId))legacySessions.delete(sessionId);throw error;}

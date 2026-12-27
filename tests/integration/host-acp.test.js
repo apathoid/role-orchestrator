@@ -4744,6 +4744,48 @@ for(const mode of ['close','eof'])test('C30-R9.1 L04/L07/L10 '+mode+' during his
   });
 });
 
+test('C36R9-T14 addressed load cancellation stops replay while an unrelated chat progresses',{timeout:15000},async()=>{
+  let holdReplay;
+  await sessionCloseCase('C36R9-cancel-replay',async({store,fx,send,create,load,journal,messages,remote,gate,cwd})=>{
+    const id=await create(),peer=await create();
+    assert.equal((await send(id,'history','old')).stopReason,'end_turn');
+    const before=await journal(id);
+    const saved=await store.load(before.operations[0]);
+    const updates=()=>messages.filter(message=>message.sessionId===id).length;
+    const count=updates();
+    const barrier=gate();
+    holdReplay=barrier;
+    const controller=new AbortController();
+    const pending=remote.agent.request(a.session.load,{sessionId:id,cwd,mcpServers:[]},
+      {cancellationSignal:controller.signal,stopWaitingOnCancel:false});
+    const cancelled=assert.rejects(pending,error=>error.code===-32800);
+    cancelled.catch(()=>{});
+    await barrier.entered.promise;
+    controller.abort();
+    assert.equal((await send(peer,'independent','peer')).stopReason,'end_turn');
+    barrier.release.resolve();
+    await cancelled;
+    assert.equal(updates(),count);
+    assert.deepEqual(await journal(id),before);
+    assert.deepEqual(await store.load(saved.operationId),saved);
+    assert.equal(fx.invocations.length,2);
+    await load(id);
+    assert.ok(updates()>count);
+    assert.equal(fx.invocations.length,2);
+  },{
+    wrapApi:api=>({async inspect(operationId){
+      const state=await api.inspect(operationId);
+      if(holdReplay){
+        const barrier=holdReplay;
+        holdReplay=undefined;
+        barrier.entered.resolve();
+        await barrier.release.promise;
+      }
+      return state;
+    }}),
+  });
+});
+
 test('C30-R9.1 L08 stale skill advertisement is fenced by attachment identity',{timeout:15000},async()=>{
   const old=Promise.withResolvers(),release=Promise.withResolvers(),returned=Promise.withResolvers(),advertised=Promise.withResolvers();
   let count=0;
