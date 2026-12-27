@@ -35,8 +35,19 @@ for (const transport of ['cli', 'acp']) for (const cause of ['control', 'deadlin
       const attempt = state.attempts[0];
       t.diagnostic(JSON.stringify({ reached, wire: transport === 'cli' ? sent : wire.trim().split('\n'), certainty: attempt.dispatchCertainty, effect: attempt.outcome.effect, diagnostic: attempt.outcome.diagnostics }));
       assert.ok(reached);
-      if (cause === 'control') { assert.ok(sent > 0); if (transport === 'acp') assert.equal(sent, 1); return; }
+      const starts = f.events.filter(event => event.eventName === 'controller.ready');
+      if (cause === 'control') {
+        assert.ok(sent > 0);
+        if (transport === 'acp') {
+          assert.equal(sent, 1);
+          assert.equal(starts.length, 1);
+          const dispatch = state.events.find(event => event.kind === 'attempt.dispatched');
+          assert.equal(starts[0].eventId, 'controller.ready:' + dispatch.eventId);
+        }
+        return;
+      }
       assert.equal(sent, 0);
+      assert.equal(starts.length, 0);
       assert.equal(attempt.dispatchCertainty, 'not_sent');
       assert.equal(attempt.outcome.effect, 'none');
       assert.equal(attempt.outcome.diagnostics[0]?.code, cause === 'deadline' ? 'DEADLINE_EXCEEDED' : 'REVOKED');

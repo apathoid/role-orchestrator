@@ -1877,7 +1877,7 @@ C36.5–C36.11 and A306–A324, A327–A339, A344–A356 carry forward. R9 selec
 | C36R9-T34 | PARTIAL | Five-series diagnostic and managed peer show resulting native method and prompt counts. Full independent concurrency and process cleanup cross-product remains open. |
 | C36R9-T35 | PARTIAL | Managed peer confirms final preparation and readiness agree for new, resumed, load and fallback. Full presentation cross-transport scenario remains open. |
 | C36R9-T36 | PARTIAL | Coordinator prepares once from acknowledged dispatch. Complete late Worker result interleaving across native configuration remains open. |
-| C36R9-T37 | PARTIAL | Managed peer covers preparation exceptions, final refusal, Stop across setup stages and no send diagnostic for a deadline at the legacy callback. Full multi-boundary cancellation combinations remain open. |
+| C36R9-T37 | PARTIAL | Managed SDK and peer cover preparation exceptions, Stop across setup stages, refusal at the legacy callback and revocation, deadline and cancellation during readiness validation. The readiness cases assert the exact reason, no publication, no prompt and native close. Full multi-boundary cancellation combinations remain open. |
 | C36R9-T38 | PARTIAL | Stock wrappers exercise discovery-only preparation. Full extension and CLI combination remains open. |
 | C36R9-T39 | PARTIAL | Outer ACP inline and notices exercise correlated startup for fresh, fallback and resumed prompts. Native load startup through the same presentation path remains open. |
 | C36R9-T40 | PARTIAL | The subprocess CLI backed by ACP shows compact new and detailed resumed lines on stderr and JSON on stdout, including a Unicode profile alias and distinct model. The same ACP backend under a color TTY remains open. |

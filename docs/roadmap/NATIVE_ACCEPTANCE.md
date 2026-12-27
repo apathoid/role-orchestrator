@@ -8,6 +8,8 @@ Disposable Codex ACP 2.18.0 and OpenCode 2.6.7 probes on an intermediate worktre
 
 On the post-review candidate, a fresh Codex ACP 2.18.0 probe returned nine exact persisted assessments across three disposable Operations (exit 0) using configured Sol and Astra selectors and an external SDK client. Each Operation retained one confirmed binding. The scenarios were ordinary continuation, addressed Stop, and Stop followed by restarting RO and loading the external chat. The trace confirmed an acknowledged close after cancellation, followed by resume and one follow-up prompt. The probe did not vary effort or measure provider usage.
 
+The same probe on OpenCode 2.6.7 returned nine exact persisted assessments and one binding per Operation (exit 0). Both configured profiles used `opencode/hy4-flash-free`. These post-review probes predate the final readiness admission correction. Cross-model OpenCode, effort, usage, compaction and Zed remain open.
+
 ## C36-R7 Controller continuity
 
 The installed ACP SDK 2.12.1 test peer and real LocalStateStore exercise Stop, an acknowledged dispatch expired before ProviderPort invoke, reopen and the subsequent resume, load or method-unavailable fallback. The peer sees two prompts, with the skipped and follow-up inputs each delivered once on the second prompt. The stopped literal is absent from it.

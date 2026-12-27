@@ -264,6 +264,30 @@ test('R9 ACP replaces a disconnected process after receiving native release evid
     }
   }));
 
+for (const refusal of ['REVOKED', 'DEADLINE_EXCEEDED', 'CANCELLED']) {
+  test('R9 ACP checks admission after readiness validation: ' + refusal, linux, () =>
+    withOwnedRun('R9-acp-ready-admission', async cwd => {
+      const {read, start} = await fixture(cwd, 'resume');
+      let ready = false;
+      let published = false;
+      await using call = await start({
+        dispatchRefusal: () => ready ? refusal : undefined,
+        controllerReady() {
+          ready = true;
+          return () => { published = true; };
+        },
+      });
+      const result = await call.running;
+      assert.ok(ready);
+      assert.equal(result.dispatchCertainty, 'not_sent');
+      assert.equal(result.outcome.effect, 'none');
+      assert.equal(result.outcome.diagnostics[0]?.code, refusal);
+      assert.equal(published, false);
+      await call.close();
+      assert.deepEqual((await read()).map(row => row.method), ['initialize', 'resume', 'set', 'close']);
+    }));
+}
+
 test('R9 ACP keeps the original deadline at the final dispatch boundary', linux, () =>
   withOwnedRun('R9-acp-deadline', async cwd => {
     const diagnostics = [];

@@ -1133,13 +1133,16 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         const refusal = dispatchRefusal();
         if (refusal) return refusedDispatch(refusal);
         connection.signal.throwIfAborted();
-        if (invocation.kind === 'controller') invocation.controllerReady?.(nativeSession);
-        signal.throwIfAborted();
+        const publishReady = invocation.kind === 'controller' ? invocation.controllerReady?.(nativeSession) : undefined;
+        const finalRefusal = dispatchRefusal();
+        if (finalRefusal) return refusedDispatch(finalRefusal);
+        connection.signal.throwIfAborted();
         const sendStarted=performance.now();
         active = true;
         sent = true;
         const replyPending = agent.request(a.session.prompt, promptRequest);
         reportPrompt(promptReporter,invocation,'send_started',{transport:'acp',nativeSessionId:promptSessionId});
+        publishReady?.();
         const reply = await replyPending;
         const stopReason = reply?.stopReason;
         promptEnded = stopReason === 'end_turn' || stopReason === 'cancelled';

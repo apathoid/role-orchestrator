@@ -2182,16 +2182,18 @@ export function createOrchestrator(deps) {
             const dispatch = dispatched.events.at(-1);
             if (!dispatch || dispatch.kind !== 'attempt.dispatched' || dispatch.attemptId !== attemptId) return;
             const diagnostic = {
-              schemaVersion: /** @type {const} */ (1), eventId: ids.newId(), receivedAt: clock.now(),
+              schemaVersion: /** @type {const} */ (1), eventId: 'controller.ready:' + dispatch.eventId, receivedAt: clock.now(),
               sequence: dispatched.revision, level: /** @type {const} */ ('info'), component: 'application',
               eventName: 'controller.ready', reasonCode: 'DISPATCH_STARTED', operationId: dispatched.operationId,
               attemptId, actionId: attemptId, details: {nativeSession},
             };
-            if (deps.committedDiagnostic) {
-              try {
-                deps.committedDiagnostic(diagnostic, [], () => ({...executionFact(dispatched, dispatch), kind: 'controller.ready'}));
-              } catch { /* Presentation is independent of dispatch. */ }
-            } else emitDiagnostic(diagnostics, diagnostic);
+            return () => {
+              if (deps.committedDiagnostic) {
+                try {
+                  deps.committedDiagnostic(diagnostic, [], () => ({...executionFact(dispatched, dispatch), kind: 'controller.ready'}));
+                } catch { /* Presentation is independent of dispatch. */ }
+              } else emitDiagnostic(diagnostics, diagnostic);
+            };
           }
           const deferred = !handoff && executor.defersControllerContext === true;
           if (handoff) {
@@ -2384,9 +2386,12 @@ export function createOrchestrator(deps) {
           if (remaining <= 0) throw new OrchestrationError('DEADLINE_EXCEEDED', 'Invocation deadline elapsed');
           request.timeoutMs = Math.ceil(remaining);
         }
-        if (!handoff && !deferred) controllerReady('unsupported');
+        const publishReady = !handoff && !deferred ? controllerReady('unsupported') : undefined;
+        requireActiveInvocation();
         mayHaveSent = true;
-        return executor.invoke(owned, request, observeItem, reportActivity);
+        const response = executor.invoke(owned, request, observeItem, reportActivity);
+        publishReady?.();
+        return response;
         })().then(acceptReply)) };
       });
       const reply = await invocation.response;
