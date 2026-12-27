@@ -12,7 +12,7 @@ import { reportPrompt } from '../prompt-diagnostics.js';
 import { parseDecisionText, renderInvocationPrompt } from '../invocation-prompt.js';
 import { attachmentBlocks, configureReasoning, configureSession, modelOption, supportsBinding, boundOption, configureBoundOption, thoughtOption } from './input.js';
 
-/** @import {ClientConnection, ClientRequestParamsByMethod, ClientRequestResponsesByMethod, InitializeResponse, NewSessionResponse, SessionUpdate, ToolCallUpdate} from '@agentclientprotocol/sdk' */
+/** @import {ClientConnection, ClientRequestParamsByMethod, ClientRequestResponsesByMethod, InitializeResponse, NewSessionRequest, NewSessionResponse, SessionUpdate, Stream, ToolCallUpdate} from '@agentclientprotocol/sdk' */
 /** @import {Invocation, Profile, ProviderPort, ProviderResult, ProviderSession} from '../../core/ports.js' */
 /** @import {Outcome, ReasonCode} from '../../core/contracts.js' */
 /** @import {ResolveAttachment} from './input.js' */
@@ -81,7 +81,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         'permissions.interactive': { support: 'supported', source: 'configured', detail: 'Requires a bound Host permission broker.' },
         'context.retrieval': { support: mcpEnabled ? 'unknown' : 'unsupported', source: 'configured',
           detail: mcpEnabled ? 'Requires ACP HTTP MCP negotiation.' : 'No MCP bridge is configured.' },
-        'session.resume': { support: 'unknown', source: 'configured', detail: 'Requires negotiated Controller resume and close support.' },
+        'session.resume': { support: 'unknown', source: 'configured', detail: 'Requires Controller resume or load support and confirmed close.' },
         'attempt.status': { support: 'unsupported', source: 'configured' },
         cancel: { support: 'supported', source: 'configured' },
       } };
@@ -137,10 +137,11 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     },
   };
 
-  /** @param {Invocation} invocation @param {AbortSignal} signal @param {Parameters<ProviderPort['invoke']>[2]} observe @param {Parameters<ProviderPort['invoke']>[3]} activity @param {(cleanup: Promise<unknown>) => void} registerCleanup @param {(result: ProviderResult) => void} complete @param {(binding:string) => void} saveBinding */
-  async function run(invocation, signal, observe, activity, registerCleanup, complete, saveBinding) {
+  /** @param {Invocation} invocation @param {AbortSignal} signal @param {Parameters<ProviderPort['invoke']>[2]} observe @param {Parameters<ProviderPort['invoke']>[3]} activity @param {(cleanup: Promise<unknown>) => void} registerCleanup @param {(result: ProviderResult) => void} complete @param {(binding:string) => void} saveBinding
+   * @param {{excludedSession: string, refs: Outcome['outputRefs']}} [replacement] @returns {Promise<ProviderResult>} */
+  async function run(invocation, signal, observe, activity, registerCleanup, complete, saveBinding, replacement) {
     const cwd = resolve(defaultCwd, invocation.workspaceContext?.cwd ?? '.');
-    const previousBinding = invocation.kind === 'controller' ? invocation.controllerBinding : undefined;
+    const previousBinding = !replacement && invocation.kind === 'controller' ? invocation.controllerBinding : undefined;
     const previousSession = readBinding(previousBinding, cwd);
     let sessionRequestStarted = false;
     function preserveUntouchedBinding() {
@@ -149,7 +150,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       }
     }
     const dispatchRefusal = () => invocation.dispatchRefusal?.() ??
-      ((signal.aborted || (!invocation.dispatchRefusal && invocation.isActive?.() === false)) ? 'CANCELLED' : undefined);
+      (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' :
+        (signal.aborted || invocation.isActive?.() === false) ? 'CANCELLED' : undefined);
     /** @param {NonNullable<ReturnType<typeof dispatchRefusal>>} reason */
     const refusedDispatch = reason => resultFor(invocation, reason, reason === 'CANCELLED' ? 'cancelled' : 'failed');
     if (signal.aborted) {
@@ -158,9 +160,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     }
     const required = invocation.requiredCapabilities ?? [];
     const { client, methods, ndJsonStream, PROTOCOL_VERSION, RequestError, MessageTooLargeError, CreateElicitationRequest, CreateElicitationResponse } = await import('@agentclientprotocol/sdk');
-    if (signal.aborted) {
+    const initialRefusal = dispatchRefusal();
+    if (initialRefusal) {
       preserveUntouchedBinding();
-      return refusedDispatch(dispatchRefusal() ?? 'CANCELLED');
+      return refusedDispatch(initialRefusal);
     }
     const supported = new Set(['input.text', 'output.decision', 'cancel']);
     if (resolveAttachment||orderedContent) supported.add('input.image');
@@ -233,6 +236,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     let sessionId;
     let closeConfirmed = false;
     let resumable = false;
+    /** @type {string | undefined} */
+    let safeReplacement;
     /** @type {'resume'|'load'|undefined} */
     let restoredBy;
     /** @type {NewSessionResponse | undefined} */
@@ -351,7 +356,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     let omittedCompactionUpdates = 0;
     let incompleteCompactionTracking = false;
     /** @type {Outcome['outputRefs']} */
-    const refs = [];
+    const refs = replacement?.refs ?? [];
     const permissionStop = new AbortController();
     const toolSignal = AbortSignal.any([signal, permissionStop.signal]);
 
@@ -639,7 +644,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       if (!owner.pipes) return resultFor(invocation, 'PROVIDER_START_FAILED');
       const app = client()
         .onNotification(m.session.update, ({ params }) => {
-          if (params.sessionId !== sessionId) return;
+          if (!sessionId || params.sessionId !== sessionId) return;
           if (session && params.update.sessionUpdate === 'config_option_update') {
             session.configOptions = params.update.configOptions;
           } else if (session && !active && params.update.sessionUpdate === 'current_mode_update') {
@@ -726,17 +731,51 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       }
       // Native receive framing belongs to the pinned SDK. Independent RO
       // history, result and tool identity capture bounds do not limit it.
-      connection = app.connect(ndJsonStream(Writable.toWeb(owner.pipes.stdin), Readable.toWeb(owner.pipes.stdout)));
+      const stream = ndJsonStream(Writable.toWeb(owner.pipes.stdin), Readable.toWeb(owner.pipes.stdout));
+      /** @typedef {{sessionId:string, requestId?:string|number|null, unrelatedResource?:boolean}} PendingClose */
+      /** @type {PendingClose | undefined} */
+      let pendingClose;
+      // The SDK normalizes every -32002 close response to success. Preserve
+      // scope for the one in-flight close before the SDK normalizes it.
+      /** @typedef {Stream extends {readable:ReadableStream<infer Message>} ? Message : never} WireMessage */
+      /** @type {TransformStream<WireMessage, WireMessage>} */
+      const incoming = new TransformStream({transform(message, controller) {
+        if (pendingClose && pendingClose.requestId !== undefined && 'error' in message &&
+          message.id === pendingClose.requestId && message.error.code === -32002) {
+          pendingClose.unrelatedResource = !identifiesSession(message.error, pendingClose.sessionId);
+        }
+        controller.enqueue(message);
+      }});
+      // Forward backpressure and failures to SDK request handling.
+      const outgoing = stream && new WritableStream({
+        async write(/** @type {WireMessage} */ message) {
+          if (pendingClose && 'method' in message && message.method === a.session.close && 'id' in message) {
+            pendingClose.requestId = message.id;
+          }
+          const writer = stream.writable.getWriter();
+          try { await writer.write(message); }
+          finally { writer.releaseLock(); }
+        },
+        close: () => stream.writable.close(),
+        abort: reason => stream.writable.abort(reason),
+      });
+      // In-process ACP fixtures can supply a direct connection without a wire.
+      connection = app.connect(stream && outgoing ? {writable: outgoing, readable: stream.readable.pipeThrough(incoming)} : stream);
       const agent = connection.agent;
       /** @type {InitializeResponse} */
       const initialized = await agent.request(a.initialize, {
-        protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: fsCapabilities, terminal, session:{compaction:{}},
+        protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: fsCapabilities, terminal,
+          session:{compaction:{}, ...(explicit.some(item => item.binding?.optionType === 'boolean') && {
+            configOptions: {boolean: {}},
+          })},
           ...(form && { elicitation: { form: {} } }),
           ...(extensions && (extensions.requests.length || extensions.notifications.length) && {
             _meta: { roleOrchestratorExtensions: extensions },
           }),
         },
       }, { cancellationSignal: signal, stopWaitingOnCancel: true });
+      const setupRefusal = dispatchRefusal();
+      if (setupRefusal) return refusedDispatch(setupRefusal);
       if (initialized.protocolVersion !== PROTOCOL_VERSION) return resultFor(invocation, 'PROTOCOL_ERROR');
       const sessionCapabilities = initialized.agentCapabilities?.sessionCapabilities;
       /** @type {('resume'|'load')[]} */
@@ -745,8 +784,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         if (sessionCapabilities.resume) restorationMethods.push('resume');
         if (initialized.agentCapabilities?.loadSession === true) restorationMethods.push('load');
       }
-      resumable = restorationMethods.length > 0;
-      const restore = resumable ? previousSession : undefined;
+      const restore = restorationMethods.length ? previousSession : undefined;
       /** @type {{requestId:string,ref:string,reason:string}[]} */ const omittedContent=[];
       /** @type {{requestId:string,startBlock:number,count:number,literalText:boolean,refs:{ref:string,block:number}[]}[]} */ const deliveredTurns=[];
       /** @type {{ref:string,block:number}[]} */ const deliveredAttachments=[];
@@ -776,73 +814,104 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // Unsupported optional MCP falls back to the same intent via native text.
       const controllerDelivery = invocation.kind === 'controller' && configuration.controllerIntent
         ? (configuration.controllerIntent === 'prefer_mcp' && httpMcp ? 'intent_mcp' : 'intent_text') : undefined;
-      if (httpMcp && (invocation.contextAccess || invocation.evidenceAccess || invocation.publishFindings || invocation.externalTools || controllerDelivery === 'intent_mcp')) {
-        // This adapter opens exactly one native session and accepts updates only
-        // from that session; its tool-call IDs have invocation-local scope.
-        mcp = await startMcpBridge({ ...invocation, controllerDelivery, signal, nativeToolCallIdsScoped:true,
-          callsActive:() => active });
+      const needsBridge = httpMcp && Boolean(invocation.contextAccess || invocation.evidenceAccess ||
+        invocation.publishFindings || invocation.externalTools || controllerDelivery === 'intent_mcp');
+      async function openBridge() {
+        if (!needsBridge) return;
+        // Give each negotiated session a separate endpoint and discovery state.
+        mcp = await startMcpBridge({ ...invocation, controllerDelivery, signal, nativeToolCallIdsScoped: true,
+          callsActive: () => active });
       }
-      signal.throwIfAborted();
-      if (required.includes('tools.bridge') && !clientToolBridge && !mcp?.hasExternalTools) {
-        const ref = publish({ ref: 'acp-mcp-tools-unavailable', sourceId: invocation.attemptId, kind: 'host_transport',
-          completeness: 'complete', value: { reason: 'No external tools are available through the negotiated bridge.' } });
-        const refused = resultFor(invocation, 'CAPABILITY_UNAVAILABLE');
-        refused.outcome.diagnostics[0].ref = ref;
-        return refused;
+      function retireBridge() {
+        mcp?.close();
+        mcp = undefined;
       }
-      const sessionInput = {cwd, mcpServers: mcp
-        ? [{ type: /** @type {const} */ ('http'), name: bridgeName, url: mcp.url, headers: [] }] : []};
+      /** @returns {NewSessionRequest} */
+      const sessionInput = () => ({cwd, mcpServers: mcp
+        ? [{type: 'http', name: bridgeName, url: mcp.url, headers: []}] : []});
       const setup = { cancellationSignal: signal, stopWaitingOnCancel: true };
-      if (restore) {
-        // ACP load replays history before its response. Keep sessionId unset
-        // through restoration and gate bridge calls until the current prompt.
-        for (const method of restorationMethods) {
-          const refusal = dispatchRefusal();
-          if (refusal) return refusedDispatch(refusal);
-          try {
-            sessionRequestStarted = true;
-            const restored = /** @type {Omit<NewSessionResponse, 'sessionId'> | undefined} */ (
-              /** @type {unknown} */ (await agent.request(a.session[method], {...sessionInput,sessionId:restore}, setup)));
-            session = {...restored,sessionId:restore};
-            restoredBy = method;
-            break;
-          } catch (error) {
-            if (signal.aborted || connection.signal.aborted || !(error instanceof RequestError)) throw error;
-            if (error.code !== -32601) {
-              const ref = publish({ref:'acp-controller-continuity',kind:'host_transport',sourceId:invocation.attemptId,
-                completeness:'complete',value:{status:'unavailable',reason:method+'_rejected'}});
-              const refused = resultFor(invocation,'PROVIDER_START_FAILED');
-              refused.outcome.diagnostics[0].ref = ref;
-              return refused;
-            }
-          }
-        }
-        if (!restoredBy) {
-          resumable = false;
-          publish({ref:'acp-controller-continuity',kind:'host_transport',sourceId:invocation.attemptId,
-            completeness:'complete',value:{status:'fresh',reason:'method_unavailable'}});
+      // Configuration helpers can perform multiple RPCs. Recheck admission
+      // between awaits, including between a legacy mode change and model set.
+      function checkSetup() {
+        if (dispatchRefusal()) throw new Error('ACP setup admission closed');
+        connection?.signal.throwIfAborted();
+      }
+      /** @param {string} id */
+      async function closeNative(id) {
+        if (!sessionCapabilities?.close || connection?.signal.aborted) return false;
+        /** @type {PendingClose} */
+        const close = {sessionId: id};
+        pendingClose = close;
+        try {
+          await agent.request(a.session.close, {sessionId: id},
+            {cancellationSignal: AbortSignal.timeout(closeGraceMs), stopWaitingOnCancel: true});
+          return close.unrelatedResource !== true;
+        } catch {
+          return false;
+        } finally {
+          pendingClose = undefined;
         }
       }
-      if (!session) {
-        const refusal = dispatchRefusal();
-        if (refusal) return refusedDispatch(refusal);
-        sessionRequestStarted = true;
-        session = await agent.request(a.session.new, sessionInput, setup);
+      /** @param {{data?:unknown}} error @param {string} id */
+      function identifiesSession(error, id) {
+        const data = error.data;
+        return Boolean(data && typeof data === 'object' && 'sessionId' in data && data.sessionId === id && !('uri' in data));
       }
-      if (typeof session?.sessionId !== 'string' || !session.sessionId.trim()) return resultFor(invocation, 'PROTOCOL_ERROR');
-      sessionId = session.sessionId;
-      try {
-        const sessionRefusal = dispatchRefusal();
-        if (sessionRefusal) return refusedDispatch(sessionRefusal);
+      /** @param {unknown} error */
+      function requestRefusal(error) {
+        if (!(error instanceof RequestError)) return;
+        if (error.code === -32000) return /** @type {const} */ ('PERMISSION_DENIED');
+        if (error.code === -32800) return /** @type {const} */ ('CANCELLED');
+      }
+      /** @param {string} method @param {string} reason @param {string} isolation */
+      function continuity(method, reason, isolation) {
+        return publish({ref:'acp-controller-continuity-' + method,kind:'host_transport',sourceId:invocation.attemptId,
+          completeness:'complete',value:{method,reason,isolation}});
+      }
+      /** @param {string | undefined} ref */
+      function restorationFailure(ref) {
+        const failed = resultFor(invocation, 'PROVIDER_START_FAILED');
+        failed.outcome.diagnostics[0].ref = ref;
+        return failed;
+      }
+      /** @param {string} id */
+      async function abandon(id) {
+        // No native update or old endpoint can become live under the next
+        // session. A failed close still forbids opening a replacement.
+        retireBridge();
+        sessionId = undefined;
+        session = undefined;
+        observedMode = undefined;
+        return closeNative(id);
+      }
+
+      let replaceConfiguration = false;
+      /** @param {NewSessionResponse} session */
+      async function confirmConfiguration(session) {
+        checkSetup();
         const model = invocation.profile.model;
         const initialMode=session.modes?.currentModeId;
         if(legacy&&mode!==initialMode&&!session.modes?.availableModes.some(item=>item.id===mode))return settingFailure(legacy.kind,'native_mode_unavailable');
         let rejectedMode=false;
-        const configured = await configureSession(agent, a.session, session, model, typeof mode === 'string' ? mode : undefined, signal,error=>{
-          rejectedMode=Boolean(legacy&&!signal.aborted&&error instanceof RequestError&&!connection?.signal.aborted);return rejectedMode;
-        });
-        if(legacy&&rejectedMode)return settingFailure(legacy.kind,'native_request_rejected');
+        let configured;
+        try {
+          configured = await configureSession(agent, a.session, session, model, typeof mode === 'string' ? mode : undefined, signal, error => {
+            rejectedMode = Boolean(legacy && !requestRefusal(error) && error instanceof RequestError && !connection?.signal.aborted);
+            return rejectedMode;
+          }, checkSetup);
+          checkSetup();
+        } catch (error) {
+          checkSetup();
+          if (error instanceof RequestError && error.code !== -32601 && identifiesSession(error, session.sessionId) && !requestRefusal(error)) {
+            replaceConfiguration = mode === undefined;
+            return resultFor(invocation, 'CAPABILITY_UNAVAILABLE');
+          }
+          throw error;
+        }
+        if (legacy && rejectedMode) return settingFailure(legacy.kind, 'native_request_rejected');
         if (!configured || modelOption(session.configOptions)?.currentValue !== model) {
+          replaceConfiguration = !configured && (mode === undefined || mode === initialMode ||
+            session.modes?.availableModes.some(item => item.id === mode) === true);
           return resultFor(invocation, 'CAPABILITY_UNAVAILABLE');
         }
         for(const item of explicit) {
@@ -856,9 +925,12 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           if(bound.type==='select'&&(typeof item.value!=='string'||!bound.options.flatMap(option=>'options' in option?option.options:[option]).some(option=>option.value===item.value)))return settingFailure(item.kind,'native_option_unavailable');
           if(bound.type==='boolean'&&typeof item.value!=='boolean')return settingFailure(item.kind,'native_value_type');
           try {
-            if(!await configureBoundOption(agent,a.session,session,item.binding,item.value,signal))return settingFailure(item.kind,'native_value_not_confirmed');
+            const confirmed = await configureBoundOption(agent,a.session,session,item.binding,item.value,signal);
+            checkSetup();
+            if(!confirmed)return settingFailure(item.kind,'native_value_not_confirmed');
           } catch(error) {
-            if(signal.aborted||!(error instanceof RequestError)||connection.signal.aborted)throw error;
+            checkSetup();
+            if(!(error instanceof RequestError)||requestRefusal(error))throw error;
             return settingFailure(item.kind,'native_request_rejected');
           }
         }
@@ -867,9 +939,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         let configuredEffort = false;
         try {
           configuredEffort = legacy?.kind==='reasoningEffort' || await configureReasoning(agent, a.session, session, invocation.reasoning, signal, bindings.reasoningEffort);
+          checkSetup();
         } catch (error) {
-          if (signal.aborted) throw error;
-          if (invocation.reasoning?.mode === 'selectable' && error instanceof RequestError && !connection.signal.aborted) {
+          checkSetup();
+          if (invocation.reasoning?.mode === 'selectable' && error instanceof RequestError && !requestRefusal(error)) {
             return {...resultFor(invocation, 'CAPABILITY_UNAVAILABLE'),
               reasoningUnavailable: /** @type {const} */ ('session_option_rejected')};
           }
@@ -890,9 +963,19 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             kind:'host_transport',completeness:'complete',value:{reason:'model_selection_not_confirmed',profileId:invocation.profile.profileId}});
           return failure;
         }
+        if (mode !== undefined && observedMode !== undefined && observedMode !== mode) {
+          return legacy ? settingFailure(legacy.kind, 'native_mode_changed') : resultFor(invocation, 'CAPABILITY_UNAVAILABLE');
+        }
+        if (restoredBy && mode !== undefined && mode !== initialMode && observedMode !== mode) {
+          // A submitted mode change establishes no readback for retained
+          // approval authority. A fresh session still has the native legacy ACK.
+          replaceConfiguration = true;
+          return resultFor(invocation, 'CAPABILITY_UNAVAILABLE');
+        }
         for(const item of explicit) {
           if(item.binding?.kind==='configOption'&&boundOption(session,item.binding)?.currentValue!==item.value)return settingFailure(item.kind,'native_value_changed');
-          if(item.binding?.kind==='sessionMode'&&observedMode!==undefined&&observedMode!==item.value)return settingFailure(item.kind,'native_mode_changed');
+        }
+        for(const item of explicit) {
           if(item.kind!=='reasoningEffort')publish({ref:'acp-setting-'+item.kind,kind:'host_transport',sourceId:invocation.attemptId,completeness:'complete',value:{kind:item.kind,
             option:item.kind==='collaborationMode'?invocation.collaborationMode?.id:invocation.approvalMode?.id,
             status:item.binding?.kind==='sessionMode'?(observedMode===item.value||initialMode===item.value?'mode_confirmed':'mode_submitted'):'config_option_confirmed'}});
@@ -904,6 +987,108 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
               // The nativeValue stays in the trusted route, never the model context.
             }});
         }
+      }
+
+      await openBridge();
+      try {
+        checkSetup();
+        if (required.includes('tools.bridge') && !clientToolBridge && !mcp?.hasExternalTools) {
+          const ref = publish({ref:'acp-mcp-tools-unavailable', sourceId:invocation.attemptId, kind:'host_transport',
+            completeness:'complete', value:{reason:'No external tools are available through the negotiated bridge.'}});
+          const refused = resultFor(invocation, 'CAPABILITY_UNAVAILABLE');
+          refused.outcome.diagnostics[0].ref = ref;
+          return refused;
+        }
+        const unavailableMethods = new Set();
+        if (restore) {
+          // Keep session identity unset until the response so historical load
+          // notifications and old permission requests cannot reach live state.
+          for (const method of restorationMethods) {
+            checkSetup();
+            try {
+              sessionRequestStarted = true;
+              const restored = /** @type {Omit<NewSessionResponse, 'sessionId'> | undefined} */ (
+                /** @type {unknown} */ (await agent.request(a.session[method], {...sessionInput(),sessionId:restore}, setup)));
+              session = {...restored,sessionId:restore};
+              sessionId = restore;
+              restoredBy = method;
+              break;
+            } catch (error) {
+              // A correlated response can arrive just before EOF. Only
+              // that response, never EOF itself, can establish release.
+              if (dispatchRefusal() || !(error instanceof RequestError) || error === connection.signal.reason) throw error;
+              const refused = requestRefusal(error);
+              if (refused) {
+                const result = refusedDispatch(refused);
+                result.outcome.diagnostics[0].ref = continuity(method, refused === 'CANCELLED' ? 'cancelled' : 'authorization_required', 'not_established');
+                return result;
+              }
+              if (error.code === -32601) {
+                unavailableMethods.add(method);
+                continuity(method, 'method_unavailable', 'method_not_run');
+                retireBridge();
+                await openBridge();
+                continue;
+              }
+              if (!identifiesSession(error, restore)) {
+                // A bare resource error can refer to a file, a busy session
+                // or another resource. An unscoped refusal can be global.
+                return restorationFailure(continuity(method, 'restoration_rejected', 'not_established'));
+              }
+              const missing = error.code === -32002;
+              const detached = missing || await abandon(restore);
+              const ref = continuity(method, missing ? 'session_missing' : 'restoration_rejected',
+                missing ? 'session_inactive' : detached ? 'close_confirmed' : 'close_unconfirmed');
+              if (!detached) {
+                checkSetup();
+                return restorationFailure(ref);
+              }
+              safeReplacement = restore;
+              retireBridge();
+              checkSetup();
+              await openBridge();
+              break;
+            }
+          }
+        }
+
+        if (session) {
+          const failure = await confirmConfiguration(session);
+          checkSetup();
+          if (failure) {
+            if (!replaceConfiguration || !restoredBy || !restore) return failure;
+            const detached = await abandon(restore);
+            const ref = continuity(restoredBy, 'restored_configuration_unavailable', detached ? 'close_confirmed' : 'close_unconfirmed');
+            if (!detached) {
+              checkSetup();
+              return restorationFailure(ref);
+            }
+            safeReplacement = restore;
+            restoredBy = undefined;
+            checkSetup();
+            await openBridge();
+          }
+        }
+        if (!session) {
+          checkSetup();
+          const excludedSession = safeReplacement ?? replacement?.excludedSession;
+          // Sending new consumes the sole fallback. If its effect is unknown,
+          // never issue a second new in this Invocation.
+          safeReplacement = undefined;
+          sessionRequestStarted = true;
+          const created = await agent.request(a.session.new, sessionInput(), setup);
+          const id = created?.sessionId;
+          if (typeof id !== 'string' || !id.trim() || id === excludedSession) return resultFor(invocation, 'PROTOCOL_ERROR');
+          sessionId = id;
+          session = created;
+          const failure = await confirmConfiguration(created);
+          checkSetup();
+          if (failure) return failure;
+        }
+        if (!sessionId) return resultFor(invocation, 'PROTOCOL_ERROR');
+        const promptSessionId = sessionId;
+        resumable = restorationMethods.some(method => !unavailableMethods.has(method));
+        const nativeSession = restoredBy ? 'resumed' : 'new';
         const preparationStarted=performance.now();
         /** @type {Record<string,number>} */
         let componentSizes={};
@@ -911,7 +1096,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         // ordered user text. Keep its original identity in orchestration JSON.
         const literal=new Map(deliveredTurns.filter(turn=>turn.literalText).map(turn=>[turn.requestId,turn]));
         const discovery = mcp?.toolsDiscovered() ? mcp.catalogToolName : undefined;
-        const preparedContext = invocation.prepareContext?.(discovery) ?? invocation.context;
+        const preparedContext = (invocation.kind === 'controller'
+          ? invocation.prepareContext?.(discovery, nativeSession) : invocation.prepareContext?.(discovery)) ?? invocation.context;
         const initial=preparedContext.find(item=>item.provenance?.kind==='user'&&item.receivedSequence?.revision===0&&item.receivedSequence.index===0);
         const objective=initial&&literal.has(initial.ref)?'Original user objective is in native ordered turn '+initial.ref:invocation.objective;
         const context=preparedContext.map(item=>{
@@ -937,16 +1123,27 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         // The SDK maxMessageBytes bounds reception, not outbound writes.
         // Decoded acceptance/projection limits are not a provider frame limit.
         // Send the assembled prompt through the actual native transport.
-        const sendStarted=performance.now();
-        reportPrompt(promptReporter,invocation,'send_attempted',{transport:'acp',nativeSessionId:sessionId});
+        /** @type {import('@agentclientprotocol/sdk').PromptRequest} */
+        const promptRequest = {sessionId: promptSessionId, prompt: [{type: 'text', text: prompt}, ...blocks]};
+        const beforeSend = dispatchRefusal();
+        if (beforeSend) return refusedDispatch(beforeSend);
+        // Preserve the synchronous observer boundary used by embedded clients.
+        // The built-in reporter records the actual SDK call separately.
+        reportPrompt(promptReporter,invocation,'send_attempted',{transport:'acp',nativeSessionId:promptSessionId,boundary:'pre_admission'});
         const refusal = dispatchRefusal();
         if (refusal) return refusedDispatch(refusal);
+        connection.signal.throwIfAborted();
+        if (invocation.kind === 'controller') invocation.controllerReady?.(nativeSession);
+        signal.throwIfAborted();
+        const sendStarted=performance.now();
         active = true;
         sent = true;
-        const reply = await agent.request(a.session.prompt, { sessionId, prompt: [{ type: 'text', text: prompt }, ...blocks] });
+        const replyPending = agent.request(a.session.prompt, promptRequest);
+        reportPrompt(promptReporter,invocation,'send_started',{transport:'acp',nativeSessionId:promptSessionId});
+        const reply = await replyPending;
         const stopReason = reply?.stopReason;
         promptEnded = stopReason === 'end_turn' || stopReason === 'cancelled';
-        reportPrompt(promptReporter,invocation,'reply',{transport:'acp',nativeSessionId:sessionId,
+        reportPrompt(promptReporter,invocation,'reply',{transport:'acp',nativeSessionId:promptSessionId,
           elapsedMs:performance.now()-sendStarted,stopReason:stopReason??null,observedToolCount:tools.size});
         clearTimeout(cancelDeadline);
         active = false;
@@ -1011,7 +1208,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             bridgeDiscovery:mcp ? (mcp.toolsDiscovered() ? 'list_observed' : 'unconfirmed') : 'unavailable'}});
         reportCaptureCoverage();
         const lostHistory = omittedEvents + evictedUpdates + uncapturedPayloads + omittedDescriptors + omittedCompactionUpdates;
-        const stopRef=publish({ ref: 'acp-stop', sourceId: sessionId, kind: 'provider_report', completeness: 'complete',
+        const stopRef=publish({ ref: 'acp-stop', sourceId: promptSessionId, kind: 'provider_report', completeness: 'complete',
           value: { stopReason: stopReason ?? null, truncated:lostHistory>0, historyTruncated:lostHistory>0,
             resultTruncated:currentResult.truncated, historyBytes:outputBytes+retainedPayloadBytes, historyOmittedEvents:lostHistory, resultBytes:currentResult.bytes,
             toolIdentityBytes, toolIdentityIncomplete, cancelRequested: signal.aborted } });
@@ -1026,9 +1223,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       } finally {
         active = false;
         permissionStop.abort();
-        if (initialized.agentCapabilities?.sessionCapabilities?.close && !connection.signal.aborted) {
-          closeConfirmed = await agent.request(a.session.close, { sessionId }, { cancellationSignal: AbortSignal.timeout(closeGraceMs), stopWaitingOnCancel: true }).then(() => true, () => false);
-        }
+        if (sessionId) closeConfirmed = await closeNative(sessionId);
       }
     }
 
@@ -1037,6 +1232,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     /** @type {{kind:'finished',process:import('../cli/owned-process.js').ProcessResult}|{kind:'cleanup_failed',code:string}|undefined} */
     let cleanupOutcome;
     let receiveLimitReported = false;
+    /** @type {string | undefined} */
+    let replaceAfterCleanup;
     /** @param {InstanceType<typeof MessageTooLargeError>} error @param {'exchange'|'cleanup'} phase */
     function reportReceiveLimit(error, phase) {
       receiveLimitReported = true;
@@ -1051,7 +1248,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // The SDK rejects pending RPCs with the actual connection close reason.
       // A provider RequestError containing similar text is not this failure.
       const resourceFailure = error instanceof MessageTooLargeError;
+      const refusal = sent ? undefined : dispatchRefusal();
       if (resourceFailure) errorRef = reportReceiveLimit(error, 'exchange');
+      else if (!refusal && safeReplacement && connection?.signal.aborted) replaceAfterCleanup = safeReplacement;
       else if (error instanceof Error) {
         const text = Buffer.from(error.message);
         errorRef = publish({ ref: 'acp-error', sourceId: invocation.attemptId,
@@ -1059,12 +1258,12 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           completeness: text.length > maxErrorBytes ? 'truncated' : 'complete',
           value: { message: text.subarray(0, maxErrorBytes).toString('utf8'), code: error instanceof RequestError ? error.code : null } });
       }
-      const refusal = sent ? undefined : dispatchRefusal();
-      const code = refusal ?? (signal.aborted || (sent && error instanceof RequestError && error.code === -32800) ? 'CANCELLED' :
+      const code = refusal ?? (signal.aborted || (error instanceof RequestError && error.code === -32800) ? 'CANCELLED' :
+        !sent && error instanceof RequestError && error.code === -32000 ? 'PERMISSION_DENIED' :
         resourceFailure ? 'RESOURCE_LIMIT' :
         error instanceof RequestError && !connection?.signal.aborted && sent ? 'PROTOCOL_ERROR' :
           sent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED');
-      result = resultFor(invocation, code, sent ? 'unknown' : signal.aborted ? 'cancelled' : 'failed', sent ? 'unknown' : 'not_sent');
+      result = resultFor(invocation, code, sent ? 'unknown' : code === 'CANCELLED' ? 'cancelled' : 'failed', sent ? 'unknown' : 'not_sent');
       if (code === 'RESOURCE_LIMIT') result.outcome.diagnostics[0].ref = errorRef;
     } finally {
       // A receive failure during native session.close must not revoke a
@@ -1108,10 +1307,19 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       ref:'acp-cleanup-signal', sourceId:invocation.attemptId, kind:'host_transport', completeness:'complete',
       value:{reason:'group_signal_failed',code:cleanupCode,processResultAvailable:processResult !== undefined},
     });
-    const processRef = processResult && publish({ ref: 'acp-process', sourceId: invocation.attemptId, completeness: 'complete',
+    const processRef = processResult && publish({ ref: replaceAfterCleanup ? 'acp-process-before-fallback' : 'acp-process',
+      sourceId: invocation.attemptId, completeness: 'complete',
       ...(processResult.exitCode === null ? { kind: 'host_transport' } : { kind: 'agent_exit', exitCode: processResult.exitCode }),
       value: { reason: processResult.reason, exitCode: processResult.exitCode, signal: processResult.signal,
         errors: processResult.errors, cancelRequested: signal.aborted, ...(teardown === undefined ? {} : { teardown }) } });
+    if (replaceAfterCleanup && processResult && !cleanupCode) {
+      const refusal = dispatchRefusal();
+      if (!refusal) {
+        return run(invocation, signal, observe, activity, registerCleanup, complete, saveBinding,
+          {excludedSession: replaceAfterCleanup, refs});
+      }
+      result = refusedDispatch(refusal);
+    }
     const completed = !signal.aborted && result.dispatchCertainty === 'sent' && result.outcome.terminal === 'completed';
     const stopped = invocation.userStopped?.() && (promptEnded || !sent);
     if (resumable && closeConfirmed && processResult && !cleanupCode && sessionId && (completed || stopped)) {

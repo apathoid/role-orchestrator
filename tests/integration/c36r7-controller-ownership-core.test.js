@@ -45,9 +45,10 @@ test('C36R7-T10/T11 idempotent chained receipts with one release and legacy deco
 test('C36R7-T09 changed trusted route invalidates a proven source even if the original route returns', () => {
   const confirmed = confirm(dispatch(reserve(initial(), 'a'), 'a'), 'a', 'session-A');
   const state = append(dispatch(reserve(confirmed, 'b'), 'b'), skip('b'));
-  for (const difference of [{configurationRef: 'other'}, {providerId: 'other'}, {profileId: 'other'}, {authorityRef: 'other'}]) {
+  for (const difference of [{configurationRef: 'other'}, {providerId: 'other'}, {authorityRef: 'other'}]) {
     assert.equal(candidate(state, {...route, ...difference}), undefined);
   }
+  assert.equal(candidate(state, {...route, profileId: 'other'})?.binding, 'session-A');
   const switched = append(append(state, {
     kind: 'operation.recovered', trusted: {configurationRef: 'other', authorityRef: route.authorityRef, limits},
   }), {kind: 'operation.recovered', trusted: {...route, limits}});

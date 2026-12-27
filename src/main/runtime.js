@@ -10,7 +10,7 @@ import { createInteractionBroker } from '../application/interactions.js';
 import { createPermissionBroker } from '../application/configuration/permissions.js';
 import { createOrchestrator } from '../application/orchestrator.js';
 import { describeUserSettings, resolveFeatureChoices, workerApproval, workerApprovalApplicability } from '../application/configuration/user-settings.js';
-import { defaultUserContentMaxBytes, userAttachments } from '../application/user-content.js';
+import { defaultUserContentMaxBytes, userAttachments, bindUserPayloadOwners, bindHistoricalUserPayloadOwners } from '../application/user-content.js';
 import { sameRecord } from '../core/operation.js';
 import { createEventStream } from '../application/events.js';
 import { operationTrace } from '../hosts/commands.js';
@@ -208,10 +208,19 @@ export async function openRuntime(options, onStoreOpen) {
       },
       async readUserPayload(/** @type {string} */ operationId, /** @type {string} */ ref){
         const operation=await inspect(operationId);
-        const item=userAttachments(operation).find(item=>item.ref===ref);
-        if(!item||!('payload' in item)||!item.payload)return;
-        const result=await store.readArtifact(item.payload,item.payload.size,operationId);
+        const payload=bindUserPayloadOwners(userAttachments(operation))?.(ref);
+        if(!payload)return;
+        const result=await store.readArtifact(payload,payload.size,operationId);
         if(result.kind==='available')return result.bytes;
+      },
+      async historicalUserPayloadReader(/** @type {string} */ operationId){
+        const owner=bindHistoricalUserPayloadOwners(await inspect(operationId));
+        return async (/** @type {string} */ requestId,/** @type {number} */ index,/** @type {string} */ ref,/** @type {string} */ kind)=>{
+          const payload=owner(requestId,index,ref,kind);
+          if(!payload)return;
+          const result=await store.readArtifact(payload,payload.size,operationId);
+          if(result.kind==='available')return result.bytes;
+        };
       },
       skills: (/** @type {string} */ cwd) => discoverAgentSkills(cwd),
       selectSkill: (/** @type {string} */ cwd, /** @type {string} */ selection) => selectAgentSkill(cwd,selection),

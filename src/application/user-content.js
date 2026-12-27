@@ -88,6 +88,21 @@ export function userAttachments(operation){
   return [...operation.request.attachments,...orderedTurns(operation).flatMap(turn=>turn.content.filter(item=>item.kind!=='text'))];
 }
 
+/** Resolve coordinates only against a trusted Operation snapshot.
+ * @param {Operation} operation
+ */
+export function bindHistoricalUserPayloadOwners(operation){
+  /** @type {Map<string,OrderedTurn|undefined>} */
+  const turns=new Map();
+  for(const turn of orderedTurns(operation))turns.set(turn.requestId,turns.has(turn.requestId)?undefined:turn);
+  return (/** @type {string} */ requestId,/** @type {number} */ index,/** @type {string} */ ref,/** @type {string} */ kind)=>{
+    if(!Number.isSafeInteger(index)||index<0)return;
+    const item=turns.get(requestId)?.content[index];
+    if(!item||item.kind==='text'||item.kind!==kind||item.ref!==ref)return;
+    return item.payload;
+  };
+}
+
 /** Capture the authorized owners before handing descriptors to the adapter.
  * @param {readonly UserAttachment[]} attachments
  */

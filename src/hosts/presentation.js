@@ -77,6 +77,19 @@ export function factLabel(fact){
     (fact.profileId?' · '+boundedText(fact.profileId,120).replace(/[\n\t]/g,' '):'');
 }
 
+/** @param {DiagnosticEvent} event @param {ExecutionFact | undefined} fact @param {PresentationMode} mode */
+export function controllerStart(event,fact,mode){
+  if(event.eventName!=='controller.ready'||fact?.kind!=='controller.ready'||fact.invocationKind!=='controller'||
+    fact.attemptId!==event.attemptId||fact.operationId!==event.operationId)return;
+  const oneLine=(/** @type {string} */ value)=>boundedText(value,120).replace(/[\n\t\u2028\u2029]/g,' ');
+  const ordinal=mode==='compact'&&fact.attemptOrdinal===1?undefined:fact.attemptOrdinal;
+  const identity='Controller'+(ordinal===undefined?'':' #'+ordinal)+
+    (fact.profileId?' · '+oneLine(fact.profileId):'')+
+    (fact.modelSelector&&fact.modelSelector!==fact.profileId?' · '+oneLine(fact.modelSelector):'');
+  const session=event.details?.nativeSession;
+  return identity+' — started'+(session==='new'||session==='resumed'?' · '+session+' native session':'');
+}
+
 /** @param {unknown} value @returns {Record<string, unknown>} */
 function object(value) {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -257,11 +270,11 @@ export function acpActivity(event, mode, controller) {
 }
 
 /** Only trusted execution fields drive graphical progress; no model text parsing.
- * The CLI's existing formatter remains independent of this ACP-only projection.
- * @param {DiagnosticEvent} event @param {PresentationMode} mode @param {ExecutionFact} [fact]
+ * @param {DiagnosticEvent} event @param {PresentationMode} mode @param {ExecutionFact} [fact] @param {boolean} [historical]
  */
-export function formatAcpExecution(event,mode,fact) {
+export function formatAcpExecution(event,mode,fact,historical=false) {
   const name=event.eventName;
+  if(name==='controller.ready')return historical?undefined:controllerStart(event,fact,mode);
   // Native question/permission UI and the initial acceptance already have owners.
   if(['operation.accepted','permission.requested','permission.resolved',
     'interaction.requested','interaction.resolved'].includes(name))return;
@@ -272,7 +285,9 @@ export function formatAcpExecution(event,mode,fact) {
   const reason=event.reasonCode?' · '+boundedText(event.reasonCode,120).replace(/[\n\t]/g,' '):'';
   let body;
   if(name==='attempt.dispatched') {
-    body=mode==='compact'?'started':'Dispatched'+(fact?.objective?' · '+boundedText(fact.objective,480):'');
+    if(fact?.invocationKind==='controller'&&!historical)return;
+    body=mode==='compact'?(fact?.invocationKind==='controller'?'invocation dispatched':'started'):
+      'Dispatched'+(fact?.objective?' · '+boundedText(fact.objective,480):'');
     if(mode!=='compact'&&fact?.modelSelector)body+=' · model selector='+boundedText(fact.modelSelector,120);
     if(mode!=='compact'&&fact?.reasoning?.mode==='selectable')body+=' · requested reasoning level='+boundedText(fact.reasoning.level,80);
   }else if(['attempt.outcome','attempt.late_outcome','attempt.outcome_discrepancy','attempt.historical_outcome_report'].includes(name)){
@@ -383,8 +398,13 @@ export function acpDeliveryGap(operationId,count,reason,attemptId) {
  * @returns {SessionUpdate}
  */
 export function acpOwnMessage(text,source,identity){
+  return acpMessage(text,source,identity,'RO · ');
+}
+
+/** @param {string} text @param {Record<string,unknown>} source @param {string | undefined} identity @param {string} prefix @returns {SessionUpdate} */
+function acpMessage(text,source,identity,prefix){
   const safe=escapedOwnText(text);
-  return {sessionUpdate:'agent_message_chunk',content:{type:'text',text:'\n\nRO · '+safe+'\n\n'},
+  return {sessionUpdate:'agent_message_chunk',content:{type:'text',text:'\n\n'+prefix+safe+'\n\n'},
     ...(identity!==undefined&&{messageId:'ro:'+JSON.stringify([source.operationId,source.source,identity])}),
     _meta:{roleOrchestratorSource:source}};
 }
@@ -403,11 +423,15 @@ export function acpAccepted(operationId,requestId,continuing,display,historical=
 export function acpExecutionInline(event,findings,mode,fact,historical=false){
   /** @type {SessionUpdate[]} */
   const updates=[];
-  const text=formatAcpExecution(event,mode,fact);
+  const text=formatAcpExecution(event,mode,fact,historical);
   const source={operationId:event.operationId,attemptId:event.attemptId,actionId:event.actionId,
     eventId:fact?.journalEventId??event.eventId,eventName:event.eventName,reasonCode:event.reasonCode,
     ...acpFactSource(fact),...(historical&&{recovered:true})};
-  if(text) updates.push(acpOwnMessage(text,{...source,source:fact?'journal':'execution'},source.eventId));
+  if(text){
+    if(event.eventName==='controller.ready'){
+      updates.push(acpMessage(text,{...source,eventId:event.eventId,source:'execution'},event.eventId,''));
+    }else updates.push(acpOwnMessage(text,{...source,source:fact?'journal':'execution'},source.eventId));
+  }
   for(const finding of findings??[]){
     updates.push(acpOwnMessage(acpFindingText(finding,mode),
       {...source,source:'recorded_finding',findingId:finding.findingId,author:finding.author},finding.findingId));

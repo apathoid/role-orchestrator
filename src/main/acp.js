@@ -68,7 +68,14 @@ export async function runAcpStdio(args) {
       // This is a finite wire limit, not a universal JSON expansion bound.
       host = serveAcp(runtime.api, runtime.directory,
         ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin), { maxMessageBytes: userContentFrameBytes(maximumUserContentMaxBytes) }), mode, progressDisplay,
-        (operationId,turn,signal,onOmitted)=>renderOrderedTurn(turn,ref=>runtime.api.readUserPayload(operationId,ref),undefined,signal,onOmitted),await runtime.api.inputCapabilities());
+        async (operationId,turn,signal,onOmitted)=>{
+          const read=await runtime.api.historicalUserPayloadReader(operationId);
+          const positions=new Map(turn.content.map((item,index)=>[item,index]));
+          return renderOrderedTurn(turn,(ref,item)=>{
+            const index=positions.get(/** @type {typeof turn.content[number]} */ (item))??-1;
+            return item&&'kind' in item?read(turn.requestId,index,ref,item.kind):Promise.resolve(undefined);
+          },undefined,signal,onOmitted);
+        },await runtime.api.inputCapabilities());
       const { connection } = host;
       /** @param {NodeJS.Signals} signal */
       const interrupt = signal => {

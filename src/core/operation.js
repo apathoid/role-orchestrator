@@ -32,7 +32,7 @@ import { admitFindings, admitPublication, contextIdentityConflict, evidenceRefs,
  *
  * @typedef {{eventId: string, receivedAt: number, operationId: string} & (
  *   {kind: 'attempt.reserved', actionId: string, attemptId: string, reasoningDecisionId?: string} |
- *   {kind: 'attempt.dispatched', attemptId: string, route?: DispatchRoute} |
+ *   {kind: 'attempt.dispatched', attemptId: string, route?: DispatchRoute, controllerRouteFrom?: string} |
  *   {kind: 'attempt.cancel_requested', attemptId: string, source: CancellationSource} |
  *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true, statusLookup?: true, controllerStop?: true, controllerBinding?: string, controllerUntransferredFrom?: string} |
  *   {kind:'controller.released',attemptId:string,controllerBinding:string} |
@@ -373,10 +373,11 @@ export function controllerConfirmation(event) {
  * inheritedBlocked: boolean, inherited?: ControllerRelease, inheritedEligible: boolean,
  * release?: ControllerRelease, forwarded: boolean}} ControllerDispatch */
 
-/** @param {DispatchRoute|undefined} saved @param {ControllerRoute|undefined} route */
-function compatibleControllerRoute(saved, route) {
+/** @param {DispatchRoute|undefined} saved @param {ControllerRoute|undefined} route @param {boolean} [crossProfile] */
+function compatibleControllerRoute(saved, route, crossProfile = false) {
   return saved && route && saved.configurationRef === route.configurationRef &&
-    saved.providerId === route.providerId && saved.profileId === route.profileId &&
+    saved.providerId === route.providerId && (saved.profileId === route.profileId ||
+      (crossProfile && saved.authorityRef !== undefined && route.authorityRef !== undefined)) &&
     (saved.authorityRef === undefined || saved.authorityRef === route.authorityRef);
 }
 
@@ -401,18 +402,18 @@ export function controllerOwnership() {
   /** @type {ControllerDispatch|undefined} */
   let latest;
 
-  /** @param {ControllerRoute|undefined} route */
-  function candidate(route) {
-    if (!latest?.settled || !compatibleControllerRoute(latest.route, route)) return;
+  /** @param {ControllerRoute|undefined} route @param {boolean} [crossProfile] */
+  function candidate(route, crossProfile = false) {
+    if (!latest?.settled || !compatibleControllerRoute(latest.route, route, crossProfile)) return;
     if (latest.forwarded) {
-      if (!latest.inheritedBlocked && compatibleControllerRoute(latest.inherited?.route, route)) return latest.inherited;
+      if (!latest.inheritedBlocked && compatibleControllerRoute(latest.inherited?.route, route, crossProfile)) return latest.inherited;
     } else if (!latest.blocked) return latest.release;
   }
 
   /** @param {Event} event @param {boolean} [controllerDispatch] */
   function observe(event, controllerDispatch = false) {
     if (event.kind === 'attempt.dispatched' && controllerDispatch) {
-      const inherited = candidate(event.route);
+      const inherited = candidate(event.route, event.controllerRouteFrom !== undefined);
       latest = {
         route: event.route, inherited, inheritedEligible: Boolean(inherited && !inherited.contradicted),
         settled: false, executed: false, blocked: false, inheritedBlocked: false, forwarded: false,
@@ -458,8 +459,14 @@ export function controllerOwnership() {
     observe,
     /** @param {ControllerRoute} route */
     released(route) {
-      const release = candidate(route);
+      const release = candidate(route, true);
       return release?.contradicted ? undefined : release?.confirmation;
+    },
+    /** @param {ControllerRoute|undefined} route @param {string} source */
+    verifiesRoute(route, source) {
+      const release = candidate(route, true);
+      return Boolean(release && !release.contradicted && release.confirmation.attemptId === source &&
+        candidate(route) !== release);
     },
     /** @param {string} attemptId @param {string} source @param {boolean} historical */
     verifies(attemptId, source, historical) {
@@ -496,8 +503,15 @@ export function releasedController(events, attempts, route) {
 export function validControllerNonTransfer(attempt, event, generation, preserveAfterStop, ownership, historical = false) {
   if (event.controllerUntransferredFrom === undefined) return true;
   const {outcome} = event;
+  // R7 admitted a narrower set of structural checks than current admission.
+  // Preserve those records while observe() independently marks their release
+  // as contradicted, so historical evidence can never authorize reuse.
+  const invalidReceipt = historical
+    ? event.controllerBinding !== undefined || event.dispatchCertainty !== 'not_sent' ||
+      outcome.effect !== 'none' || outcome.outputRefs.length > 0 || event.resultRef !== undefined
+    : contradictsNonTransfer(event);
   if (attempt.actionId !== attempt.attemptId || attempt.status !== 'dispatched' || !attempt.route ||
-      attempt.generation !== generation || event.late || event.statusLookup || contradictsNonTransfer(event)) return false;
+      attempt.generation !== generation || event.late || event.statusLookup || invalidReceipt) return false;
   const code = outcome.diagnostics[0]?.code;
   const addressedStop = !event.controllerStop && preserveAfterStop &&
     (attempt.cancellation === 'client' || attempt.cancellation === 'user');
@@ -845,6 +859,8 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
           (attempt.actionId !== attempt.attemptId && workerAuthorityWithdrawn(state.events,attempt.actionId))) return reject('CANCELLED');
       if (state.status === 'finished') return reject('INVALID_PROPOSAL');
       if (event.route?.authorityRef !== undefined && event.route.authorityRef !== state.authorityRef) return reject('IDENTITY_CONFLICT');
+      if (event.controllerRouteFrom !== undefined && (attempt.actionId !== attempt.attemptId ||
+          !replayControllerOwnership(state.events, state.attempts).verifiesRoute(event.route, event.controllerRouteFrom))) return reject('INVALID_PROPOSAL');
       return apply(updateAttempt({
         ...attempt, status: 'dispatched', dispatchedAt: event.receivedAt, route: event.route, dispatchCertainty: 'unknown',
       }), 'DISPATCH_STARTED');

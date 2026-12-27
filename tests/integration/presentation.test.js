@@ -288,16 +288,16 @@ test('R1-F4 model/effort route labels never claim provider confirmation',()=>{
   const fact={kind:'attempt.dispatched',attemptId:'a',invocationKind:'controller',
     modelSelector:'requested-model',reasoning:{mode:'selectable',level:'high'}};
   for(const mode of ['detailed','debug']){
-    const text=formatAcpExecution(e,mode,fact);
+    const text=formatAcpExecution(e,mode,fact,true);
     assert.match(text,/model selector=requested-model/);
     assert.match(text,/requested reasoning level=high/);
     assert.doesNotMatch(text,/selected model|selected effort|actual model|confirmed effort/);
   }
   for(const reasoning of [{mode:'native'},undefined]){
-    const text=formatAcpExecution(e,'detailed',{...fact,reasoning});
+    const text=formatAcpExecution(e,'detailed',{...fact,reasoning},true);
     assert.ok(!text.includes('requested reasoning level='),text);
   }
-  assert.ok(!formatAcpExecution(e,'detailed',{...fact,modelSelector:undefined}).includes('model selector='));
+  assert.ok(!formatAcpExecution(e,'detailed',{...fact,modelSelector:undefined},true).includes('model selector='));
 });
 
 test('R2 compact hides accepted UUID and redundant finish, but shows missing final and unknown effect',()=>{
@@ -336,22 +336,35 @@ test('R2 compact has one short truthful Controller/Worker dispatch, preserving s
     sequence:1,receivedAt:1,level:'info',reasonCode:'DISPATCH_STARTED'};
   const controller={kind:'attempt.dispatched',journalEventId:'dispatch-1',attemptId:'a',attemptOrdinal:1,
     invocationKind:'controller',profileId:'local-small',modelSelector:'selector-not-actual',objective:'Run task'};
-  const d=formatAcpExecution(e,'compact',controller);
-  assert.equal(d,'Controller · local-small — started');
-  assert.doesNotMatch(d,/Run task|selector|#1|\[/);
-  const own=acpExecutionInline(e,[],'compact',controller);
+  assert.equal(formatAcpExecution(e,'compact',controller),undefined);
+  assert.equal(formatAcpExecution(e,'compact',controller,true),'Controller · local-small — invocation dispatched');
+  const ready={...e,eventName:'controller.ready',eventId:'ready-1',attemptId:'a',details:{nativeSession:'resumed'}};
+  const readyFact={...controller,kind:'controller.ready',operationId:'op'};
+  const d=formatAcpExecution(ready,'compact',readyFact);
+  assert.equal(d,'Controller · local-small · selector-not-actual — started · resumed native session');
+  assert.doesNotMatch(d,/Run task|#1|\[/);
+  const own=acpExecutionInline(ready,[],'compact',readyFact);
   assert.equal(own.length,1);
   assert.equal(own[0]._meta.roleOrchestratorSource.attemptOrdinal,1);
   assert.equal(own[0]._meta.roleOrchestratorSource.profileId,'local-small');
-  assert.ok(own[0].content.text.includes('Controller · local-small'));
+  assert.equal(own[0]._meta.roleOrchestratorSource.eventId,'ready-1');
+  assert.equal(own[0]._meta.roleOrchestratorSource.source,'execution');
+  assert.doesNotMatch(own[0].content.text,/RO ·/);
+  assert.equal(acpExecutionNotices(ready,[],'compact',readyFact)[0].title,d);
+  assert.deepEqual(acpExecutionInline(ready,[],'compact',readyFact,true),[]);
+  assert.equal(formatAcpExecution(ready,'compact',{...readyFact,attemptId:'other'}),undefined);
+  for(const nativeSession of ['unknown','unsupported']){
+    assert.equal(formatAcpExecution({...ready,details:{nativeSession}},'compact',{...readyFact,modelSelector:'local-small'}),
+      'Controller · local-small — started');
+  }
   const worker={...controller,attemptId:'b',attemptOrdinal:2,invocationKind:'delegate',
     roleId:'arbitrary-reviewer',profileId:'review-profile',objective:'Check thing'};
   assert.equal(formatAcpExecution(e,'compact',worker),'arbitrary-reviewer #2 · review-profile — started');
   const retry={...controller,attemptId:'c',attemptOrdinal:3};
-  assert.equal(formatAcpExecution(e,'compact',retry),'Controller #3 · local-small — started');
+  assert.equal(formatAcpExecution(e,'compact',retry,true),'Controller #3 · local-small — invocation dispatched');
   const unknown={...worker,roleId:undefined};
   assert.match(formatAcpExecution(e,'compact',unknown),/Worker \(role unknown\) #2/);
-  assert.match(formatAcpExecution(e,'detailed',controller),/Run task.*model selector=selector-not-actual/);
+  assert.match(formatAcpExecution(e,'detailed',controller,true),/Run task.*model selector=selector-not-actual/);
   assert.match(formatAcpExecution(e,'debug',worker),/event=dispatch-1.*seq=1/);
   assert.equal(acpExecutionNotices(e,[],'compact',worker)[0].title,'arbitrary-reviewer #2 · review-profile — started');
 });

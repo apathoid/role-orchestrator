@@ -207,6 +207,9 @@ test('C15R.2 full compact, detailed and debug transcripts preserve text and actu
     renderer.accepted('123456789');
     const fact={kind:'attempt.dispatched',operationId:'123456789',attemptId:'a',invocationKind:'controller',attemptOrdinal:1,profileId:'p',modelSelector:'m',reasoning:{mode:'native'}};
     await renderer.notice({channel:'execution',event:{eventName:'attempt.dispatched',eventId:'dispatch',level:'info',sequence:1,receivedAt:0,reasonCode:'DISPATCH_STARTED'},fact});
+    await renderer.notice({channel:'execution',event:{eventName:'controller.ready',eventId:'ready',level:'info',sequence:1,
+      receivedAt:0,reasonCode:'DISPATCH_STARTED',operationId:'123456789',attemptId:'a',details:{nativeSession:'resumed'}},
+      fact:{...fact,kind:'controller.ready'}});
     let sequence=0;
     const send=(kind,payload,nativeId,nativeKind)=>renderer.notice({channel:'activity',event:{kind,operationId:'123456789',attemptId:'a',profileId:'p',providerId:'x',sequence:++sequence,payload,nativeId,nativeKind}});
     await send('reasoning',{content:{type:'text',text:'Inspect'}},undefined,'agent_thought_chunk');
@@ -222,8 +225,7 @@ test('C15R.2 full compact, detailed and debug transcripts preserve text and actu
     const debug=mode==='debug',heading='  Thinking · Controller #1 · p'+(debug?' [x agent_thought_chunk]':'');
     const row=(text,kind,id,seq)=>'  '+text+(debug?' ['+kind+' '+id+' seq='+seq+']':'');
     assert.equal(text,[
-      'Role Orchestrator · '+mode+' · '+(debug?'Operation 123456789':'12345678'),'','● Controller #1 · p','  Invocation dispatched · selector=m · native effort',
-      ...(debug?['  attempt=a event=dispatch seq=1 at=0 reason=DISPATCH_STARTED']:[]),'',
+      'Role Orchestrator · '+mode+' · '+(debug?'Operation 123456789':'12345678'),'','● Controller #1 · p · m — started · resumed native session','',
       heading,'  Inspect the commit.','  Read the diff.',
       row('◇ [T1] shell · pending','tool_call','x',3),
       row('◇ [T1] git show HEAD · in_progress','tool_call_update','x',4),

@@ -1,4 +1,4 @@
-import { boundContextItem, isLiteralUserMessage } from './context-bundle.js';
+import { boundContextItem, excerptItem, isLiteralUserMessage, minimumHistoryChunk } from './context-bundle.js';
 import { operationHistory } from './operation-history.js';
 import { observation } from '../core/observation.js';
 import { decode } from '../core/decode.js';
@@ -13,6 +13,13 @@ import {directoryQueryKey,directoryScanLimit,matchesDirectory,hasCallIdentity,ad
 
 const pageRecords = 32;
 const pageBytes = 8192;
+
+/** @import {ContextPosition} from '../core/ports.js' */
+/** @type {WeakMap<ContextPort, (state:Operation, ref:string|ContextPosition) =>
+ *   {item:ContextItem, fetchMaxBytes:number}|undefined>} */
+const controllerInlineSources = new WeakMap();
+/** @type {WeakMap<ContextItem, {minimum:ContextItem, expanded:ContextItem, limitedFetch:boolean}>} */
+export const controllerHistoryAlternatives = new WeakMap();
 
 /** @param {ContextItem} item @param {boolean} [includeNative] @param {number} [scanIndex] @returns {ContextDirectoryItem} */
 function directoryEntry(item, includeNative = true,scanIndex) {
@@ -131,7 +138,8 @@ export function bindContextAccess(scope) {
   // Revisions change the visible rows and invalidate cached addresses.
   /** @type {Map<string,ContextItem>} */
   const anchors=new Map();
-  return {
+  /** @type {ContextPort} */
+  const port = {
     recheckSharedRead,
     list(cursor = 0,query) {
       if (!isActive()) return { kind: 'unavailable', reason: 'closed' };
@@ -396,6 +404,13 @@ export function bindContextAccess(scope) {
       }
     },
   };
+  // Separate Controller presentation permission from the public fetch limit.
+  // A scoped Worker port has no alternate route to the original record.
+  if (!selected) controllerInlineSources.set(port, (snapshot, ref) => {
+    const item = snapshot === state && isActive() && historyView.resolve(ref);
+    return item ? {item,fetchMaxBytes:maxBytes} : undefined;
+  });
+  return port;
 }
 
 /**
@@ -418,13 +433,13 @@ export async function materializeControllerHistory(port, request, maxBytes, stat
   // The latter retains the original journal-prefix cursor when shortened.
   const refs = request.refs ?? [];
   let represented = 0;
-  let exhausted = false;
   /** @type {Set<ContextItem>} */
   const representedWhole = new Set();
   for (const ref of refs) {
     const selection = typeof ref === 'object' && 'ref' in ref ? ref.ref : ref;
-    let offset = typeof ref === 'object' && 'ref' in ref ? ref.offset : undefined;
-    const sourceRecord = offset === undefined ? historyView?.resolve(selection) : undefined;
+    const offset = typeof ref === 'object' && 'ref' in ref ? ref.offset : undefined;
+    const source = state && offset === undefined ? controllerInlineSources.get(port)?.(state, selection) : undefined;
+    const sourceRecord = offset === undefined ? source?.item ?? historyView?.resolve(selection) : undefined;
     // The projected source object proves common ownership before the body
     // is read or its canonical ref is shortened for positional delivery.
     const whole = sourceRecord?.receivedSequence && sourceRecord.completeness !== 'unavailable'
@@ -433,19 +448,40 @@ export async function materializeControllerHistory(port, request, maxBytes, stat
       represented++;
       continue;
     }
-    if (exhausted || bytes >= maxBytes) continue;
-    const literal = whole && isLiteralUserMessage(whole) ? whole : undefined;
-    if (literal && Buffer.byteLength(JSON.stringify(literal)) > maxBytes - bytes) offset = 0;
-    /** @type {ContextFetch} */
-    const result = literal && offset === undefined ? {kind: 'available', item: literal} :
-      await port.fetch(selection, undefined, offset === undefined ? undefined :
-        {offset, maxBytes: Math.max(0, maxBytes - bytes)});
+    if (bytes >= maxBytes) continue;
     const positionRef = typeof selection === 'string' ? selection :
       'host:history-position:' + selection.revision + ':' + selection.index;
     // A failed range is still a range request, not the source record.
     // Preserve its independent identity so it cannot collide with literal
     // user text (or masquerade as an unavailable original source).
     const chunkRef = 'host:history-chunk:' + represented;
+    const remaining = maxBytes - bytes;
+    const inline = source && source.item;
+    if (inline && inline.completeness === 'complete' && inline.receivedSequence &&
+        (inline.kind === 'finding' || isLiteralUserMessage(inline))) {
+      const literal = isLiteralUserMessage(inline);
+      const original = {...inline, ...(!literal && Buffer.byteLength(inline.ref) > 128 && {
+        ref:'host:history-position:' + inline.receivedSequence.revision + ':' + inline.receivedSequence.index})};
+      const result = literal && await port.fetch(selection, undefined, {offset:0,maxBytes});
+      const chunk = result && result.kind === 'chunk' ? historyChunk(result, chunkRef) : undefined;
+      const fullSize = Buffer.byteLength(JSON.stringify(original));
+      const minimal = Math.min(remaining, fullSize);
+      const fallback = chunk ? minimumHistoryChunk(chunk,minimal) :
+        !literal ? excerptItem(original,minimal,1) : undefined;
+      const minimum = fallback ?? (fullSize <= remaining ? original : undefined);
+      if (minimum) {
+        if (fallback) controllerHistoryAlternatives.set(original,{
+          minimum,expanded:chunk ?? original,limitedFetch:fullSize > source.fetchMaxBytes,
+        });
+        delivered.push(original);
+        bytes += Buffer.byteLength(JSON.stringify(minimum));
+        representedWhole.add(inline);
+        represented++;
+        continue;
+      }
+    }
+    const result = await port.fetch(selection, undefined,
+      offset === undefined ? undefined : {offset, maxBytes: remaining});
     /** @param {NonNullable<ContextItem['unavailableReason']>} reason @returns {ContextItem} */
     const unavailableItem = reason => ({
       ref: offset===undefined ? positionRef : chunkRef,
@@ -457,20 +493,7 @@ export async function materializeControllerHistory(port, request, maxBytes, stat
     if (result.kind === 'chunk') {
       // Fresh model-selected output: the evidence itself remains in the same
       // journal, and chunk metadata preserves original source/provenance.
-      item = {
-        ref: chunkRef, source: result.item.source,
-        completeness: result.offset === 0 && result.nextOffset === undefined
-          ? result.item.completeness : 'truncated',
-        provenance: result.item.provenance, attemptId: result.item.attemptId,
-        ...(result.item.native && {native:result.item.native}),
-        ...(result.item.omittedMetadataFields && {omittedMetadataFields:result.item.omittedMetadataFields}),
-        receivedSequence: result.item.receivedSequence,
-        value: { requestedRef: result.item.ref, format: result.format,
-          offset: result.offset, totalBytes: result.totalBytes,
-          nextOffset: result.nextOffset, base64: result.base64,
-          sourceCompleteness: result.item.completeness,
-          artifact: result.item.artifact },
-      };
+      item = historyChunk(result, chunkRef);
     } else if (result.kind === 'available') {
       const source = result.bytes ? { ...result.item, artifact: undefined,
         value: { encoding: 'base64', bytes: Buffer.from(result.bytes).toString('base64'),
@@ -490,10 +513,7 @@ export async function materializeControllerHistory(port, request, maxBytes, stat
       item = boundContextItem(item, Math.max(0, maxBytes - bytes)) ?? unavailableItem('budget');
     }
     const sizeAfter = Buffer.byteLength(JSON.stringify(item));
-    if (bytes + sizeAfter > maxBytes) {
-      exhausted = true;
-      continue;
-    }
+    if (bytes + sizeAfter > maxBytes) continue;
     bytes += sizeAfter;
     delivered.push(item);
     if (whole && item.completeness !== 'unavailable') representedWhole.add(whole);
@@ -520,4 +540,20 @@ export async function materializeControllerHistory(port, request, maxBytes, stat
         omitted: refs.length - represented, maxBytes } });
   }
   return delivered;
+}
+
+/** @param {Extract<ContextFetch,{kind:'chunk'}>} result @param {string} ref @returns {ContextItem} */
+function historyChunk(result, ref) {
+  return {
+    ref, source: result.item.source,
+    completeness: result.offset === 0 && result.nextOffset === undefined
+      ? result.item.completeness : 'truncated',
+    provenance: result.item.provenance, attemptId: result.item.attemptId,
+    ...(result.item.native && {native:result.item.native}),
+    ...(result.item.omittedMetadataFields && {omittedMetadataFields:result.item.omittedMetadataFields}),
+    receivedSequence: result.item.receivedSequence,
+    value: {requestedRef:result.item.ref, format:result.format, offset:result.offset,
+      totalBytes:result.totalBytes, nextOffset:result.nextOffset, base64:result.base64,
+      sourceCompleteness:result.item.completeness, artifact:result.item.artifact},
+  };
 }

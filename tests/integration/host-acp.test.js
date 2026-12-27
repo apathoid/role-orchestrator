@@ -636,7 +636,7 @@ test('C14R.6 negotiated standard notices show committed findings and lifecycle w
       const notices=updates.filter(x=>x.sessionUpdate==='notice');
       assert.deepEqual(updates.filter(x=>x.sessionUpdate==='agent_message_chunk').map(x=>x.content.text),['Notice final']);
       if(enabled){
-        assert.ok(notices.some(x=>x._meta.roleOrchestratorSource.eventName==='attempt.dispatched'));
+        assert.ok(notices.some(x=>x._meta.roleOrchestratorSource.eventName==='controller.ready'));
         assert.ok(notices.some(x=>x._meta.roleOrchestratorSource.eventName==='attempt.outcome'));
         const finding=notices.find(x=>x._meta.roleOrchestratorSource.findingId==='notice-finding');
         assert.ok(finding);assert.match(finding.description,/Model-authored notice/);assert.match(finding.description,/fixture uncertainty/);
@@ -665,9 +665,10 @@ test('C15.4 standard ACP inline default emits compact attributed facts, native f
       const updates=host.messages.map(x=>x.update);
       const own=updates.filter(x=>x.sessionUpdate==='agent_message_chunk'&&x.messageId?.startsWith('ro:'));
       assert.ok(own.length>=2);
-      assert.ok(own.every(x=>x.content.text.includes('RO ·')&&x._meta.roleOrchestratorSource.operationId));
+      assert.ok(own.every(x=>x._meta.roleOrchestratorSource.operationId&&
+        x.content.text.includes('RO ·')===(x._meta.roleOrchestratorSource.eventName!=='controller.ready')));
       assert.equal(own.filter(x=>x._meta.roleOrchestratorSource.eventName==='operation.accepted').length,0);
-      assert.ok(own.some(x=>x._meta.roleOrchestratorSource.eventName==='attempt.dispatched'));
+      assert.ok(own.some(x=>x._meta.roleOrchestratorSource.eventName==='controller.ready'));
       assert.ok(own.some(x=>x._meta.roleOrchestratorSource.findingId==='notice-finding'));
       assert.equal(new Set(own.map(x=>x.messageId)).size,own.length);
       assert.equal(updates.filter(x=>x.sessionUpdate==='notice').length,0);
@@ -686,7 +687,7 @@ test('C15.5 ACP history preserves A B A user order and exact historical retry af
     ({sessionId}=await host.agent.request(a.session.new,{cwd,mcpServers:[]}));
     const first={roleOrchestrator:{requestId:'r1'}};
     await prompt(host.agent,sessionId,'clarify',first);
-    operationA=host.messages.find(x=>x.update._meta?.roleOrchestratorSource?.eventName==='attempt.dispatched').update._meta.roleOrchestratorSource.operationId;
+    operationA=host.messages.find(x=>x.update._meta?.roleOrchestratorSource?.eventName==='controller.ready').update._meta.roleOrchestratorSource.operationId;
     assert.equal(host.messages.at(-1).update.content.text,'What scope?');
     await prompt(host.agent,sessionId,'B',{roleOrchestrator:{requestId:'b',newOperation:true}});
     await prompt(host.agent,sessionId,'scope',{roleOrchestrator:{requestId:'r2',continueOperationId:operationA}});
@@ -884,7 +885,15 @@ test('R2 real ACP SDK compact omits accepted/assessment decoration and keeps nat
       const names=owned.map(x=>x._meta.roleOrchestratorSource.eventName);
       assert.equal(names.includes('operation.accepted'),mode!=='compact',mode);
       assert.equal(names.includes('operation.finished'),mode!=='compact',mode);
-      assert.ok(names.includes('attempt.dispatched'),mode);
+      const starts=owned.filter(x=>x._meta.roleOrchestratorSource.eventName==='controller.ready');
+      assert.ok(starts.length>=1,mode);
+      assert.equal(starts.length,new Set(starts.map(x=>x._meta.roleOrchestratorSource.attemptId)).size);
+      for(const start of starts){
+        assert.match(start.content.text,/— started · new native session/);
+        assert.doesNotMatch(start.content.text,/RO ·/);
+        assert.equal(start._meta.roleOrchestratorSource.source,'execution');
+      }
+      assert.ok(updates.indexOf(starts[0])<updates.findIndex(x=>x.sessionUpdate==='agent_thought_chunk'));
       assert.equal(updates.filter(x=>x.sessionUpdate==='plan').length>=1,true,mode);
       assert.ok(updates.some(x=>x.sessionUpdate==='agent_thought_chunk'),mode);
       assert.ok(updates.some(x=>x.sessionUpdate==='tool_call_update'),mode);
@@ -892,8 +901,9 @@ test('R2 real ACP SDK compact omits accepted/assessment decoration and keeps nat
         .map(x=>x.content.text),['Native final once']);
       if(mode==='compact'){
         const dispatch=owned.filter(x=>x._meta.roleOrchestratorSource.eventName==='attempt.dispatched');
-        assert.ok(dispatch.length>=3);
-        assert.ok(dispatch.some(x=>x.content.text.includes('Controller · primary — started')));
+        assert.ok(dispatch.length>=1);
+        assert.ok(starts[0].content.text.includes('Controller · primary'));
+        assert.ok(dispatch.every(x=>x._meta.roleOrchestratorSource.invocationKind==='delegate'));
         assert.ok(dispatch.some(x=>x._meta.roleOrchestratorSource.invocationKind==='delegate'&&
           x._meta.roleOrchestratorSource.profileId==='primary'));
         assert.ok(dispatch.every(x=>!x.content.text.includes('Attempt outcome reported')));
@@ -903,6 +913,7 @@ test('R2 real ACP SDK compact omits accepted/assessment decoration and keeps nat
       await host.agent.request(a.session.load,{sessionId,cwd,mcpServers:[]});
       const replay=host.messages.slice(before).map(x=>x.update);
       const recovered=replay.filter(x=>x._meta?.roleOrchestratorSource?.eventName);
+      assert.equal(recovered.some(x=>x._meta.roleOrchestratorSource.eventName==='controller.ready'),false);
       assert.equal(recovered.some(x=>x._meta.roleOrchestratorSource.eventName==='operation.accepted'),
         mode!=='compact',mode);
       assert.equal(recovered.some(x=>x._meta.roleOrchestratorSource.eventName==='operation.finished'),
@@ -931,7 +942,7 @@ test('R2 ACP notices use same compact visibility with negotiated capability and 
       assert.ok(notices.every(x=>x._meta?.roleOrchestratorSource?.eventName!=='operation.finished'));
       if(enabled){
         assert.ok(notices.some(x=>x._meta.roleOrchestratorSource.findingId==='notice-finding'));
-        assert.ok(notices.some(x=>x._meta.roleOrchestratorSource.eventName==='attempt.dispatched'));
+        assert.ok(notices.some(x=>x._meta.roleOrchestratorSource.eventName==='controller.ready'));
       }
       assert.equal(host.messages.filter(x=>x.update.content?.text==='Notice final').length,1);
     }finally{await host.close();}

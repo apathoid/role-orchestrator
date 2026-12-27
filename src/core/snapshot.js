@@ -83,7 +83,7 @@ const eventFields = { eventId: id, operationId: id, receivedAt: measurement };
 /** @type {Decoder<Event>} */
 const event = tagged('kind', {
   'attempt.reserved': record({ ...eventFields, kind: oneOf('attempt.reserved'), attemptId: id, actionId: id, reasoningDecisionId: optional(id) }),
-  'attempt.dispatched': record({ ...eventFields, kind: oneOf('attempt.dispatched'), attemptId: id, route: optional(route) }),
+  'attempt.dispatched': record({ ...eventFields, kind: oneOf('attempt.dispatched'), attemptId: id, route: optional(route), controllerRouteFrom: optional(id) }),
   'attempt.cancel_requested': record({
     ...eventFields, kind: oneOf('attempt.cancel_requested'), attemptId: id, source: cancellation,
   }),
@@ -468,6 +468,10 @@ function validateSnapshot(value,path,onOutcome) {
               invalid(at + '.route.reasoning.selectionSource', 'the worker profile default');
             }
           }
+        }
+        if (item.controllerRouteFrom !== undefined && (prior.actionId !== attemptId ||
+            !ownership.verifiesRoute(item.route, item.controllerRouteFrom))) {
+          invalid(at + '.controllerRouteFrom', 'a compatible released Controller before this dispatch');
         }
         ledger.set(attemptId, {
           ...prior, status: 'dispatched', dispatchCertainty: 'unknown', dispatchedAt: item.receivedAt, route: item.route,

@@ -19,7 +19,7 @@ const maxExcerptBytes = 512;
 const jsonBytes = value => Buffer.byteLength(JSON.stringify(value), 'utf8');
 
 /** @param {ContextItem} item @param {number} bytes @param {number} excerptLimit @returns {ContextItem | undefined} */
-function excerptItem(item, bytes, excerptLimit) {
+export function excerptItem(item, bytes, excerptLimit = maxExcerptBytes) {
   if (item.value === undefined || item.completeness === 'unavailable') return undefined;
   const { value, ...metadata } = item;
   /** @type {ContextItem} */
@@ -43,7 +43,7 @@ function excerptItem(item, bytes, excerptLimit) {
  * @param {ContextItem} item @param {number} maxBytes
  * @returns {ContextItem | undefined}
  */
-function boundRequestedByteChunk(item, maxBytes) {
+function boundRequestedByteChunk(item, maxBytes, minimum = false) {
   if (!item.ref.startsWith('host:history-chunk:') || !item.value ||
       typeof item.value !== 'object' || !('base64' in item.value) ||
       !('offset' in item.value) || !('totalBytes' in item.value)) return undefined;
@@ -62,7 +62,7 @@ function boundRequestedByteChunk(item, maxBytes) {
         nextOffset: completePart ? undefined : end },
     };
   };
-  let low = 0, high = data.length;
+  let low = minimum && data.length ? 1 : 0, high = minimum ? low : data.length;
   /** @type {ContextItem | undefined} */
   let selected;
   while (low <= high) {
@@ -75,6 +75,9 @@ function boundRequestedByteChunk(item, maxBytes) {
   }
   return selected;
 }
+
+/** @param {ContextItem} item @param {number} maxBytes */
+export const minimumHistoryChunk = (item, maxBytes) => boundRequestedByteChunk(item, maxBytes, true);
 
 /**
  * Directory pages are structured technical data, never string excerpts.

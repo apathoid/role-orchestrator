@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { root, withOwnedRun } from './owned-run.mjs';
 
-const previous = process.argv[2] === '--r8' ? {
+const previous = process.argv[2] === '--r9' ? {
+  variant: 'R8', baseline: '6496bc5680afb05ac1ecd64a9c51d29053e3f7f5', label: 'R8 versus checkout, restored path',
+} : process.argv[2] === '--r8' ? {
   variant: 'R7', baseline: '261aa0f9f7915cc33783d00b3b01c34a9154c346', label: 'R7 versus checkout, restored path',
 } : process.argv[2] === '--r7' ? {
   variant: 'R6', baseline: '9d462ef644d887d2f957f379bfc87effb85760bb', label: 'R6 versus checkout, restored path',
@@ -70,8 +72,8 @@ await withOwnedRun('C36-continuity-comparison', async directory => {
           // Experimental full user history for this Worker-free, no-MCP workload.
           const prepare = invocation.prepareContext;
           assert.equal(typeof prepare, 'function');
-          invocation = { ...invocation, prepareContext(discovery) {
-            const context = prepare(discovery);
+          invocation = { ...invocation, prepareContext(...args) {
+            const context = prepare(...args);
             for (const item of context) {
               if (item.source === 'user' && typeof item.value === 'string') userHistory.set(item.ref, item);
             }

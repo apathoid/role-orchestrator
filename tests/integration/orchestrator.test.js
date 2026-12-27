@@ -25,8 +25,9 @@ test('a literal request without cwd takes one Controller and correlates the time
   assert.equal(closed.length, 1);
   assert.deepEqual(events.map(item => item.eventName), [
     'operation.accepted', 'attempt.reserved', 'attempt.dispatched', 'context.host_prepared',
-    'controller.requested', 'provider.reply_observed', 'attempt.outcome', 'controller.responded', 'operation.finished',
+    'controller.requested', 'controller.ready', 'provider.reply_observed', 'attempt.outcome', 'controller.responded', 'operation.finished',
   ]);
+  assert.deepEqual(events.find(item => item.eventName === 'controller.ready').details, {nativeSession: 'unsupported'});
   assert.ok(events.every(item => item.operationId === state.operationId));
   assert.ok(!JSON.stringify(events).includes(input.text));
   assert.equal((await api.resume(state.operationId)).operation.status, 'finished');

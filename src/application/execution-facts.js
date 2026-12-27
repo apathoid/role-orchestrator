@@ -1,6 +1,6 @@
 /** @import {Event, Operation} from '../core/operation.js' */
 /** @typedef {{
- * journalEventId:string, operationId:string, kind:Event['kind'],
+ * journalEventId:string, operationId:string, kind:Event['kind']|'controller.ready',
  * attemptId?:string, actionId?:string, attemptOrdinal?:number,
  * invocationKind?:'controller'|'delegate', roleId?:string, profileId?:string,
  * providerId?:string, modelSelector?:string, reasoning?:import('../core/ports.js').ReasoningSelection,

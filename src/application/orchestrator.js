@@ -1770,7 +1770,16 @@ export function createOrchestrator(deps) {
         const candidate = handoff ? undefined : releasedController(current.events, current.attempts, {
           configurationRef, authorityRef: current.authorityRef, providerId: selectedProfile.providerId, profileId: selectedProfile.profileId,
         });
-        const priorRelease = candidate && !undetached.has(candidate.attemptId) ? candidate : undefined;
+        const priorRoute = candidate && current.attempts.find(item => item.attemptId === candidate.attemptId)?.route;
+        // An absent or differently bound selection cannot clear the previous
+        // effective permission setting. Let the provider open a new session.
+        const canRestoreApproval = priorRoute?.approvalMode?.nativeValue === undefined ||
+          (approvalMode?.nativeValue !== undefined && sameRecord(priorRoute.approvalMode.binding, approvalMode.binding));
+        const priorRelease = candidate && canRestoreApproval && !undetached.has(candidate.attemptId) ? candidate : undefined;
+        const priorProfile = priorRoute?.profileId;
+        const controllerIds = new Set(current.attempts.filter(item => item.actionId === item.attemptId).map(item => item.attemptId));
+        const lastControllerDispatch = priorRelease && current.events.findLast(item => item.kind === 'attempt.dispatched' && controllerIds.has(item.attemptId));
+        const lastControllerProfile = lastControllerDispatch && lastControllerDispatch.kind === 'attempt.dispatched' ? lastControllerDispatch.route?.profileId : undefined;
         const dispatched = await transition(current, {
           kind: 'attempt.dispatched', attemptId, route: {
             configurationRef, profileId: selectedProfile.profileId, providerId: selectedProfile.providerId, model: selectedProfile.model,
@@ -1778,6 +1787,7 @@ export function createOrchestrator(deps) {
             idempotencyKey, requestHash: currentRequestHash, reasoning,
             ...(reasoningBinding!==undefined?{reasoningBinding}:{}), collaborationMode, approvalMode,
           },
+          ...(priorRelease && (priorProfile !== selectedProfile.profileId || lastControllerProfile !== selectedProfile.profileId) && {controllerRouteFrom: priorRelease.attemptId}),
         });
         contextCursor = dispatched.revision;
         priorControllerSource = priorRelease?.attemptId;
@@ -2137,8 +2147,11 @@ export function createOrchestrator(deps) {
           let preparationStarted = false;
           /** @type {ReturnType<typeof invocationInactivity>} */
           let preparationRefusal;
-          /** @param {string} [discoveredTool] */
-          function prepareContext(discoveredTool) {
+          /** @type {import('../core/ports.js').NativeControllerSession | undefined} */
+          let preparedSession;
+          let ready = false;
+          /** @param {string} [discoveredTool] @param {import('../core/ports.js').NativeControllerSession} [nativeSession] */
+          function prepareContext(discoveredTool, nativeSession) {
             preparationRefusal = invocationInactivity();
             if (preparationRefusal) {
               if (preparationRefusal === 'REVOKED' || preparationRefusal === 'PERMISSION_DENIED') denied = preparationRefusal;
@@ -2156,14 +2169,36 @@ export function createOrchestrator(deps) {
             prepared.push(...deliveryNotes);
             preparedControllerContext = prepared;
             tracePrepared(prepared);
+            preparedSession = nativeSession;
             return prepared;
+          }
+          /** @param {import('../core/ports.js').NativeControllerSession} nativeSession */
+          function controllerReady(nativeSession) {
+            requireActiveInvocation();
+            if (ready || !preparedControllerContext || (preparedSession !== undefined && preparedSession !== nativeSession)) {
+              throw new OrchestrationError('PROTOCOL_ERROR', 'Controller readiness does not match the prepared invocation');
+            }
+            ready = true;
+            const dispatch = dispatched.events.at(-1);
+            if (!dispatch || dispatch.kind !== 'attempt.dispatched' || dispatch.attemptId !== attemptId) return;
+            const diagnostic = {
+              schemaVersion: /** @type {const} */ (1), eventId: ids.newId(), receivedAt: clock.now(),
+              sequence: dispatched.revision, level: /** @type {const} */ ('info'), component: 'application',
+              eventName: 'controller.ready', reasonCode: 'DISPATCH_STARTED', operationId: dispatched.operationId,
+              attemptId, actionId: attemptId, details: {nativeSession},
+            };
+            if (deps.committedDiagnostic) {
+              try {
+                deps.committedDiagnostic(diagnostic, [], () => ({...executionFact(dispatched, dispatch), kind: 'controller.ready'}));
+              } catch { /* Presentation is independent of dispatch. */ }
+            } else emitDiagnostic(diagnostics, diagnostic);
           }
           const deferred = !handoff && executor.defersControllerContext === true;
           if (handoff) {
             context.context.push(...deliveryNotes);
             tracePrepared(context.context);
           } else if (!deferred) {
-            context.context = prepareContext();
+            context.context = prepareContext(undefined, 'unsupported');
           }
           if (handoff && action) {
             /** @type {readonly import('../core/ports.js').CatalogEntry[] | undefined} */
@@ -2309,7 +2344,7 @@ export function createOrchestrator(deps) {
         const payloadOwner = bindUserPayloadOwners(payloadAttachments);
         /** @type {import('../core/ports.js').Invocation} */
         const request = {
-          ...context, reasoning, collaborationMode, approvalMode, ...(deferred && {prepareContext}),
+          ...context, reasoning, collaborationMode, approvalMode, ...(deferred && {prepareContext, controllerReady}),
           ...(priorRelease && {controllerBinding:priorRelease.binding}),
           userStopped: () => userStops.has(stop) && signal.reason === stop.reason,
           ...(turns?.length||attachments.some(item=>'kind' in item)?{userContentMaxBytes}:{}),
@@ -2349,6 +2384,7 @@ export function createOrchestrator(deps) {
           if (remaining <= 0) throw new OrchestrationError('DEADLINE_EXCEEDED', 'Invocation deadline elapsed');
           request.timeoutMs = Math.ceil(remaining);
         }
+        if (!handoff && !deferred) controllerReady('unsupported');
         mayHaveSent = true;
         return executor.invoke(owned, request, observeItem, reportActivity);
         })().then(acceptReply)) };

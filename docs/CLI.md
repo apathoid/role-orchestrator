@@ -38,6 +38,8 @@ role-orchestrator run --presentation debug "Review the changes"
 role-orchestrator run --presentation debug --format json "Review the changes" > result.json
 ```
 
+Controller progress uses the same start fact as ACP. A CLI backed by ACP can show `started · new native session` or `started · resumed native session`. Other ports can report a start without a native session label.
+
 With the second command, progress (including the full ID in the debug acceptance header) goes to stderr; when the command returns an Operation view, stdout contains JSON with the full top-level `operationId`. This includes a returned waiting state, not only a completed assessment. A command that fails before returning an Operation view need not produce that JSON. For scripts, parse `operationId` from the structured result, for example `jq -r '.operationId' result.json` if jq is installed; do not treat the best-effort human header as a guaranteed machine event.
 
 ## Manage a durable operation

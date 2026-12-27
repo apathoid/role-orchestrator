@@ -1,6 +1,6 @@
 import { createCliTools } from './cli-tools.js';
 import { sourceTone } from './cli-styling.js';
-import { formatActivity, formatExecution, formatOperation, formatFindingRecords, thinkingFragment, factLabel, boundedText, nativeText } from './presentation.js';
+import { formatActivity, formatExecution, formatOperation, formatFindingRecords, thinkingFragment, factLabel, boundedText, nativeText, controllerStart } from './presentation.js';
 
 /** The existing broker reports only attempt/operation scope, not the native
  * requestId. Never label an outcome as belonging to a particular #N question.
@@ -185,8 +185,15 @@ export function cliPresentation(mode, print, printChunk, resetChunks) {
         ];
         if(mode==='detailed')segments.push({text:' · request ID not in execution event',tone:'muted'});
         await print(segments);
+      }else if(notice.channel==='execution'&&notice.event.eventName==='controller.ready'){
+        const start=controllerStart(notice.event,notice.fact,'detailed');
+        if(start&&notice.fact){
+          currentSource=notice.fact.attemptId;
+          await print([{text:'\n● '+start,tone:sourceTone(notice.fact)}]);
+        }
       }else if(notice.channel==='execution'&&notice.event.eventName==='attempt.dispatched'&&notice.fact?.attemptId){
         const fact=notice.fact,alias=factLabel(fact);
+        if(fact.invocationKind==='controller')return;
         currentSource=fact.attemptId;
         const route=[fact.modelSelector?'selector='+fact.modelSelector:undefined,
           fact.reasoning?.mode==='selectable'?'effort='+fact.reasoning.level:fact.reasoning?.mode==='native'?'native effort':undefined].filter(Boolean).join(' · ');
@@ -194,7 +201,7 @@ export function cliPresentation(mode, print, printChunk, resetChunks) {
         const technical=mode==='debug'?'\n'+indent('attempt='+fact.attemptId+' event='+notice.event.eventId+' seq='+notice.event.sequence+' at='+notice.event.receivedAt+' reason='+notice.event.reasonCode):'';
         /** @type {{text:string,tone?:PresentationTone}[]} */
         const dispatchSegments=[
-          {text:'\n'+(fact.invocationKind==='controller'?'● ':'├─ ')+alias,tone:sourceTone(fact)},
+          {text:'\n├─ '+alias,tone:sourceTone(fact)},
           {text:'\n'+indent('Invocation dispatched'+(route?' · '+boundedText(route,480):'')),tone:'muted'},
         ];
         if(objective)dispatchSegments.push({text:objective,tone:'neutral'});

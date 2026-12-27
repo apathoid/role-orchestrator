@@ -1834,3 +1834,72 @@ Baseline `261aa0f9f7915cc33783d00b3b01c34a9154c346`. R7-T07–T13 feed ownership
 | C36R8-T38 | PASS | This matrix maps every R8 criterion to evidence or a gap and links the preceding R7 boundaries. |
 | C36R8-T39 | UNVERIFIED | Five push runs and required jobs must succeed on the final SHA. |
 | C36R8-T40 | UNVERIFIED | Final Russian engineering handoff after verification. |
+
+## C36-R9 verification
+
+C36.5–C36.11 and A306–A324, A327–A339, A344–A356 carry forward. R9 selected history, ordered replay, ownership and resource checks extend C36R8-T13, T19, T25 and T28. Evidence here identifies the test boundary. Candidate measurements only cover the checkout used for the recorded run.
+
+| Criterion | Status | Evidence or remaining scenario |
+|---|---|---|
+| C36R9-T01 | PASS | Clean local and remote baseline agreed. The kit verified its hashes. Node, Nix, pinned ACP SDK and four Catalog assignments are recorded in STATUS. |
+| C36R9-T02 | PASS | Untouched archive baseline matched 264/295 and the exact failure manifest. Revised routing matched 262/295 and its own 33-name RED manifest. Baseline context reproduced the missing-session wait. |
+| C36R9-T03 | PASS | The archive TAP and five-series diagnostic are separate from managed SDK and native provider evidence. |
+| C36R9-T04 | PARTIAL | Stock tests exercise core, context, replay ownership and ACP setup. Complete stock RED for presentation and every boundary remains open. |
+| C36R9-T05 | PARTIAL | Archive default-budget Worker Finding tests pass in all selector forms. Permanent application and peer coverage exercise the same behavior. |
+| C36R9-T06 | PARTIAL | Published and long-ID Finding controls pass in the archive. Full selector cross-product with equal values and separate owners remains open. |
+| C36R9-T07 | PARTIAL | Permanent tests exercise the exact budget and ±1 byte with UTF-8, quotes, backslashes and a distinct selected body. Multi-category pressure and additional encoding combinations remain open. |
+| C36R9-T08 | PARTIAL | Existing range, pagination and user-byte collision regression plus ordinary selection coverage. Full mixed-request matrix remains open. |
+| C36R9-T09 | PARTIAL | Revised archive passes ACP text and MCP cases. Full CLI wrapper parity remains open. |
+| C36R9-T10 | PARTIAL | Five-series context diagnostic includes resumed, fresh and fallback. Combined correction and all pressure controls remain open. |
+| C36R9-T11 | PARTIAL | Eight archive historical attachment checks and outer typed replay in both display modes pass. A colliding standalone attachment in the same reopened outer chat remains open. |
+| C36R9-T12 | PARTIAL | Archive covers typed blocks with conflicting standalone refs. Full mixed ordering and ownership constraints remain open. |
+| C36R9-T13 | PARTIAL | Outer SDK tests replay ordered text, image, audio, an embedded resource and a link after process and Store reopen without provider traffic. Full mixed ordering and unavailable artifact coverage remains open. |
+| C36R9-T14 | PARTIAL | The new replay owner tests cover malformed or non-owner selections. Full corruption and missing-artifact combinations remain open. |
+| C36R9-T15 | UNVERIFIED | Cancellation and ownership changes while holding a historical artifact read. |
+| C36R9-T16 | PASS | The revised archive validates all seven R7 cases and the expected eligible/poisoned release state. |
+| C36R9-T17 | PARTIAL | The archive loads all seven R7 files through LocalStateStore. The full OperationStore write-and-reopen sequence across both older encodings remains open. |
+| C36R9-T18 | PARTIAL | Existing and amended R8 reducer and decoder controls preserve primary non-transfer rejection and historical reuse fencing. Full malformed marker combinations remain open. |
+| C36R9-T19 | PARTIAL | Core covers late evidence and ownership interruption. The full ordered two-chat Store schedule remains open. |
+| C36R9-T20 | PARTIAL | Matched replay at 2,000 markers retains single-pass indexed ownership. All malformed-history controls and peak memory remain open. |
+| C36R9-T21 | PARTIAL | Revised archive covers compatible profile changes, with and without Stop. Full profile/model selection through native UI remains separate. |
+| C36R9-T22 | PARTIAL | Managed peers and prior-run Store regressions exercise Stop and recovery. Stop during Worker with the new profile and outer replay remains open as one scenario. |
+| C36R9-T23 | PARTIAL | Existing route barriers and cwd checks. Two parallel chats reusing equal opaque native IDs remain open. |
+| C36R9-T24 | PARTIAL | Current attempt bindings and managed peer stale MCP isolation. Complete native standing grants and approval-mode downgrade coverage remains open. |
+| C36R9-T25 | PARTIAL | The managed peer exercises selection refusal, stale readback and model changes caused by later effort configuration. Real provider-specific settings remain separate. |
+| C36R9-T26 | PARTIAL | Core and Application Stop/deadline/late release controls. Combined cross-profile non-transfer and late contradiction across Store reopen remain open. |
+| C36R9-T27 | PARTIAL | Managed ACP tests cover resume, load and method unavailable. Full provider variation remains open. |
+| C36R9-T28 | PARTIAL | Managed ACP missing-session control and diagnostic confirm one fallback and reuse of its binding. Full pressure and modality combination remains open. |
+| C36R9-T29 | PARTIAL | Managed peer exercises scoped setup failure and close-confirmed fallback. The correlated close cases distinguish a matching inactive session from missing files, unrelated sessions and unscoped resource errors under the same ACP error code. Other native refusal forms remain open. |
+| C36R9-T30 | PARTIAL | Managed peer rejects wrong identity, resource, global, busy and authorization responses without blind replacement. Live provider refusal mapping remains open. |
+| C36R9-T31 | PARTIAL | Managed peers cover Stop during setup and close and a break after send. The real SDK half-open write-failure regression covers initial negotiation and observes no prompt. Full deadline/revocation combinations remain open. |
+| C36R9-T32 | PARTIAL | Managed peer covers confirmed current config and failure before prompt. Native mode portability remains open. |
+| C36R9-T33 | PARTIAL | Managed MCP peer and bridge checks exercise retired scope isolation. Complete replay and late-message combinations remain open. |
+| C36R9-T34 | PARTIAL | Five-series diagnostic and managed peer show resulting native method and prompt counts. Full independent concurrency and process cleanup cross-product remains open. |
+| C36R9-T35 | PARTIAL | Managed peer confirms final preparation and readiness agree for new, resumed, load and fallback. Full presentation cross-transport scenario remains open. |
+| C36R9-T36 | PARTIAL | Coordinator prepares once from acknowledged dispatch. Complete late Worker result interleaving across native configuration remains open. |
+| C36R9-T37 | PARTIAL | Managed peer covers preparation exceptions, final refusal, Stop across setup stages and no send diagnostic for a deadline at the legacy callback. Full multi-boundary cancellation combinations remain open. |
+| C36R9-T38 | PARTIAL | Stock wrappers exercise discovery-only preparation. Full extension and CLI combination remains open. |
+| C36R9-T39 | PARTIAL | Outer ACP inline and notices exercise correlated startup for fresh, fallback and resumed prompts. Native load startup through the same presentation path remains open. |
+| C36R9-T40 | PARTIAL | The subprocess CLI backed by ACP shows compact new and detailed resumed lines on stderr and JSON on stdout, including a Unicode profile alias and distinct model. The same ACP backend under a color TTY remains open. |
+| C36R9-T41 | PARTIAL | Outer Stop, final refusal and managed setup tests cover send and readiness order. Slow restore combined with pending permission UI remains open. |
+| C36R9-T42 | PARTIAL | Outer Store reopen emits no fresh start for replay, then correlates the next start with the original Operation and new profile. Late progress with overlapping Workers and chats in one transcript remains open. |
+| C36R9-T43 | PARTIAL | Renderer and subprocess CLI cases exercise unknown status, preserved attribution and disabled display. Full sensitive-data and cross-mode combinations remain open. |
+| C36R9-T44 | PARTIAL | Controller context tests count accepted turns and retain their positions. All Stop and uncertain transmission variants remain open. |
+| C36R9-T45 | PARTIAL | Five diagnostic series finish with expected primary context delivery. Complete load, Store reopen and cross-profile sequence remains open. |
+| C36R9-T46 | PARTIAL | Revised archive and stock cover ordered modalities, long originals and explicit reread. Full scope, skill and question combination remains open. |
+| C36R9-T47 | PARTIAL | Existing Worker result, late receipt and correction coverage. The complete reverse-order delayed receipt and history selection sequence remains open. |
+| C36R9-T48 | PARTIAL | Fresh and fallback text diagnostics retrieve selected history. A live model answer using all three categories from lost native context remains open. |
+| C36R9-T49 | UNVERIFIED | Native compaction variants and independent Worker compaction. |
+| C36R9-T50 | PARTIAL | ACP text byte measurements and managed MCP/SDK tests. Unified wire, tool and CLI input comparison under pressure remains open. |
+| C36R9-T51 | PARTIAL | Pinned R8 comparison at 1, 10 and 25 messages, with two matched samples. Final clean SHA and CI result remain open. |
+| C36R9-T52 | PARTIAL | The instruction/knowledge experiment records UTF-8 payload size across full, deduplicated, resumed-short and minimal instructions. Comparative model quality remains unverified. |
+| C36R9-T53 | PARTIAL | The same experiment accounts for simulated reads, bytes and deterministic information availability across four knowledge policies. Real tool latency and model quality remain unverified. |
+| C36R9-T54 | UNVERIFIED | Empty and compacted native history, smaller model context and changed capabilities under controlled comparisons. |
+| C36R9-T55 | PARTIAL | Production retains full instructions and existing history bodies. Verified quality and cost trade-offs are still required for adoption. |
+| C36R9-T56 | PARTIAL | After the review fixes the unchanged archive passed 295/295 and the five candidate context series completed. Stock and exact-head evidence are tracked in STATUS. |
+| C36R9-T57 | PARTIAL | Outer ACP exercises typed prompts, fallback, Stop, reopen and cross-profile reuse in the same Operation. ACP text/MCP and local CLI provider tests separately cover explicit Finding and original selection. The two Workers, historical selection, negative send and concurrent isolation still need one shared outer scenario and CLI repetition. |
+| C36R9-T58 | PARTIAL | Matched replay, handoff and restored-wire probes executed. Remaining system checks and exact-revision comparisons are tracked in STATUS. |
+| C36R9-T59 | PARTIAL | Managed peer evidence is distinct from real provider and Zed coverage. See native acceptance for outstanding cases. |
+| C36R9-T60 | PARTIAL | The independent integrated review reproduced half-open write loss and premature send diagnostics. Both issues have regression coverage and fixes. Independent review of the final commit remains open. |
+| C36R9-T61 | UNVERIFIED | Five successful push workflows and required jobs on the final SHA. |
+| C36R9-T62 | UNVERIFIED | Final Russian handoff after integration verification. |

@@ -16,6 +16,8 @@ export function createPromptReporter({diagnostics, privateDiagnostics, clock, id
   return (invocation, phase, details, prompt) => {
     try {
       if (invocation.kind !== 'controller') return;
+      if (phase === 'send_attempted' && details.boundary === 'pre_admission') return;
+      const observedPhase = phase === 'send_started' && details.transport === 'acp' ? 'send_attempted' : phase;
       const identity = { schemaVersion: /** @type {const} */ (1), receivedAt: clock.now(),
         level: /** @type {const} */ ('info'), component:'adapter', operationId:invocation.operationId,
         attemptId:invocation.attemptId, reasonCode:'OBSERVED' };
@@ -23,7 +25,7 @@ export function createPromptReporter({diagnostics, privateDiagnostics, clock, id
         providerId:invocation.profile.providerId,
         ...(prompt===undefined?{}:{serializedPromptBytes:Buffer.byteLength(prompt,'utf8'),
           promptSha256:createHash('sha256').update(prompt,'utf8').digest('hex')}) };
-      emitDiagnostic(diagnostics, {...identity,eventName:'adapter.prompt.'+phase,eventId:ids.newId(),
+      emitDiagnostic(diagnostics, {...identity,eventName:'adapter.prompt.'+observedPhase,eventId:ids.newId(),
         sequence:++sequence,details:measured});
       if (prompt === undefined || !captureBodies || !privateDiagnostics) return;
       // A partial final line may contain half a credential. Retain only

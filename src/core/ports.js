@@ -23,18 +23,22 @@
  * @typedef {Request['attachments'][number]|import('./contracts.js').ContentAttachment} UserAttachment
  * @typedef {{requestId:string,text:string,content:readonly import('./contracts.js').ContentSegment[],required?:boolean}} OrderedTurn
  * @typedef {{inputSchema: Record<string, unknown>, list: (input: unknown) => unknown}} CatalogDiscovery
+ * @typedef {'new' | 'resumed' | 'unknown' | 'unsupported'} NativeControllerSession
  * A provider opting into deferred Controller preparation receives an empty
  * initial context and calls prepareContext once, after negotiation and directly
  * before rendering and sending. Pass the Catalog lookup name only when available
  * to this invocation. Repeated or closed calls throw. A preparation error must
  * leave the native prompt unsent. Providers using context directly omit the flag.
+ * The optional session fact describes final native negotiation. When reporting
+ * readiness, pass the same fact after rendering and the last admission check,
+ * synchronously before beginning the native send.
  * timeoutMs is nullable metadata. A call that waited for stopped Controller
  * cleanup receives the remaining positive milliseconds rounded up at handoff.
  * The owner signal enforces the invocation deadline.
  * @typedef {{attemptId: string, operationId: string, actionId: string, kind: 'controller' | 'delegate',
  *   objective: string, expectedResult?: string, continuationReference?: string, controllerBinding?: string, instructions: readonly string[], profile: Profile, workspaceContext?: Request['workspaceContext'],
  *   attachments?: readonly UserAttachment[], orderedTurns?:readonly OrderedTurn[], userContentMaxBytes?:number, readUserPayload?:(ref:string, descriptor?:UserAttachment)=>Promise<Uint8Array|undefined>, requiredCapabilities?: readonly string[], reasoning?: ReasoningSelection, collaborationMode?: NativeSetting, approvalMode?: NativeSetting,
- *   userConstraints: readonly string[], skillInstructions?: readonly SkillInstructions[], context: readonly ContextItem[], prepareContext?: (discoveredTool?: string) => readonly ContextItem[], authorityRef: string, timeoutMs: number | null,
+ *   userConstraints: readonly string[], skillInstructions?: readonly SkillInstructions[], context: readonly ContextItem[], prepareContext?: (discoveredTool?: string, nativeSession?: NativeControllerSession) => readonly ContextItem[], controllerReady?: (nativeSession: NativeControllerSession) => void, authorityRef: string, timeoutMs: number | null,
  *   signal: AbortSignal, userStopped?: () => boolean, isActive?: () => boolean, dispatchRefusal?: () => 'REVOKED' | 'PERMISSION_DENIED' | 'DEADLINE_EXCEEDED' | 'CANCELLED' | undefined, contextAccess?: ContextPort, catalogDiscovery?: CatalogDiscovery, evidenceAccess?: LiveEvidencePort, captureObservation?: (item: ProviderObservation, rotation: ObservationRotation) => string | undefined, evictObservationPayload?: (ref: string, checkOnly?: true) => boolean, evictObservationDescriptor?: (ref: string, checkOnly?: true) => boolean, publishFindings?: FindingPublicationPort, preflightIntent?: ControllerPreflight, externalTools?: AttemptTools, idempotencyKey?: string, permissions?: Pick<AttemptPermissions, 'request'>, interactions?: Pick<AttemptInteractions, 'request' | 'supports'>,
  *   controllerDelivery?: 'intent_text' | 'intent_mcp', controllerDecisionToolName?: string}} Invocation
  * @typedef {{kind: 'reasoning' | 'user_message' | 'tool' | 'plan' | 'finding', payload: unknown,

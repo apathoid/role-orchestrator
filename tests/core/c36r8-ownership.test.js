@@ -72,7 +72,13 @@ test('C36R8-T19 primary local proof rejects execution evidence atomically', () =
     assert.equal(actual.state, before);
     const invalid = { ...clean, events: [...before.events, event],
       attempts: [clean.attempts[0], { ...clean.attempts[1], outcome: event.outcome, dispatchCertainty: event.dispatchCertainty }] };
-    assert.equal(decodeSnapshot(JSON.stringify(invalid)).kind, 'corrupt', JSON.stringify(fields));
+    const restored = decodeSnapshot(JSON.stringify(invalid));
+    const historicalContradiction = fields.observations ||
+      Object.values(fields.outcome?.usage ?? {}).some(amount => amount > 0);
+    if (historicalContradiction) {
+      assert.equal(restored.kind, 'accepted', JSON.stringify(fields));
+      assert.equal(owner(restored.value), undefined);
+    } else assert.equal(restored.kind, 'corrupt', JSON.stringify(fields));
   }
   const published = apply(before, { kind: 'findings.published', attemptId: 'b',
     findings: [{ findingId: 'in-flight', subject: 's', claim: 'c', author: route.profileId, supports: [], uncertainties: [] }] });

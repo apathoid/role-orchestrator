@@ -1,5 +1,7 @@
 # Changelog
 
+- C36-R9 carries a compatible native Controller session across profiles and recovers from an explicitly missing or safely released session before sending the next prompt. Controller startup reports the confirmed session state. Outer ACP history replays the original admitted attachment bytes, and explicit Controller history delivery preserves eligible full Findings and accepted user-turn counts.
+
 - C36-R8 delivers one history record for equivalent whole-record selectors, reads embedded user bytes from the selected invocation descriptor, and prevents reuse of a Controller session after a contradictory late receipt. Snapshot replay checks ownership in a single pass through its existing journal validation.
 
 - C36-R7 preserves a released Controller session across a proven local dispatch refusal, prioritizes explicit history selections that share an attachment address, and rejects new user-address collisions while preserving legacy snapshots. Controller timeout metadata reflects the remaining budget after Stop cleanup, and Worker handoff skips a repeated source projection at the admission tail.

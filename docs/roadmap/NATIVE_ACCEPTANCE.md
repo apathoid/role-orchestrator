@@ -1,5 +1,13 @@
 # Native acceptance — open verification
 
+## C36-R9 native acceptance
+
+Managed SDK peers exercise restoration, selected model readback, isolation and ordered prompt delivery. Real provider and GUI evidence is tracked separately against N36-01–21. A successful peer test cannot verify commercial model availability, native memory after compaction, or the Zed Stop button.
+
+Disposable Codex ACP 2.18.0 and OpenCode 2.6.7 probes on an intermediate worktree observed native resume, prompt and close traffic, and cancellation before a follow-up. Inspection of their disposable Stores found five exact persisted answers for Codex and four for OpenCode, with one distinct native binding per answering Operation. The probe's live string check included progress text and could not measure answer equality. The Codex probe later received a native refusal. Its two configured model selectors were Sol and Astra. Both OpenCode profiles used the same model. These observations leave C36R9-T59 and R9 confirmation of N36-01–21 open. Reproduce the profile round trip and explicit effort change after Stop and runtime restart, and verify the actual model, exact recall, current bridge and one correlated startup line in both the terminal and Zed. Native compaction, token accounting and real-client behavior remain unverified.
+
+On the post-review candidate, a fresh Codex ACP 2.18.0 probe returned nine exact persisted assessments across three disposable Operations (exit 0) using configured Sol and Astra selectors and an external SDK client. Each Operation retained one confirmed binding. The scenarios were ordinary continuation, addressed Stop, and Stop followed by restarting RO and loading the external chat. The trace confirmed an acknowledged close after cancellation, followed by resume and one follow-up prompt. The probe did not vary effort or measure provider usage.
+
 ## C36-R7 Controller continuity
 
 The installed ACP SDK 2.12.1 test peer and real LocalStateStore exercise Stop, an acknowledged dispatch expired before ProviderPort invoke, reopen and the subsequent resume, load or method-unavailable fallback. The peer sees two prompts, with the skipped and follow-up inputs each delivered once on the second prompt. The stopped literal is absent from it.
