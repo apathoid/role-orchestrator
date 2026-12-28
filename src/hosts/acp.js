@@ -18,7 +18,9 @@ import { createBoundedDelivery } from '../application/delivery.js';
 /** @import {PresentationMode, ProgressDisplay} from './presentation.js' */
 /** @import {Session} from './acp-history.js' */
 /** @import {HostApi} from './commands.js' */
+/** @typedef {Awaited<ReturnType<typeof import('../main/runtime.js').openRuntime>>['api']['subscribePresentation']} SubscribePresentation */
 /** @typedef {HostApi & {settleOrphan?:import('./commands.js').Coordinator['settleOrphan'],closeOwnedOperation?:import('./commands.js').Coordinator['closeOwnedOperation'],lifecycle?:(event:string,reason:string,level?:'info'|'error',details?:Readonly<Record<string,string|number|boolean|null>>)=>void,ownsOperation?:(id:string)=>boolean,settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], bindHistoricalResponse?: import('./commands.js').Coordinator['bindHistoricalResponse'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
+/** @typedef {AcpApi & {subscribePresentation?:SubscribePresentation}} AcpPresentationApi */
 /** @typedef {{operationId?: string, requestId:string, cancelled: boolean, cancelRequested?:boolean, admission:AbortController, admitted:Promise<void>, failure?:unknown, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
 
 const a = methods.agent;
@@ -32,7 +34,7 @@ const turnOptions = record({
 /** @param {string} message @param {unknown} [data] */
 const invalid = (message, data) => new RequestError(-32602, message, data);
 
-/** @param {AcpApi} api @param {string} directory @param {Stream} stream @param {PresentationMode} [mode] @param {ProgressDisplay} [progressDisplay] @param {import('./acp-history.js').ReplayContent} [replayContent] @param {{image:boolean,audio:boolean,embeddedContext:boolean}} [inputCapabilities] */
+/** @param {AcpPresentationApi} api @param {string} directory @param {Stream} stream @param {PresentationMode} [mode] @param {ProgressDisplay} [progressDisplay] @param {import('./acp-history.js').ReplayContent} [replayContent] @param {{image:boolean,audio:boolean,embeddedContext:boolean}} [inputCapabilities] */
 export function serveAcp(api, directory, stream, mode = 'compact', progressDisplay = 'inline', replayContent,inputCapabilities) {
   /** @type {Map<string, Session>} */
   const sessions = new Map();
@@ -873,15 +875,27 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
               if(update&&canDisplay())transport?.enqueue({update},Buffer.byteLength(JSON.stringify({sessionId,update}))+128);
             };
             if(ownProgress)enqueue(acpAccepted(id,durableRequestId,continuing,progressDisplay,false,mode));
-            unsubscribe = api.subscribeActivity({operationId:id}, event => {
+            /** @param {import('../core/ports.js').ActivityNotice} event */
+            const showActivity = event => {
               if (!canDisplay()) return;
               enqueue(event.kind==='gap'?acpProgressGap(id,event.droppedCount,event.reason,progressDisplay,notices,event.attemptId):
                 acpActivity(event,mode,event.invocationKind==='controller'));
-            });
-            if (ownProgress && api.subscribeExecution) unsubscribeExecution=api.subscribeExecution({operationId:id},(event,findings,fact)=>{
+            };
+            /** @type {import('../application/events.js').EventListener} */
+            const showExecution = (event, findings, fact) => {
               if(!canDisplay())return;
               for(const update of progressDisplay==='inline'?acpExecutionInline(event,findings,mode,fact):acpExecutionNotices(event,findings,mode,fact))enqueue(update);
-            });
+            };
+            if (ownProgress && api.subscribePresentation) {
+              unsubscribe = api.subscribePresentation({operationId:id}, notice => {
+                if (notice.channel==='activity') showActivity(notice.event);
+                else if (notice.channel==='execution') showExecution(notice.event,notice.findings,notice.fact);
+                else enqueue(acpProgressGap(id,notice.droppedCount,notice.reason,progressDisplay,notices));
+              });
+            } else {
+              unsubscribe = api.subscribeActivity({operationId:id}, showActivity);
+              if (ownProgress && api.subscribeExecution) unsubscribeExecution=api.subscribeExecution({operationId:id}, showExecution);
+            }
           };
           checkAdmission();
           const submission = prior

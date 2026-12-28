@@ -6,7 +6,10 @@ import { pathToFileURL } from 'node:url';
 import { root, withOwnedRun } from './owned-run.mjs';
 
 const r10 = process.argv[2] === '--r10';
-const previous = r10 ? {
+const r11 = process.argv[2] === '--r11';
+const previous = r11 ? {
+  variant: 'R10', baseline: '06625ce614ecf9a7188b18b1c64fc108ef76edfb', label: 'R10 versus checkout, restored path',
+} : r10 ? {
   variant: 'R9', baseline: 'f7c22e3e04d0e219e0f7e98e255f06b8aa62c832', label: 'R9 versus checkout, restored path',
 } : process.argv[2] === '--r9' ? {
   variant: 'R8', baseline: '6496bc5680afb05ac1ecd64a9c51d29053e3f7f5', label: 'R8 versus checkout, restored path',
@@ -155,7 +158,7 @@ await withOwnedRun('C36-continuity-comparison', async directory => {
     variantC: 'full user history on the tested workload', missingVariants: ['E direct native'], mcp: false }));
   for (const turns of sizes.length ? sizes : [1, 10, 25, 50, 100]) {
     const order = previous ? [previous.variant,'D'] : ['A','B','C','D'];
-    if (r10) {
+    if (r10 || r11) {
       for (const variant of order) await measure(variant, turns, 0);
     }
     for (const [sample, variants] of [[1, order], [2, [...order].reverse()]]) {

@@ -23,7 +23,7 @@ function gapFor(prior, dropped) {
 
 /** @param {DiagnosticPort} sink @param {{secrets?: readonly string[], captureBodies?: boolean, maxPrivateRecordBytes?: number}} [redaction] */
 export function createEventStream(sink = noopDiagnostics, redaction = {}) {
-  /** @type {Set<{scope?: ActivityScope, delivery: ReturnType<typeof createBoundedDelivery<ExecutionNotice, ExecutionNotice>>}>} */
+  /** @type {Set<{scope?: ActivityScope, delivery: Pick<ReturnType<typeof createBoundedDelivery<ExecutionNotice, ExecutionNotice>>, 'enqueue'|'close'>}>} */
   const subscribers = new Set();
   let closed = false;
   /** @param {DiagnosticEvent} event @param {readonly Finding[]} [findings] @param {()=>ExecutionFact} [projectFact] */
@@ -55,6 +55,12 @@ export function createEventStream(sink = noopDiagnostics, redaction = {}) {
   }
   return {
     emit,
+    /** @param {ActivityScope} scope @param {Pick<ReturnType<typeof createBoundedDelivery<ExecutionNotice, ExecutionNotice>>, 'enqueue'|'close'>} delivery */
+    attach(scope, delivery) {
+      const sub = {scope: {...scope}, delivery};
+      subscribers.add(sub);
+      return () => { subscribers.delete(sub); };
+    },
     // Explicit diagnostic bodies are sink-only, never execution notices or ACP output.
     /** @param {DiagnosticEvent} event */
     emitPrivate(event) {

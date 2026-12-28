@@ -3,7 +3,7 @@ import { createBoundedDelivery } from './delivery.js';
 
 /** @import {ProviderActivity, ActivityEvent, ActivityNotice, ActivityScope, ActivityListener, ActivityCallback} from '../core/ports.js' */
 /** @typedef {Extract<ActivityNotice, {kind: 'gap'}>} Gap */
-/** @typedef {{scope: ActivityScope, delivery: ReturnType<typeof createBoundedDelivery<ActivityEvent, Gap>>}} Subscriber */
+/** @typedef {{scope: ActivityScope, delivery: Pick<ReturnType<typeof createBoundedDelivery<ActivityEvent, Gap>>, 'enqueue'|'close'>}} Subscriber */
 
 const kinds = new Set(['reasoning', 'user_message', 'tool', 'plan', 'finding']);
 
@@ -44,6 +44,12 @@ export function createActivityStream() {
   }
 
   return {
+    /** @param {ActivityScope} scope @param {Subscriber['delivery']} delivery */
+    attach(scope, delivery) {
+      const sub = {scope: {...scope}, delivery};
+      subscribers.add(sub);
+      return () => { subscribers.delete(sub); };
+    },
     /** Trusted in-process consumer; transports must scope this using their existing ownership.
      * @param {ActivityScope} scope @param {ActivityListener} listener */
     subscribe(scope, listener) {
@@ -51,21 +57,21 @@ export function createActivityStream() {
       if (typeof scope.operationId !== 'string' || !scope.operationId ||
           (scope.attemptId !== undefined && (typeof scope.attemptId !== 'string' || !scope.attemptId)) ||
           typeof listener !== 'function') throw new TypeError('Invalid activity subscription');
-      /** @type {Subscriber} */
-      const sub = { scope: { operationId: scope.operationId, attemptId: scope.attemptId },
-        delivery: createBoundedDelivery(listener, gapFor) };
+      const delivery = createBoundedDelivery(listener, gapFor);
+      const sub = { scope: { operationId: scope.operationId, attemptId: scope.attemptId }, delivery };
       subscribers.add(sub);
       return Object.assign(() => detach(sub), { finish: () => {
         subscribers.delete(sub);
-        return sub.delivery.finish();
+        return delivery.finish();
       } });
     },
     /**
      * @param {{operationId: string, attemptId: string, profileId: string, providerId: string, actionId?:string, invocationKind?:'controller'|'delegate'}} source
      * @param {() => boolean} isActive
+     * @param {() => void} [beforeDelivery]
      * @returns {ActivityCallback}
      */
-    bind(source, isActive) {
+    bind(source, isActive, beforeDelivery) {
       const identity = { operationId: source.operationId, attemptId: source.attemptId,
         profileId: source.profileId, providerId: source.providerId,
         ...(source.actionId!==undefined&&{actionId:source.actionId}),...(source.invocationKind!==undefined&&{invocationKind:source.invocationKind}) };
@@ -88,6 +94,8 @@ export function createActivityStream() {
             ...(typeof item.nativeKind === 'string' && { nativeKind: item.nativeKind }) };
           const bytes = Buffer.byteLength(JSON.stringify(event));
           freeze(event);
+          beforeDelivery?.();
+          if (!isActive()) return;
           for (const sub of matching) sub.delivery.enqueue(event, bytes);
         } catch { /* Malformed/oversized activity is never a provider failure. */ }
       };

@@ -13,14 +13,91 @@ import { request } from '../fixtures/core.js';
 const peer = fileURLToPath(new URL('../fixtures/c36r9-acp-peer.js', import.meta.url));
 const profile = {profileId: 'selected', providerId: 'fixture', model: 'second'};
 
-for (const variant of ['ordinary', 'stderr', 'disconnect', 'initialize-disconnect', 'wrong-id', 'method-absent', 'stop', 'deadline']) {
+for (const method of ['resume', 'load']) {
+  test('C36R11-T05/T08 ' + method + ' after busy and missing launch environment with SDK owner and Store reopen',
+    {skip: process.platform !== 'linux', timeout: 15_000}, () =>
+      withOwnedRun('c36r11-sdk-owner', async cwd => {
+        const trace = join(cwd, 'wire.jsonl');
+        const directory = join(cwd, 'state');
+        await writeFile(trace, '');
+        const rows = async () => (await readFile(trace, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
+        const environment = {...process.env, R11_REQUIRED_ENV: 'present'};
+        const endpoint = variant => createAcpProvider({providerId: 'fixture',
+          environment: variant === 'hold-restored-owner' ? {...environment} : environment,
+          configuration: {controllerIntent: 'text', launch: {
+            command: process.execPath, args: [peer, trace, 'owner-' + method, variant],
+            env: {R11_REQUIRED_ENV: {fromEnv:'R11_REQUIRED_ENV'}},
+          }},
+        });
+        let operationId;
+        async function turn(requestId, expected) {
+          const store = createOperationStateStore(directory);
+          await store.open();
+          const {api} = setup({store, profile, provider: endpoint('contender'), idPrefix: requestId + '-', maxInvocations: 5});
+          try {
+            const submission = operationId
+              ? await api.resume(operationId, {requestId, text: 'Continue ' + requestId})
+              : await api.submit(request({workspaceContext: {cwd}}));
+            const state = await submission.completion;
+            operationId = state.operationId;
+            assert.equal(state.waiting?.reason.code ?? state.assessment?.answer, expected);
+            if (expected !== 'completed A') assert.equal(state.attempts.at(-1).dispatchCertainty, 'not_sent');
+          } finally {
+            await api.close();
+            await store.close();
+          }
+        }
+        // Let the first chat finish without the owner barrier, then attach a
+        // second, independently owned SDK process to that same native session.
+        await turn('first', 'completed A');
+        const other = endpoint('hold-restored-owner');
+        const signal = new AbortController();
+        const handle = await other.open(profile, signal.signal);
+        const active = other.invoke(handle, {
+          kind:'controller', operationId:'other', attemptId:'other', actionId:'other', profile,
+          workspaceContext:{cwd}, objective:'Hold A', instructions:[], context:[], userConstraints:[],
+          authorityRef:'other', timeoutMs:null, signal:signal.signal, controllerBinding:JSON.stringify([cwd, 'A']),
+        }, () => undefined);
+        const release = () => appendFile(trace, JSON.stringify({method:'release-owner'}) + '\n');
+        try {
+          const deadline = performance.now() + 4000;
+          while (!(await rows()).some(row => row.method === 'owner-active')) {
+            assert.ok(performance.now() < deadline, 'second SDK client never acquired A');
+            await delay(10);
+          }
+          const before = (await rows()).length;
+          await turn('second', 'CONTROLLER_RESTORE_UNCONFIRMED');
+          delete environment.R11_REQUIRED_ENV;
+          await turn('third', 'PROVIDER_START_FAILED');
+          environment.R11_REQUIRED_ENV = 'present';
+          await turn('fourth', 'CONTROLLER_RESTORE_UNCONFIRMED');
+          assert.deepEqual((await rows()).slice(before).map(row => [row.method, row.sessionId]),
+            [['initialize', undefined], [method, 'A'], ['initialize', undefined], [method, 'A']]);
+          await release();
+          assert.equal((await active).outcome.terminal, 'completed');
+          await other.close(handle);
+          await turn('fifth', 'completed A');
+          const wire = await rows();
+          assert.deepEqual(wire.filter(row => row.method === 'new').map(row => row.sessionId), ['A']);
+          assert.deepEqual(wire.filter(row => row.method === 'prompt').map(row => row.sessionId), ['A', 'A', 'A']);
+          assert.equal(wire.at(-1).sessionId, 'A');
+        } finally {
+          await release();
+          await other.close(handle);
+        }
+      }));
+}
+
+for (const variant of ['ordinary', 'stderr', 'disconnect', 'initialize-disconnect', 'missing-env', 'wrong-id', 'method-absent', 'stop', 'deadline']) {
   test('R10 SDK repeated user input keeps the Controller restore route after ' + variant,
   {skip: process.platform !== 'linux', timeout: 15_000}, () =>
     withOwnedRun('R10-acp-busy-store', async cwd => {
       const trace = join(cwd, 'wire.jsonl');
       await writeFile(trace, '');
-      const provider = createAcpProvider({providerId: 'fixture', configuration: {
-        controllerIntent: 'text', launch: {command: process.execPath, args: [peer, trace, 'store-busy', variant]},
+      const environment = {...process.env, R11_REQUIRED_ENV: 'present'};
+      const provider = createAcpProvider({providerId: 'fixture', environment, configuration: {
+        controllerIntent: 'text', launch: {command: process.execPath, args: [peer, trace, 'store-busy', variant],
+          ...(variant === 'missing-env' && {env: {R11_REQUIRED_ENV: {fromEnv: 'R11_REQUIRED_ENV'}}})},
       }});
       let expireInvocation;
       const {api} = setup({provider, profile, maxInvocations: 5,
@@ -37,9 +114,10 @@ for (const variant of ['ordinary', 'stderr', 'disconnect', 'initialize-disconnec
       try {
         const first = await (await api.submit(request({workspaceContext: {cwd}}))).completion;
         const {operationId} = first;
-        assert.equal(first.assessment?.answer, 'completed A');
+        assert.equal(first.assessment?.answer, 'completed A', JSON.stringify(first.waiting));
         await record('owner-active');
         for (const requestId of ['second', 'third']) {
+          if (variant === 'missing-env' && requestId === 'third') delete environment.R11_REQUIRED_ENV;
           const pending = await api.resume(operationId, {requestId, text: 'Continue ' + requestId});
           if (['stop', 'deadline'].includes(variant) && requestId === 'third') {
             const until = Date.now() + 5000;
@@ -58,8 +136,11 @@ for (const variant of ['ordinary', 'stderr', 'disconnect', 'initialize-disconnec
           }
           const turn = await pending.completion;
           assert.equal(turn.status, 'waiting');
-          assert.equal(turn.waiting?.reason.code, 'CONTROLLER_RESTORE_UNCONFIRMED');
+          assert.equal(turn.waiting?.reason.code,
+            ['initialize-disconnect', 'missing-env'].includes(variant) && requestId === 'third'
+              ? 'PROVIDER_START_FAILED' : 'CONTROLLER_RESTORE_UNCONFIRMED');
         }
+        environment.R11_REQUIRED_ENV = 'present';
         await record('owner-finished');
         const last = await (await api.resume(operationId, {requestId: 'fourth', text: 'Continue after release'})).completion;
         assert.equal(last.status, 'finished');
@@ -69,13 +150,59 @@ for (const variant of ['ordinary', 'stderr', 'disconnect', 'initialize-disconnec
         assert.deepEqual(wire.filter(row => ['new', 'resume', 'close', 'cancel', 'prompt'].includes(row.method))
           .map(row => [row.method, row.sessionId]), [
           ['new', 'A'], ['prompt', 'A'], ['close', 'A'], ['resume', 'A'],
-          ...(['initialize-disconnect', 'method-absent'].includes(variant) ? [] : [['resume', 'A']]),
+          ...(['initialize-disconnect', 'missing-env', 'method-absent'].includes(variant) ? [] : [['resume', 'A']]),
           ['resume', 'A'], ['prompt', 'A'], ['close', 'A'],
         ]);
       } finally {
         await api.close();
       }
     }));
+}
+
+for (const variant of ['lost-replacement', 'lost-replacement-no-method']) {
+  test('C36R11-T10 never restores a confirmed missing A after replacement transport loss: ' + variant,
+    {skip: process.platform !== 'linux', timeout: 15_000}, () =>
+      withOwnedRun('c36r11-missing-before-loss', async cwd => {
+        const trace = join(cwd, 'wire.jsonl');
+        const directory = join(cwd, 'state');
+        await writeFile(trace, '');
+        let operationId;
+        for (const [requestId, expected] of [
+          ['first', 'completed A'], ['busy', 'CONTROLLER_RESTORE_UNCONFIRMED'],
+          ['lost', 'PROVIDER_START_FAILED'], ['explicit', 'completed C'],
+        ]) {
+          const store = createOperationStateStore(directory);
+          await store.open();
+          const provider = createAcpProvider({providerId: 'fixture', configuration: {
+            controllerIntent: 'text', launch: {command: process.execPath, args: [peer, trace, 'store-busy', variant]},
+          }});
+          const {api} = setup({store, provider, profile, idPrefix: requestId + '-', maxInvocations: 5});
+          try {
+            const submission = operationId
+              ? await api.resume(operationId, {requestId, text: 'Continue ' + requestId})
+              : await api.submit(request({workspaceContext:{cwd}}));
+            const state = await submission.completion;
+            operationId = state.operationId;
+            assert.equal(state.waiting?.reason.code ?? state.assessment?.answer, expected);
+            if (requestId === 'first') await appendFile(trace, '{"method":"owner-active","sessionId":"A"}\n');
+            if (requestId === 'lost') {
+              assert.equal(state.attempts.at(-1).dispatchCertainty, 'not_sent');
+              const wire = (await readFile(trace, 'utf8')).trim().split('\n').map(JSON.parse);
+              assert.deepEqual(wire.filter(row => row.method === 'new').map(row => row.sessionId), ['A', 'B']);
+              assert.deepEqual(wire.filter(row => row.method === 'prompt').map(row => row.sessionId), ['A']);
+            }
+          } finally {
+            await api.close();
+            await store.close();
+          }
+        }
+        const wire = (await readFile(trace, 'utf8')).trim().split('\n').map(JSON.parse);
+        assert.deepEqual(wire.filter(row => ['new', 'resume', 'close', 'cancel', 'prompt'].includes(row.method))
+          .map(row => [row.method, row.sessionId]), [
+          ['new', 'A'], ['prompt', 'A'], ['close', 'A'], ['resume', 'A'], ['resume', 'A'],
+          ['new', 'B'], ['new', 'C'], ['prompt', 'C'], ['close', 'C'],
+        ]);
+      }));
 }
 
 test('R10 SDK Application replaces one incompatible Controller and continues on the replacement',

@@ -238,3 +238,88 @@ test('C36R8-T30 ownership replay makes bounded journal visits per event', t => {
     }
   }
 });
+
+function busyController() {
+  const refusal = skip('busy');
+  refusal.outcome.diagnostics = [{ code: 'CONTROLLER_RESTORE_UNCONFIRMED' }];
+  return apply(dispatch(a(), 'busy'), refusal);
+}
+
+const localFailure = (id, code) => ({
+  kind: 'attempt.outcome', controllerStop: true, dispatchCertainty: 'not_sent',
+  outcome: outcome(id, { terminal: code === 'CANCELLED' ? 'cancelled' : 'failed',
+    diagnostics: [{ code }], outputRefs: [{ ref: 'transport-' + id, kind: 'output', source: 'host_observed' }] }),
+});
+
+test('C36R11-T14 R10 ordinary failures preserve only an outstanding restore requirement through replay', () => {
+  let state = busyController();
+  const required = { attemptId: 'a', binding: 'opaque-test-a', restoreRequired: true };
+  for (const code of ['PROVIDER_START_FAILED', 'PERMISSION_DENIED', 'RESOURCE_LIMIT', 'CANCELLED']) {
+    const pending = restore(dispatch(state, code));
+    assert.equal(owner(pending), undefined);
+    const failure = localFailure(code, code);
+    state = apply(pending, failure);
+    assert.equal(state.events.at(-1).outcome.diagnostics[0].code, code);
+    for (const prefix of [state, restore(state)]) {
+      assert.deepEqual(releasedController(prefix.events, prefix.attempts, route), required);
+    }
+    state = restore(state);
+  }
+  assert.equal(owner(restore(finish(dispatch(state, 'replacement'), 'replacement'))), 'replacement');
+  assert.equal(owner(restore(apply(dispatch(a(), 'ordinary'), localFailure('ordinary', 'RESOURCE_LIMIT')))), undefined);
+  assert.equal(owner(restore(apply(state, conflict('PROVIDER_START_FAILED')))), undefined);
+});
+
+test('C36R11-T14 unresolved restore cannot be forwarded by orphan or contradictory receipts', () => {
+  const pending = dispatch(busyController(), 'c');
+  const failure = localFailure('c', 'RESOURCE_LIMIT');
+  for (const fields of [
+    { controllerStop: undefined, late: true },
+    { dispatchCertainty: 'unknown' },
+    { observations: [tool] },
+    { outcome: { ...failure.outcome, usage: usage('inputTokens') } },
+    { outcome: { ...failure.outcome, outputRefs: [pointer] } },
+  ]) {
+    const state = apply(pending, { ...failure, ...fields });
+    assert.equal(owner(restore(state)), undefined);
+  }
+});
+
+test('C36R11-T14 recovery invalidates pending inference but preserves settled cross-profile restrictions', () => {
+  const recovery = { kind: 'operation.recovered', trusted: {
+    authorityRef: route.authorityRef, configurationRef: route.configurationRef, limits,
+  } };
+  const reserved = reserve(busyController(), 'c');
+  const start = { kind: 'attempt.dispatched', attemptId: 'c', route: { ...route, profileId: 'other' }, controllerRouteFrom: 'a' };
+  const failure = localFailure('c', 'PROVIDER_START_FAILED');
+  for (const pending of [apply(apply(reserved, recovery), start), apply(apply(reserved, start), recovery)]) {
+    assert.equal(owner(restore(apply(pending, failure))), undefined);
+  }
+  const settled = restore(apply(apply(apply(reserved, start), failure), recovery));
+  const next = apply(reserve(settled, 'd'), { ...start, attemptId: 'd', route });
+  assert.equal(owner(restore(apply(next, localFailure('d', 'RESOURCE_LIMIT')))), 'a');
+});
+
+test('C36R11-T14 restore resolution retires only the correlated prior binding on replay', () => {
+  const pending = dispatch(busyController(), 'replacement');
+  const proof = { ...localFailure('replacement', 'PROVIDER_START_FAILED'), controllerRestoreResolvedFrom: 'a' };
+  const resolved = apply(pending, proof);
+  assert.equal(resolved.attempts.at(-1).outcome.diagnostics[0].code, 'PROVIDER_START_FAILED');
+  assert.equal(owner(resolved), undefined);
+  assert.equal(owner(restore(resolved)), undefined);
+  for (const fields of [
+    { controllerRestoreResolvedFrom: 'busy' },
+    { late: true, controllerStop: undefined },
+    { statusLookup: true, controllerStop: undefined },
+    { dispatchCertainty: 'unknown' },
+    { controllerUntransferredFrom: 'a' },
+    { outcome: { ...proof.outcome, diagnostics: [{ code: 'CONTROLLER_RESTORE_UNCONFIRMED' }] } },
+  ]) {
+    const event = receipt(pending, { ...proof, ...fields });
+    assert.equal(applyEvent(pending, event).kind, 'rejected', JSON.stringify(fields));
+    assert.equal(decodeSnapshot(JSON.stringify({ ...resolved, events: [...pending.events, event] })).kind,
+      'corrupt', JSON.stringify(fields));
+  }
+  const ordinary = dispatch(a(), 'replacement');
+  assert.equal(applyEvent(ordinary, receipt(ordinary, proof)).kind, 'rejected');
+});

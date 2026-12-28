@@ -38,7 +38,7 @@ role-orchestrator run --presentation debug "Review the changes"
 role-orchestrator run --presentation debug --format json "Review the changes" > result.json
 ```
 
-Controller progress uses the same start fact as ACP. A CLI backed by ACP can show `started · new native session` or `started · resumed native session`. A direct Codex CLI Controller reports a start without a native session label after its child process spawns and before live child output. A failed spawn produces no start. Structured result output remains on stdout, with progress on stderr when enabled.
+Controller progress uses the same live start fact as ACP. A CLI backed by ACP can show `started · new native session` or `started · resumed native session`. A direct Codex CLI Controller reports a plain start after its child process spawns and before live child output. A failed spawn produces no start. A provider port without an explicit start can report it with the first accepted live activity or before a confirmed successful quiet reply. Progress uses stderr when enabled, and structured result output remains on stdout.
 
 With the second command, progress (including the full ID in the debug acceptance header) goes to stderr; when the command returns an Operation view, stdout contains JSON with the full top-level `operationId`. This includes a returned waiting state, not only a completed assessment. A command that fails before returning an Operation view need not produce that JSON. For scripts, parse `operationId` from the structured result, for example `jq -r '.operationId' result.json` if jq is installed; do not treat the best-effort human header as a guaranteed machine event.
 

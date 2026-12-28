@@ -145,6 +145,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const previousSession = readBinding(previousBinding, cwd);
     const restoreRequired = Boolean(previousSession && invocation.controllerRestoreRequired);
     let sessionRequestStarted = false;
+    let priorRestoreResolved = false;
     function preserveUntouchedBinding() {
       if (previousSession && previousBinding && !sessionRequestStarted && !restoreRequired &&
           invocation.userStopped?.() && dispatchRefusal() === 'CANCELLED') {
@@ -1058,6 +1059,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
                 return restoreUnconfirmed(method, 'restoration_rejected');
               }
               continuity(method, 'session_missing', 'session_inactive');
+              priorRestoreResolved = restoreRequired;
               safeReplacement = restore;
               retireBridge();
               checkSetup();
@@ -1079,6 +1081,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
               checkSetup();
               return restorationFailure(ref);
             }
+            priorRestoreResolved = restoreRequired;
             safeReplacement = restore;
             restoredBy = undefined;
             checkSetup();
@@ -1277,12 +1280,15 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       const refusal = sent ? undefined : dispatchRefusal();
       const interruptedRestore = restoreRequired && !sessionRequestStarted &&
         (refusal === 'CANCELLED' || refusal === 'DEADLINE_EXCEEDED');
-      const lostSetupTransport = restoreRequired && !sessionRequestStarted && !refusal && !resourceFailure &&
-        error === connection?.signal.reason && connection?.signal.aborted;
-      if (lostSetupTransport) errorRef = publish({ref:'acp-restore-setup',sourceId:invocation.attemptId,
-        kind:'host_transport',completeness:'complete',value:{reason:'restore_transport_unavailable'}});
-      else if (resourceFailure) errorRef = reportReceiveLimit(error, 'exchange');
+      if (resourceFailure) errorRef = reportReceiveLimit(error, 'exchange');
       else if (!refusal && safeReplacement && connection?.signal.aborted) replaceAfterCleanup = safeReplacement;
+      else if (restoreRequired && !sessionRequestStarted && !refusal) {
+        // Record the correlated setup failure separately from provider output.
+        // No native session request crossed this invocation's transport.
+        errorRef = publish({ref:'acp-restore-setup',sourceId:invocation.attemptId,
+          kind:'host_transport',completeness:'complete',
+          value:{reason:'restore_setup_failed', rpcCode:error instanceof RequestError ? error.code : null}});
+      }
       else if (error instanceof Error) {
         const text = Buffer.from(error.message);
         errorRef = publish({ ref: 'acp-error', sourceId: invocation.attemptId,
@@ -1296,10 +1302,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         error instanceof RequestError && !connection?.signal.aborted && sent ? 'PROTOCOL_ERROR' :
           sent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED');
       if (interruptedRestore) result = refusedDispatch(refusal);
-      else if (lostSetupTransport) {
-        result = resultFor(invocation, 'CONTROLLER_RESTORE_UNCONFIRMED');
-        result.outcome.diagnostics[0].ref = errorRef;
-      } else {
+      else {
         result = resultFor(invocation, code, sent ? 'unknown' : code === 'CANCELLED' ? 'cancelled' : 'failed', sent ? 'unknown' : 'not_sent');
         if (code === 'RESOURCE_LIMIT') result.outcome.diagnostics[0].ref = errorRef;
       }
@@ -1337,6 +1340,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     currentResult.finish(false);
     const captured = stderr.result();
     const stderrRef = result.outcome.diagnostics.length && captured.bytes.length &&
+      !(restoreRequired && result.dispatchCertainty === 'not_sent') &&
       !result.outcome.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED') ? publish({
       ref: 'acp-stderr', sourceId: invocation.attemptId, kind: 'provider_report',
       completeness: captured.truncated || !processResult || processResult.errors.stderr ? 'truncated' : 'complete',
@@ -1354,8 +1358,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     if (replaceAfterCleanup && processResult && !cleanupCode) {
       const refusal = dispatchRefusal();
       if (!refusal) {
-        return run(invocation, signal, observe, activity, registerCleanup, complete, saveBinding,
+        const fallback = await run(invocation, signal, observe, activity, registerCleanup, complete, saveBinding,
           {excludedSession: replaceAfterCleanup, refs, unavailableMethods});
+        if (priorRestoreResolved && fallback.dispatchCertainty === 'not_sent') fallback.controllerRestoreResolved = true;
+        return fallback;
       }
       result = refusedDispatch(refusal);
     }
@@ -1368,6 +1374,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     if (processResult && !cleanupCode) preserveUntouchedBinding();
     for (const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stderrRef || errorRef || processRef || cleanupRef;
     result.outcome.outputRefs = refs;
+    if (priorRestoreResolved && result.dispatchCertainty === 'not_sent') result.controllerRestoreResolved = true;
     return result;
   }
 }

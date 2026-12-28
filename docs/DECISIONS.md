@@ -402,3 +402,10 @@ The selected provider owns the restoration methods and confirmation of the effec
 A correlated inactive-session result or confirmed release can allow fresh setup before the first send. Treating every restoration refusal as final loses safe recovery from an inactive session. Treating every refusal as permission to open a replacement risks an unconfirmed owner and hides authorization failures. Keep the decision inside the adapter, retire the prior bridge and apply current settings before a single prompt. Provider release and caller authorization remain distinct.
 
 The Controller readiness fact follows resolved configuration, preparation and the last admission check. Keep it transient because a start notice represents the immediate send boundary. Keep the earlier durable dispatch for ownership and recovery. Session continuity also leaves the ordinary context policy intact. Evidence of a resumed session alone cannot establish what the model retained.
+
+
+## C36-R11 — Preserve the restoration restriction until resolved
+
+For a compatible route, replay forwards an existing restriction across a primary local pre-prompt refusal using the established dispatch and receipt checks. Those facts cannot distinguish failure before restoring the prior attachment from failure after correlated absence or confirmed abandonment. ACP knows that distinction through its structured setup responses. It passes an optional attestation scoped to the binding supplied for that call. Application records the inherited source attempt on the primary receipt. Core validates the source at admission and replay and ends forwarding for that dispatch. The attestation neither supplies a binding for the replacement nor changes its result or authorizes another attempt.
+
+Using the primary failure code to choose between those transitions would lose the distinction between identical provider diagnostics at different setup phases. Interpreting an ACP observation in the reducer would make replay depend on provider-specific payloads and on observation capture. The receipt field is optional, and R10 journals remain readable without migration.

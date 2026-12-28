@@ -1,5 +1,13 @@
 # Current engineering status
 
+## C36-R11 engineering verification
+
+- Implementation baseline `06625ce614ecf9a7188b18b1c64fc108ef76edfb` on `feature/native-controller-continuity`. Node 24.21.0, Nix 2.35.6 and ACP SDK 2.12.1. The unchanged archive reproduced its 16 named failures on R10 (20 passing, raw exit 1). The integrated worktree passed all 36 R11 probes, 16 R10 controls, 295 R2–R8 archive cases and all five context series (wrapper exit 0).
+- Catalog Workers took ACP setup, Core replay, start presentation and the historical audit. Provider quota interrupted the start presentation assignment. The resumed Controller integrated its fixture work and exercised both executable hosts. The focused SDK, Core and presentation run passed 110/110 with no skips, cancellations or todo. The integration includes a second SDK owner and Store reopen after busy and missing environment for both resume and load.
+- The controller start publisher is fenced at the invocation boundary. Runtime presentation queues diagnostic and activity notices together for each scoped consumer. Tests exercise duplicate and reentrant publishers, stale publication, Stop, quiet success, CLI JSON stdout and concurrent outer ACP chats with historical load.
+- Independent catalog review reproduced stale restoration of a confirmed missing session after replacement setup lost transport. Two SDK tests reproduced the fault before the fix and passed afterward with Store reopen and both available and unavailable restore methods. The retry remains an explicit user turn. Core checks the correlated source on live admission and replay.
+- Follow the [R11 acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r11-verification) and [native acceptance](NATIVE_ACCEPTANCE.md#c36-r11-native-acceptance) for coverage limits. Exact-SHA workflow links belong in the external delivery report.
+
 ## C36-R10 engineering verification
 
 - Implementation baseline `f7c22e3e04d0e219e0f7e98e255f06b8aa62c832` on `feature/native-controller-continuity`. Node.js 24.21.0, Nix 2.35.6 and ACP SDK 2.12.1. The unchanged archive identifies ten expected failures and six controls on this baseline.

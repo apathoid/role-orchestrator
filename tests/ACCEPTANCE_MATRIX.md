@@ -2196,3 +2196,54 @@ All rows remain UNVERIFIED for R10 final revision. Historical narrower observati
 | N36-19 | Lose the disposable session, then ask for exact initial wording. Verify historical user-only selection and returned original including Unicode, order and attachment identity. | Managed missing and explicit request; model exact recall remains. |
 | N36-20 | Hand an unfinished investigation to another provider. Verify provenance and actual use or re-evaluation of available knowledge, fresh permissions and correct final output. | Routing fixture; actual second-model use of knowledge remains. |
 | N36-21 | Run a long constrained local-model case against a matched baseline. Compare quality, completion, CPU, peak memory, tokens where reported, correction and lookup cost. | Matched native quality, resources and price unavailable. |
+
+## C36-R11 verification
+
+See [engineering status](../docs/roadmap/STATUS.md#c36-r11-engineering-verification) for the revision and observed runs.
+
+| Criterion | Status | Evidence and remaining condition |
+|---|---|---|
+| C36R11-T01 | PARTIAL | Archive hashes, toolchain, baseline and Catalog assignments recorded. Complete provenance at delivery. |
+| C36R11-T02 | PASS | Unchanged baseline R11 review manifest, 20 PASS and 16 expected failures, raw exit 1. |
+| C36R11-T03 | PARTIAL | Candidate archive passed 36, 16 and 295 probes and five series. Baseline companion results tracked separately. |
+| C36R11-T04 | PARTIAL | Frozen R10 stock transplant RED and candidate GREEN for SDK, ProviderPort, CLI and ACP. The resumed baseline rerun followed integration. |
+| C36R11-T05 | PASS | c36r9-acp-fallback.test.js exercises both SDK methods with a second owner and Store reopen. |
+| C36R11-T06 | PASS | R11 archive busy after auth, RPC cancellation, init auth, init internal and init version. Stock SDK initialization disconnect preserves the primary error. |
+| C36R11-T07 | PARTIAL | Stock and archive cover launch failure, disconnect, bad response and lost methods. Combined SDK receive limit remains open. |
+| C36R11-T08 | PARTIAL | Sequential Store reopen tests and mixed archive failure variants. Full multi-failure chain across process restart remains open. |
+| C36R11-T09 | PARTIAL | R11 archive recovered delivery cases inspect final wire. Complete repeated and addressed message combinations remain open. |
+| C36R11-T10 | PARTIAL | R11 missing case and SDK fallback controls prove replacement. Two SDK and disk-reopen controls reproduce and then prevent a stale restore after correlated absence and replacement transport loss. The full second-owner and successful replacement composition remains open. |
+| C36R11-T11 | PASS | ACP preparation contract and archive method-loss controls exercise ordinary fallback, negotiated alternative and restricted restore. |
+| C36R11-T12 | PARTIAL | ACP preparation contract covers local selector, confirmed and unconfirmed close, setup of B and authorization. Full combined grant controls remain open. |
+| C36R11-T13 | PARTIAL | Core restricted restore and late-contradiction controls. Composed concurrent stop/replay coverage remains open. |
+| C36R11-T14 | PARTIAL | Existing route and journal guards checked locally. Full combined route and authority cases tracked in the archive audit. |
+| C36R11-T15 | PARTIAL | Core ownership and snapshot checks preserve legal R10 replay. Matched long-chain resource measurement tracked separately. |
+| C36R11-T16 | PASS | Executable CLI plus outer ACP inline and notices cover ordinary, legacy, modern and quiet provider ports. |
+| C36R11-T17 | PASS | Controller readiness integration tests cover first accepted activity, quiet success and pre-start refusal. |
+| C36R11-T18 | PARTIAL | Existing direct Codex CLI subprocess fixtures and archive controls. Installed provider acceptance remains separate. |
+| C36R11-T19 | PARTIAL | ACP setup SDK controls establish the session type and executable host fixtures establish ordering. Full presentation cross-product remains open. |
+| C36R11-T20 | PARTIAL | Executable CLI JSON and Unicode and ACP inline escaping pass. Complete display-mode/terminal cross-product remains open. |
+| C36R11-T21 | PASS | Controller readiness integration checks same-publisher repetition and one line through executable hosts. |
+| C36R11-T22 | PASS | Controller readiness integration checks reentry and throw with committed and diagnostic sink paths. |
+| C36R11-T23 | PASS | Controller readiness integration calls used and unused first-attempt publishers after the second starts. |
+| C36R11-T24 | PARTIAL | Controller publisher after Stop suppressed. Early process exit and failed spawn have neighboring controls. |
+| C36R11-T25 | PARTIAL | Outer ACP two-chats test and passive load pass. Full Worker and reconnect cross-product remains open. |
+| C36R11-T26 | PASS | Six archive setter Stop cases plus SDK Stop and Store reopen and explicit history controls. |
+| C36R11-T27 | PARTIAL | Existing addressed Stop tests and archive recovered delivery. Full composed repetition and attachment case remains open. |
+| C36R11-T28 | PASS | Unchanged verifier checks all five six-turn context series and expected body counts on the candidate. |
+| C36R11-T29 | PARTIAL | Five context series and Worker-related suites provide component evidence. Exact combined workload remains open. |
+| C36R11-T30 | PARTIAL | SDK bridge isolation, preparation and replay controls pass. Complete route and permission combination remains open. |
+| C36R11-T31 | PARTIAL | Existing continuation, correction and reasoning checks. Complete changed-window combination remains open. |
+| C36R11-T32 | PARTIAL | Real SDK with Store after contention and real CLI/ACP presentation independently. Full outer-path composed workload remains open. |
+| C36R11-T33 | PARTIAL | Catalog audit inventories 237 legacy rows and 44 R11 rows. Fresh row-level verification is incomplete. |
+| C36R11-T34 | PARTIAL | CP1/CP2 fixture locations and evidence boundaries identified. Complete CP1/CP2 combinations remain open. |
+| C36R11-T35 | PARTIAL | CP3 traceability and paired SDK cases available. E01–E32 combination coverage and compaction remain open. |
+| C36R11-T36 | UNVERIFIED | Matched R10/R11 ABBA mode is available. Results tracked in the delivery report. |
+| C36R11-T37 | UNVERIFIED | Existing resource probes and long-series comparison are measurable. Full failure-chain and workload matrix require recorded results. |
+| C36R11-T38 | UNVERIFIED | Synthetic instruction and knowledge experiment planned. Native A–E model-quality results remain open. |
+| C36R11-T39 | UNVERIFIED | Installed runtime and GUI acceptance require exact-build observations. SDK verification is separate. |
+| C36R11-T40 | PARTIAL | Independent review reproduced stale reuse after correlated absence. Corrected and verified in focused SDK and Core tests. Independent verification of the amended diff is tracked separately. |
+| C36R11-T41 | PARTIAL | Static and focused tests passed on the worktree. Final complete regression and distribution evidence tracked separately. |
+| C36R11-T42 | PARTIAL | Provider, recovery, CLI and ACP descriptions updated. Exact delivery evidence is external. |
+| C36R11-T43 | UNVERIFIED | Requires delivery and five successful push workflows at the final SHA. |
+| C36R11-T44 | UNVERIFIED | Final Russian engineering report and criterion-level delivery evidence pending. |

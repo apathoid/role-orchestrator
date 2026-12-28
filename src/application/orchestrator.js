@@ -1265,6 +1265,8 @@ export function createOrchestrator(deps) {
     let controllerBinding;
     /** @type {string | undefined} */
     let priorControllerSource;
+    let restrictedControllerSource;
+    let controllerRestoreResolvedFrom;
     /** @type {string | undefined} */
     let controllerUntransferredFrom;
     /** @type {ContextItem[] | undefined} */
@@ -1408,6 +1410,9 @@ export function createOrchestrator(deps) {
         reasoningUnavailable: validReasoningIssue ? reply.reasoningUnavailable : undefined,
         settingUnavailable: reply.settingUnavailable&&['collaborationMode','approvalMode'].includes(reply.settingUnavailable.feature)&&typeof reply.settingUnavailable.option==='string'&&typeof reply.settingUnavailable.cause==='string'&&reply.settingUnavailable.cause.length<=128&&parsed.value.diagnostics[0]?.code==='CAPABILITY_UNAVAILABLE'&&parsed.value.terminal==='failed'&&reply.dispatchCertainty==='not_sent'?reply.settingUnavailable:undefined,
         contentUnavailable: reply.contentUnavailable&&['native_modality_unavailable','resource_transport_unavailable','payload_unavailable','native_prompt_frame_limit','user_content_not_deliverable'].includes(reply.contentUnavailable.cause)&&['CAPABILITY_UNAVAILABLE','RESOURCE_LIMIT'].includes(parsed.value.diagnostics[0]?.code)&&parsed.value.terminal==='failed'&&reply.dispatchCertainty==='not_sent'?reply.contentUnavailable:undefined,
+        controllerRestoreResolved: !handoff && reply.controllerRestoreResolved === true &&
+          reply.dispatchCertainty === 'not_sent' && ['failed', 'cancelled'].includes(parsed.value.terminal) &&
+          !parsed.value.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED') ? /** @type {const} */(true) : undefined,
         controllerDeclaration: !handoff && parsed.value.terminal === 'completed' ? reply.controllerDeclaration : undefined,
         decisionTextError: !handoff && parsed.value.terminal === 'completed' && reply.decisionTextError &&
           ['invalid_json', 'non_object', 'depth'].includes(reply.decisionTextError) ? reply.decisionTextError : undefined };
@@ -1792,6 +1797,7 @@ export function createOrchestrator(deps) {
         });
         contextCursor = dispatched.revision;
         priorControllerSource = priorRelease?.attemptId;
+        if (priorRelease?.restoreRequired) restrictedControllerSource = priorRelease.attemptId;
         signal.throwIfAborted();
         requireAuthority();
         boundPermissions = permissions?.bind({
@@ -1817,8 +1823,11 @@ export function createOrchestrator(deps) {
         const isActive = () => invocationInactivity() === undefined;
         boundInteractions = interactions?.bind({ operationId: state.operationId, attemptId, profileId: selectedProfile.profileId,
           signal, isActive, deadline, clock, report: (event, reason) => trace(dispatched, event, reason, attemptId) });
+        /** @type {(() => void) | undefined} */
+        let publishInferredStart;
         const reportActivity = activity.bind({ operationId: state.operationId, attemptId,
-          profileId: selectedProfile.profileId, providerId: selectedProfile.providerId, actionId:context.actionId, invocationKind:context.kind }, () => acceptingActivity && isActive());
+          profileId: selectedProfile.profileId, providerId: selectedProfile.providerId, actionId:context.actionId, invocationKind:context.kind },
+        () => acceptingActivity && isActive(), () => publishInferredStart?.());
         /** @type {ContextItem[]} */ const publishedItems=[];
         /** @type {Set<string>} */ const ownFindingRefs=new Set();
         /** @type {Set<string>} */ const acknowledgedEvents=new Set();
@@ -2150,7 +2159,9 @@ export function createOrchestrator(deps) {
           let preparationRefusal;
           /** @type {import('../core/ports.js').NativeControllerSession | undefined} */
           let preparedSession;
-          let ready = false;
+          let readyAcquired = false;
+          let readyPublished = false;
+          let readinessClosed = false;
           /** @param {string} [discoveredTool] @param {import('../core/ports.js').NativeControllerSession} [nativeSession] */
           function prepareContext(discoveredTool, nativeSession) {
             preparationRefusal = invocationInactivity();
@@ -2174,34 +2185,40 @@ export function createOrchestrator(deps) {
             return prepared;
           }
           /** @param {import('../core/ports.js').NativeControllerSession} nativeSession */
-          function controllerReady(nativeSession) {
-            requireActiveInvocation();
-            if (ready || !preparedControllerContext || (preparedSession !== undefined && preparedSession !== nativeSession)) {
-              throw new OrchestrationError('PROTOCOL_ERROR', 'Controller readiness does not match the prepared invocation');
-            }
-            ready = true;
+          function publishReady(nativeSession) {
+            if (readinessClosed || readyPublished || !isActive()) return;
             const dispatch = dispatched.events.at(-1);
             if (!dispatch || dispatch.kind !== 'attempt.dispatched' || dispatch.attemptId !== attemptId) return;
+            readyPublished = true;
             const diagnostic = {
               schemaVersion: /** @type {const} */ (1), eventId: 'controller.ready:' + dispatch.eventId, receivedAt: clock.now(),
               sequence: dispatched.revision, level: /** @type {const} */ ('info'), component: 'application',
               eventName: 'controller.ready', reasonCode: 'DISPATCH_STARTED', operationId: dispatched.operationId,
               attemptId, actionId: attemptId, details: {nativeSession},
             };
-            return () => {
-              if (deps.committedDiagnostic) {
-                try {
-                  deps.committedDiagnostic(diagnostic, [], () => ({...executionFact(dispatched, dispatch), kind: 'controller.ready'}));
-                } catch { /* Presentation is independent of dispatch. */ }
-              } else emitDiagnostic(diagnostics, diagnostic);
-            };
+            if (deps.committedDiagnostic) {
+              try {
+                deps.committedDiagnostic(diagnostic, [], () => ({...executionFact(dispatched, dispatch), kind: 'controller.ready'}));
+              } catch { /* Presentation is independent of dispatch. */ }
+            } else emitDiagnostic(diagnostics, diagnostic);
           }
+          /** @param {import('../core/ports.js').NativeControllerSession} nativeSession */
+          function controllerReady(nativeSession) {
+            requireActiveInvocation();
+            if (readinessClosed || readyAcquired || !preparedControllerContext ||
+                (preparedSession !== undefined && preparedSession !== nativeSession)) {
+              throw new OrchestrationError('PROTOCOL_ERROR', 'Controller readiness does not match the prepared invocation');
+            }
+            readyAcquired = true;
+            return () => publishReady(nativeSession);
+          }
+          if (!handoff) publishInferredStart = () => { if (!readyAcquired) publishReady('unknown'); };
           const deferred = !handoff && executor.defersControllerContext === true;
           if (handoff) {
             context.context.push(...deliveryNotes);
             tracePrepared(context.context);
           } else if (!deferred) {
-            context.context = prepareContext(undefined, 'unsupported');
+            context.context = prepareContext();
           }
           if (handoff && action) {
             /** @type {readonly import('../core/ports.js').CatalogEntry[] | undefined} */
@@ -2388,13 +2405,19 @@ export function createOrchestrator(deps) {
           if (remaining <= 0) throw new OrchestrationError('DEADLINE_EXCEEDED', 'Invocation deadline elapsed');
           request.timeoutMs = Math.ceil(remaining);
         }
-        const publishReady = !handoff && !deferred ? controllerReady('unsupported') : undefined;
         requireActiveInvocation();
         mayHaveSent = true;
-        const response = executor.invoke(owned, request, observeItem, reportActivity);
-        publishReady?.();
-        return response;
-        })().then(acceptReply)) };
+        try {
+          const reply = acceptReply(await executor.invoke(owned, request, observeItem, reportActivity));
+          if (!handoff && reply?.dispatchCertainty === 'sent' && reply.outcome.terminal === 'completed') {
+            publishReady('unknown');
+          }
+          return reply;
+        } finally {
+          readinessClosed = true;
+          acceptingActivity = false;
+        }
+        })()) };
       });
       const reply = await invocation.response;
       signal.throwIfAborted();
@@ -2420,6 +2443,7 @@ export function createOrchestrator(deps) {
           },
         });
         outcome = bindOutcomeEvidence(state.operationId, reply.outcome, observations);
+        if (reply.controllerRestoreResolved) controllerRestoreResolvedFrom = restrictedControllerSource;
         if (declaredResult && !validRejectedResult({outcome, observations, dispatchCertainty: certainty}, declaredResult)) {
           // Do not substitute an arbitrary historical ref when validation fails.
           const fallback = {ref: 'controller-output:' + attemptId, representation: /** @type {const} */ ('declared_value')};
@@ -2580,6 +2604,7 @@ export function createOrchestrator(deps) {
       outcome, certainty, output, contextCursor, recordLate, reportedFindings, decisionTextError, controllerDeclaration,
       reasoningFailure,featureFailure,contentFailure,publicationAttempted,attachmentSources,
       controllerUntransferredFrom,
+      controllerRestoreResolvedFrom,
       priorControllerSource,
       get controllerBinding() { return controllerBinding; },
       acknowledgeControllerBinding() { controllerBinding = undefined; },
@@ -2945,6 +2970,7 @@ export function createOrchestrator(deps) {
             ? response.priorControllerSource : undefined);
         let state=await transition(current,{...receipt,...(keepBinding &&
           {controllerBinding:keepBinding}),...(keepContinuity && {controllerUntransferredFrom:keepContinuity}),
+          ...(stopController && {controllerRestoreResolvedFrom:response.controllerRestoreResolvedFrom}),
           ...(stopController&&{controllerStop:/** @type {const} */(true)})});
         if (keepBinding) response.acknowledgeControllerBinding?.();
         if (!stale && state.status === 'active' && response.outcome.terminal !== 'completed') {
@@ -3117,5 +3143,6 @@ export function createOrchestrator(deps) {
     return inspect(operationId);
   }
 
-  return { submit, resume, inspect, inspectFinding, findRequest, bindHistoricalResponse, cancel, settleOrphan, closeOwnedOperation, subscribeActivity: activity.subscribe, close };
+  return { submit, resume, inspect, inspectFinding, findRequest, bindHistoricalResponse, cancel, settleOrphan, closeOwnedOperation,
+    subscribeActivity: activity.subscribe, attachActivity: activity.attach, close };
 }

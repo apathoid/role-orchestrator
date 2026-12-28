@@ -9,6 +9,7 @@ const {agent: native, client: host} = methods;
 const seen = async () => (await readFile(trace, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
 const record = (method, fields = {}) => appendFile(trace, JSON.stringify({method, ...fields}) + '\n');
 const hasOwner = ['owner-resume', 'owner-load'].includes(scenario);
+const lostReplacement = ['lost-replacement', 'lost-replacement-no-method'].includes(busyVariant);
 const contended = hasOwner || scenario === 'store-busy';
 const loadOnly = ['only-load', 'hold-load', 'hold-effort-load', 'old-effort-load', 'owner-load'].includes(scenario);
 const closeCases = ['hold-close', 'close-refused', 'close-missing', 'close-resource', 'close-wrong-session',
@@ -56,6 +57,7 @@ async function rejectBusy(id) {
       !rows.some(row => row.method === 'owner-finished' && row.sessionId === id)) {
     if (busyVariant === 'stderr') console.error('Restore currently unavailable');
     if (rows.filter(row => row.method === 'resume').length === 2) {
+      if (lostReplacement) throw RequestError.sessionNotFound(id);
       if (busyVariant === 'disconnect') process.exit(3);
       if (busyVariant === 'wrong-id') return;
       if (['stop', 'deadline'].includes(busyVariant)) {
@@ -74,7 +76,9 @@ agent()
       process.exit(3);
     }
     await record('initialize');
-    const dropsMethod = busyVariant === 'method-absent' && (await seen()).filter(row => row.method === 'initialize').length === 3;
+    const initializations = (await seen()).filter(row => row.method === 'initialize').length;
+    const dropsMethod = (busyVariant === 'method-absent' && initializations === 3) ||
+      (busyVariant === 'lost-replacement-no-method' && initializations >= 4);
     if (settingsCases.includes(scenario)) {
       assert.deepEqual(params.clientCapabilities.session?.configOptions?.boolean, {});
     }
@@ -90,9 +94,10 @@ agent()
   })
   .onRequest(native.session.new, async ({params}) => {
     const starts = (await seen()).filter(row => row.method === 'new').length;
-    sessionId = starts === 0 ? 'A' : 'B';
+    sessionId = starts === 0 ? 'A' : lostReplacement && starts > 1 ? 'C' : 'B';
     sessionInput(params);
     await record('new', {sessionId});
+    if (lostReplacement && starts === 1) process.exit(3);
     if (scenario === 'new-fails' && sessionId === 'B') throw RequestError.authRequired();
     if (scenario === 'hold-new' && sessionId === 'B') return new Promise(() => {});
     if (scenario === 'isolate' && sessionId === 'B') {
@@ -204,7 +209,7 @@ agent()
     await record('prompt', {sessionId: params.sessionId, model, effort,
       ...settingsCases.includes(scenario) && {collaboration, approval}});
     if (scenario === 'disconnect-prompt') process.exit(3);
-    if (hasOwner && !restored && sessionId === 'A') {
+    if (hasOwner && (busyVariant === 'hold-restored-owner' ? restored : busyVariant !== 'contender' && !restored) && sessionId === 'A') {
       await record('owner-active', {sessionId});
       while (!(await seen()).some(row => row.method === 'release-owner')) await delay(10);
       await record('owner-finished', {sessionId});

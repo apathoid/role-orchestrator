@@ -2,7 +2,7 @@ import { admitFindings, admitPublication, eventFindings, evidenceRefs, findings,
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, controllerOwnership, validControllerNonTransfer, validControllerRelease, acceptedAssessmentSource, controllerConfirmation, controllerFailureWaiting } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, controllerOwnership, validControllerNonTransfer, validControllerRestoreResolution, validControllerRelease, acceptedAssessmentSource, controllerConfirmation, controllerFailureWaiting } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, Operation} from './operation.js' */
@@ -93,6 +93,7 @@ const event = tagged('kind', {
     statusLookup:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
     controllerBinding: optional(id),
     controllerUntransferredFrom: optional(id),
+    controllerRestoreResolvedFrom: optional(id),
     controllerStop:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
   }),
   'controller.released': record({...eventFields,kind:oneOf('controller.released'),attemptId:id,controllerBinding:id}),
@@ -400,6 +401,7 @@ function validateSnapshot(value,path,onOutcome) {
         reasoningDecisionId: item.reasoningDecisionId,
         status: 'reserved', dispatchCertainty: 'not_sent',
       });
+      ownership.observe(item);
       openAttempts++;
     } else {
       if (!prior) invalid(at + '.attemptId', 'a preceding reservation');
@@ -484,6 +486,10 @@ function validateSnapshot(value,path,onOutcome) {
             invalid(at + '.controllerUntransferredFrom', 'the released Controller eligible before this local dispatch refusal');
           }
           nonTransferredControllers.add(attemptId);
+        }
+        if (item.controllerRestoreResolvedFrom !== undefined &&
+            (cancelled || !validControllerRestoreResolution(prior, item, generation, ownership))) {
+          invalid(at + '.controllerRestoreResolvedFrom', 'the current unresolved Controller binding proven absent or abandoned by this receipt');
         }
         if (prior.actionId === attemptId && prior.status !== 'terminal' && !item.late) {
           initialControllerReceipts.set(attemptId, item);

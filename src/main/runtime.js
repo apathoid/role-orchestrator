@@ -13,6 +13,7 @@ import { describeUserSettings, resolveFeatureChoices, workerApproval, workerAppr
 import { defaultUserContentMaxBytes, userAttachments, bindUserPayloadOwners, bindHistoricalUserPayloadOwners } from '../application/user-content.js';
 import { sameRecord } from '../core/operation.js';
 import { createEventStream } from '../application/events.js';
+import { createBoundedDelivery } from '../application/delivery.js';
 import { operationTrace } from '../hosts/commands.js';
 import { loadExtensions } from './extensions.js';
 import { knownConfigurationSecrets } from './configuration-secrets.js';
@@ -188,6 +189,25 @@ export async function openRuntime(options, onStoreOpen) {
       })();
     }
     const { submit, resume, inspect, inspectFinding, findRequest, bindHistoricalResponse, cancel, settleOrphan, closeOwnedOperation, subscribeActivity } = coordinator;
+    /**
+     * Share one FIFO so readiness and provider activity reach presentation in
+     * emission order. Streams only enqueue; the consumer runs asynchronously.
+     * @param {import('../core/ports.js').ActivityScope} scope
+     * @param {(notice: import('../hosts/local-control.js').ControlNotice) => void | Promise<void>} listener
+     */
+    function subscribePresentation(scope, listener) {
+      /** @type {ReturnType<typeof createBoundedDelivery<Exclude<import('../hosts/local-control.js').ControlNotice,{channel:'gap'}>, Extract<import('../hosts/local-control.js').ControlNotice,{channel:'gap'}>>>} */
+      const delivery = createBoundedDelivery(listener,
+        (/** @type {Extract<import('../hosts/local-control.js').ControlNotice,{channel:'gap'}> | undefined} */ prior) =>
+          (/** @type {const} */ ({channel:'gap', droppedCount:(prior?.droppedCount ?? 0)+1, reason:'overflow'})));
+      const activity = coordinator.attachActivity(scope, {close:delivery.close,
+        enqueue: (event, bytes) => delivery.enqueue({channel:'activity', event}, bytes)});
+      const execution = diagnostics.attach(scope, {close:delivery.close,
+        enqueue: (notice, bytes) => delivery.enqueue({channel:'execution', ...notice}, bytes)});
+      const detach = () => { activity(); execution(); };
+      return Object.assign(() => { detach(); delivery.close(); },
+        { finish: () => { detach(); return delivery.finish(); } });
+    }
     /** @param {string} operationId */
     const trace = async operationId => operationTrace(await inspect(operationId), redaction);
     const api = Object.freeze({ submit, resume, inspect, inspectFinding, findRequest, bindHistoricalResponse, cancel, settleOrphan, closeOwnedOperation, lifecycle, settings,
@@ -226,7 +246,7 @@ export async function openRuntime(options, onStoreOpen) {
       selectSkill: (/** @type {string} */ cwd, /** @type {string} */ selection) => selectAgentSkill(cwd,selection),
       trace,
       subscribe: diagnostics.subscribe, subscribeExecution: (/** @type {import('../core/ports.js').ActivityScope} */ scope, /** @type {import('../application/events.js').EventListener} */ listener) => diagnostics.subscribe(listener, scope), subscribeActivity, pendingInteractions: interactions.pending,
-      respondInteraction: interactions.respond, configurationRef, close });
+      subscribePresentation, respondInteraction: interactions.respond, configurationRef, close });
     return { api, coordinator, permissions, interactions, configurationRef, directory, catalog, close, lifecycle };
   } catch (error) {
     try { await extensions?.close(); }

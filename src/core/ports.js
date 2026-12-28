@@ -70,7 +70,11 @@
  * Controller output, never a conflicting, incomplete or independent report.
  * It does not change outputObservationParsed or require a new observation.
  * This is optional technical provenance, not a capability or an admission field.
+ * controllerRestoreResolved attests that the adapter established absence or
+ * safe abandonment of the specific constrained binding supplied to this call.
+ * It applies to a correlated not_sent failure and never authorizes a retry.
  * @typedef {{outcome: Outcome, output?: unknown, outputObservationRef?: string, outputObservationParsed?: true, findings?: unknown, dispatchCertainty: 'not_sent' | 'sent' | 'unknown',
+ *   controllerRestoreResolved?: true,
  *   reasoningUnavailable?: 'session_option_unavailable' | 'session_option_rejected',
  *   settingUnavailable?: {feature:'collaborationMode'|'approvalMode',option:string,cause:string},
  *   contentUnavailable?: {cause:'native_modality_unavailable'|'resource_transport_unavailable'|'payload_unavailable'|'native_prompt_frame_limit'|'user_content_not_deliverable',ref?:string},

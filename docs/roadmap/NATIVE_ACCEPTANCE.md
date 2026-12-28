@@ -607,3 +607,7 @@ The prolonged close race is verified independently at ProviderPort. Worker Stop 
 
 - ACP SDK 2.12.1 controlled peers validate text and HTTP MCP prompts, exact Finding counts, independent standalone attachment selection, and UTF-8 resource delivery. Store reopen controls distinguish resume, load, fallback to new, and new-session selection after a controlled late contradiction. These are fixture-backed checks.
 - Installed OpenCode 2.6.7 is exercised with a disposable Store and ACP transport tracing. The R8 engineering handoff records exact source, prompt counts and observed results for available text, HTTP MCP and Stop scenarios. Zed Stop-button coverage, a second authenticated ACP provider, and the complete compaction and pressure combinations require separate verification.
+
+## C36-R11 native acceptance
+
+The real SDK subprocess test harness covers paired resume and load, busy contention with a second client, intermediate launch failure, Store reopen and later recovery. The synthetic provider results do not establish installed model or GUI behavior. Track final-build Codex ACP and OpenCode profile round trips, current permission settings, Zed Stop and reopen with a concurrent independent chat, cross-provider routing, Controller and Worker compaction, and direct installed Codex CLI separately. Record the client and provider versions, exact installed revision and redacted Operation evidence for each observed case.

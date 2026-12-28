@@ -84,6 +84,8 @@ CAS conflict of owned state does not invoke provider again. Coordinator rereads 
 
 Before invoking ProviderPort, Application rechecks invocation admission and the original monotonic deadline after asynchronous preparation and the final Worker assignment check. The deadline is inclusive. When this boundary refuses an expired invocation, the outcome is `DEADLINE_EXCEEDED` with proven `not_sent` and effect `none`. After ProviderPort is entered, outbound and effect certainty continue to depend on the adapter and actual observations.
 
+A deferred ProviderPort may acquire the Controller start publisher after `prepareContext`. Acquisition validates the invocation and agrees with the session type when preparation supplied one. The adapter invokes it after its actual start boundary and final admission check. Publication is single use; stale, cancelled and settled callbacks have no presentation effect. Ordinary and legacy deferred ports can supply start evidence through accepted activity or a correlated completed and sent response. The inferred event carries an unknown session type. The start is ephemeral presentation, distinct from transport certainty and the durable outcome.
+
 ## Controller decisions, admission and correction
 
 <a name="decision-валидация-и-применение"></a>
@@ -357,3 +359,11 @@ A live structured query traverses at most 512 accepted positions per request, or
 A canonical string relatedTo may require an O(N) search of the captured accepted Observation prefix **before** traversal; positional relatedTo resolves directly. The first unseen ref and a first confirmed miss search the entire visible prefix, never report unknown_correlation due merely to technical scan exhaustion. An Invocation-local bounded 32-entry positive/negative-prefix cache reuses canonical positions and remembers fully checked absences, scanning only appended suffix observations after a miss. Cached positions outside a frozen cursor window remain inaccessible. No cache or index is populated by ordinary discovery or native-ID-only retrieval. Historical context_list retains an independently bounded 32-entry successful-anchor cache for its current authorized directory, cleared on directory revision changes. Building a new historical directory or resolving an unseen alias may still scan the whole authorized prefix. Neither cache is persisted or adds Store/artifact reads. The scanned response field counts matching traversal, **not** pre-traversal anchor resolution, projection, serialization, or HTTP transport.
 
 Runtime query string fields use nonempty strings of at most **1024 UTF-16 code units**. Native metadata ingress continues to accept the same 1024-unit limit. JSON Schema maxLength instead counts Unicode code points and cannot truthfully express that limit on supplementary strings; the query string schema therefore publishes minLength but no maxLength. The runtime decoder rejects oversized strings with existing invalid_input diagnostics. Previously accepted IDs, scope, canonical refs, durable snapshots and historical cursor formats remain unchanged.
+
+## C36-R11 Controller restoration proof
+
+The optional `ProviderResult.controllerRestoreResolved` attests that a provider adapter established
+absence or safe abandonment of the constrained Controller binding supplied to that invocation.
+Application correlates a primary pre-prompt failure to the inherited release and journals its
+source attempt. Core validates the source against the compatible dispatch at admission and replay.
+This fact only retires that restriction. A replacement operation keeps its own diagnosis and effect.

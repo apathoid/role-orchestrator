@@ -6,12 +6,7 @@ export function controlStreams(api) {
     subscribe(operationId, listener) {
       const current = api();
       if (!current) return () => {};
-      const activity = current.subscribeActivity({ operationId }, event => listener({ channel: 'activity', event }));
-      const execution = current.subscribeExecution({ operationId }, (event,findings,fact) => listener({ channel: 'execution', event,findings,fact }));
-      return Object.assign(() => { activity(); execution(); }, { finish: async () => {
-        const counts = await Promise.all([activity.finish(),execution.finish()]);
-        return counts[0]+counts[1];
-      } });
+      return current.subscribePresentation({ operationId }, listener);
     },
     pending: operationId => api()?.pendingInteractions(operationId) ?? [],
     respond: reply => api()?.respondInteraction(reply) ?? { kind: 'rejected', code: 'INTERACTION_UNAVAILABLE' },

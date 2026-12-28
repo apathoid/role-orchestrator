@@ -1,5 +1,7 @@
 # Changelog
 
+- C36-R11 preserves the restoration constraint across compatible Controller setup failures while retaining the primary failure reason. Controller start presentation supports legacy provider ports and delivers a single live start ahead of associated activity in CLI and ACP.
+
 - C36-R10 fences native restoration refusals from close and fallback, preserves eligible ACP sessions after Stop during configuration, and allows one safe replacement for a restored session with incompatible settings. Direct Codex CLI Controller progress now follows the child spawn event.
 
 - C36-R9 carries a compatible native Controller session across profiles and recovers from an explicitly missing or safely released session before sending the next prompt. Controller startup reports the confirmed session state. Outer ACP history replays the original admitted attachment bytes, and explicit Controller history delivery preserves eligible full Findings and accepted user-turn counts.

@@ -12,11 +12,26 @@ import { withOwnedRun } from '../../scripts/owned-run.mjs';
 const peer = fileURLToPath(new URL('../fixtures/c36r9-acp-peer.js', import.meta.url));
 const linux = {skip: process.platform !== 'linux', timeout: 15_000};
 
-async function fixture(cwd, scenario, promptReporter, seeded = true) {
+test('R11 ACP preserves the primary initialization failure with a required restore', linux, () =>
+  withOwnedRun('R11-acp-init-failure', async cwd => {
+    const {read, start} = await fixture(cwd, 'store-busy', undefined, true, 'initialize-disconnect');
+    // The third SDK process reaches initialize and disconnects before restore.
+    const initialized = JSON.stringify({method: 'initialize'}) + '\n';
+    await appendFile(join(cwd, 'wire.jsonl'), initialized.repeat(2));
+    await using call = await start({controllerRestoreRequired: true});
+    const result = await call.running;
+    assert.equal(result.outcome.diagnostics[0].code, 'PROVIDER_START_FAILED');
+    assert.equal(result.dispatchCertainty, 'not_sent');
+    const rows = await read();
+    assert.equal(rows.filter(row => row.method === 'initialize').length, 3);
+    assert.deepEqual(rows.filter(row => ['new', 'resume', 'prompt', 'close', 'cancel'].includes(row.method)), []);
+  }));
+
+async function fixture(cwd, scenario, promptReporter, seeded = true, variant) {
   const trace = join(cwd, 'wire.jsonl');
   await writeFile(trace, seeded ? JSON.stringify({method: 'new', sessionId: 'A'}) + '\n' : '');
   const provider = createAcpProvider({providerId: 'fixture', promptReporter, configuration: {
-    mcpBridge: scenario === 'isolate', launch: {command: process.execPath, args: [peer, trace, scenario]},
+    mcpBridge: scenario === 'isolate', launch: {command: process.execPath, args: [peer, trace, scenario, ...(variant ? [variant] : [])]},
     ...['settings', 'reroute-approval', 'old-approval', 'old-collaboration', 'reject-approval'].includes(scenario) && {featureBindings: {
       collaborationMode: {kind:'configOption', id:'collaboration'},
       approvalMode: {kind:'configOption', id:'approval', optionType:'boolean'},
