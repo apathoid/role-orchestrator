@@ -2212,8 +2212,9 @@ export function createOrchestrator(deps) {
             readyAcquired = true;
             return () => publishReady(nativeSession);
           }
-          if (!handoff) publishInferredStart = () => { if (!readyAcquired) publishReady('unknown'); };
           const deferred = !handoff && executor.defersControllerContext === true;
+          const inferredSession = deferred ? 'unknown' : 'unsupported';
+          if (!handoff) publishInferredStart = () => { if (!readyAcquired) publishReady(inferredSession); };
           if (handoff) {
             context.context.push(...deliveryNotes);
             tracePrepared(context.context);
@@ -2410,7 +2411,7 @@ export function createOrchestrator(deps) {
         try {
           const reply = acceptReply(await executor.invoke(owned, request, observeItem, reportActivity));
           if (!handoff && reply?.dispatchCertainty === 'sent' && reply.outcome.terminal === 'completed') {
-            publishReady('unknown');
+            publishReady(inferredSession);
           }
           return reply;
         } finally {
