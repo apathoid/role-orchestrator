@@ -1,5 +1,7 @@
 # Changelog
 
+- C36-R10 fences native restoration refusals from close and fallback, preserves eligible ACP sessions after Stop during configuration, and allows one safe replacement for a restored session with incompatible settings. Direct Codex CLI Controller progress now follows the child spawn event.
+
 - C36-R9 carries a compatible native Controller session across profiles and recovers from an explicitly missing or safely released session before sending the next prompt. Controller startup reports the confirmed session state. Outer ACP history replays the original admitted attachment bytes, and explicit Controller history delivery preserves eligible full Findings and accepted user-turn counts.
 - Cancelling an outer ACP load stops replay updates even if a historical artifact read is still pending.
 

@@ -17,10 +17,10 @@ const drainAfterExitMs = 1_000;
  *
  * @param {ProcessLaunch} launch
  * @param {{timeoutMs: number | null, signal: AbortSignal, onOutput: (stream: OutputStream, chunk: Buffer) => void,
- *   expectedStdoutCloseError?: Error}} options
+ *   onStart?: () => void, expectedStdoutCloseError?: Error}} options
  * @returns {OwnedProcess & {pipes?: import('node:child_process').ChildProcessWithoutNullStreams}}
  */
-export function startCliProcess(launch, { timeoutMs, signal, onOutput, expectedStdoutCloseError }) {
+export function startCliProcess(launch, { timeoutMs, signal, onOutput, onStart, expectedStdoutCloseError }) {
   if (timeoutMs !== null && (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimerDelayMs)) {
     throw new RangeError('timeoutMs must be null or an integer from 1 to 2147483647');
   }
@@ -86,6 +86,7 @@ export function startCliProcess(launch, { timeoutMs, signal, onOutput, expectedS
   });
   child.once('spawn', () => {
     started = true;
+    try { onStart?.(); } catch { /* Progress delivery cannot affect the owned process. */ }
     if (reason === undefined && launch.stdin !== undefined) stdin.end(launch.stdin, 'utf8');
   });
   stdin.on('error', error => { errors.stdin = errorCode(error); });

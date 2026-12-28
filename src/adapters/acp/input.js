@@ -5,36 +5,39 @@ import { addAbortListener } from 'node:events';
 
 /** @typedef {NonNullable<Invocation['attachments']>[number]} Attachment */
 /** @typedef {(attachment: Attachment, signal: AbortSignal) => Promise<ContentBlock | undefined>} ResolveAttachment */
+/** @typedef {'native_selector_missing'|'native_selector_type'|'native_option_unavailable'|
+ * 'native_value_type'|'native_value_not_confirmed'|'conflicting_active_bindings'} OptionIssue */
 
 /** @param {SessionConfigOption[] | null | undefined} options */
 export function modelOption(options) {
-  const models = options?.filter(item => item.category === 'model') ?? [];
-  return models.length === 1 && models[0].type === 'select' ? models[0] : undefined;
+  return selectOption(options, 'model');
 }
 
 /**
  * @param {ClientContext} agent @param {typeof import('@agentclientprotocol/sdk').methods.agent.session} methods
  * @param {NewSessionResponse} session @param {string} model @param {string | undefined} mode @param {AbortSignal} signal @param {(error:unknown)=>boolean} [modeRejected] @param {()=>void} [checkSetup]
+ * @returns {Promise<OptionIssue|'native_mode_unavailable'|'native_request_rejected'|undefined>}
  */
 export async function configureSession(agent, methods, session, model, mode, signal,modeRejected,checkSetup) {
   const { sessionId } = session;
   const modeChanged = mode !== undefined && mode !== session.modes?.currentModeId;
   if (modeChanged) {
-    if (!session.modes?.availableModes.some(item => item.id === mode)) return false;
+    if (!session.modes?.availableModes.some(item => item.id === mode)) return 'native_mode_unavailable';
     try{await agent.request(methods.setMode, { sessionId, modeId: mode }, { cancellationSignal: signal, stopWaitingOnCancel: true });}
-    catch(error){if(modeRejected?.(error))return false;throw error;}
+    catch(error){if(modeRejected?.(error))return 'native_request_rejected';throw error;}
     checkSetup?.();
   }
   const option = modelOption(session.configOptions);
-  if (!option) return false;
+  if (!option) return session.configOptions?.some(item => item.category === 'model')
+    ? 'native_selector_type' : 'native_selector_missing';
   // A legacy set_mode response contains no model state. Confirm the exact
   // model with set_config_option even if the last advertised value matches.
-  if (option.currentValue === model && !modeChanged) return true;
+  if (option.currentValue === model && !modeChanged) return;
   const choices = option.options.flatMap(item => 'options' in item ? item.options : [item]);
-  if (!choices.some(item => item.value === model)) return false;
+  if (!choices.some(item => item.value === model)) return 'native_option_unavailable';
   const response = await agent.request(methods.setConfigOption, { sessionId, configId: option.id, value: model }, { cancellationSignal: signal, stopWaitingOnCancel: true });
   session.configOptions = response.configOptions;
-  return true;
+  if (modelOption(session.configOptions)?.currentValue !== model) return 'native_value_not_confirmed';
 }
 
 /** A thought-level selector is useful only if unambiguously advertised. Native
@@ -42,8 +45,14 @@ export async function configureSession(agent, methods, session, model, mode, sig
  * @param {NewSessionResponse['configOptions']} options
  */
 export function thoughtOption(options) {
-  const levels = options?.filter(item => item.category === 'thought_level') ?? [];
-  return levels.length === 1 && levels[0].type === 'select' ? levels[0] : undefined;
+  return selectOption(options, 'thought_level');
+}
+
+/** @param {SessionConfigOption[] | null | undefined} options @param {'model'|'thought_level'} category */
+function selectOption(options, category) {
+  const matches = options?.filter(item => item.category === category) ?? [];
+  if (matches.length !== 1 || matches[0].type !== 'select') return;
+  if (options?.filter(item => item.id === matches[0].id).length === 1) return matches[0];
 }
 
 /**
@@ -57,19 +66,14 @@ export function thoughtOption(options) {
  * @param {import('../../application/configuration/decode-config.js').FeatureBinding} [binding]
  */
 export async function configureReasoning(agent, methods, session, reasoning, signal, binding) {
-  if (!reasoning || reasoning.mode === 'native') return true;
+  if (!reasoning || reasoning.mode === 'native') return;
   if (binding) return configureBoundOption(agent, methods, session, binding, reasoning.nativeValue, signal);
   const option = thoughtOption(session.configOptions);
-  if (!option) return false;
-  const candidates = option.options.flatMap(item => 'options' in item ? item.options : [item]);
-  if (!candidates.some(item => item.value === reasoning.nativeValue)) return false;
-  if (option.currentValue !== reasoning.nativeValue) {
-    const changed = await agent.request(methods.setConfigOption, {
-      sessionId: session.sessionId, configId: option.id, value: reasoning.nativeValue,
-    }, { cancellationSignal: signal, stopWaitingOnCancel: true });
-    session.configOptions = changed.configOptions;
-  }
-  return thoughtOption(session.configOptions)?.currentValue === reasoning.nativeValue;
+  if (!option) return session.configOptions?.some(item => item.category === 'thought_level')
+    ? /** @type {const} */ ('native_selector_type') : /** @type {const} */ ('native_selector_missing');
+  if (option.id === modelOption(session.configOptions)?.id) return /** @type {const} */ ('conflicting_active_bindings');
+  return configureOption(agent, methods, session, option, reasoning.nativeValue, signal,
+    () => thoughtOption(session.configOptions)?.currentValue);
 }
 
 /**
@@ -139,8 +143,8 @@ export function supportsBinding(binding) {
 
 /** @param {NewSessionResponse} session @param {import('../../application/configuration/decode-config.js').FeatureBinding} binding */
 export function boundOption(session,binding) {
-  const options=session.configOptions?.filter(item=>item.id===binding.id&&item.type===(binding.optionType??'select'))??[];
-  return options.length===1?options[0]:undefined;
+  const options=session.configOptions?.filter(item=>item.id===binding.id)??[];
+  return options.length===1&&options[0].type===(binding.optionType??'select')?options[0]:undefined;
 }
 
 /** @param {ClientContext} agent @param {typeof import('@agentclientprotocol/sdk').methods.agent.session} methods
@@ -148,19 +152,30 @@ export function boundOption(session,binding) {
  * @param {string|boolean} value @param {AbortSignal} signal
  */
 export async function configureBoundOption(agent,methods,session,binding,value,signal) {
-  if(binding.kind!=='configOption')return false;
   const option=boundOption(session,binding);
-  if(!option||option.id===modelOption(session.configOptions)?.id)return false;
+  if (!option) return session.configOptions?.some(item => item.id === binding.id)
+    ? /** @type {const} */ ('native_selector_type') : /** @type {const} */ ('native_selector_missing');
+  if (option.id === modelOption(session.configOptions)?.id) return /** @type {const} */ ('conflicting_active_bindings');
+  return configureOption(agent, methods, session, option, value, signal, () => boundOption(session,binding)?.currentValue);
+}
+
+/** @param {ClientContext} agent @param {typeof import('@agentclientprotocol/sdk').methods.agent.session} methods
+ * @param {NewSessionResponse} session @param {SessionConfigOption} option
+ * @param {string|boolean} value @param {AbortSignal} signal @param {()=>string|boolean|undefined} readback
+ * @returns {Promise<OptionIssue|undefined>}
+ */
+async function configureOption(agent,methods,session,option,value,signal,readback) {
   if(option.type==='select') {
-    if(typeof value!=='string'||!option.options.flatMap(item=>'options' in item?item.options:[item]).some(item=>item.value===value))return false;
-  } else if(typeof value!=='boolean')return false;
+    if(typeof value!=='string')return 'native_value_type';
+    if(!option.options.flatMap(item=>'options' in item?item.options:[item]).some(item=>item.value===value))return 'native_option_unavailable';
+  } else if(typeof value!=='boolean')return 'native_value_type';
   if(option.currentValue!==value) {
     const changed=typeof value==='boolean'
       ? await agent.request(methods.setConfigOption,{sessionId:session.sessionId,configId:option.id,type:'boolean',value},{cancellationSignal:signal,stopWaitingOnCancel:true})
       : await agent.request(methods.setConfigOption,{sessionId:session.sessionId,configId:option.id,value},{cancellationSignal:signal,stopWaitingOnCancel:true});
     session.configOptions=/** @type {{configOptions:NewSessionResponse['configOptions']}} */ (changed).configOptions;
   }
-  return boundOption(session,binding)?.currentValue===value;
+  if(readback()!==value)return 'native_value_not_confirmed';
 }
 
 /** ACP metadata is untrusted user-supplied protocol data. Never allow it to

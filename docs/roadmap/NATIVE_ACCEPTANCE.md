@@ -1,5 +1,18 @@
 # Native acceptance — open verification
 
+## C36-R10 native acceptance
+
+The SDK peers and subprocess fixtures exercise restoration, configuration, Stop and readiness at the local process boundary. Follow [N36-01–21](../../tests/ACCEPTANCE_MATRIX.md#n36-0121-native-acceptance) for outstanding compound scenarios, including client reopen, model and provider switching, compaction and cost. Earlier installed-provider evidence remains tied to the observed build.
+
+On the integrated candidate worktree, Codex ACP 2.18.0 confirmed Sol → Astra → Sol and OpenCode 2.6.7 confirmed `hy4-flash-free` → `deepseek-v4.1-flash-free` → `hy4-flash-free`. Each disposable SDK-client test observed a cancelled prompt, an acknowledged close, a restart and resume. Each kept one binding and three exact saved answers. A separate Codex ACP run confirmed medium → low → medium, with the same lifecycle and three exact answers. Terminal CLI with Codex ACP delivered one new and one resumed start on stderr and two exact answers in JSON stdout for the same Operation. SDK version was 2.12.1.
+
+Remaining user acceptance scenarios:
+
+- In a disposable Zed chat, verify one startup line before live output, press Stop on an active turn, send a new message, then reopen the same chat and repeat with a compatible profile. Check that the next turn uses the current model and permissions and can explicitly retrieve the original.
+- Switch providers in the disposable Operation and back. Verify a current bridge tool call, scope of the permission prompt, explicit retrieval of the saved original, and a fresh session across incompatible routes. If supported, remove only the disposable native session and verify one fallback and one prompt.
+- Exercise native compaction with and without a summary, separate Controller and Worker sessions, and two chats with overlapping work. Verify that an original can still be fetched and that history replay produces no live notification or authorization.
+- Run the terminal with the installed direct CLI backend as well as ACP, including a long quiet turn and Stop. Record provider usage and cache only when reported. Use the managed SDK timing barriers for Stop during a specific setter.
+
 ## C36-R9 native acceptance
 
 On `de955f40a35f48da423c1af2710e28c21c9b0339`, Codex ACP 2.18.0 and OpenCode 2.6.7 each passed nine exact saved-marker responses, with one native binding per Operation across ordinary continuation, addressed Stop and Stop followed by restart. A separate Codex ACP test confirmed medium → low → medium by native readback, including Stop and restart on Sol. A separate OpenCode test confirmed hy4-flash-free → deepseek-v4.1-flash-free → hy4-flash-free by native readback under the same conditions. Both single-Operation tests saved three exact marker responses. A terminal CLI run against Codex ACP printed one new and one resumed start on stderr, with exact responses and the same Operation on JSON stdout. Zed interaction, native compaction and provider usage remain unverified.

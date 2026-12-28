@@ -119,11 +119,11 @@ function isEnvelope(value) {
 /**
  * Collect bounded transport output for one owned Codex process.
  * @param {ReturnType<typeof import('./codex-launch.js').prepareCodexLaunch>} launch
- * @param {{timeoutMs: number | null, signal: AbortSignal, limits?: OutputLimits, onFrame?: (event: CodexEnvelope, line: number) => void}} options
+ * @param {{timeoutMs: number | null, signal: AbortSignal, limits?: OutputLimits, onStart?: () => void, onFrame?: (event: CodexEnvelope, line: number) => void}} options
  */
-export function startCodexProcess(launch, { timeoutMs, signal, limits, onFrame }) {
+export function startCodexProcess(launch, { timeoutMs, signal, limits, onStart, onFrame }) {
   const output = createCodexOutputCapture(limits, onFrame);
-  const owned = startCliProcess(launch, { timeoutMs, signal, onOutput: output.write });
+  const owned = startCliProcess(launch, { timeoutMs, signal, onOutput: output.write, onStart });
   const finished = owned.finished.then(result => ({ process: result, ...output.finish() }));
   return {
     finished,

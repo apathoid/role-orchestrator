@@ -371,7 +371,7 @@ export function controllerConfirmation(event) {
 /** @typedef {{confirmation: NonNullable<ReturnType<typeof controllerConfirmation>>, route: DispatchRoute, contradicted: boolean}} ControllerRelease */
 /** @typedef {{route?: DispatchRoute, settled: boolean, executed: boolean, blocked: boolean,
  * inheritedBlocked: boolean, inherited?: ControllerRelease, inheritedEligible: boolean,
- * release?: ControllerRelease, forwarded: boolean}} ControllerDispatch */
+ * release?: ControllerRelease, forwarded: boolean, restoreRequired: boolean}} ControllerDispatch */
 
 /** @param {DispatchRoute|undefined} saved @param {ControllerRoute|undefined} route @param {boolean} [crossProfile] */
 function compatibleControllerRoute(saved, route, crossProfile = false) {
@@ -381,15 +381,27 @@ function compatibleControllerRoute(saved, route, crossProfile = false) {
     (saved.authorityRef === undefined || saved.authorityRef === route.authorityRef);
 }
 
-/** @param {Extract<Event,{kind:'attempt.outcome'}>} event */
+/** @param {Omit<Extract<Event,{kind:'attempt.outcome'}>, 'eventId'|'receivedAt'|'operationId'>} event */
 function contradictsNonTransfer(event) {
   const {outcome} = event;
+  const restoreRefused = outcome.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED');
   return event.dispatchCertainty !== 'not_sent' || outcome.effect !== 'none' ||
     outcome.terminal === 'completed' || outcome.terminal === 'unknown' ||
-    outcome.outputRefs.length > 0 || event.resultRef !== undefined || event.controllerBinding !== undefined ||
+    outcome.outputRefs.some(ref => !restoreRefused || ref.source !== 'host_observed') ||
+    event.resultRef !== undefined || event.controllerBinding !== undefined ||
     Boolean(event.findings?.length || event.registeredObservationRefs?.length ||
       event.observations?.some(body => body.source === 'provider_reported' || body.source === 'model_claim')) ||
     Object.values(outcome.usage).some(amount => amount !== null && amount > 0);
+}
+
+/** @param {Omit<Extract<Event,{kind:'attempt.outcome'}>, 'eventId'|'receivedAt'|'operationId'>} event */
+export function confirmsControllerRestoreRefusal(event) {
+  const { terminal, diagnostics } = event.outcome;
+  const code = diagnostics[0]?.code;
+  return ((terminal === 'failed' && ['CONTROLLER_RESTORE_UNCONFIRMED', 'DEADLINE_EXCEEDED'].includes(code)) ||
+      (terminal === 'cancelled' && code === 'CANCELLED')) &&
+    diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED') &&
+    !contradictsNonTransfer(event);
 }
 
 /** A replay-local index. A dispatch captures its predecessor once. Forwarded
@@ -417,6 +429,7 @@ export function controllerOwnership() {
       latest = {
         route: event.route, inherited, inheritedEligible: Boolean(inherited && !inherited.contradicted),
         settled: false, executed: false, blocked: false, inheritedBlocked: false, forwarded: false,
+        restoreRequired: Boolean(inherited && latest?.forwarded && latest.restoreRequired),
       };
       dispatches.set(event.attemptId, latest);
       return;
@@ -447,7 +460,10 @@ export function controllerOwnership() {
       const entry = dispatches.get(event.outcome.attemptId);
       if (!entry) return;
       entry.settled = true;
-      if (event.controllerUntransferredFrom !== undefined) entry.forwarded = true;
+      if (event.controllerUntransferredFrom !== undefined) {
+        entry.forwarded = true;
+        entry.restoreRequired ||= confirmsControllerRestoreRefusal(event);
+      }
       if (contradictsNonTransfer(event)) {
         entry.executed = true;
         if (entry.forwarded && entry.inherited) entry.inherited.contradicted = true;
@@ -457,10 +473,12 @@ export function controllerOwnership() {
 
   return {
     observe,
-    /** @param {ControllerRoute} route */
+    /** @param {ControllerRoute} route @returns {{attemptId:string,binding:string,restoreRequired?:true}|undefined} */
     released(route) {
       const release = candidate(route, true);
-      return release?.contradicted ? undefined : release?.confirmation;
+      if (!release || release.contradicted) return;
+      return latest?.forwarded && latest.restoreRequired
+        ? {...release.confirmation, restoreRequired: true} : release.confirmation;
     },
     /** @param {ControllerRoute|undefined} route @param {string} source */
     verifiesRoute(route, source) {
@@ -506,7 +524,7 @@ export function validControllerNonTransfer(attempt, event, generation, preserveA
   // R7 admitted a narrower set of structural checks than current admission.
   // Preserve those records while observe() independently marks their release
   // as contradicted, so historical evidence can never authorize reuse.
-  const invalidReceipt = historical
+  const invalidReceipt = historical && !outcome.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED')
     ? event.controllerBinding !== undefined || event.dispatchCertainty !== 'not_sent' ||
       outcome.effect !== 'none' || outcome.outputRefs.length > 0 || event.resultRef !== undefined
     : contradictsNonTransfer(event);
@@ -518,7 +536,8 @@ export function validControllerNonTransfer(attempt, event, generation, preserveA
   const deadline = outcome.terminal === 'failed' && code === 'DEADLINE_EXCEEDED' &&
     ((event.controllerStop && !attempt.cancellation) || addressedStop);
   const stopped = outcome.terminal === 'cancelled' && code === 'CANCELLED' && addressedStop;
-  return (deadline || stopped) && ownership.verifies(attempt.attemptId, event.controllerUntransferredFrom, historical);
+  const restoreRefused = event.controllerStop && !attempt.cancellation && confirmsControllerRestoreRefusal(event);
+  return (deadline || stopped || restoreRefused) && ownership.verifies(attempt.attemptId, event.controllerUntransferredFrom, historical);
 }
 
 /** An outcome report has its own identity apart from its journal envelope and

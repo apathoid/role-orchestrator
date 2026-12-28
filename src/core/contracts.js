@@ -162,6 +162,7 @@ const proposal = record({
 export const reasonCode = oneOf(
   'INVALID_PROPOSAL', 'IDENTITY_CONFLICT', 'CAPABILITY_UNAVAILABLE', 'PERMISSION_DENIED',
   'REVOKED', 'PROVIDER_REFUSED', 'RESOURCE_LIMIT', 'PROVIDER_START_FAILED', 'PROTOCOL_ERROR', 'PROVIDER_DISCONNECTED',
+  'CONTROLLER_RESTORE_UNCONFIRMED',
   'DEADLINE_EXCEEDED', 'RETRY_NOT_AUTHORIZED', 'STORE_CONFLICT', 'STORE_UNAVAILABLE', 'CANCELLED',
 );
 const usage = record({ inputTokens: nullable(count), outputTokens: nullable(count), cost: nullable(measurement) });

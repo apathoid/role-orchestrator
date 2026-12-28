@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import { appendFile, readFile } from 'node:fs/promises';
 import { Readable, Writable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
 
-const [trace, scenario] = process.argv.slice(2);
+const [trace, scenario, busyVariant] = process.argv.slice(2);
 const {agent: native, client: host} = methods;
 const seen = async () => (await readFile(trace, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
 const record = (method, fields = {}) => appendFile(trace, JSON.stringify({method, ...fields}) + '\n');
+const hasOwner = ['owner-resume', 'owner-load'].includes(scenario);
+const contended = hasOwner || scenario === 'store-busy';
+const loadOnly = ['only-load', 'hold-load', 'hold-effort-load', 'old-effort-load', 'owner-load'].includes(scenario);
+const closeCases = ['hold-close', 'close-refused', 'close-missing', 'close-resource', 'close-wrong-session',
+  'close-unscoped', 'close-disconnect', 'close-mixed'];
+const settingsCases = ['settings', 'reroute-approval', 'old-approval', 'old-collaboration', 'reject-approval'];
 let sessionId;
 let model = 'first';
 let effort = 'low';
@@ -18,13 +25,15 @@ let abandonedSession;
 const choices = values => values.map(value => ({name: value, value}));
 function options() {
   return [{id: 'selection', name: 'Model', category: 'model', type: 'select',
-    currentValue: model, options: choices(scenario === 'old-model' && sessionId === 'A' ? ['first'] : ['first', 'second'])},
-  ...scenario === 'no-effort' ? [] : [{id: 'effort', name: 'Effort', category: 'thought_level', type: 'select',
-    currentValue: effort, options: choices(['low', 'high'])}],
-  ...['settings', 'reroute-approval'].includes(scenario) ? [
-    {id: 'collaboration', name: 'Collaboration', type: 'select', currentValue: collaboration, options: choices(['direct', 'plan'])},
-    {id: 'approval', name: 'Approval', type: 'boolean', currentValue: approval},
-  ] : []];
+    currentValue: model, options: choices((scenario === 'old-model' || closeCases.includes(scenario)) && sessionId === 'A'
+      ? ['first'] : ['first', 'second'])},
+  ...scenario === 'no-effort' || (['old-effort', 'old-effort-load'].includes(scenario) && restored && sessionId === 'A') ? [] :
+    [{id: 'effort', name: 'Effort', category: 'thought_level', type: 'select',
+    currentValue: effort, options: choices(scenario === 'effort-low-only' && sessionId === 'A' ? ['low'] : ['low', 'high'])}],
+  ...settingsCases.includes(scenario) && !(scenario === 'old-collaboration' && sessionId === 'A')
+    ? [{id: 'collaboration', name: 'Collaboration', type: 'select', currentValue: collaboration, options: choices(['direct', 'plan'])}] : [],
+  ...settingsCases.includes(scenario) && !(scenario === 'old-approval' && sessionId === 'A')
+    ? [{id: 'approval', name: 'Approval', type: 'boolean', currentValue: approval}] : []];
 }
 const tool = (toolCallId, title) => ({sessionUpdate: 'tool_call', toolCallId, title, status: 'completed'});
 async function bridgeCall(endpoint, name) {
@@ -40,17 +49,40 @@ function sessionInput(params) {
   url = params.mcpServers[0]?.url;
 }
 
+async function rejectBusy(id) {
+  if (!contended) return;
+  const rows = await seen();
+  if (rows.some(row => row.method === 'owner-active' && row.sessionId === id) &&
+      !rows.some(row => row.method === 'owner-finished' && row.sessionId === id)) {
+    if (busyVariant === 'stderr') console.error('Restore currently unavailable');
+    if (rows.filter(row => row.method === 'resume').length === 2) {
+      if (busyVariant === 'disconnect') process.exit(3);
+      if (busyVariant === 'wrong-id') return;
+      if (['stop', 'deadline'].includes(busyVariant)) {
+        await record('restore-held');
+        return new Promise(() => {});
+      }
+    }
+    throw new RequestError(-32145, 'restore refused', {sessionId: id, reason: 'session_busy', active: true});
+  }
+}
+
 agent()
   .onRequest(native.initialize, async ({params}) => {
+    if (busyVariant === 'initialize-disconnect' && (await seen()).filter(row => row.method === 'initialize').length === 2) {
+      await record('initialize');
+      process.exit(3);
+    }
     await record('initialize');
-    if (['settings', 'reroute-approval'].includes(scenario)) {
+    const dropsMethod = busyVariant === 'method-absent' && (await seen()).filter(row => row.method === 'initialize').length === 3;
+    if (settingsCases.includes(scenario)) {
       assert.deepEqual(params.clientCapabilities.session?.configOptions?.boolean, {});
     }
     return {protocolVersion: 1, agentCapabilities: {
       promptCapabilities: {image: true, audio: true, embeddedContext: true},
-      loadSession: ['only-load', 'unavailable-load', 'regained-resume', 'hold-load'].includes(scenario),
+      loadSession: loadOnly || ['unavailable-load', 'regained-resume'].includes(scenario),
       sessionCapabilities: {
-        ...(!['none', 'no-close', 'only-load', 'hold-load'].includes(scenario) && {resume: {}}),
+        ...(!loadOnly && !dropsMethod && !['none', 'no-close'].includes(scenario) && {resume: {}}),
         ...scenario !== 'no-close' && {close: {}},
       },
       ...scenario === 'isolate' && {mcpCapabilities: {http: true}},
@@ -79,10 +111,11 @@ agent()
     restored = true;
     sessionInput(params);
     await record('resume', {sessionId: id});
+    await rejectBusy(id);
     if (scenario === 'hold-resume') return new Promise(() => {});
     if (scenario === 'disconnect-resume') process.exit(3);
     if (['unavailable-load', 'unavailable'].includes(scenario) || (scenario === 'regained-resume' && id === 'A')) throw RequestError.methodNotFound(native.session.resume);
-    if (id === 'A' && ['missing', 'new-fails', 'hold-new', 'isolate', 'store-switch'].includes(scenario)) {
+    if (id === 'A' && ['missing', 'new-fails', 'hold-new', 'hold-new-setting', 'isolate', 'store-switch'].includes(scenario)) {
       if (scenario === 'isolate') {
         assert.equal(await bridgeCall(url, 'context_list'), -32000);
         abandonedUrl = url;
@@ -97,32 +130,51 @@ agent()
     if (scenario === 'busy') throw new RequestError(-32002, 'unknown scope');
     if (scenario === 'scoped-invalid') throw new RequestError(-32600, 'unstructured', {sessionId: id});
     if (scenario === 'scoped-internal') throw new RequestError(-32603, 'unstructured', {sessionId: id});
-    if (['scoped-unknown', 'hold-close', 'close-refused', 'close-missing', 'close-resource', 'close-wrong-session', 'close-unscoped'].includes(scenario)) {
+    if (scenario === 'scoped-unknown') {
       throw new RequestError(-32145, 'unstructured', {sessionId: id});
+    }
+    if (scenario === 'other-reason') throw new RequestError(-32145, 'unstructured', {sessionId: id, reason: 'conflict'});
+    if (scenario === 'other-busy-id') throw new RequestError(-32145, 'unstructured', {sessionId: 'different', reason: 'session_busy', active: true});
+    if (scenario === 'unscoped-busy') throw new RequestError(-32145, 'session_busy');
+    if (scenario === 'mixed-resource') throw new RequestError(-32002, 'unstructured', {sessionId: id, uri: 'file:///missing'});
+    if (scenario === 'mixed-busy') throw new RequestError(-32002, 'unstructured', {sessionId: id, active: true});
+    if (scenario === 'wrong-success-id' || (busyVariant === 'wrong-id' &&
+        (await seen()).filter(row => row.method === 'resume').length === 2)) {
+      return {sessionId: 'different', configOptions: options()};
     }
     return {configOptions: options()};
   })
   .onRequest(native.session.load, async ({params, client}) => {
     sessionId = params.sessionId;
+    restored = true;
+    sessionInput(params);
     await record('load', {sessionId});
     await client.notify(host.session.update, {sessionId, update: tool('same-id', 'historical tool')});
     const permission = await client.request(host.session.requestPermission, {sessionId,
       toolCall: {toolCallId: 'same-id'}, options: [{optionId: 'yes', name: 'Allow', kind: 'allow_once'}]});
     assert.equal(permission.outcome.outcome, 'cancelled');
+    await rejectBusy(sessionId);
     if (scenario === 'hold-load') return new Promise(() => {});
     if (scenario === 'regained-resume' && sessionId === 'A') throw RequestError.sessionNotFound(sessionId);
     return {configOptions: options()};
   })
   .onRequest(native.session.setConfigOption, async ({params}) => {
     await record('set', {sessionId, configId: params.configId, value: params.value});
-    if (scenario === 'hold-model') return new Promise(() => {});
+    if (['hold-model', 'hold-new-setting', 'close-missing-stop'].includes(scenario) ||
+        (scenario === 'hold-effort-load' && params.configId === 'effort') ||
+        (scenario === 'store-stop-setting' && restored && (await seen()).filter(row => row.method === 'resume').length === 1)) {
+      return new Promise(() => {});
+    }
     if (params.configId === 'selection') {
       if (scenario === 'reject-model') throw new RequestError(-32602, 'selection rejected');
       if (scenario !== 'ignore-model') model = params.value;
     } else if (params.configId === 'collaboration') collaboration = params.value;
-    else if (params.configId === 'approval') approval = params.value;
+    else if (params.configId === 'approval') {
+      if (scenario === 'reject-approval') throw RequestError.authRequired({sessionId});
+      approval = params.value;
+    }
     else {
-      effort = params.value;
+      if (scenario !== 'ignore-effort') effort = params.value;
       if (scenario === 'reroute-model') model = 'first';
       if (scenario === 'reroute-approval') approval = false;
     }
@@ -133,10 +185,12 @@ agent()
     if (scenario === 'hold-close' && params.sessionId === 'A') return new Promise(() => {});
     if (scenario === 'close-refused' && params.sessionId === 'A') throw new RequestError(-32603, 'closure rejected');
     if (params.sessionId === 'A') {
-      if (scenario === 'close-missing') throw RequestError.sessionNotFound(params.sessionId);
+      if (scenario === 'close-disconnect') process.exit(3);
+      if (scenario === 'close-missing' || scenario === 'close-missing-stop') throw RequestError.sessionNotFound(params.sessionId);
       if (scenario === 'close-resource') throw RequestError.resourceNotFound('file:///missing-resource');
       if (scenario === 'close-wrong-session') throw RequestError.sessionNotFound('different');
       if (scenario === 'close-unscoped') throw new RequestError(-32002, 'unknown scope');
+      if (scenario === 'close-mixed') throw new RequestError(-32002, 'unstructured', {sessionId, uri: 'file:///missing'});
     }
     return {};
   })
@@ -148,8 +202,13 @@ agent()
     const hold = scenario === 'hold-prompt' || (scenario === 'store-switch' && !restored && sessionId === 'B');
     const pending = hold ? new Promise(resolve => { release = resolve; }) : undefined;
     await record('prompt', {sessionId: params.sessionId, model, effort,
-      ...scenario === 'settings' && {collaboration, approval}});
+      ...settingsCases.includes(scenario) && {collaboration, approval}});
     if (scenario === 'disconnect-prompt') process.exit(3);
+    if (hasOwner && !restored && sessionId === 'A') {
+      await record('owner-active', {sessionId});
+      while (!(await seen()).some(row => row.method === 'release-owner')) await delay(10);
+      await record('owner-finished', {sessionId});
+    }
     if (pending) await pending;
     if (abandonedSession) {
       await client.notify(host.session.update, {sessionId: abandonedSession, update: tool('same-id', 'abandoned tool')});
@@ -163,7 +222,7 @@ agent()
       assert.equal(livePermission.outcome.outcome, 'selected');
     }
     await client.notify(host.session.update, {sessionId, update: tool('same-id', 'current tool')});
-    const text = ['store-switch', 'cli-switch'].includes(scenario)
+    const text = ['store-switch', 'store-stop-setting', 'old-effort', 'cli-switch'].includes(scenario) || contended
       ? JSON.stringify({finalAssessment: {overall: 'complete', answer: 'completed ' + sessionId}})
       : 'current turn';
     await client.notify(host.session.update, {sessionId, update: {sessionUpdate: 'agent_message_chunk',

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,17 +12,17 @@ import { withOwnedRun } from '../../scripts/owned-run.mjs';
 const peer = fileURLToPath(new URL('../fixtures/c36r9-acp-peer.js', import.meta.url));
 const linux = {skip: process.platform !== 'linux', timeout: 15_000};
 
-async function fixture(cwd, scenario, promptReporter) {
+async function fixture(cwd, scenario, promptReporter, seeded = true) {
   const trace = join(cwd, 'wire.jsonl');
-  await writeFile(trace, JSON.stringify({method: 'new', sessionId: 'A'}) + '\n');
+  await writeFile(trace, seeded ? JSON.stringify({method: 'new', sessionId: 'A'}) + '\n' : '');
   const provider = createAcpProvider({providerId: 'fixture', promptReporter, configuration: {
     mcpBridge: scenario === 'isolate', launch: {command: process.execPath, args: [peer, trace, scenario]},
-    ...['settings', 'reroute-approval'].includes(scenario) && {featureBindings: {
+    ...['settings', 'reroute-approval', 'old-approval', 'old-collaboration', 'reject-approval'].includes(scenario) && {featureBindings: {
       collaborationMode: {kind:'configOption', id:'collaboration'},
       approvalMode: {kind:'configOption', id:'approval', optionType:'boolean'},
     }},
   }});
-  const read = async () => (await readFile(trace, 'utf8')).trim().split('\n').slice(1).map(JSON.parse);
+  const read = async () => (await readFile(trace, 'utf8')).trim().split('\n').slice(seeded ? 1 : 0).filter(Boolean).map(JSON.parse);
   async function start(overrides = {}) {
     const controller = new AbortController();
     const profile = {profileId: 'selected', providerId: 'fixture', model: 'second'};
@@ -45,14 +45,101 @@ async function fixture(cwd, scenario, promptReporter) {
     return {running, controller, observations, phases, permissions,
       close: () => provider.close(handle), [Symbol.asyncDispose]: () => provider.close(handle)};
   }
-  return {read, start};
+  return {read, start, releaseOwner: () => appendFile(trace, JSON.stringify({method: 'release-owner'}) + '\n')};
+}
+
+for (const method of ['resume', 'load']) {
+  test('R10 ACP ' + method + ' refusal cannot close a session held by another client', linux, () =>
+    withOwnedRun('R10-acp-busy', async cwd => {
+      const {read, start, releaseOwner} = await fixture(cwd, 'owner-' + method, undefined, false);
+      await using owner = await start({controllerBinding: undefined});
+      const deadline = performance.now() + 4000;
+      while (!(await read()).some(row => row.method === 'owner-active')) {
+        assert.ok(performance.now() < deadline, 'first native client never acquired A');
+        await delay(10);
+      }
+      await using contender = await start();
+      const result = await contender.running;
+      assert.deepEqual((await read()).slice(5).map(row => [row.method, row.sessionId]), [['initialize', undefined], [method, 'A']]);
+      assert.equal(result.dispatchCertainty, 'not_sent');
+      assert.equal(result.outcome.diagnostics[0].code, 'CONTROLLER_RESTORE_UNCONFIRMED');
+      assert.deepEqual(contender.phases, []);
+      assert.deepEqual(contender.permissions, []);
+      assert.doesNotMatch(JSON.stringify(contender.observations), /historical tool/);
+      assert.equal(await contender.close(), undefined);
+      await releaseOwner();
+      assert.equal((await owner.running).dispatchCertainty, 'sent');
+      const released = await owner.close();
+      await using next = await start({controllerBinding: released.controllerBinding});
+      assert.equal((await next.running).dispatchCertainty, 'sent');
+      await next.close();
+      assert.deepEqual((await read()).filter(row => row.method === 'prompt').map(row => row.sessionId), ['A', 'A']);
+    }));
+}
+
+const highEffort = {mode: 'selectable', level: 'high', nativeValue: 'high'};
+for (const [method, stoppedScenario, selector] of [['resume', 'hold-model', 'selection'], ['load', 'hold-effort-load', 'effort']]) {
+  test('R10 ACP Stop during setting an acquired session releases it for reuse after ' + method, linux, () =>
+    withOwnedRun('R10-acp-stop-setting', async cwd => {
+      const {read, start} = await fixture(cwd, stoppedScenario);
+      await using call = await start({reasoning: highEffort});
+      const deadline = performance.now() + 4000;
+      while (!(await read()).some(row => row.method === 'set' && row.configId === selector)) {
+        assert.ok(performance.now() < deadline, 'fixture never reached configuration');
+        await delay(10);
+      }
+      call.controller.abort('user');
+      const result = await call.running;
+      assert.equal(result.dispatchCertainty, 'not_sent');
+      assert.equal(result.outcome.diagnostics[0].code, 'CANCELLED');
+      assert.deepEqual(call.phases, []);
+      assert.deepEqual((await read()).filter(row => row.method !== 'set').map(row => row.method), ['initialize', method, 'close']);
+      assert.deepEqual(await call.close(), {controllerBinding: JSON.stringify([cwd, 'A'])});
+    }));
+}
+
+for (const [method, scenario] of [['resume', 'old-effort'], ['load', 'old-effort-load'], ['resume', 'effort-low-only']]) {
+  test('R10 ACP tries one fresh session when only restored A lacks high effort in ' + scenario, linux, () =>
+    withOwnedRun('R10-acp-effort', async cwd => {
+      const {read, start} = await fixture(cwd, scenario);
+      await using call = await start({reasoning: highEffort});
+      assert.equal((await call.running).dispatchCertainty, 'sent');
+      const receipt = await call.close();
+      assert.deepEqual(call.phases, [['prepare', 'new', undefined], ['ready', 'new']]);
+      assert.deepEqual(JSON.parse(receipt.controllerBinding), [cwd, 'B']);
+      await using next = await start({reasoning: highEffort, controllerBinding: receipt.controllerBinding});
+      assert.equal((await next.running).dispatchCertainty, 'sent');
+      assert.deepEqual(next.phases, [['prepare', 'resumed', undefined], ['ready', 'resumed']]);
+      await next.close();
+      const wire = await read();
+      assert.deepEqual(wire.filter(row => [method, 'close', 'new', 'prompt'].includes(row.method)).map(row => [row.method, row.sessionId]),
+        [[method, 'A'], ['close', 'A'], ['new', 'B'], ['prompt', 'B'], ['close', 'B'], [method, 'B'], ['prompt', 'B'], ['close', 'B']]);
+      assert.deepEqual(wire.filter(row => row.method === 'prompt').map(row => [row.model, row.effort]), [['second', 'high'], ['second', 'high']]);
+    }));
+}
+
+for (const [scenario, expected] of [['hold-new-setting', 'B'], ['close-missing-stop', undefined]]) {
+  test('R10 ACP Stop retains only an acquired session with a confirmed close in ' + scenario, linux, () =>
+    withOwnedRun('R10-acp-stop-transfer', async cwd => {
+      const {read, start} = await fixture(cwd, scenario);
+      await using call = await start();
+      const deadline = performance.now() + 4000;
+      while (!(await read()).some(row => row.method === 'set')) {
+        assert.ok(performance.now() < deadline, 'fixture never reached configuration');
+        await delay(10);
+      }
+      call.controller.abort('user');
+      assert.equal((await call.running).dispatchCertainty, 'not_sent');
+      assert.deepEqual(await call.close(), expected ? {controllerBinding: JSON.stringify([cwd, expected])} : undefined);
+      assert.deepEqual((await read()).filter(row => ['new', 'close', 'cancel', 'prompt'].includes(row.method))
+        .map(row => [row.method, row.sessionId]), expected ? [['new', 'B'], ['close', 'B']] : [['close', 'A']]);
+    }));
 }
 
 for (const [scenario, expected, method] of [
   ['resume', 'resumed', 'resume'], ['only-load', 'resumed', 'load'], ['unavailable-load', 'resumed', 'load'],
   ['none', 'new', 'new'], ['no-close', 'new', 'new'], ['unavailable', 'new', 'new'], ['missing', 'new', 'new'],
-  ['old-model', 'new', 'new'], ['scoped-invalid', 'new', 'new'], ['scoped-internal', 'new', 'new'],
-  ['scoped-unknown', 'new', 'new'], ['close-missing', 'new', 'new'],
+  ['old-model', 'new', 'new'], ['close-missing', 'new', 'new'],
 ]) {
   test('R9 ACP confirms the selected model and preparation after ' + scenario, linux, () =>
     withOwnedRun('R9-acp', async cwd => {
@@ -84,8 +171,10 @@ for (const [scenario, expected, method] of [
 }
 
 for (const scenario of ['resource', 'wrong-id', 'auth', 'global', 'busy', 'new-fails', 'close-refused',
-  'close-resource', 'close-wrong-session', 'close-unscoped',
-  'disconnect-resume', 'ignore-model', 'reject-model', 'reroute-model', 'no-effort']) {
+  'close-resource', 'close-wrong-session', 'close-unscoped', 'close-disconnect', 'close-mixed',
+  'disconnect-resume', 'ignore-model', 'reject-model', 'reroute-model', 'no-effort', 'ignore-effort',
+  'scoped-invalid', 'scoped-internal', 'scoped-unknown', 'other-reason', 'other-busy-id', 'unscoped-busy',
+  'mixed-resource', 'mixed-busy', 'wrong-success-id']) {
   test('R9 ACP denies unproven preparation after ' + scenario, linux, () =>
     withOwnedRun('R9-acp-refusal', async cwd => {
       const {read, start} = await fixture(cwd, scenario);
@@ -97,8 +186,47 @@ for (const scenario of ['resource', 'wrong-id', 'auth', 'global', 'busy', 'new-f
       assert.equal(await call.close(), undefined);
       const wire = await read();
       assert.ok(!wire.some(row => row.method === 'prompt'));
-      assert.equal(wire.filter(row => row.method === 'new').length, scenario === 'new-fails' ? 1 : 0);
+      assert.equal(wire.filter(row => row.method === 'new').length, ['new-fails', 'no-effort'].includes(scenario) ? 1 : 0);
+      if (scenario.startsWith('close-')) {
+        assert.deepEqual(wire.map(row => row.method), ['initialize', 'resume', 'close']);
+      }
+      if (['resource', 'wrong-id', 'auth', 'global', 'busy', 'disconnect-resume', 'scoped-invalid', 'scoped-internal',
+        'scoped-unknown', 'other-reason', 'other-busy-id', 'unscoped-busy', 'mixed-resource', 'mixed-busy',
+        'wrong-success-id'].includes(scenario)) {
+        assert.deepEqual(wire.map(row => row.method), ['initialize', 'resume']);
+      }
+      if (['no-effort', 'ignore-effort'].includes(scenario)) {
+        assert.equal(result.reasoningUnavailable, 'session_option_unavailable');
+        assert.ok(call.observations.some(item => item.value?.cause ===
+          (scenario === 'no-effort' ? 'native_selector_missing' : 'native_value_not_confirmed')));
+      }
       if (['auth', 'new-fails'].includes(scenario)) assert.equal(result.outcome.diagnostics[0].code, 'PERMISSION_DENIED');
+    }));
+}
+
+for (const scenario of ['old-approval', 'old-collaboration', 'reject-approval']) {
+  test('R10 ACP distinguishes local selector absence from authorization in ' + scenario, linux, () =>
+    withOwnedRun('R10-acp-settings', async cwd => {
+      const {read, start} = await fixture(cwd, scenario);
+      await using call = await start({
+        approvalMode: {id: 'review', nativeValue: true},
+        collaborationMode: {id: 'plan', nativeValue: 'plan'},
+        reasoning: {mode: 'selectable', level: 'high', nativeValue: 'high'},
+      });
+      const outcome = await call.running;
+      await call.close();
+      const wire = (await read()).filter(row => row.method !== 'set');
+      if (scenario === 'reject-approval') {
+        assert.equal(outcome.outcome.diagnostics[0].code, 'PERMISSION_DENIED');
+        assert.deepEqual(wire.map(row => row.method), ['initialize', 'resume', 'close']);
+      } else {
+        assert.equal(outcome.dispatchCertainty, 'sent');
+        assert.deepEqual(wire.map(row => [row.method, row.sessionId]), [
+          ['initialize', undefined], ['resume', 'A'], ['close', 'A'], ['new', 'B'], ['prompt', 'B'], ['close', 'B'],
+        ]);
+        assert.deepEqual(wire[4], {method: 'prompt', sessionId: 'B', model: 'second', effort: 'high',
+          collaboration: 'plan', approval: true});
+      }
     }));
 }
 
@@ -338,6 +466,22 @@ test('R9 ACP keeps the original deadline at the final dispatch boundary', linux,
     await using control = await start({dispatchRefusal: () => undefined});
     assert.equal((await control.running).dispatchCertainty, 'sent');
     assert.equal(diagnostics.filter(event => event === 'adapter.prompt.send_attempted').length, 1);
+  }));
+
+test('R10 ACP a Stop at readiness suppresses prompt and releases configured A', linux, () =>
+  withOwnedRun('R10-acp-stop-after-configuration', async cwd => {
+    const {read, start} = await fixture(cwd, 'resume');
+    let published = false;
+    await using call = await start({reasoning: highEffort, controllerReady() {
+      call.controller.abort('user');
+      return () => { published = true; };
+    }});
+    const result = await call.running;
+    assert.equal(result.dispatchCertainty, 'not_sent');
+    assert.equal(result.outcome.diagnostics[0].code, 'CANCELLED');
+    assert.equal(published, false);
+    assert.deepEqual(await call.close(), {controllerBinding: JSON.stringify([cwd, 'A'])});
+    assert.deepEqual((await read()).map(row => row.method), ['initialize', 'resume', 'set', 'set', 'close']);
   }));
 
 test('R9 ACP propagates a write failure while the peer remains readable', linux, () =>

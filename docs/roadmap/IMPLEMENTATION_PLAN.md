@@ -1,5 +1,7 @@
 # Active implementation plan
 
+**C36-R10** starts at `f7c22e3e04d0e219e0f7e98e255f06b8aa62c832` on `feature/native-controller-continuity`. It covers ACP restore ownership, Stop during configuration, safe fallback for session-local incompatibility and direct CLI start publication. Track the [R10 acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r10-verification), [engineering status](STATUS.md#c36-r10-engineering-verification) and [native acceptance](NATIVE_ACCEPTANCE.md#c36-r10-native-acceptance) independently.
+
 **C36-R9** starts at `6496bc5680afb05ac1ecd64a9c51d29053e3f7f5` on `feature/native-controller-continuity`. It covers compatible Controller routing, safe native setup fallback, release after Stop, outer ACP attachment replay, session-aware presentation and delivery from a single dispatch snapshot. Follow the [R9 acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r9-verification), [engineering status](STATUS.md#c36-r9-engineering-verification) and [native acceptance](NATIVE_ACCEPTANCE.md#c36-r9-native-acceptance) through independent review and exact-SHA push workflows.
 
 **C36-R8** starts at `261aa0f9f7915cc33783d00b3b01c34a9154c346` on `feature/native-controller-continuity`. Its scope is explicit history delivery, selected user bytes, Controller release eligibility after contradictory receipts, and ownership replay cost. Track the [single acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md), [engineering status](STATUS.md) and [native acceptance](NATIVE_ACCEPTANCE.md).

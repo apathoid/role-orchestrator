@@ -98,6 +98,7 @@ agent()
     }
     if (params.cwd !== process.cwd()) throw Error('cwd mismatch');
     if (scenario.startsWith('c36-continuity')) await writeFile('c36-new', '');
+    if (scenario === 'c36-continuity-unsupported') sessionId = 'fresh-native-fixture';
     if (scenario === 'c36-continuity-operation' && params.mcpServers[0]) {
       mcpUrl = params.mcpServers[0].url;
       await writeFile('first-mcp',mcpUrl);

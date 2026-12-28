@@ -2472,9 +2472,10 @@ for (const [scenario, expected] of [
       await access(join(cwd,'c36-resumed'));
       if (expected === 'not_sent') {
         assert.equal(result.outcome.effect,'none');
-        assert.equal(result.outcome.diagnostics[0].code,'PROVIDER_START_FAILED');
+        assert.equal(result.outcome.diagnostics[0].code,'CONTROLLER_RESTORE_UNCONFIRMED');
         await assert.rejects(access(join(cwd,'c36-new')),{code:'ENOENT'});
         await assert.rejects(access(join(cwd,'c36-prompt')),{code:'ENOENT'});
+        await assert.rejects(access(join(cwd,'closed')),{code:'ENOENT'});
       } else {
         await access(join(cwd,'c36-new'));
         await access(join(cwd,'c36-prompt'));
@@ -2522,7 +2523,8 @@ for (const mode of ['disconnect','hold']) {
       const result = await call.completion;
       assert.equal(result.dispatchCertainty,'not_sent');
       assert.equal(result.outcome.effect,'none');
-      assert.equal(result.outcome.diagnostics[0].code,mode === 'hold' ? 'CANCELLED' : 'PROVIDER_START_FAILED');
+      assert.equal(result.outcome.diagnostics[0].code,mode === 'hold' ? 'CANCELLED' : 'CONTROLLER_RESTORE_UNCONFIRMED');
+      assert.ok(result.outcome.diagnostics.some(item=>item.code==='CONTROLLER_RESTORE_UNCONFIRMED'));
       assert.equal(result.output,undefined);
       assert.equal(await call.close(),undefined);
       await access(join(cwd,'c36-resumed'));

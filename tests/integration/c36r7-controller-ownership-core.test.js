@@ -141,3 +141,25 @@ test('C36R7-T11 published Findings contradict non-transfer of the publishing att
   const contradiction = {...ordinary, events: [...b.events, at(b, local)]};
   assert.equal(decodeSnapshot(JSON.stringify(contradiction)).kind, 'corrupt');
 });
+
+test('C36R10 T08 a restore refusal carries host facts but cannot mask execution evidence', () => {
+  const a = confirm(dispatch(reserve(initial(), 'a'), 'a'), 'a', 'session-A');
+  const b = dispatch(reserve(a, 'b'), 'b');
+  const refused = skip('b');
+  refused.outcome.diagnostics = [{code: 'CONTROLLER_RESTORE_UNCONFIRMED'}];
+  refused.outcome.outputRefs = [{ref: 'restore-fact', kind: 'output', source: 'host_observed'}];
+  const forwarded = append(b, refused);
+  assert.equal(decodeSnapshot(encodeSnapshot(forwarded)).kind, 'accepted');
+  assert.deepEqual(candidate(forwarded), {attemptId: 'a', binding: 'session-A', restoreRequired: true});
+  const contradictory = [
+    {...refused, controllerStop: undefined},
+    {...refused, dispatchCertainty: 'unknown'},
+    {...refused, outcome: {...refused.outcome, outputRefs: [{ref: 'tool-result', kind: 'tool_exit', source: 'provider_reported'}]}},
+    {...refused, outcome: {...refused.outcome, usage: {...refused.outcome.usage, outputTokens: 1}}},
+  ];
+  for (const receipt of contradictory) {
+    const invalid = at(b, receipt);
+    assert.equal(applyEvent(b, invalid).kind, 'rejected');
+    assert.equal(decodeSnapshot(JSON.stringify({...forwarded, events: [...b.events, invalid]})).kind, 'corrupt');
+  }
+});

@@ -27,6 +27,7 @@ import { invocationObservations } from './invocation-observations.js';
 import { bindAssessmentEvidence, bindFindingEvidence, bindOutcomeEvidence, providerEvidenceRef,
   reservedEvidenceRef, scopedEvidenceAliases } from './evidence-identity.js';
 import { decodeSummaryReport, observation, receiveProviderObservation, transientToolRefPrefix } from '../core/observation.js';
+import { confirmsControllerRestoreRefusal } from '../core/operation.js';
 
 /** @import {Action, CancellationSource, Decision, Outcome, ReasonCode} from '../core/contracts.js' */
 /** @import {OutcomeEvidence} from '../core/finding.js' */
@@ -2347,7 +2348,8 @@ export function createOrchestrator(deps) {
         /** @type {import('../core/ports.js').Invocation} */
         const request = {
           ...context, reasoning, collaborationMode, approvalMode, ...(deferred && {prepareContext, controllerReady}),
-          ...(priorRelease && {controllerBinding:priorRelease.binding}),
+          ...(priorRelease && {controllerBinding:priorRelease.binding,
+            ...(priorRelease.restoreRequired && {controllerRestoreRequired: true})}),
           userStopped: () => userStops.has(stop) && signal.reason === stop.reason,
           ...(turns?.length||attachments.some(item=>'kind' in item)?{userContentMaxBytes}:{}),
           ...(projected?.selected.length&&{orderedTurns:projected.selected}),
@@ -2555,6 +2557,15 @@ export function createOrchestrator(deps) {
         outcome = {...cancelled.outcome, outputRefs: []};
       }
     }
+    // Owned cleanup can report that the deadline interrupted restoration
+    // before any prompt. Preserve the deadline and the validated restore fact.
+    if (signal.reason === 'deadline' && lateReply?.outcome.diagnostics[0]?.code === 'DEADLINE_EXCEEDED' &&
+        lateReply.output === undefined && !lateReply.findings && confirmsControllerRestoreRefusal({
+          kind: 'attempt.outcome', outcome: lateReply.outcome, dispatchCertainty: lateReply.dispatchCertainty, observations,
+        })) {
+      certainty = lateReply.dispatchCertainty;
+      outcome = {...lateReply.outcome, outputRefs: []};
+    }
     if (cleanupRefs.length) outcome = {...outcome,outputRefs:[...outcome.outputRefs,...cleanupRefs]};
     const declaredIntent = controllerDeclaration?.kind === 'intent' ? controllerDeclaration.value : undefined;
     const proposalRef = controllerDeclaration?.kind === 'intent' ? controllerDeclaration.proposalRef : undefined;
@@ -2569,6 +2580,7 @@ export function createOrchestrator(deps) {
       outcome, certainty, output, contextCursor, recordLate, reportedFindings, decisionTextError, controllerDeclaration,
       reasoningFailure,featureFailure,contentFailure,publicationAttempted,attachmentSources,
       controllerUntransferredFrom,
+      priorControllerSource,
       get controllerBinding() { return controllerBinding; },
       acknowledgeControllerBinding() { controllerBinding = undefined; },
       resultRef: validModelResult(state.events,{outcome,observations,dispatchCertainty:certainty,resultRef}) ? resultRef : undefined,
@@ -2927,8 +2939,11 @@ export function createOrchestrator(deps) {
         const keepBinding = (stoppedBinding ||
           (!stale && current.status === 'active' && response.outcome.terminal === 'completed' && response.certainty === 'sent'))
           ? response.controllerBinding : undefined;
-        const keepContinuity = addressedStop || stopController ? response.controllerUntransferredFrom : undefined;
-        let state=await transition(current,{...ordinaryReceipt(current,response),...(keepBinding &&
+        const receipt = ordinaryReceipt(current,response);
+        const keepContinuity = (addressedStop || stopController ? response.controllerUntransferredFrom : undefined) ??
+          ((stopController || addressedStop) && !keepBinding && confirmsControllerRestoreRefusal(receipt)
+            ? response.priorControllerSource : undefined);
+        let state=await transition(current,{...receipt,...(keepBinding &&
           {controllerBinding:keepBinding}),...(keepContinuity && {controllerUntransferredFrom:keepContinuity}),
           ...(stopController&&{controllerStop:/** @type {const} */(true)})});
         if (keepBinding) response.acknowledgeControllerBinding?.();

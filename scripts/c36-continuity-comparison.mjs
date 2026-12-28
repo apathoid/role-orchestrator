@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { root, withOwnedRun } from './owned-run.mjs';
 
-const previous = process.argv[2] === '--r9' ? {
+const r10 = process.argv[2] === '--r10';
+const previous = r10 ? {
+  variant: 'R9', baseline: 'f7c22e3e04d0e219e0f7e98e255f06b8aa62c832', label: 'R9 versus checkout, restored path',
+} : process.argv[2] === '--r9' ? {
   variant: 'R8', baseline: '6496bc5680afb05ac1ecd64a9c51d29053e3f7f5', label: 'R8 versus checkout, restored path',
 } : process.argv[2] === '--r8' ? {
   variant: 'R7', baseline: '261aa0f9f7915cc33783d00b3b01c34a9154c346', label: 'R7 versus checkout, restored path',
@@ -113,7 +116,8 @@ await withOwnedRun('C36-continuity-comparison', async directory => {
     }
     const elapsedMs = performance.now() - start;
     const hostCpu = process.cpuUsage(cpu);
-    const metrics = { variant, sha, turns, sample, invocations, firstUsefulMs, elapsedMs, hostCpu,
+    const metrics = { variant, sha, turns, sample, ...(sample === 0 ? { warmup: true } : {}),
+      invocations, firstUsefulMs, elapsedMs, hostCpu,
       hostSampledBytes: footprint, wireInBytes: 0, wireOutBytes: 0, promptBytes: 0, newSessions: 0, resumes: 0,
       promptCalls: 0, nativeUsage: null, providerMemory: null, physicalIO: null };
     for (const file of await readdir(cwd)) {
@@ -151,6 +155,9 @@ await withOwnedRun('C36-continuity-comparison', async directory => {
     variantC: 'full user history on the tested workload', missingVariants: ['E direct native'], mcp: false }));
   for (const turns of sizes.length ? sizes : [1, 10, 25, 50, 100]) {
     const order = previous ? [previous.variant,'D'] : ['A','B','C','D'];
+    if (r10) {
+      for (const variant of order) await measure(variant, turns, 0);
+    }
     for (const [sample, variants] of [[1, order], [2, [...order].reverse()]]) {
       for (const variant of variants) await measure(variant, turns, sample);
     }

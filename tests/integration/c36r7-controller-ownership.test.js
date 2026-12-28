@@ -371,3 +371,52 @@ for (const holdDispatch of [false, true]) {
     }
   });
 }
+
+test('C36R10 T08 an unconfirmed restore stays on the original binding after waiting and Store reopen', async t => {
+  const {store, open} = await localStore(t);
+  let calls = 0;
+  const first = setup({
+    store, maxInvocations: 6,
+    provider: {
+      async describe() { return {providerId: 'fixture', maxConcurrency: 1, capabilities: {}}; },
+      async open() { return {number: ++calls}; },
+      async cancel() {},
+      async invoke(handle, invocation, observe) {
+        if (handle.number === 1) return final(invocation);
+        assert.equal(invocation.controllerBinding, 'session-A');
+        const ref = observe({kind: 'host_transport', sourceId: invocation.attemptId, ref: 'restore-refused',
+          completeness: 'complete', value: {reason: 'restoration_rejected'}});
+        return {dispatchCertainty: 'not_sent', outcome: outcome(invocation.attemptId, {
+          terminal: 'failed',
+          diagnostics: [{code: 'CONTROLLER_RESTORE_UNCONFIRMED', ref}],
+          outputRefs: [{ref, kind: 'output', source: 'host_observed'}],
+        })};
+      },
+      async close(handle) {
+        if (handle.number === 1) return {controllerBinding: 'session-A'};
+      },
+    },
+  });
+  let id;
+  try {
+    const started = await (await first.api.submit(request())).completion;
+    id = started.operationId;
+    const waiting = await (await first.api.resume(id, turn('refused'))).completion;
+    assert.equal(waiting.waiting?.reason?.code, 'CONTROLLER_RESTORE_UNCONFIRMED');
+    const refusal = waiting.events.findLast(event => event.kind === 'attempt.outcome');
+    assert.equal(refusal.controllerUntransferredFrom, started.attempts[0].attemptId);
+  } finally {
+    await first.api.close();
+    await store.close();
+  }
+  const reopenedStore = await open();
+  const reopened = setup({store: reopenedStore, idPrefix: 'reopened-', maxInvocations: 6});
+  try {
+    const resumed = await (await reopened.api.resume(id, turn('after-release'))).completion;
+    assert.equal(resumed.status, 'finished');
+    assert.deepEqual(reopened.invocations.map(invocation => invocation.controllerBinding), ['session-A']);
+  } finally {
+    await reopened.api.close();
+    await reopenedStore.close();
+  }
+});
