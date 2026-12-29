@@ -2,21 +2,37 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createBoundedDelivery } from '../src/application/delivery.js';
+import { createBoundedDelivery as createCurrentDelivery } from '../src/application/delivery.js';
 import * as current from '../src/hosts/presentation.js';
 
 const baseline=process.argv.includes('--r2')?'6617c0b924a7a4dc1b248772aedaef0e0b3dea37':
   '420358abeea67a4cf40cfb7ae4fa433cd34914e9';
-const baselineSource=execFileSync('git',['show',baseline+':src/hosts/presentation.js'],{encoding:'utf8'});
-// Import the exact historical presentation projection against unchanged core modules.
+const sourceAtBaseline=path=>execFileSync('git',['show',`${baseline}:${path}`],{encoding:'utf8'});
+const asModule=source=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
+const baselineSource=sourceAtBaseline('src/hosts/presentation.js');
+// Compare projections against shared dependencies, including the exact same historical queue.
 const historical=baselineSource
   .replace("from '../core/operation.js'","from '"+new URL('../src/core/operation.js',import.meta.url).href+"'")
   .replace("from '../core/finding.js'","from '"+new URL('../src/core/finding.js',import.meta.url).href+"'");
-const old=await import('data:text/javascript;base64,'+Buffer.from(historical).toString('base64'));
+const old=await import(asModule(historical));
+const {createBoundedDelivery}=await import(asModule(sourceAtBaseline('src/application/delivery.js')));
 const now=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
-const changedCore=execFileSync('git',['diff','--name-only',baseline,now,'--',
-  'src/application/delivery.js'],{encoding:'utf8'}).trim();
-assert.equal(changedCore,'','Bounded queue implementation changed: projection comparison is no longer like-for-like');
+
+// Exercise the ordinary enqueue path on both queues with the same overflow boundary.
+async function checkQueue(createDelivery, {sizes, kept}) {
+  const delivered=[];
+  const queue=createDelivery(value=>{delivered.push(value);},
+    (gap,next)=>({first:gap?.first??next,count:(gap?.count??0)+1}));
+  for (const [index,size] of sizes.entries()) queue.enqueue(index,size);
+  assert.equal(await queue.finish(),0);
+  assert.deepEqual(delivered,[...Array.from({length:kept},(_,index)=>index),
+    {first:kept,count:sizes.length-kept}]);
+}
+
+for (const queue of [createBoundedDelivery, createCurrentDelivery]) {
+  await checkQueue(queue,{sizes:Array(130).fill(1),kept:127});
+  await checkQueue(queue,{sizes:[512*1024,512*1024,1,1],kept:2});
+}
 
 const scenarios=[
   {name:'direct',workers:0,stream:9,large:false},
@@ -147,7 +163,7 @@ for(const scenario of scenarios)for(const mode of modes)for(const display of dis
 }
 for(const result of out)console.log('C15R_GUI_R1_CASE '+JSON.stringify(result));
 console.log('C15R_GUI_R1_TRANSPORT '+JSON.stringify({
-  baseline,current:now,node:process.version,rounds:3,caseCount:out.length,
+  baseline,current:now,queueBaseline:baseline,node:process.version,rounds:3,caseCount:out.length,
   scope:'deterministic ACP presentation+bounded-delivery fixture, not a real Zed/LLM',
   counts:'droppedByQueue counts overflow; notConfirmed from finish can overlap pending gap/failures',
 }));
