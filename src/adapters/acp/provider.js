@@ -146,6 +146,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const restoreRequired = Boolean(previousSession && invocation.controllerRestoreRequired);
     let sessionRequestStarted = false;
     let priorRestoreResolved = false;
+    let priorRestoreAcquired = false;
     function preserveUntouchedBinding() {
       if (previousSession && previousBinding && !sessionRequestStarted && !restoreRequired &&
           invocation.userStopped?.() && dispatchRefusal() === 'CANCELLED') {
@@ -886,12 +887,6 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         return publish({ref:'acp-controller-continuity-' + method,kind:'host_transport',sourceId:invocation.attemptId,
           completeness:'complete',value:{method,reason,isolation,cause}});
       }
-      /** @param {string | undefined} ref */
-      function restorationFailure(ref) {
-        const failed = resultFor(invocation, 'PROVIDER_START_FAILED');
-        failed.outcome.diagnostics[0].ref = ref;
-        return failed;
-      }
       /** @param {string} method @param {string} cause @param {'CANCELLED'|'DEADLINE_EXCEEDED'} [interruption] */
       function restoreUnconfirmed(method, cause, interruption) {
         const ref = continuity(method, cause, 'not_established');
@@ -1026,6 +1021,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
               }
               session = {...restored,sessionId:restore};
               sessionId = restore;
+              priorRestoreAcquired = true;
               restoredBy = method;
               resumable = true;
               break;
@@ -1059,7 +1055,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
                 return restoreUnconfirmed(method, 'restoration_rejected');
               }
               continuity(method, 'session_missing', 'session_inactive');
-              priorRestoreResolved = restoreRequired;
+              priorRestoreResolved = true;
               safeReplacement = restore;
               retireBridge();
               checkSetup();
@@ -1075,13 +1071,13 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           if (failure) {
             if (!failure.replace || !restoredBy || !restore) return failure.result;
             const detached = await abandon();
-            const ref = continuity(restoredBy, 'restored_configuration_unavailable',
+            continuity(restoredBy, 'restored_configuration_unavailable',
               detached === 'missing' ? 'session_inactive' : detached ? 'close_confirmed' : 'close_unconfirmed', failure.cause);
             if (!detached) {
               checkSetup();
-              return restorationFailure(ref);
+              return failure.result;
             }
-            priorRestoreResolved = restoreRequired;
+            priorRestoreResolved = true;
             safeReplacement = restore;
             restoredBy = undefined;
             checkSetup();
@@ -1252,7 +1248,11 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       } finally {
         active = false;
         permissionStop.abort();
-        if (sessionId) closeConfirmed = await closeNative(sessionId) === 'closed';
+        if (sessionId) {
+          const closeResult = await closeNative(sessionId);
+          closeConfirmed = closeResult === 'closed';
+          if (priorRestoreAcquired && sessionId === previousSession && closeResult) priorRestoreResolved = true;
+        }
       }
     }
 
@@ -1375,6 +1375,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     for (const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stderrRef || errorRef || processRef || cleanupRef;
     result.outcome.outputRefs = refs;
     if (priorRestoreResolved && result.dispatchCertainty === 'not_sent') result.controllerRestoreResolved = true;
+    if (priorRestoreAcquired && !priorRestoreResolved && result.dispatchCertainty === 'not_sent') result.controllerRestoreUnresolved = true;
     return result;
   }
 }

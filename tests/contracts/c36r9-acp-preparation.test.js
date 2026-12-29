@@ -12,6 +12,43 @@ import { withOwnedRun } from '../../scripts/owned-run.mjs';
 const peer = fileURLToPath(new URL('../fixtures/c36r9-acp-peer.js', import.meta.url));
 const linux = {skip: process.platform !== 'linux', timeout: 15_000};
 
+for (const method of ['resume', 'load']) {
+  for (const close of ['refuse', 'ack']) {
+    test(`R12 ACP ${method} records acquired A after model error and ${close} close`, linux, () =>
+      withOwnedRun('R12-acp-setup-close', async cwd => {
+        const {read, start} = await fixture(cwd, 'r12-' + method, undefined, true, close);
+        await using call = await start({controllerRestoreRequired: true});
+        const result = await call.running;
+        assert.equal(result.dispatchCertainty, 'not_sent');
+        assert.equal(result.outcome.diagnostics[0].code, 'PROVIDER_START_FAILED');
+        assert.equal(result.controllerRestoreUnresolved, close === 'refuse' ? true : undefined);
+        if (close === 'ack') assert.equal(result.controllerRestoreResolved, true);
+        assert.deepEqual((await read()).map(row => row.method), ['initialize', method, 'set', 'close']);
+      }));
+  }
+  for (const [variant, code, resolved] of [
+    ['local', 'CAPABILITY_UNAVAILABLE', false], ['auth', 'PERMISSION_DENIED', false],
+    ['cancel', 'CANCELLED', false], ['wrong', 'PROVIDER_START_FAILED', false],
+    ['disconnect', 'PROVIDER_START_FAILED', false], ['timeout', 'PROVIDER_START_FAILED', false],
+    ['missing', 'PROVIDER_START_FAILED', true],
+  ]) {
+    test(`R12 ACP ${method} ordinary inherited A with ${variant}`, linux, () =>
+      withOwnedRun('R12-acp-ordinary-close', async cwd => {
+        const {read, start} = await fixture(cwd, 'r12-' + method, undefined, true, variant);
+        await using call = await start();
+        const result = await call.running;
+        assert.equal(result.dispatchCertainty, 'not_sent');
+        assert.equal(result.outcome.diagnostics[0].code, code);
+        assert.equal(result.controllerRestoreUnresolved, resolved ? undefined : true);
+        assert.equal(result.controllerRestoreResolved, resolved ? true : undefined);
+        assert.equal(result.controllerUntransferredFrom, undefined);
+        const wire = await read();
+        assert.equal(wire.filter(row => row.method === method).length, 1);
+        assert.deepEqual(wire.filter(row => ['new', 'prompt', 'close'].includes(row.method)).map(row => [row.method, row.sessionId]), [['close', 'A']]);
+      }));
+  }
+}
+
 test('R11 ACP preserves the primary initialization failure with a required restore', linux, () =>
   withOwnedRun('R11-acp-init-failure', async cwd => {
     const {read, start} = await fixture(cwd, 'store-busy', undefined, true, 'initialize-disconnect');

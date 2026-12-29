@@ -1,5 +1,11 @@
 # Native acceptance — open verification
 
+## C36-R12 native acceptance
+
+Use the installed final build and record its revision, client and provider versions, current model and approval settings, and observed session transitions. SDK peer tests establish wire behavior at their controlled boundaries. Installed providers and interactive clients require separate observations.
+
+The [N36-01–21 cases](../../tests/ACCEPTANCE_MATRIX.md#n36-0121-native-acceptance) include Zed progress ordering, addressed Stop, reopening the same Operation, compatible profile changes and an independent concurrent chat. Verify a live tool under the current approval settings after a provider switch and return. Test native compaction when the installed provider exposes it, with exact retrieval of a saved original, and verify separate Controller and Worker sessions. Record quiet and stopped turns in the direct Codex CLI and external ACP client paths.
+
 ## C36-R10 native acceptance
 
 The SDK peers and subprocess fixtures exercise restoration, configuration, Stop and readiness at the local process boundary. Follow [N36-01–21](../../tests/ACCEPTANCE_MATRIX.md#n36-0121-native-acceptance) for outstanding compound scenarios, including client reopen, model and provider switching, compaction and cost. Earlier installed-provider evidence remains tied to the observed build.

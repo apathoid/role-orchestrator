@@ -12,6 +12,7 @@ export function createProvider({providerId}) {
     async close() {},
     async invoke(_session, invocation, _observe, activity) {
       const modern = providerId === 'modern';
+      const deferredReady = providerId === 'late' || providerId === 'unused';
       invocation.prepareContext?.(undefined, modern ? 'new' : undefined);
       if (invocation.objective === 'refuse') {
         return {dispatchCertainty: 'not_sent', outcome: outcome(invocation.attemptId, {terminal: 'failed', effect: 'none',
@@ -22,8 +23,13 @@ export function createProvider({providerId}) {
         publish();
         publish();
       }
-      if (invocation.objective === 'live') activity?.({kind: 'reasoning', nativeKind: 'agent_thought_chunk',
-        payload: {sessionUpdate: 'agent_thought_chunk', content: {type: 'text', text: 'Fixture active'}}});
+      const delayedPublish = deferredReady ? invocation.controllerReady('unknown') : undefined;
+      if (invocation.objective === 'live' || deferredReady || invocation.context.some(item => item.value === 'live')) {
+        activity?.({kind: 'reasoning', nativeKind: 'agent_thought_chunk',
+          payload: {sessionUpdate: 'agent_thought_chunk', content: {type: 'text', text: 'Fixture active'}}});
+        await new Promise(resolve => setImmediate(resolve));
+        if (providerId === 'late') delayedPublish?.();
+      }
       return final(invocation, {finalAssessment: assessment({author: invocation.profile.profileId, answer: 'Fixture answer 🌍'})});
     },
   };

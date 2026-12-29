@@ -1,5 +1,14 @@
 # Current engineering status
 
+## C36-R12 engineering verification
+
+- Implementation baseline `1041742586f416281305211fa5f604241ecfd24b` on `feature/native-controller-continuity`. The kit digest check passed. The baseline environment used Node.js 24.21.0, Nix 2.35.6 and ACP SDK 2.12.1.
+- Trusted Catalog Workers took the ACP adapter, ownership and journal replay, start presentation tests, acceptance audit, and composed resource scenarios. See the [R12 acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r12-verification) for verification boundaries.
+- The unchanged kit on R11 reproduced all 31 named failures (129 passing), and both previous regression packs and all five context series passed. The pinned R10/R11 comparator completed separate warmups and ABBA samples at 1, 10 and 25 messages with equal prompt bytes and call counts on both revisions.
+- The first integrated stock run found incompatible behavior in the ordinary Controller unknown-outcome and older grant/release paths. After the ownership change retired its provisional source marker and kept ordinary unknown outcomes from creating a new restriction, all five focused stock cases passed with unchanged assertions. This result predates final-SHA validation.
+- Independent integrated review passed 141 focused tests and reran those five stock cases. The archive candidate passed 32 setter and 96 upgrade cases. Its unchanged review passed 30 of 32 cases. In the two `stop-no-close` cases the provider refuses to close A and then confirms restoration of A for the next input. That input completes once with its requested configuration. The archive also forbids restoration of A in those cases, leaving the review suite failed under the R12 replacement rule.
+- Original C36 checkpoint completeness and [native acceptance](NATIVE_ACCEPTANCE.md#c36-r12-native-acceptance) require separate evidence. Exact-SHA workflow runs are recorded in the delivery report.
+
 ## C36-R11 engineering verification
 
 - Implementation baseline `06625ce614ecf9a7188b18b1c64fc108ef76edfb` on `feature/native-controller-continuity`. Node 24.21.0, Nix 2.35.6 and ACP SDK 2.12.1. The unchanged archive reproduced its 16 named failures on R10 (20 passing, raw exit 1). The integrated worktree passed all 36 R11 probes, 16 R10 controls, 295 R2–R8 archive cases and all five context series (wrapper exit 0).

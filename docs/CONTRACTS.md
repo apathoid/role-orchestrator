@@ -84,7 +84,7 @@ CAS conflict of owned state does not invoke provider again. Coordinator rereads 
 
 Before invoking ProviderPort, Application rechecks invocation admission and the original monotonic deadline after asynchronous preparation and the final Worker assignment check. The deadline is inclusive. When this boundary refuses an expired invocation, the outcome is `DEADLINE_EXCEEDED` with proven `not_sent` and effect `none`. After ProviderPort is entered, outbound and effect certainty continue to depend on the adapter and actual observations.
 
-A deferred ProviderPort may acquire the Controller start publisher after `prepareContext`. Acquisition validates the invocation and agrees with the session type when preparation supplied one. The adapter invokes it after its actual start boundary and final admission check. Publication is single use; stale, cancelled and settled callbacks have no presentation effect. Ordinary and legacy deferred ports can supply start evidence through accepted activity or a correlated completed and sent response. The inferred event preserves the ordinary port's `unsupported` session value and uses `unknown` for a deferred port without an explicit publication. Neither value adds a native-session label. The start is ephemeral presentation, distinct from transport certainty and the durable outcome.
+A deferred ProviderPort may acquire the Controller start publisher after `prepareContext`. Acquisition validates the invocation and agrees with the session type when preparation supplied one. The adapter invokes it after its actual start boundary and final admission check. Publication is single use; stale, cancelled and settled callbacks have no presentation effect. Ordinary and deferred ports can supply start evidence through accepted activity or a correlated completed and sent response. An acquired but unused publisher keeps this inferred path available. If the start subscriber stops the attempt synchronously, the Coordinator rechecks its lifetime before relaying the triggering activity. The inferred event preserves the ordinary port's `unsupported` session value and uses `unknown` for a deferred port without an explicit publication. Neither value adds a native-session label. The start is ephemeral presentation, distinct from transport certainty and the durable outcome.
 
 ## Controller decisions, admission and correction
 
@@ -360,10 +360,14 @@ A canonical string relatedTo may require an O(N) search of the captured accepted
 
 Runtime query string fields use nonempty strings of at most **1024 UTF-16 code units**. Native metadata ingress continues to accept the same 1024-unit limit. JSON Schema maxLength instead counts Unicode code points and cannot truthfully express that limit on supplementary strings; the query string schema therefore publishes minLength but no maxLength. The runtime decoder rejects oversized strings with existing invalid_input diagnostics. Previously accepted IDs, scope, canonical refs, durable snapshots and historical cursor formats remain unchanged.
 
-## C36-R11 Controller restoration proof
+## Controller restoration proof
 
 The optional `ProviderResult.controllerRestoreResolved` attests that a provider adapter established
-absence or safe abandonment of the constrained Controller binding supplied to that invocation.
+absence or confirmed release of the Controller binding supplied to that invocation.
+The optional `ProviderResult.controllerRestoreUnresolved` attests correlated acquisition of
+that binding when setup failed before the prompt and release could not be confirmed. The two
+attestations are mutually exclusive. Unresolved ownership restricts replacement independently
+of positive evidence that a binding can be reused.
 Application correlates a primary pre-prompt failure to the inherited release and journals its
 source attempt. Core validates the source against the compatible dispatch at admission and replay.
 This fact only retires that restriction. A replacement operation keeps its own diagnosis and effect.

@@ -11,7 +11,7 @@ const record = (method, fields = {}) => appendFile(trace, JSON.stringify({method
 const hasOwner = ['owner-resume', 'owner-load'].includes(scenario);
 const lostReplacement = ['lost-replacement', 'lost-replacement-no-method'].includes(busyVariant);
 const contended = hasOwner || scenario === 'store-busy';
-const loadOnly = ['only-load', 'hold-load', 'hold-effort-load', 'old-effort-load', 'owner-load'].includes(scenario);
+const loadOnly = ['only-load', 'hold-load', 'hold-effort-load', 'old-effort-load', 'owner-load', 'r12-load'].includes(scenario);
 const closeCases = ['hold-close', 'close-refused', 'close-missing', 'close-resource', 'close-wrong-session',
   'close-unscoped', 'close-disconnect', 'close-mixed'];
 const settingsCases = ['settings', 'reroute-approval', 'old-approval', 'old-collaboration', 'reject-approval'];
@@ -26,7 +26,7 @@ let abandonedSession;
 const choices = values => values.map(value => ({name: value, value}));
 function options() {
   return [{id: 'selection', name: 'Model', category: 'model', type: 'select',
-    currentValue: model, options: choices((scenario === 'old-model' || closeCases.includes(scenario)) && sessionId === 'A'
+    currentValue: model, options: choices((scenario === 'old-model' || closeCases.includes(scenario) || (scenario.startsWith('r12-') && busyVariant === 'local')) && sessionId === 'A'
       ? ['first'] : ['first', 'second'])},
   ...scenario === 'no-effort' || (['old-effort', 'old-effort-load'].includes(scenario) && restored && sessionId === 'A') ? [] :
     [{id: 'effort', name: 'Effort', category: 'thought_level', type: 'select',
@@ -171,6 +171,11 @@ agent()
       return new Promise(() => {});
     }
     if (params.configId === 'selection') {
+      if (scenario.startsWith('r12-')) {
+        if (busyVariant === 'auth') throw RequestError.authRequired();
+        if (busyVariant === 'cancel') throw new RequestError(-32800, 'cancelled');
+        throw new RequestError(-32603, 'model setup failed');
+      }
       if (scenario === 'reject-model') throw new RequestError(-32602, 'selection rejected');
       if (scenario !== 'ignore-model') model = params.value;
     } else if (params.configId === 'collaboration') collaboration = params.value;
@@ -187,6 +192,13 @@ agent()
   })
   .onRequest(native.session.close, async ({params}) => {
     await record('close', {sessionId: params.sessionId});
+    if (scenario.startsWith('r12-')) {
+      if (['refuse', 'local', 'auth', 'cancel'].includes(busyVariant)) throw new RequestError(-32603, 'close refused');
+      if (busyVariant === 'missing') throw RequestError.sessionNotFound(params.sessionId);
+      if (busyVariant === 'wrong') throw RequestError.sessionNotFound('different');
+      if (busyVariant === 'disconnect') process.exit(3);
+      if (busyVariant === 'timeout') return new Promise(() => {});
+    }
     if (scenario === 'hold-close' && params.sessionId === 'A') return new Promise(() => {});
     if (scenario === 'close-refused' && params.sessionId === 'A') throw new RequestError(-32603, 'closure rejected');
     if (params.sessionId === 'A') {

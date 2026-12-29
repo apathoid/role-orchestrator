@@ -1,5 +1,7 @@
 # Changelog
 
+- C36-R12 preserves Controller restoration restrictions after unconfirmed pre-prompt release and distinguishes those restrictions from reusable bindings. Replay reads correlated R10 and R11 ownership evidence without migrating journals. Accepted activity can publish the live Controller start when a deferred provider acquired the callback without using it.
+
 - C36-R11 preserves the restoration constraint across compatible Controller setup failures while retaining the primary failure reason. Controller start presentation supports legacy provider ports and delivers a single live start ahead of associated activity in CLI and ACP.
 
 - C36-R10 fences native restoration refusals from close and fallback, preserves eligible ACP sessions after Stop during configuration, and allows one safe replacement for a restored session with incompatible settings. Direct Codex CLI Controller progress now follows the child spawn event.

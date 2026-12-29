@@ -2247,3 +2247,50 @@ See [engineering status](../docs/roadmap/STATUS.md#c36-r11-engineering-verificat
 | C36R11-T42 | PARTIAL | Provider, recovery, CLI and ACP descriptions updated. Exact delivery evidence is external. |
 | C36R11-T43 | UNVERIFIED | Requires delivery and five successful push workflows at the final SHA. |
 | C36R11-T44 | UNVERIFIED | Final Russian engineering report and criterion-level delivery evidence pending. |
+
+## C36-R12 verification
+
+C36-R12 builds on R11 at `1041742586f416281305211fa5f604241ecfd24b`. The external acceptance CSV records observed commands, revisions and gaps for historical and current criteria. The inherited requirements, acceptance boundaries and manual checks remain in this matrix.
+
+| ID | Verification boundary |
+| --- | --- |
+| C36R12-T01 | Baseline revision, dependencies, kit digests and trusted Catalog assignments. |
+| C36R12-T02 | Named R11 archive RED, 31 expected failures across three suites. |
+| C36R12-T03 | Candidate archive GREEN, previous R11 and earlier controls, and five context series. |
+| C36R12-T04 | Permanent stock RED/GREEN for the four causes. |
+| C36R12-T05 | SDK resume and load ownership chain through setup and close refusal. |
+| C36R12-T06 | Setter error variants across restoration methods and method availability. |
+| C36R12-T07 | Effort, mode and approval setters with required native settings. |
+| C36R12-T08 | Close refusal, timeout, process loss and exact correlated release. |
+| C36R12-T09 | Authorized recovery, confirmed release and one eligible replacement. |
+| C36R12-T10 | Ordinary inherited binding and previously restricted binding. |
+| C36R12-T11 | Stop and deadline before acquisition, during settings and through close. |
+| C36R12-T12 | Memory and disk Store agreement, including close and reopen. |
+| C36R12-T13 | Concurrent owner, SDK peers and independent chat. |
+| C36R12-T14 | R10 F02 and F03 captured journal fixtures with provenance. |
+| C36R12-T15 | R10 F02 preserves the existing restriction after pre-prompt refusal. |
+| C36R12-T16 | R10 F03 retires the binding using correlated absence before replacement failure. |
+| C36R12-T17 | Other R10 upgrade combinations and R11 reopen. |
+| C36R12-T18 | Unavailable and contradictory legacy records preserve conservative recovery. |
+| C36R12-T19 | Admission and replay agree on correlated sources, lifecycle and authority. |
+| C36R12-T20 | Later recovery from F02, then continued use of the new binding after F03. |
+| C36R12-T21 | Replay and resource scaling across history lengths. |
+| C36R12-T22 | Acquired but unused start publisher and first accepted activity. |
+| C36R12-T23 | Start through successful quiet completion and provider failure after activity. |
+| C36R12-T24 | Application, CLI and outer ACP live start ordering. |
+| C36R12-T25 | Invalid activity, stale callbacks and synchronous subscriber reentry. |
+| C36R12-T26 | TTY, pipe, inline and notice presentation with scoped consumers. |
+| C36R12-T27 | Addressed Stop at native setup and prompt boundaries, then continuation. |
+| C36R12-T28 | Compatible model switch and different provider route with current grants. |
+| C36R12-T29 | Five ordered context series and explicit retrieval under a small budget. |
+| C36R12-T30 | Staggered Worker delivery, Finding, correction and restart with and without MCP. |
+| C36R12-T31 | Composed real-SDK ownership failure, independent chat and recovery. |
+| C36R12-T32 | 321-row historical and current acceptance reconciliation. |
+| C36R12-T33 | CP1–CP3 and E01–E32 composition boundaries. |
+| C36R12-T34 | Exact R10/R11 and R11/R12 matched ABBA comparison. |
+| C36R12-T35 | Long success and failure workloads, resources and instruction quality. |
+| C36R12-T36 | Installed final build and N36-01–21 client and provider observations. |
+| C36R12-T37 | Independent Catalog review and documentation. |
+| C36R12-T38 | Full static, regression, PTY, package, removal, Nix, comparative and resource checks. |
+| C36R12-T39 | Matching final local and remote revision and five successful push workflows. |
+| C36R12-T40 | Russian engineering report, checked CSV, evidence archive and native cards. |

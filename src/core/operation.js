@@ -34,7 +34,7 @@ import { admitFindings, admitPublication, contextIdentityConflict, evidenceRefs,
  *   {kind: 'attempt.reserved', actionId: string, attemptId: string, reasoningDecisionId?: string} |
  *   {kind: 'attempt.dispatched', attemptId: string, route?: DispatchRoute, controllerRouteFrom?: string} |
  *   {kind: 'attempt.cancel_requested', attemptId: string, source: CancellationSource} |
- *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true, statusLookup?: true, controllerStop?: true, controllerBinding?: string, controllerUntransferredFrom?: string, controllerRestoreResolvedFrom?: string} |
+ *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true, statusLookup?: true, controllerStop?: true, controllerBinding?: string, controllerUntransferredFrom?: string, controllerRestoreResolvedFrom?: string, controllerRestoreUnresolvedFrom?: string} |
  *   {kind:'controller.released',attemptId:string,controllerBinding:string} |
  *   {kind:'findings.published',attemptId:string,findings:readonly Finding[],observations?:readonly Observation[]} |
  *   {kind: 'controller.responded', decision: Decision, attemptId?: string, admissions?: readonly Admission[]} |
@@ -371,7 +371,9 @@ export function controllerConfirmation(event) {
 /** @typedef {{confirmation: NonNullable<ReturnType<typeof controllerConfirmation>>, route: DispatchRoute, contradicted: boolean}} ControllerRelease */
 /** @typedef {{route?: DispatchRoute, settled: boolean, executed: boolean, blocked: boolean,
  * inheritedBlocked: boolean, inherited?: ControllerRelease, inheritedEligible: boolean,
- * release?: ControllerRelease, forwarded: boolean, restoreRequired: boolean}} ControllerDispatch */
+ * release?: ControllerRelease, forwarded: boolean, restoreRequired: boolean,
+ * restoreResolved: boolean, restoreUnresolved: boolean, restoreBlocked: boolean,
+ * setupOutcome?: Outcome}} ControllerDispatch */
 
 /** @param {DispatchRoute|undefined} saved @param {ControllerRoute|undefined} route @param {boolean} [crossProfile] */
 function compatibleControllerRoute(saved, route, crossProfile = false) {
@@ -381,17 +383,57 @@ function compatibleControllerRoute(saved, route, crossProfile = false) {
     (saved.authorityRef === undefined || saved.authorityRef === route.authorityRef);
 }
 
-/** @param {Omit<Extract<Event,{kind:'attempt.outcome'}>, 'eventId'|'receivedAt'|'operationId'>} event */
+/** @typedef {Extract<Event,{kind:'attempt.outcome'}>} ControllerReceipt */
+
+/** Legacy format readers may associate a correlated retirement observation with
+ * the decoded receipt. The journal body and its provenance remain unchanged.
+ * @type {WeakSet<ControllerReceipt>}
+ */
+export const legacyControllerRetirement = new WeakSet();
+
+/** @param {Omit<ControllerReceipt, 'eventId'|'receivedAt'|'operationId'>} event */
+function isPrePromptFailure(event) {
+  return event.dispatchCertainty === 'not_sent' && event.outcome.effect === 'none' &&
+    (event.outcome.terminal === 'failed' || event.outcome.terminal === 'cancelled') &&
+    !event.resultRef && !event.controllerBinding &&
+    !event.findings?.length && !event.registeredObservationRefs?.length &&
+    !Object.values(event.outcome.usage).some(amount => amount !== null && amount > 0);
+}
+
+/** @param {Omit<ControllerReceipt, 'eventId'|'receivedAt'|'operationId'>} event */
 function contradictsNonTransfer(event, allowHostRefs = false) {
   const {outcome} = event;
   const restoreRefused = outcome.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED');
-  return event.dispatchCertainty !== 'not_sent' || outcome.effect !== 'none' ||
-    outcome.terminal === 'completed' || outcome.terminal === 'unknown' ||
+  return !isPrePromptFailure(event) ||
     outcome.outputRefs.some(ref => (!restoreRefused && !allowHostRefs) || ref.source !== 'host_observed') ||
-    event.resultRef !== undefined || event.controllerBinding !== undefined ||
-    Boolean(event.findings?.length || event.registeredObservationRefs?.length ||
-      event.observations?.some(body => body.source === 'provider_reported' || body.source === 'model_claim')) ||
-    Object.values(outcome.usage).some(amount => amount !== null && amount > 0);
+    Boolean(event.observations?.some(body => body.source === 'provider_reported' || body.source === 'model_claim'));
+}
+
+/** A diagnostic provider report can accompany a known pre-prompt failure.
+ * It can carry an existing restriction but cannot prove non-transfer or
+ * establish absence. Tool reports and model results remain contradictory.
+ * @param {Omit<ControllerReceipt,'eventId'|'operationId'|'receivedAt'>} event
+ * @param {boolean} [attested]
+ */
+function isControllerSetupFailure(event, attested = false) {
+  if (!isPrePromptFailure(event)) return false;
+  const diagnosticRefs = new Set(event.outcome.diagnostics.map(item => item.ref));
+  const reports = new Set();
+  for (const body of event.observations ?? []) {
+    if (body.source === 'host_observed') continue;
+    if (body.source !== 'provider_reported' || body.provenance?.kind !== 'provider_report' ||
+        body.provenance.sourceId !== event.outcome.attemptId || (!attested && !diagnosticRefs.has(body.ref)) ||
+        body.summary || body.native || reports.has(body.ref)) return false;
+    reports.add(body.ref);
+  }
+  return event.outcome.outputRefs.every(pointer => pointer.source === 'host_observed' ||
+    (pointer.source === 'provider_reported' && pointer.kind === 'output' && reports.has(pointer.ref)));
+}
+
+/** @param {DispatchRoute} prior @param {DispatchRoute|undefined} route */
+function compatibleRestoreApproval(prior, route) {
+  return prior.approvalMode?.nativeValue === undefined ||
+    (route?.approvalMode?.nativeValue !== undefined && sameRecord(prior.approvalMode.binding, route.approvalMode.binding));
 }
 
 /** @param {Omit<Extract<Event,{kind:'attempt.outcome'}>, 'eventId'|'receivedAt'|'operationId'>} event */
@@ -432,10 +474,14 @@ export function controllerOwnership() {
     if (event.kind === 'action.cancelled') pending.delete(event.actionId);
     if (event.kind === 'attempt.dispatched' && controllerDispatch) {
       const inherited = candidate(event.route, event.controllerRouteFrom !== undefined);
+      const inheritedRestriction = Boolean(inherited && latest?.forwarded && latest.restoreRequired);
       latest = {
-        route: event.route, inherited, inheritedEligible: Boolean(inherited && !inherited.contradicted),
+        route: event.route, inherited,
+        inheritedEligible: Boolean(inherited && !inherited.contradicted && !latest?.restoreBlocked &&
+          compatibleRestoreApproval(inherited.route, event.route)),
         settled: false, executed: false, blocked: false, inheritedBlocked: false, forwarded: false,
-        restoreRequired: Boolean(inherited && latest?.forwarded && latest.restoreRequired),
+        restoreRequired: inheritedRestriction, restoreBlocked: inheritedRestriction && Boolean(latest?.restoreBlocked),
+        restoreResolved: false, restoreUnresolved: false,
       };
       dispatches.set(event.attemptId, latest);
       return;
@@ -458,6 +504,7 @@ export function controllerOwnership() {
       if (entry?.route) {
         entry.release ??= { confirmation, route: entry.route, contradicted: false };
         entry.executed = true;
+        if (event.kind === 'controller.released') entry.forwarded = false;
       }
     }
     if (event.kind === 'findings.published') {
@@ -468,47 +515,77 @@ export function controllerOwnership() {
       const primary = pending.delete(event.outcome.attemptId);
       const entry = dispatches.get(event.outcome.attemptId);
       if (!entry) return;
-      // R10 ordinary setup failures carry no transfer marker. A primary
-      // local refusal can carry an existing restriction across this dispatch,
-      // but cannot establish one or grant ordinary reuse of a release.
-      const localRefusal = primary && entry === latest && entry.restoreRequired && entry.inheritedEligible && !entry.executed &&
-        event.controllerStop && !event.late && !event.statusLookup &&
-        (event.outcome.terminal === 'failed' || event.outcome.terminal === 'cancelled');
-      const contradiction = contradictsNonTransfer(event, localRefusal);
-      if (localRefusal && !contradiction && event.controllerRestoreResolvedFrom === undefined) entry.forwarded = true;
+      const firstReceipt = !entry.settled;
       entry.settled = true;
-      if (event.controllerUntransferredFrom !== undefined) {
+      if (entry.release) return;
+
+      const ordinarySetupFailure = primary && entry === latest && entry.inheritedEligible && !entry.executed &&
+        event.controllerStop && !event.late && !event.statusLookup && event.controllerUntransferredFrom === undefined &&
+        isControllerSetupFailure(event);
+      const legacyResolution = ordinarySetupFailure && entry.restoreRequired && legacyControllerRetirement.has(event) &&
+        !event.outcome.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED');
+      const resolved = event.controllerRestoreResolvedFrom !== undefined || legacyResolution;
+      const unresolved = event.controllerRestoreUnresolvedFrom !== undefined;
+      entry.restoreResolved ||= Boolean(resolved);
+      entry.restoreUnresolved ||= unresolved;
+
+      // Unknown transport outcome is provisional evidence, so a later
+      // correlated response can establish the real result.
+      const provisional = firstReceipt && entry.inheritedEligible && event.dispatchCertainty === 'unknown' &&
+        event.outcome.terminal === 'unknown' && event.outcome.effect === 'unknown' &&
+        !event.resultRef && !event.findings?.length && !event.registeredObservationRefs?.length &&
+        event.outcome.outputRefs.every(item => item.source === 'host_observed') &&
+        !(event.observations ?? []).some(item => item.source !== 'host_observed') &&
+        !Object.values(event.outcome.usage).some(amount => amount !== null && amount > 0);
+      const localEvidence = ordinarySetupFailure || resolved || (unresolved && isControllerSetupFailure(event, true));
+      if (localEvidence) entry.setupOutcome = event.outcome;
+      const repeatedSetup = entry.setupOutcome && isPrePromptFailure(event) &&
+        sameRecord(entry.setupOutcome, event.outcome) &&
+        !(event.observations ?? []).some(item => item.source !== 'host_observed');
+      const nonTransfer = event.controllerUntransferredFrom !== undefined;
+      const contradiction = !provisional && !localEvidence && !repeatedSetup && contradictsNonTransfer(event);
+      if (contradiction) entry.executed = true;
+
+      entry.restoreRequired ||= unresolved ||
+        (nonTransfer && confirmsControllerRestoreRefusal(event)) ||
+        (entry.restoreResolved && contradiction);
+      if (entry.restoreRequired) {
+        // Retiring a known attachment and permitting a recovery probe have
+        // different evidence requirements. Conflicts preserve only the fence.
+        entry.forwarded = !entry.restoreResolved || entry.restoreUnresolved || entry.executed;
+        if (firstReceipt) entry.restoreBlocked ||= !localEvidence && !nonTransfer;
+        else if (unresolved && localEvidence && !entry.executed) entry.restoreBlocked = false;
+      } else if (nonTransfer) {
         entry.forwarded = true;
-        entry.restoreRequired ||= confirmsControllerRestoreRefusal(event);
       }
-      if (contradiction) {
-        entry.executed = true;
-        if (entry.forwarded && entry.inherited) entry.inherited.contradicted = true;
-      }
+      if (entry.forwarded && contradiction && entry.inherited) entry.inherited.contradicted = true;
     }
   }
 
   return {
     observe,
-    /** @param {ControllerRoute} route @returns {{attemptId:string,binding:string,restoreRequired?:true}|undefined} */
-    released(route) {
+    /** @param {ControllerRoute} route @returns {{attemptId:string,binding:string,restoreRequired?:true}|{blocked:true}|undefined} */
+    continuation(route) {
       const release = candidate(route, true);
-      if (!release || release.contradicted) return;
-      return latest?.forwarded && latest.restoreRequired
-        ? {...release.confirmation, restoreRequired: true} : release.confirmation;
+      if (!release) return;
+      if (latest?.forwarded && latest.restoreRequired) {
+        return release.contradicted || latest.restoreBlocked
+          ? {blocked: true} : {...release.confirmation, restoreRequired: true};
+      }
+      if (!release.contradicted) return release.confirmation;
     },
-    /** @param {ControllerRoute|undefined} route @param {string} source */
+    /** @param {DispatchRoute|undefined} route @param {string} source */
     verifiesRoute(route, source) {
       const release = candidate(route, true);
-      return Boolean(release && !release.contradicted && release.confirmation.attemptId === source &&
-        candidate(route) !== release);
+      return Boolean(release && !release.contradicted && !latest?.restoreBlocked &&
+        release.confirmation.attemptId === source && candidate(route) !== release);
     },
-    /** @param {string} attemptId @param {string} source */
-    verifiesRestoreResolution(attemptId, source) {
+    /** @param {string} attemptId @param {string} source @param {boolean} requiresPriorRestriction */
+    verifiesRestoreEvidence(attemptId, source, requiresPriorRestriction) {
       const entry = dispatches.get(attemptId);
-      return Boolean(entry && entry === latest && !entry.settled && entry.restoreRequired &&
-        entry.inheritedEligible && !entry.inheritedBlocked &&
-        entry.inherited?.confirmation.attemptId === source);
+      return Boolean(entry && entry === latest && !entry.blocked && !entry.inheritedBlocked && !entry.release &&
+        entry.inheritedEligible && !entry.executed && entry.inherited?.confirmation.attemptId === source &&
+        (!requiresPriorRestriction || entry.restoreRequired));
     },
     /** @param {string} attemptId @param {string} source @param {boolean} historical */
     verifies(attemptId, source, historical) {
@@ -534,7 +611,13 @@ function replayControllerOwnership(events, attempts) {
 
 /** @param {readonly Event[]} events @param {Iterable<Attempt>} attempts @param {ControllerRoute} route */
 export function releasedController(events, attempts, route) {
-  return replayControllerOwnership(events, attempts).released(route);
+  const continuation = controllerContinuation(events, attempts, route);
+  return continuation && !('blocked' in continuation) ? continuation : undefined;
+}
+
+/** @param {readonly Event[]} events @param {Iterable<Attempt>} attempts @param {ControllerRoute} route */
+export function controllerContinuation(events, attempts, route) {
+  return replayControllerOwnership(events, attempts).continuation(route);
 }
 
 /** Validate a local receipt using the basis captured before its dispatch.
@@ -565,20 +648,32 @@ export function validControllerNonTransfer(attempt, event, generation, preserveA
 }
 
 /**
- * @param {Attempt} attempt @param {Extract<Event,{kind:'attempt.outcome'}>} event
- * @param {number} generation @param {ReturnType<typeof controllerOwnership>} ownership
+ * @param {Attempt} attempt @param {Omit<ControllerReceipt,'eventId'|'operationId'|'receivedAt'>} event @param {number} generation
+ * @param {ReturnType<typeof controllerOwnership>} ownership @param {boolean} addressedStop
  */
-export function validControllerRestoreResolution(attempt, event, generation, ownership) {
-  const source = event.controllerRestoreResolvedFrom;
+export function validControllerRestoreEvidence(attempt, event, generation, ownership, addressedStop) {
+  const unresolved = event.controllerRestoreUnresolvedFrom;
+  const resolved = event.controllerRestoreResolvedFrom;
+  const source = unresolved ?? resolved;
   if (source === undefined) return true;
-  return attempt.actionId === attempt.attemptId && attempt.status === 'dispatched' &&
-    attempt.generation === generation && !attempt.cancellation &&
-    event.controllerStop && !event.late && !event.statusLookup &&
-    event.controllerUntransferredFrom === undefined && event.controllerBinding === undefined &&
-    event.dispatchCertainty === 'not_sent' && event.outcome.effect === 'none' &&
-    (event.outcome.terminal === 'failed' || event.outcome.terminal === 'cancelled') &&
+  return !(unresolved !== undefined && resolved !== undefined) &&
+    attempt.actionId === attempt.attemptId && attempt.generation === generation &&
+    (event.late ? attempt.status === 'terminal' : attempt.status === 'dispatched') &&
+    (attempt.cancellation ? addressedStop && ['user', 'client'].includes(attempt.cancellation) :
+      (event.late || event.controllerStop)) &&
+    !event.statusLookup && event.controllerUntransferredFrom === undefined &&
+    (unresolved ? isPrePromptFailure(event) : isControllerSetupFailure(event, true)) &&
     !event.outcome.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED') &&
-    ownership.verifiesRestoreResolution(attempt.attemptId, source);
+    ownership.verifiesRestoreEvidence(attempt.attemptId, source, resolved !== undefined);
+}
+
+/** @param {Operation} state @param {Omit<ControllerReceipt,'eventId'|'operationId'|'receivedAt'>} event */
+export function admitsControllerRestoreEvidence(state, event) {
+  const attempt = state.attempts.find(item => item.attemptId === event.outcome.attemptId);
+  return Boolean(attempt && (state.status === 'active' || state.status === 'waiting' || state.status === 'cancelled' &&
+    state.events.findLast(item => item.kind === 'operation.cancelled')?.preserveControllerSession) &&
+    validControllerRestoreEvidence(attempt, event, state.generation, replayControllerOwnership(state.events, state.attempts),
+      state.status === 'cancelled'));
 }
 
 /** An outcome report has its own identity apart from its journal envelope and
@@ -597,7 +692,8 @@ function outcomeReport(event) {
  */
 export function classifyOutcomeReport(prior,event,cancelled,generation) {
   if(prior.status==='terminal'&&sameRecord(prior.outcome,event.outcome)&&prior.dispatchCertainty===event.dispatchCertainty){
-    return event.observations?.length||event.registeredObservationRefs?.length||event.findings?.length||event.resultRef?
+    return event.observations?.length||event.registeredObservationRefs?.length||event.findings?.length||event.resultRef||
+      event.controllerRestoreResolvedFrom||event.controllerRestoreUnresolvedFrom?
       {kind:/** @type {const} */('observations'),eventName:'attempt.late_outcome',reasonCode:'OBSERVATIONS_RECEIVED'}:
       {kind:/** @type {const} */('duplicate')};
   }
@@ -946,8 +1042,8 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
           !validControllerNonTransfer(attempt, event, state.generation, state.status === 'cancelled' &&
           state.events.findLast(item => item.kind === 'operation.cancelled')?.preserveControllerSession === true,
           replayControllerOwnership(state.events, state.attempts))) return reject('INVALID_PROPOSAL');
-      if (event.controllerRestoreResolvedFrom !== undefined && (state.status !== 'active' ||
-          !validControllerRestoreResolution(attempt, event, state.generation, replayControllerOwnership(state.events, state.attempts)))) {
+      if ((event.controllerRestoreResolvedFrom !== undefined || event.controllerRestoreUnresolvedFrom !== undefined) &&
+          !admitsControllerRestoreEvidence(state, event)) {
         return reject('INVALID_PROPOSAL');
       }
       if (!validOutcomeOrigin(attempt,event) || !validRegisteredObservationRefs(state.events,event) || !validModelResult(state.events,event)) return reject('INVALID_PROPOSAL');

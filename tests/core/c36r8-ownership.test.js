@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { applyEvent, createOperation, releasedController } from '../../src/core/operation.js';
+import { applyEvent, controllerContinuation, createOperation, releasedController } from '../../src/core/operation.js';
 import { decodeSnapshot, encodeSnapshot, historicalOutcomeReports } from '../../src/core/snapshot.js';
 import { outcome, request } from '../fixtures/core.js';
 
@@ -322,4 +322,76 @@ test('C36R11-T14 restore resolution retires only the correlated prior binding on
   }
   const ordinary = dispatch(a(), 'replacement');
   assert.equal(applyEvent(ordinary, receipt(ordinary, proof)).kind, 'rejected');
+});
+
+test('C36R12-T10/T12 acquired unused Controller retains a restoration restriction without a busy predecessor', () => {
+  const restricted = { attemptId: 'a', binding: 'opaque-test-a', restoreRequired: true };
+  for (const prior of [a(), busyController()]) {
+    let state = apply(reserve(prior, 'setter'), {
+      kind: 'attempt.dispatched', attemptId: 'setter', route,
+    });
+    state = apply(state, { ...localFailure('setter', 'PERMISSION_DENIED'), controllerRestoreUnresolvedFrom: 'a' });
+    for (const prefix of [state, restore(state)]) {
+      assert.deepEqual(releasedController(prefix.events, prefix.attempts, route), restricted);
+    }
+    const recovery = apply(reserve(state, 'next'), {
+      kind: 'attempt.dispatched', attemptId: 'next', route,
+    });
+    assert.equal(owner(restore(apply(recovery, {
+      ...localFailure('next', 'CAPABILITY_UNAVAILABLE'), controllerRestoreResolvedFrom: 'a',
+    }))), undefined);
+  }
+});
+
+test('C36R12-T12/T19 addressed Stop accepts a correlated late restoration receipt and keeps the outcome', () => {
+  const setter = apply(reserve(busyController(), 'setter'), {
+    kind: 'attempt.dispatched', attemptId: 'setter', route,
+  });
+  const stopped = apply(setter, {kind:'operation.cancelled', source:'user', preserveControllerSession:true});
+  const unknown = apply(stopped, {
+    kind:'attempt.outcome', dispatchCertainty:'unknown',
+    outcome:outcome('setter', {terminal:'unknown', effect:'unknown', diagnostics:[{code:'CANCELLED'}]}),
+  });
+  const continuation = state => controllerContinuation(state.events, state.attempts, route);
+  assert.deepEqual(continuation(restore(unknown)), {blocked:true});
+  const evidence = {...localFailure('setter', 'PERMISSION_DENIED'), controllerStop:undefined,
+    late:true, controllerRestoreUnresolvedFrom:'a'};
+  const reconciled = restore(apply(unknown, evidence));
+  assert.equal(reconciled.status, 'cancelled');
+  assert.equal(reconciled.attempts.at(-1).dispatchCertainty, 'not_sent');
+  assert.equal(reconciled.attempts.at(-1).outcome.diagnostics[0].code, 'PERMISSION_DENIED');
+  assert.deepEqual(continuation(reconciled), {attemptId:'a', binding:'opaque-test-a', restoreRequired:true});
+  const negative = [
+    {...evidence, controllerRestoreUnresolvedFrom:'foreign'},
+    {...evidence, controllerRestoreResolvedFrom:'a'},
+    {...evidence, statusLookup:true, late:undefined},
+    {...evidence, dispatchCertainty:'sent'},
+  ];
+  for (const event of negative) {
+    assert.equal(applyEvent(unknown, receipt(unknown, event)).kind, 'rejected');
+  }
+  const independentlyRetired = {...evidence, controllerRestoreResolvedFrom:'a', controllerRestoreUnresolvedFrom:undefined};
+  assert.equal(continuation(restore(apply(unknown, independentlyRetired))), undefined);
+  const resumed = apply(unknown, { kind:'operation.continued', input:{ requestId:'continued', text:'after Stop' },
+    trusted:{authorityRef:route.authorityRef, configurationRef:route.configurationRef, limits} });
+  assert.equal(applyEvent(resumed, receipt(resumed, evidence)).kind, 'rejected');
+});
+
+test('C36R12-T12 a late cleanup report can repeat the setup diagnostic without contradicting ownership', () => {
+  const pending = apply(reserve(a(), 'setter'), {
+    kind:'attempt.dispatched', attemptId:'setter', route,
+  });
+  const original = localFailure('setter', 'PERMISSION_DENIED');
+  const diagnostic = observation('provider_report', 'provider_reported', 'setter-diagnostic');
+  diagnostic.provenance.sourceId = 'setter';
+  original.outcome.diagnostics[0].ref = diagnostic.ref;
+  original.outcome.outputRefs = [{...pointer, ref:diagnostic.ref}];
+  const denied = apply(pending, {...original, observations:[diagnostic], controllerRestoreUnresolvedFrom:'a'});
+  const cleanup = {...original, controllerStop:undefined, late:true,
+    observations:[observation('host_transport', 'host_observed', 'cleanup-note')]};
+  assert.equal(owner(restore(apply(denied, cleanup))), 'a');
+  const conflict = {...cleanup, dispatchCertainty:'sent', outcome:{...original.outcome, effect:'confirmed'},
+    observations:[]};
+  const conflicted = restore(apply(denied, conflict));
+  assert.deepEqual(controllerContinuation(conflicted.events, conflicted.attempts, route), {blocked:true});
 });

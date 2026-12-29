@@ -7,7 +7,7 @@ import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, releasedController, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, workerAuthorityWithdrawn } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, controllerContinuation, admitsControllerRestoreEvidence, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, workerAuthorityWithdrawn } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
 import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, previousUserDispatch, workerResultProjectionGaps } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
@@ -1138,9 +1138,24 @@ export function createOrchestrator(deps) {
     });
   }
 
+  // Presentation can stop accepting activity while the addressed Stop
+  // commits. Execution and cancellation authority still use the normal queue.
+  /** @type {Map<string, number>} */
+  const presentationStops = new Map();
+
   /** @param {string} operationId @param {CancellationSource} [source] @param {boolean|(()=>boolean)} [ownedOnly] @param {string} [workRequestId] */
   async function cancel(operationId, source = 'user',ownedOnly=false,workRequestId) {
-    return serialize(()=>cancelAtBoundary(operationId,source,ownedOnly,workRequestId));
+    if (workRequestId !== undefined && running.get(operationId)?.requestId !== workRequestId) {
+      return serialize(() => cancelAtBoundary(operationId,source,ownedOnly,workRequestId));
+    }
+    presentationStops.set(operationId, (presentationStops.get(operationId) ?? 0) + 1);
+    try {
+      return await serialize(() => cancelAtBoundary(operationId,source,ownedOnly,workRequestId));
+    } finally {
+      const remaining = (presentationStops.get(operationId) ?? 1) - 1;
+      if (remaining) presentationStops.set(operationId, remaining);
+      else presentationStops.delete(operationId);
+    }
   }
 
   /** Called only inside existing mutation serialization.
@@ -1265,8 +1280,6 @@ export function createOrchestrator(deps) {
     let controllerBinding;
     /** @type {string | undefined} */
     let priorControllerSource;
-    let restrictedControllerSource;
-    let controllerRestoreResolvedFrom;
     /** @type {string | undefined} */
     let controllerUntransferredFrom;
     /** @type {ContextItem[] | undefined} */
@@ -1334,6 +1347,12 @@ export function createOrchestrator(deps) {
       }
     }
 
+    /** @param {ProviderResult|undefined} reply */
+    function restoreEvidence(reply) {
+      return {controllerRestoreResolvedFrom: reply?.controllerRestoreResolved ? priorControllerSource : undefined,
+        controllerRestoreUnresolvedFrom: reply?.controllerRestoreUnresolved ? priorControllerSource : undefined};
+    }
+
     /** @param {Operation} current */
     async function recordLate(current) {
       recordingLate = true;
@@ -1367,10 +1386,16 @@ export function createOrchestrator(deps) {
           event.outcome.attemptId===attemptId && event.resultRef===resultRef) ? resultRef : undefined,
       };
       if (!validModelResult(current.events,receipt)) receipt.resultRef=undefined;
+      const evidence = restoreEvidence(reply);
+      const withRestoreEvidence = {...receipt, ...evidence};
+      const report = attempt.route && authority.authorize(current.authorityRef, attempt.route.profileId) === 'ALLOWED' &&
+        (evidence.controllerRestoreResolvedFrom || evidence.controllerRestoreUnresolvedFrom) &&
+        admitsControllerRestoreEvidence(current, withRestoreEvidence)
+        ? withRestoreEvidence : receipt;
       const previouslyUnconfirmed=latePersistenceUnconfirmed;
       latePersistenceUnconfirmed=true;
       const next=await transition(current, {
-        ...receipt, findings: handoff && receiveWorkerFindings(current, receipt, reply?.findings),
+        ...report, findings: handoff && receiveWorkerFindings(current, receipt, reply?.findings),
       });
       // A duplicate transition performs no commit. An applied successor, by
       // contrast, already acknowledges the exact preceding journal prefix.
@@ -1405,14 +1430,17 @@ export function createOrchestrator(deps) {
         ['session_option_unavailable', 'session_option_rejected'].includes(reply.reasoningUnavailable) &&
         parsed.value.diagnostics[0]?.code === 'CAPABILITY_UNAVAILABLE' &&
         parsed.value.terminal === 'failed' && reply.dispatchCertainty === 'not_sent';
+      const restoreAttestation = !handoff && priorControllerSource && reply.dispatchCertainty === 'not_sent' &&
+        ['failed', 'cancelled'].includes(parsed.value.terminal) && reply.output === undefined && reply.findings === undefined &&
+        !parsed.value.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED') &&
+        !(reply.controllerRestoreResolved === true && reply.controllerRestoreUnresolved === true);
       const result = { outcome: parsed.value, dispatchCertainty: reply.dispatchCertainty,
         output: reply.output, findings: reply.findings,
         reasoningUnavailable: validReasoningIssue ? reply.reasoningUnavailable : undefined,
         settingUnavailable: reply.settingUnavailable&&['collaborationMode','approvalMode'].includes(reply.settingUnavailable.feature)&&typeof reply.settingUnavailable.option==='string'&&typeof reply.settingUnavailable.cause==='string'&&reply.settingUnavailable.cause.length<=128&&parsed.value.diagnostics[0]?.code==='CAPABILITY_UNAVAILABLE'&&parsed.value.terminal==='failed'&&reply.dispatchCertainty==='not_sent'?reply.settingUnavailable:undefined,
         contentUnavailable: reply.contentUnavailable&&['native_modality_unavailable','resource_transport_unavailable','payload_unavailable','native_prompt_frame_limit','user_content_not_deliverable'].includes(reply.contentUnavailable.cause)&&['CAPABILITY_UNAVAILABLE','RESOURCE_LIMIT'].includes(parsed.value.diagnostics[0]?.code)&&parsed.value.terminal==='failed'&&reply.dispatchCertainty==='not_sent'?reply.contentUnavailable:undefined,
-        controllerRestoreResolved: !handoff && reply.controllerRestoreResolved === true &&
-          reply.dispatchCertainty === 'not_sent' && ['failed', 'cancelled'].includes(parsed.value.terminal) &&
-          !parsed.value.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED') ? /** @type {const} */(true) : undefined,
+        controllerRestoreResolved: restoreAttestation && reply.controllerRestoreResolved === true ? /** @type {const} */(true) : undefined,
+        controllerRestoreUnresolved: restoreAttestation && reply.controllerRestoreUnresolved === true ? /** @type {const} */(true) : undefined,
         controllerDeclaration: !handoff && parsed.value.terminal === 'completed' ? reply.controllerDeclaration : undefined,
         decisionTextError: !handoff && parsed.value.terminal === 'completed' && reply.decisionTextError &&
           ['invalid_json', 'non_object', 'depth'].includes(reply.decisionTextError) ? reply.decisionTextError : undefined };
@@ -1773,15 +1801,22 @@ export function createOrchestrator(deps) {
             instructions:workerInstructions, skillInstructions, attachments,
             requiredCapabilities:[...requiredCapabilities],approvalMode}) : undefined;
         const idempotencyKey = retryKey(current, currentRequestHash);
-        const candidate = handoff ? undefined : releasedController(current.events, current.attempts, {
+        const continuation = handoff ? undefined : controllerContinuation(current.events, current.attempts, {
           configurationRef, authorityRef: current.authorityRef, providerId: selectedProfile.providerId, profileId: selectedProfile.profileId,
         });
+        if (continuation && 'blocked' in continuation) {
+          throw new OrchestrationError('CONTROLLER_RESTORE_UNCONFIRMED', 'Conflicting Controller ownership evidence');
+        }
+        const candidate = continuation;
         const priorRoute = candidate && current.attempts.find(item => item.attemptId === candidate.attemptId)?.route;
         // An absent or differently bound selection cannot clear the previous
         // effective permission setting. Let the provider open a new session.
         const canRestoreApproval = priorRoute?.approvalMode?.nativeValue === undefined ||
           (approvalMode?.nativeValue !== undefined && sameRecord(priorRoute.approvalMode.binding, approvalMode.binding));
         const priorRelease = candidate && canRestoreApproval && !undetached.has(candidate.attemptId) ? candidate : undefined;
+        if (candidate?.restoreRequired && !priorRelease) {
+          throw new OrchestrationError('CONTROLLER_RESTORE_UNCONFIRMED', 'The earlier Controller binding is not available for safe restoration');
+        }
         const priorProfile = priorRoute?.profileId;
         const controllerIds = new Set(current.attempts.filter(item => item.actionId === item.attemptId).map(item => item.attemptId));
         const lastControllerDispatch = priorRelease && current.events.findLast(item => item.kind === 'attempt.dispatched' && controllerIds.has(item.attemptId));
@@ -1797,7 +1832,6 @@ export function createOrchestrator(deps) {
         });
         contextCursor = dispatched.revision;
         priorControllerSource = priorRelease?.attemptId;
-        if (priorRelease?.restoreRequired) restrictedControllerSource = priorRelease.attemptId;
         signal.throwIfAborted();
         requireAuthority();
         boundPermissions = permissions?.bind({
@@ -1827,7 +1861,7 @@ export function createOrchestrator(deps) {
         let publishInferredStart;
         const reportActivity = activity.bind({ operationId: state.operationId, attemptId,
           profileId: selectedProfile.profileId, providerId: selectedProfile.providerId, actionId:context.actionId, invocationKind:context.kind },
-        () => acceptingActivity && isActive(), () => publishInferredStart?.());
+        () => acceptingActivity && !presentationStops.has(state.operationId) && isActive(), () => publishInferredStart?.());
         /** @type {ContextItem[]} */ const publishedItems=[];
         /** @type {Set<string>} */ const ownFindingRefs=new Set();
         /** @type {Set<string>} */ const acknowledgedEvents=new Set();
@@ -2159,7 +2193,8 @@ export function createOrchestrator(deps) {
           let preparationRefusal;
           /** @type {import('../core/ports.js').NativeControllerSession | undefined} */
           let preparedSession;
-          let readyAcquired = false;
+          /** @type {import('../core/ports.js').NativeControllerSession | undefined} */
+          let acquiredSession;
           let readyPublished = false;
           let readinessClosed = false;
           /** @param {string} [discoveredTool] @param {import('../core/ports.js').NativeControllerSession} [nativeSession] */
@@ -2205,16 +2240,17 @@ export function createOrchestrator(deps) {
           /** @param {import('../core/ports.js').NativeControllerSession} nativeSession */
           function controllerReady(nativeSession) {
             requireActiveInvocation();
-            if (readinessClosed || readyAcquired || !preparedControllerContext ||
+            if (readinessClosed || acquiredSession !== undefined || !preparedControllerContext ||
+                !['new', 'resumed', 'unknown', 'unsupported'].includes(nativeSession) ||
                 (preparedSession !== undefined && preparedSession !== nativeSession)) {
               throw new OrchestrationError('PROTOCOL_ERROR', 'Controller readiness does not match the prepared invocation');
             }
-            readyAcquired = true;
+            acquiredSession = nativeSession;
             return () => publishReady(nativeSession);
           }
           const deferred = !handoff && executor.defersControllerContext === true;
           const inferredSession = deferred ? 'unknown' : 'unsupported';
-          if (!handoff) publishInferredStart = () => { if (!readyAcquired) publishReady(inferredSession); };
+          if (!handoff) publishInferredStart = () => publishReady(acquiredSession ?? inferredSession);
           if (handoff) {
             context.context.push(...deliveryNotes);
             tracePrepared(context.context);
@@ -2411,7 +2447,7 @@ export function createOrchestrator(deps) {
         try {
           const reply = acceptReply(await executor.invoke(owned, request, observeItem, reportActivity));
           if (!handoff && reply?.dispatchCertainty === 'sent' && reply.outcome.terminal === 'completed') {
-            publishReady(inferredSession);
+            publishInferredStart?.();
           }
           return reply;
         } finally {
@@ -2444,7 +2480,6 @@ export function createOrchestrator(deps) {
           },
         });
         outcome = bindOutcomeEvidence(state.operationId, reply.outcome, observations);
-        if (reply.controllerRestoreResolved) controllerRestoreResolvedFrom = restrictedControllerSource;
         if (declaredResult && !validRejectedResult({outcome, observations, dispatchCertainty: certainty}, declaredResult)) {
           // Do not substitute an arbitrary historical ref when validation fails.
           const fallback = {ref: 'controller-output:' + attemptId, representation: /** @type {const} */ ('declared_value')};
@@ -2471,7 +2506,7 @@ export function createOrchestrator(deps) {
       if (error instanceof OrchestrationError && ['STORE_CONFLICT', 'STORE_UNAVAILABLE'].includes(error.code)) throw error;
       const code = denied ?? (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : (signal.aborted||dispatchAdmission?.()||(error instanceof OrchestrationError && error.code==='CANCELLED')) ? 'CANCELLED'
         : error instanceof OrchestrationError && (error.code === 'RESOURCE_LIMIT' || error.code === 'DEADLINE_EXCEEDED' ||
-          (!mayHaveSent && error.code === 'CAPABILITY_UNAVAILABLE')) ? error.code
+          (!mayHaveSent && (error.code === 'CAPABILITY_UNAVAILABLE' || error.code === 'CONTROLLER_RESTORE_UNCONFIRMED'))) ? error.code
         : mayHaveSent ? 'PROVIDER_DISCONNECTED' : 'PROVIDER_START_FAILED');
       certainty = mayHaveSent ? 'unknown' : 'not_sent';
       outcome = failedOutcome(attemptId, code, mayHaveSent);
@@ -2591,6 +2626,13 @@ export function createOrchestrator(deps) {
       certainty = lateReply.dispatchCertainty;
       outcome = {...lateReply.outcome, outputRefs: []};
     }
+    const evidence = restoreEvidence(receivedReply);
+    if (signal.aborted && (evidence.controllerRestoreResolvedFrom || evidence.controllerRestoreUnresolvedFrom)) {
+      // The attested reply did not send a prompt. Keep the local interruption
+      // and preserve the adapter's attachment evidence independently.
+      certainty = 'not_sent';
+      outcome = {...outcome, effect: 'none', terminal: signal.reason === 'deadline' ? 'failed' : 'cancelled'};
+    }
     if (cleanupRefs.length) outcome = {...outcome,outputRefs:[...outcome.outputRefs,...cleanupRefs]};
     const declaredIntent = controllerDeclaration?.kind === 'intent' ? controllerDeclaration.value : undefined;
     const proposalRef = controllerDeclaration?.kind === 'intent' ? controllerDeclaration.proposalRef : undefined;
@@ -2605,7 +2647,8 @@ export function createOrchestrator(deps) {
       outcome, certainty, output, contextCursor, recordLate, reportedFindings, decisionTextError, controllerDeclaration,
       reasoningFailure,featureFailure,contentFailure,publicationAttempted,attachmentSources,
       controllerUntransferredFrom,
-      controllerRestoreResolvedFrom,
+      controllerRestoreResolvedFrom: evidence.controllerRestoreResolvedFrom,
+      controllerRestoreUnresolvedFrom: evidence.controllerRestoreUnresolvedFrom,
       priorControllerSource,
       get controllerBinding() { return controllerBinding; },
       acknowledgeControllerBinding() { controllerBinding = undefined; },
@@ -2966,13 +3009,21 @@ export function createOrchestrator(deps) {
           (!stale && current.status === 'active' && response.outcome.terminal === 'completed' && response.certainty === 'sent'))
           ? response.controllerBinding : undefined;
         const receipt = ordinaryReceipt(current,response);
-        const keepContinuity = (addressedStop || stopController ? response.controllerUntransferredFrom : undefined) ??
-          ((stopController || addressedStop) && !keepBinding && confirmsControllerRestoreRefusal(receipt)
-            ? response.priorControllerSource : undefined);
-        let state=await transition(current,{...receipt,...(keepBinding &&
-          {controllerBinding:keepBinding}),...(keepContinuity && {controllerUntransferredFrom:keepContinuity}),
-          ...(stopController && {controllerRestoreResolvedFrom:response.controllerRestoreResolvedFrom}),
-          ...(stopController&&{controllerStop:/** @type {const} */(true)})});
+        const ordinary = {...receipt, ...(stopController && {controllerStop: /** @type {const} */ (true)})};
+        const evidence = {...ordinary, controllerRestoreResolvedFrom:response.controllerRestoreResolvedFrom,
+          controllerRestoreUnresolvedFrom:response.controllerRestoreUnresolvedFrom};
+        const route = current.attempts.find(item => item.attemptId === attemptId)?.route;
+        const keepEvidence = (stopController || addressedStop) && !keepBinding && route &&
+          (response.controllerRestoreResolvedFrom || response.controllerRestoreUnresolvedFrom) &&
+          authority.authorize(current.authorityRef, route.profileId) === 'ALLOWED' &&
+          admitsControllerRestoreEvidence(current, evidence);
+        const keepContinuity = keepEvidence ? undefined :
+          (addressedStop || stopController ? response.controllerUntransferredFrom : undefined) ??
+            ((stopController || addressedStop) && !keepBinding && confirmsControllerRestoreRefusal(receipt)
+              ? response.priorControllerSource : undefined);
+        let state=await transition(current,{...(keepEvidence ? evidence : ordinary),
+          ...(keepBinding && {controllerBinding:keepBinding}),
+          ...(keepContinuity && {controllerUntransferredFrom:keepContinuity})});
         if (keepBinding) response.acknowledgeControllerBinding?.();
         if (!stale && state.status === 'active' && response.outcome.terminal !== 'completed') {
           state = await technicalWait(state, {

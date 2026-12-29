@@ -164,12 +164,13 @@ async function configure(cwd, profile) {
   return config;
 }
 
-for (const profile of ['legacy', 'modern', 'ordinary']) {
+for (const profile of ['legacy', 'modern', 'ordinary', 'late', 'unused']) {
   test(`C36R11-T16/T20 actual CLI renders one ${profile} start before activity with JSON stdout`, {timeout: 10000}, () =>
     withOwnedRun('c36r11-ready-cli', async cwd => {
       const config = await configure(cwd, profile);
       const {stdout, stderr} = await run(process.execPath, [entry, 'run', 'live', '--config', config,
         '--presentation', 'detailed', '--format', 'json'], {cwd, timeout: 5000});
+      assert.ok(stdout, stderr);
       assert.equal(JSON.parse(stdout).assessment.answer, 'Fixture answer 🌍');
       const starts = stderr.split('\n').filter(line => line.includes('— started'));
       assert.deepEqual(starts, [`● Controller #1 · ${profile} · модель 🌍 — started${profile === 'modern' ? ' · new native session' : ''}`]);
@@ -178,7 +179,10 @@ for (const profile of ['legacy', 'modern', 'ordinary']) {
     }));
 }
 
-for (const [profile, display] of [['legacy', 'inline'], ['modern', 'inline'], ['legacy', 'notices'], ['ordinary', 'inline']]) {
+for (const [profile, display] of [
+  ['legacy', 'inline'], ['modern', 'inline'], ['legacy', 'notices'], ['ordinary', 'inline'],
+  ['late', 'inline'], ['unused', 'inline'], ['late', 'notices'], ['unused', 'notices'],
+]) {
   test(`C36R11-T16/T25 outer ACP ${display} delivers one ${profile} start in each chat and none on load`, {timeout: 12000}, () =>
     withOwnedRun('c36r11-ready-acp', async cwd => {
       const config = await configure(cwd, profile);
@@ -221,3 +225,35 @@ for (const [profile, display] of [['legacy', 'inline'], ['modern', 'inline'], ['
       }
     }));
 }
+
+test('C36R12-T25 Stop requested during inferred readiness suppresses queued activity', async () => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let publish, stopped;
+  const received = [];
+  const f = setup({provider: provider(async (invocation, report) => {
+    invocation.prepareContext(undefined, 'resumed');
+    publish = invocation.controllerReady('resumed');
+    entered.resolve();
+    await release.promise;
+    report(activity);
+    publish();
+    return final(invocation);
+  }), emit(event) {
+    if (!ready(event)) return;
+    received.push(event.details.nativeSession);
+    stopped = f.api.cancel(event.operationId);
+  }});
+  try {
+    const submission = await f.api.submit(request());
+    await entered.promise;
+    const subscription = f.api.subscribeActivity({operationId: submission.operation.operationId},
+      item => { received.push(item.payload); });
+    release.resolve();
+    const state = await submission.completion;
+    await stopped;
+    await subscription.finish();
+    assert.equal(state.status, 'cancelled');
+    assert.deepEqual(received, ['resumed']);
+  } finally { release.resolve(); await f.api.close(); }
+});

@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { artifactRef, expiredArtifacts } from './artifact-retention.js';
 import { sameRecord } from '../../core/operation.js';
 import { decodeSnapshot, encodeSnapshot } from '../../core/snapshot.js';
+import { legacyAcpControllerRetirement } from '../acp/legacy-continuity.js';
 
 /** @import {ArtifactRetention, ArtifactRead, ArtifactStore, CommitResult, SnapshotUnavailableReason, StateListEntry, StateStore} from '../../core/ports.js' */
 /** @import {Operation} from '../../core/operation.js' */
@@ -62,7 +63,7 @@ function localSnapshots(root, io) {
     } catch (error) {
       throw new LocalStoreError('corrupt_snapshot', error);
     }
-    const parsed = decodeSnapshot(serialized);
+    const parsed = decodeSnapshot(serialized, legacyAcpControllerRetirement);
     if (parsed.kind !== 'accepted') {
       throw new LocalStoreError(parsed.kind === 'corrupt' ? 'corrupt_snapshot' : parsed.kind);
     }

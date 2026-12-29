@@ -7,7 +7,10 @@ import { root, withOwnedRun } from './owned-run.mjs';
 
 const r10 = process.argv[2] === '--r10';
 const r11 = process.argv[2] === '--r11';
-const previous = r11 ? {
+const r12 = process.argv[2] === '--r12';
+const previous = r12 ? {
+  variant: 'R11', baseline: '1041742586f416281305211fa5f604241ecfd24b', label: 'R11 versus checkout, restored path',
+} : r11 ? {
   variant: 'R10', baseline: '06625ce614ecf9a7188b18b1c64fc108ef76edfb', label: 'R10 versus checkout, restored path',
 } : r10 ? {
   variant: 'R9', baseline: 'f7c22e3e04d0e219e0f7e98e255f06b8aa62c832', label: 'R9 versus checkout, restored path',
@@ -158,7 +161,7 @@ await withOwnedRun('C36-continuity-comparison', async directory => {
     variantC: 'full user history on the tested workload', missingVariants: ['E direct native'], mcp: false }));
   for (const turns of sizes.length ? sizes : [1, 10, 25, 50, 100]) {
     const order = previous ? [previous.variant,'D'] : ['A','B','C','D'];
-    if (r10 || r11) {
+    if (r10 || r11 || r12) {
       for (const variant of order) await measure(variant, turns, 0);
     }
     for (const [sample, variants] of [[1, order], [2, [...order].reverse()]]) {

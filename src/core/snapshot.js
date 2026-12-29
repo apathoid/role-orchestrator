@@ -2,7 +2,7 @@ import { admitFindings, admitPublication, eventFindings, evidenceRefs, findings,
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, controllerOwnership, validControllerNonTransfer, validControllerRestoreResolution, validControllerRelease, acceptedAssessmentSource, controllerConfirmation, controllerFailureWaiting } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, controllerOwnership, validControllerNonTransfer, validControllerRestoreEvidence, legacyControllerRetirement, validControllerRelease, acceptedAssessmentSource, controllerConfirmation, controllerFailureWaiting } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, Operation} from './operation.js' */
@@ -93,7 +93,7 @@ const event = tagged('kind', {
     statusLookup:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
     controllerBinding: optional(id),
     controllerUntransferredFrom: optional(id),
-    controllerRestoreResolvedFrom: optional(id),
+    controllerRestoreResolvedFrom: optional(id), controllerRestoreUnresolvedFrom: optional(id),
     controllerStop:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
   }),
   'controller.released': record({...eventFields,kind:oneOf('controller.released'),attemptId:id,controllerBinding:id}),
@@ -134,9 +134,17 @@ const operation = record({
   waiting: optional(waiting), cancellation: optional(cancellation), status,
 });
 
-/** @type {Decoder<Operation>} */
-function snapshot(input, path) {
-  return validateSnapshot(operation(input,path),path);
+/** @typedef {(event:Extract<Event,{kind:'attempt.outcome'}>,index:number)=>boolean} LegacyControllerReceipt */
+
+/** @param {unknown} input @param {string} path @param {LegacyControllerReceipt} [legacyRetirement] */
+function snapshot(input, path, legacyRetirement) {
+  const value = operation(input,path);
+  if (legacyRetirement) {
+    for (const [index, item] of value.events.entries()) {
+      if (item.kind === 'attempt.outcome' && legacyRetirement(item, index)) legacyControllerRetirement.add(item);
+    }
+  }
+  return validateSnapshot(value,path);
 }
 
 /** Reuse the existing historical ledger validation, without decoding/copying the snapshot.
@@ -487,9 +495,10 @@ function validateSnapshot(value,path,onOutcome) {
           }
           nonTransferredControllers.add(attemptId);
         }
-        if (item.controllerRestoreResolvedFrom !== undefined &&
-            (cancelled || !validControllerRestoreResolution(prior, item, generation, ownership))) {
-          invalid(at + '.controllerRestoreResolvedFrom', 'the current unresolved Controller binding proven absent or abandoned by this receipt');
+        if ((item.controllerRestoreResolvedFrom !== undefined || item.controllerRestoreUnresolvedFrom !== undefined) &&
+            (finished || (cancelled && !preserveAfterStop) ||
+              !validControllerRestoreEvidence(prior, item, generation, ownership, cancelled))) {
+          invalid(at + '.kind', 'a correlated Controller restoration report for the current dispatch');
         }
         if (prior.actionId === attemptId && prior.status !== 'terminal' && !item.late) {
           initialControllerReceipts.set(attemptId, item);
@@ -572,13 +581,16 @@ export class SnapshotFormatError extends Error {
 
 /** @param {Operation} value */
 export function encodeSnapshot(value) {
-  const checked = decode(snapshot, value);
+  const checked = decode((input, path) => snapshot(input, path, (_item, index) => {
+    const source = value.events[index];
+    return source.kind === 'attempt.outcome' && legacyControllerRetirement.has(source);
+  }), value);
   if (checked.kind === 'rejected') throw new SnapshotFormatError(checked.reason);
   return JSON.stringify(checked.value);
 }
 
-/** @param {string} serialized @returns {SnapshotResult} */
-export function decodeSnapshot(serialized) {
+/** @param {string} serialized @param {LegacyControllerReceipt} [legacyRetirement] @returns {SnapshotResult} */
+export function decodeSnapshot(serialized, legacyRetirement) {
   /** @type {unknown} */
   let input;
   try {
@@ -591,7 +603,7 @@ export function decodeSnapshot(serialized) {
     return { kind: 'unsupported_version', version: major };
   }
   try {
-    const checked = decode(snapshot, input);
+    const checked = decode((value, path) => snapshot(value, path, legacyRetirement), input);
     return checked.kind === 'accepted' ? checked : { kind: 'corrupt', reason: checked.reason };
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
