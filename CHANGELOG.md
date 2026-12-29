@@ -1,6 +1,6 @@
 # Changelog
 
-- C36-R13 preserves structural replay of mixed R10 and R11 Controller journals while fencing retired native sessions. A pre-prompt failure tracks an acquired replacement's release independently of the original session. Activity remains visible when the owner check rejects Stop.
+- C36-R13 preserves structural replay of mixed R10 and R11 Controller journals while fencing retired native sessions. A pre-prompt failure tracks an acquired replacement's release independently of the original session, including when an oversized native ID can be used for close but cannot be persisted. Activity remains visible when the owner check rejects Stop.
 
 - C36-R12 preserves Controller restoration restrictions after unconfirmed pre-prompt release and distinguishes those restrictions from reusable bindings. Replay reads correlated R10 and R11 ownership evidence without migrating journals. Accepted activity can publish the live Controller start when a deferred provider acquired the callback without using it.
 

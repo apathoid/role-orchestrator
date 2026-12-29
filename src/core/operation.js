@@ -34,7 +34,7 @@ import { admitFindings, admitPublication, contextIdentityConflict, evidenceRefs,
  *   {kind: 'attempt.reserved', actionId: string, attemptId: string, reasoningDecisionId?: string} |
  *   {kind: 'attempt.dispatched', attemptId: string, route?: DispatchRoute, controllerRouteFrom?: string} |
  *   {kind: 'attempt.cancel_requested', attemptId: string, source: CancellationSource} |
- *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true, statusLookup?: true, controllerStop?: true, controllerBinding?: string, controllerUntransferredFrom?: string, controllerRestoreResolvedFrom?: string, controllerRestoreUnresolvedFrom?: string, controllerRecoveryBinding?: string, controllerSetupReleased?: true, controllerPriorRetired?: true} |
+ *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true, statusLookup?: true, controllerStop?: true, controllerBinding?: string, controllerUntransferredFrom?: string, controllerRestoreResolvedFrom?: string, controllerRestoreUnresolvedFrom?: string, controllerRecoveryBinding?: string | false, controllerSetupReleased?: true, controllerPriorRetired?: true} |
  *   {kind:'controller.released',attemptId:string,controllerBinding:string} |
  *   {kind:'findings.published',attemptId:string,findings:readonly Finding[],observations?:readonly Observation[]} |
  *   {kind: 'controller.responded', decision: Decision, attemptId?: string, admissions?: readonly Admission[]} |
@@ -540,7 +540,7 @@ export function controllerOwnership(legacyEvidence) {
       const unknownReplacement = legacy === 'ambiguous_replacement';
       if (entry.route && (recoveryBinding !== undefined || unknownReplacement)) {
         entry.recovery ??= {
-          confirmation: {attemptId: event.outcome.attemptId, binding: recoveryBinding},
+          confirmation: {attemptId: event.outcome.attemptId, binding: recoveryBinding === false ? undefined : recoveryBinding},
           route: entry.route, contradicted: false, recoveryOnly: true,
         };
       }
@@ -692,7 +692,7 @@ export function validControllerRestoreEvidence(attempt, event, generation, owner
   if (source === undefined && recovery === undefined && released === undefined) return true;
   const setupEvidence = recovery !== undefined || released !== undefined;
   if (setupEvidence && (unresolved !== undefined || recovery !== undefined && released !== undefined ||
-      recovery !== undefined && !validBindingValue(recovery) || released !== undefined && released !== true)) return false;
+      recovery !== undefined && recovery !== false && !validBindingValue(recovery) || released !== undefined && released !== true)) return false;
   return !(unresolved !== undefined && resolved !== undefined) &&
     attempt.actionId === attempt.attemptId && attempt.route !== undefined && attempt.generation === generation &&
     (event.late ? attempt.status === 'terminal' : attempt.status === 'dispatched') &&
@@ -703,7 +703,7 @@ export function validControllerRestoreEvidence(attempt, event, generation, owner
     !event.outcome.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED') &&
     (source === undefined || ownership.verifiesRestoreEvidence(attempt.attemptId, source,
       resolved !== undefined && !retired && !setupEvidence)) &&
-    (!setupEvidence || ownership.verifiesSetupEvidence(attempt.attemptId, recovery, resolved !== undefined));
+    (!setupEvidence || ownership.verifiesSetupEvidence(attempt.attemptId, recovery === false ? undefined : recovery, resolved !== undefined));
 }
 
 /** @param {Operation} state @param {Omit<ControllerReceipt,'eventId'|'operationId'|'receivedAt'>} event

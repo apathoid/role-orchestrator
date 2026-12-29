@@ -400,3 +400,59 @@ for (const method of ['resume', 'load']) {
           [method, 'B'], [method, 'B'], ['prompt', 'B']]);
       }));
 }
+
+for (const acquisition of ['first', 'replacement']) {
+  for (const close of ['ack', 'refuse']) {
+    test(`C36R13-T13 oversized ${acquisition} session with close ${close} across Store restart`,
+      {skip: process.platform !== 'linux', timeout: 15_000}, () =>
+        withOwnedRun('c36r13-sdk-oversized', async cwd => {
+          const trace = join(cwd, 'wire.jsonl');
+          const directory = join(cwd, 'state');
+          await writeFile(trace, '');
+          const wire = async () => (await readFile(trace, 'utf8')).trim().split('\n').map(JSON.parse);
+          let operationId;
+          async function turn(requestId) {
+            const store = createOperationStateStore(directory);
+            await store.open();
+            const provider = createAcpProvider({providerId:'fixture', configuration:{controllerIntent:'text', launch:{
+              command:process.execPath, args:[peer, trace, 'r13-oversized', acquisition + '-' + close],
+            }}});
+            const {api} = setup({store, profile, provider, idPrefix:requestId + '-', maxInvocations:5});
+            try {
+              const submission = operationId ? await api.resume(operationId, {requestId, text:'Authorized ' + requestId})
+                : await api.submit(request({workspaceContext:{cwd}}));
+              const state = await submission.completion;
+              operationId = state.operationId;
+              return state;
+            } finally {
+              await api.close();
+              await store.close();
+            }
+          }
+
+          if (acquisition === 'replacement') assert.equal((await turn('initial')).assessment?.answer, 'completed A');
+          const failed = await turn('oversized');
+          assert.equal(failed.waiting?.reason.code, 'PROTOCOL_ERROR');
+          assert.equal(failed.attempts.at(-1).dispatchCertainty, 'not_sent');
+          const before = await wire();
+          const id = before.find(row => row.method === 'new' && row.sessionId.startsWith('X')).sessionId;
+          assert.equal(Buffer.byteLength(JSON.stringify([cwd, id])), 4097);
+          assert.equal(JSON.stringify(failed).includes(id), false);
+          const next = await turn('next');
+          const after = await wire();
+          assert.deepEqual(before.filter(row => row.sessionId === id).map(row => row.method), ['new', 'close']);
+          const receipt = failed.events.findLast(event => event.kind === 'attempt.outcome');
+          if (acquisition === 'replacement') assert.equal(receipt.controllerPriorRetired, true);
+          if (close === 'ack') {
+            assert.equal(receipt.controllerSetupReleased, true);
+            assert.equal(next.assessment?.answer, acquisition === 'first' ? 'completed B' : 'completed C');
+            assert.deepEqual(after.slice(before.length).map(row => row.method), ['initialize', 'new', 'set', 'prompt', 'close']);
+          } else {
+            assert.equal(receipt.controllerRecoveryBinding, false);
+            assert.equal(next.waiting?.reason.code, 'CONTROLLER_RESTORE_UNCONFIRMED');
+            assert.equal(next.waiting?.reason.resource, 'controller_recovery_target_unavailable');
+            assert.deepEqual(after, before);
+          }
+        }));
+  }
+}

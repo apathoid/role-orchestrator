@@ -2254,7 +2254,7 @@ See [engineering status](../docs/roadmap/STATUS.md#c36-r11-engineering-verificat
 | --- | --- |
 | T01–T03 | Frozen R12 source, kit digests, named negative controls and trusted Catalog assignments. |
 | T04–T08 | Mixed-writer disk prefixes, retired-session selection, restart and re-encoding, route and grant controls. |
-| T09–T15 | ACP SDK correlated restore and close, setup release, recovery-only binding, late receipts and route isolation. |
+| T09–T15 | ACP SDK correlated restore and close, setup release, recovery-only binding, late receipts and route isolation. T13 adds Store-reopen controls for the first or replacement session just beyond the binding limit, with close acknowledgement and refusal. |
 | T16–T19 | Historical receipt equivalence and ambiguity, confirmed retirement, recovery on a compatible route or the precise technical refusal. |
 | T20–T23 | Rejected and accepted Stop, activity ordering, reentry, scope isolation and host delivery limits. |
 | T24–T27 | Sixteen successor Stop cases, retained original text, repeat input identity and CLI/ACP start presentation. |

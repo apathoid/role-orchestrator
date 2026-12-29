@@ -96,6 +96,9 @@ agent()
   .onRequest(native.session.new, async ({params}) => {
     const starts = (await seen()).filter(row => row.method === 'new').length;
     sessionId = starts === 0 ? 'A' : (lostReplacement || scenario.startsWith('r13-')) && starts > 1 ? 'C' : 'B';
+    if (scenario === 'r13-oversized' && starts === (busyVariant.startsWith('first-') ? 0 : 1)) {
+      sessionId = 'X'.repeat(4097 - Buffer.byteLength(JSON.stringify([params.cwd, ''])));
+    }
     sessionInput(params);
     await record('new', {sessionId});
     if (lostReplacement && starts === 1) process.exit(3);
@@ -173,7 +176,9 @@ agent()
   .onRequest(native.session.setConfigOption, async ({params}) => {
     await record('set', {sessionId, configId: params.configId, value: params.value});
     if (scenario.startsWith('r13-') && sessionId === 'B' && !restored && busyVariant === 'stop-b') return new Promise(() => {});
-    if (scenario.startsWith('r13-') && sessionId === 'B' && !restored) throw new RequestError(-32603, 'model setup failed');
+    if (scenario.startsWith('r13-') && scenario !== 'r13-oversized' && sessionId === 'B' && !restored) {
+      throw new RequestError(-32603, 'model setup failed');
+    }
     if (['hold-model', 'hold-new-setting', 'close-missing-stop'].includes(scenario) ||
         (scenario === 'hold-effort-load' && params.configId === 'effort') ||
         (scenario === 'store-stop-setting' && restored && (await seen()).filter(row => row.method === 'resume').length === 1)) {
@@ -201,6 +206,9 @@ agent()
   })
   .onRequest(native.session.close, async ({params}) => {
     await record('close', {sessionId: params.sessionId});
+    if (scenario === 'r13-oversized' && params.sessionId.startsWith('X') && busyVariant.endsWith('-refuse')) {
+      throw new RequestError(-32603, 'close refused');
+    }
     if (scenario.startsWith('r13-') && params.sessionId === 'B' && !restored && busyVariant !== 'ack') throw new RequestError(-32603, 'close refused');
     if (scenario.startsWith('r12-')) {
       if (['refuse', 'local', 'auth', 'cancel'].includes(busyVariant)) throw new RequestError(-32603, 'close refused');

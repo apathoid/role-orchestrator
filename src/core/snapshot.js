@@ -94,7 +94,7 @@ const event = tagged('kind', {
     controllerBinding: optional(id),
     controllerUntransferredFrom: optional(id),
     controllerRestoreResolvedFrom: optional(id), controllerRestoreUnresolvedFrom: optional(id),
-    controllerRecoveryBinding: optional(id),
+    controllerRecoveryBinding: optional((input,path)=>input===false?false:id(input,path)),
     controllerSetupReleased: optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
     controllerPriorRetired: optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
     controllerStop:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),

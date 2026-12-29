@@ -1100,13 +1100,17 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           sessionRequestStarted = true;
           const created = await agent.request(a.session.new, sessionInput(), setup);
           const id = created?.sessionId;
-          if (typeof id !== 'string' || !id.trim() || id === excludedSession ||
-              (invocation.kind === 'controller' && Buffer.byteLength(JSON.stringify([cwd, id])) > 4096)) {
+          if (typeof id !== 'string' || !id.trim() || id === excludedSession) {
             return resultFor(invocation, 'PROTOCOL_ERROR');
           }
           sessionId = id;
           acquiredSession = id;
           acquiredReleaseConfirmed = false;
+          // The native acquisition already happened. Keep its ID for the
+          // scoped close even when it cannot become a durable binding.
+          if (invocation.kind === 'controller' && Buffer.byteLength(JSON.stringify([cwd, id])) > 4096) {
+            return resultFor(invocation, 'PROTOCOL_ERROR');
+          }
           session = created;
           resumable = restorationMethods.some(method => !unavailableMethods.has(method));
           const failure = await confirmConfiguration(created);
@@ -1394,7 +1398,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         if (!bindingSaved) result.controllerSetupReleased = true;
       } else if (acquiredSession !== previousSession) {
         const binding = JSON.stringify([cwd, acquiredSession]);
-        if (Buffer.byteLength(binding) <= 4096) result.controllerRecoveryBinding = binding;
+        result.controllerRecoveryBinding = Buffer.byteLength(binding) <= 4096 ? binding : false;
       }
     }
     return result;

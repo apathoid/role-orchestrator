@@ -97,10 +97,10 @@ function notifyAccepted(listener, id) {
   try { listener?.(id); } catch { /* Delivery cannot prevent a committed operation from starting. */ }
 }
 
-/** @param {{controllerRestoreResolvedFrom?:string,controllerRestoreUnresolvedFrom?:string,controllerRecoveryBinding?:string,controllerSetupReleased?:true}} [evidence] */
+/** @param {{controllerRestoreResolvedFrom?:string,controllerRestoreUnresolvedFrom?:string,controllerRecoveryBinding?:string|false,controllerSetupReleased?:true}} [evidence] */
 function hasRestoreEvidence(evidence = {}) {
   return Boolean(evidence.controllerRestoreResolvedFrom || evidence.controllerRestoreUnresolvedFrom ||
-    evidence.controllerRecoveryBinding || evidence.controllerSetupReleased);
+    evidence.controllerRecoveryBinding !== undefined || evidence.controllerSetupReleased);
 }
 
 /** @param {Dependencies} deps */
@@ -1442,8 +1442,9 @@ export function createOrchestrator(deps) {
         controllerSetupReleased: restoreAttestation && reply.controllerSetupReleased === true &&
           reply.controllerRecoveryBinding === undefined && reply.controllerRestoreUnresolved !== true ? /** @type {const} */(true) : undefined,
         controllerRecoveryBinding: restoreAttestation && reply.controllerSetupReleased === undefined &&
-          reply.controllerRestoreUnresolved !== true && typeof reply.controllerRecoveryBinding === 'string' &&
-          reply.controllerRecoveryBinding.length > 0 && Buffer.byteLength(reply.controllerRecoveryBinding) <= 4096
+          reply.controllerRestoreUnresolved !== true && (reply.controllerRecoveryBinding === false ||
+            typeof reply.controllerRecoveryBinding === 'string' && reply.controllerRecoveryBinding.length > 0 &&
+            Buffer.byteLength(reply.controllerRecoveryBinding) <= 4096)
           ? reply.controllerRecoveryBinding : undefined,
         controllerDeclaration: !handoff && parsed.value.terminal === 'completed' ? reply.controllerDeclaration : undefined,
         decisionTextError: !handoff && parsed.value.terminal === 'completed' && reply.decisionTextError &&
@@ -1812,7 +1813,7 @@ export function createOrchestrator(deps) {
         if (continuation && 'blocked' in continuation) {
           missingRecoveryTarget = continuation.reason === 'missing_recovery_target';
           throw new OrchestrationError('CONTROLLER_RESTORE_UNCONFIRMED', missingRecoveryTarget
-            ? 'Historical Controller ownership is unresolved and the recovery target is unavailable'
+            ? 'Controller ownership is unresolved and the recovery target is unavailable'
             : 'Conflicting Controller ownership evidence');
         }
         const candidate = continuation;

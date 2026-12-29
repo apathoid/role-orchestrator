@@ -10,7 +10,7 @@ import { providerEvidenceRef } from '../../application/evidence-identity.js';
 export function legacyAcpControllerEvidence(event) {
   if (!event.controllerStop || event.late || event.statusLookup ||
       event.controllerUntransferredFrom || event.controllerRestoreUnresolvedFrom ||
-      event.controllerRecoveryBinding || event.controllerSetupReleased || event.controllerPriorRetired ||
+      event.controllerRecoveryBinding !== undefined || event.controllerSetupReleased || event.controllerPriorRetired ||
       event.dispatchCertainty !== 'not_sent' || event.outcome.effect !== 'none' ||
       event.outcome.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED')) return;
   const bodies = event.observations ?? [];
