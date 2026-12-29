@@ -1,5 +1,13 @@
 # Current engineering status
 
+## C36-R13 engineering verification
+
+- Implementation baseline `9ddcbe33fbd32f9cce01ecf823c8e796ff088d4d` on `feature/native-controller-continuity`. The kit digest check passed. Local baseline used Node.js 24.21.0 and ACP SDK 2.12.1. The raw R13 baseline reproduced 42/72 continuity and 7/8 activity cases.
+- Catalog Workers took ACP lifecycle, Core and Store replay, rejected Stop activity, the acceptance audit and composed resource checks. The joint implementation retains historical lineage independently from the routes available to live continuation. Acquired replacement sessions can be carried as recovery-only bindings. A Stop that fails admission releases buffered activity within existing delivery bounds.
+- The integrated worktree passed 72/72 continuity and two real SDK Store-restart cases for `resume` and `load`. The latter saw no prompt during the failure or busy result, and one new prompt after B was restored. The focused activity and delivery check passed 20/20. These runs precede final-SHA verification.
+- The resumed stock run passed Core 87/87, including the R11 ordinary retirement control. It caught an ACP observation shape change on an ordinary startup refusal. The new phase marker now applies only to a pre-acquisition permission rejection with an inherited session or during replacement. The unchanged startup assertion and the focused SDK recovery cases passed on rerun.
+- Track [R13 criteria](../../tests/ACCEPTANCE_MATRIX.md#c36-r13-verification) and the external 357-row evidence audit. Final-SHA workflow, resource, and installed-provider results belong in the delivery report. Original C36 and remaining native scenarios require their own evidence.
+
 ## C36-R12 engineering verification
 
 - Implementation baseline `1041742586f416281305211fa5f604241ecfd24b` on `feature/native-controller-continuity`. The kit digest check passed. The baseline environment used Node.js 24.21.0, Nix 2.35.6 and ACP SDK 2.12.1.

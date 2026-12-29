@@ -2,10 +2,10 @@ import { admitFindings, admitPublication, eventFindings, evidenceRefs, findings,
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, controllerOwnership, validControllerNonTransfer, validControllerRestoreEvidence, legacyControllerRetirement, validControllerRelease, acceptedAssessmentSource, controllerConfirmation, controllerFailureWaiting } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, controllerOwnership, validControllerNonTransfer, validControllerRestoreEvidence, validControllerRelease, acceptedAssessmentSource, controllerConfirmation, controllerFailureWaiting } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
-/** @import {Attempt, Event, Operation} from './operation.js' */
+/** @import {Attempt, Event, LegacyControllerEvidenceReader, Operation} from './operation.js' */
 /** @import {Admission} from './action-graph.js' */
 
 /** @typedef {{kind: 'accepted', value: Operation} |
@@ -94,6 +94,9 @@ const event = tagged('kind', {
     controllerBinding: optional(id),
     controllerUntransferredFrom: optional(id),
     controllerRestoreResolvedFrom: optional(id), controllerRestoreUnresolvedFrom: optional(id),
+    controllerRecoveryBinding: optional(id),
+    controllerSetupReleased: optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
+    controllerPriorRetired: optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
     controllerStop:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
   }),
   'controller.released': record({...eventFields,kind:oneOf('controller.released'),attemptId:id,controllerBinding:id}),
@@ -134,24 +137,12 @@ const operation = record({
   waiting: optional(waiting), cancellation: optional(cancellation), status,
 });
 
-/** @typedef {(event:Extract<Event,{kind:'attempt.outcome'}>,index:number)=>boolean} LegacyControllerReceipt */
-
-/** @param {unknown} input @param {string} path @param {LegacyControllerReceipt} [legacyRetirement] */
-function snapshot(input, path, legacyRetirement) {
-  const value = operation(input,path);
-  if (legacyRetirement) {
-    for (const [index, item] of value.events.entries()) {
-      if (item.kind === 'attempt.outcome' && legacyRetirement(item, index)) legacyControllerRetirement.add(item);
-    }
-  }
-  return validateSnapshot(value,path);
-}
-
 /** Reuse the existing historical ledger validation, without decoding/copying the snapshot.
  * @param {Operation} value @param {string} path
+ * @param {LegacyControllerEvidenceReader} [legacyEvidence]
  * @param {(eventId:string, report:{eventName:string,reasonCode:string})=>void} [onOutcome]
  */
-function validateSnapshot(value,path,onOutcome) {
+function validateSnapshot(value,path,legacyEvidence,onOutcome) {
   if (value.revision !== value.events.length) invalid(path + '.revision', 'the committed event count');
   if ((value.status === 'waiting') !== Boolean(value.waiting)) invalid(path + '.waiting', 'a reason only for waiting');
   const final = value.events.findLast(item => item.kind === 'operation.finished');
@@ -212,7 +203,15 @@ function validateSnapshot(value,path,onOutcome) {
   const controllerStops = new Map();
   const releasedControllers = new Set();
   const nonTransferredControllers = new Set();
-  const ownership = controllerOwnership();
+  const ownership = controllerOwnership(legacyEvidence);
+  // Replay the writer-visible links beside the retrospective ownership view.
+  // Only validation of older relation fields can use the historical view.
+  const historicalOwnership = legacyEvidence ? controllerOwnership() : undefined;
+  /** @param {Event} item @param {boolean} [controllerDispatch] */
+  function observeOwnership(item, controllerDispatch) {
+    ownership.observe(item, controllerDispatch);
+    historicalOwnership?.observe(item, controllerDispatch);
+  }
   for (const [index, item] of value.events.entries()) {
     const at = path + '.events[' + index + ']';
     if (item.operationId !== value.operationId) invalid(at + '.operationId', 'the enclosing operation id');
@@ -384,7 +383,7 @@ function validateSnapshot(value,path,onOutcome) {
     });
     if (item.kind !== 'attempt.outcome' && item.kind!=='findings.published') recordObservationRefs(refs, item);
     if (!attemptId) {
-      ownership.observe(item);
+      observeOwnership(item);
       continue;
     }
     if (!attempts.has(attemptId)) invalid(at + '.attemptId', 'an attempt in this snapshot');
@@ -409,7 +408,7 @@ function validateSnapshot(value,path,onOutcome) {
         reasoningDecisionId: item.reasoningDecisionId,
         status: 'reserved', dispatchCertainty: 'not_sent',
       });
-      ownership.observe(item);
+      observeOwnership(item);
       openAttempts++;
     } else {
       if (!prior) invalid(at + '.attemptId', 'a preceding reservation');
@@ -480,26 +479,34 @@ function validateSnapshot(value,path,onOutcome) {
           }
         }
         if (item.controllerRouteFrom !== undefined && (prior.actionId !== attemptId ||
-            !ownership.verifiesRoute(item.route, item.controllerRouteFrom))) {
+            (!ownership.verifiesRoute(item.route, item.controllerRouteFrom) &&
+              !historicalOwnership?.verifiesRoute(item.route, item.controllerRouteFrom)))) {
           invalid(at + '.controllerRouteFrom', 'a compatible released Controller before this dispatch');
         }
         ledger.set(attemptId, {
           ...prior, status: 'dispatched', dispatchCertainty: 'unknown', dispatchedAt: item.receivedAt, route: item.route,
         });
-        ownership.observe(item, prior.actionId === attemptId);
+        observeOwnership(item, prior.actionId === attemptId);
       } else if (item.kind === 'attempt.outcome') {
         if(!validOutcomeOrigin(prior,item))invalid(at+'.kind','a receipt origin consistent with the recorded attempt');
         if (item.controllerUntransferredFrom !== undefined) {
-          if (!validControllerNonTransfer(prior, item, generation, cancelled && preserveAfterStop, ownership, true)) {
+          if (!validControllerNonTransfer(prior, item, generation, cancelled && preserveAfterStop, ownership, true) &&
+              !(historicalOwnership &&
+                validControllerNonTransfer(prior, item, generation, cancelled && preserveAfterStop, historicalOwnership, true))) {
             invalid(at + '.controllerUntransferredFrom', 'the released Controller eligible before this local dispatch refusal');
           }
           nonTransferredControllers.add(attemptId);
         }
-        if ((item.controllerRestoreResolvedFrom !== undefined || item.controllerRestoreUnresolvedFrom !== undefined) &&
+        const setupEvidence = item.controllerRecoveryBinding !== undefined || item.controllerSetupReleased !== undefined;
+        if ((setupEvidence || item.controllerPriorRetired !== undefined ||
+            item.controllerRestoreResolvedFrom !== undefined || item.controllerRestoreUnresolvedFrom !== undefined) &&
             (finished || (cancelled && !preserveAfterStop) ||
-              !validControllerRestoreEvidence(prior, item, generation, ownership, cancelled))) {
+              (!validControllerRestoreEvidence(prior, item, generation, ownership, cancelled) &&
+                !(!setupEvidence && item.controllerPriorRetired === undefined && historicalOwnership &&
+                  validControllerRestoreEvidence(prior, item, generation, historicalOwnership, cancelled))))) {
           invalid(at + '.kind', 'a correlated Controller restoration report for the current dispatch');
         }
+        if (setupEvidence) nonTransferredControllers.add(attemptId);
         if (prior.actionId === attemptId && prior.status !== 'terminal' && !item.late) {
           initialControllerReceipts.set(attemptId, item);
         }
@@ -507,7 +514,7 @@ function validateSnapshot(value,path,onOutcome) {
           const report=classifyOutcomeReport(prior,item,cancelled,generation);
           if(report.kind!=='duplicate')onOutcome(item.eventId,{eventName:report.eventName,reasonCode:report.reasonCode});
         }
-        ownership.observe(item);
+        observeOwnership(item);
         const resolved = resolveOutcome(prior, item);
         if (!resolved) continue;
         if ((prior.status === 'reserved' && resolved.dispatchCertainty !== 'not_sent') ||
@@ -518,7 +525,7 @@ function validateSnapshot(value,path,onOutcome) {
           ...prior, ...resolved, status: 'terminal', endedAt: item.receivedAt,
         });
         if (prior.status !== 'terminal') openAttempts--;
-      } else ownership.observe(item);
+      } else observeOwnership(item);
     }
   }
   if (value.generation !== generation) invalid(path + '.generation', 'the generation recorded by the events');
@@ -560,13 +567,13 @@ function sameWaitingLifecycle(value,expected){
 /** Classify durable reports using the same validated historical prefix as snapshot decoding.
  * No current configuration, journal replay effects, or additional Operation snapshot.
  * Invalid/incomplete legacy history is explicitly unclassified.
- * @param {Operation} value
+ * @param {Operation} value @param {LegacyControllerEvidenceReader} [legacyEvidence]
  */
-export function historicalOutcomeReports(value){
+export function historicalOutcomeReports(value,legacyEvidence){
   /** @type {Map<string,{eventName:string,reasonCode:string}>} */
   const reports=new Map();
   if(!value.events.some(event=>event.kind==='attempt.outcome'))return reports;
-  const checked=decode((_input,path)=>validateSnapshot(value,path,(id,report)=>reports.set(id,report)),value);
+  const checked=decode((_input,path)=>validateSnapshot(value,path,legacyEvidence,(id,report)=>reports.set(id,report)),value);
   if(checked.kind==='rejected')reports.clear();
   return reports;
 }
@@ -579,18 +586,15 @@ export class SnapshotFormatError extends Error {
   }
 }
 
-/** @param {Operation} value */
-export function encodeSnapshot(value) {
-  const checked = decode((input, path) => snapshot(input, path, (_item, index) => {
-    const source = value.events[index];
-    return source.kind === 'attempt.outcome' && legacyControllerRetirement.has(source);
-  }), value);
+/** @param {Operation} value @param {LegacyControllerEvidenceReader} [legacyEvidence] */
+export function encodeSnapshot(value, legacyEvidence) {
+  const checked = decode((input, path) => validateSnapshot(operation(input, path), path, legacyEvidence), value);
   if (checked.kind === 'rejected') throw new SnapshotFormatError(checked.reason);
   return JSON.stringify(checked.value);
 }
 
-/** @param {string} serialized @param {LegacyControllerReceipt} [legacyRetirement] @returns {SnapshotResult} */
-export function decodeSnapshot(serialized, legacyRetirement) {
+/** @param {string} serialized @param {LegacyControllerEvidenceReader} [legacyEvidence] @returns {SnapshotResult} */
+export function decodeSnapshot(serialized, legacyEvidence) {
   /** @type {unknown} */
   let input;
   try {
@@ -603,7 +607,7 @@ export function decodeSnapshot(serialized, legacyRetirement) {
     return { kind: 'unsupported_version', version: major };
   }
   try {
-    const checked = decode((value, path) => snapshot(value, path, legacyRetirement), input);
+    const checked = decode((value, path) => validateSnapshot(operation(value, path), path, legacyEvidence), input);
     return checked.kind === 'accepted' ? checked : { kind: 'corrupt', reason: checked.reason };
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;

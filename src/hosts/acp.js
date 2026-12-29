@@ -20,7 +20,7 @@ import { createBoundedDelivery } from '../application/delivery.js';
 /** @import {HostApi} from './commands.js' */
 /** @typedef {Awaited<ReturnType<typeof import('../main/runtime.js').openRuntime>>['api']['subscribePresentation']} SubscribePresentation */
 /** @typedef {HostApi & {settleOrphan?:import('./commands.js').Coordinator['settleOrphan'],closeOwnedOperation?:import('./commands.js').Coordinator['closeOwnedOperation'],lifecycle?:(event:string,reason:string,level?:'info'|'error',details?:Readonly<Record<string,string|number|boolean|null>>)=>void,ownsOperation?:(id:string)=>boolean,settings: (workspace: import('../core/contracts.js').Request['workspaceContext'], controllerProfile?: string, overrides?:import('../core/contracts.js').UserSettings) => Promise<import('../application/configuration/user-settings.js').UserSettingsView>, skills?: (cwd:string)=>Promise<Awaited<ReturnType<typeof import('../adapters/configuration/agent-skills.js').discoverAgentSkills>>>, selectSkill?: (cwd:string,selection:string)=>Promise<import('../adapters/configuration/agent-skills.js').AgentSkill|undefined>, findRequest: import('./commands.js').Coordinator['findRequest'], bindHistoricalResponse?: import('./commands.js').Coordinator['bindHistoricalResponse'], subscribeActivity: (scope: ActivityScope, listener: ActivityListener) => (() => void) & {finish?: () => Promise<number>}, subscribeExecution?: (scope: ActivityScope, listener: import('../application/events.js').EventListener) => (() => void) & {finish?:()=>Promise<number>}}} AcpApi */
-/** @typedef {AcpApi & {subscribePresentation?:SubscribePresentation}} AcpPresentationApi */
+/** @typedef {AcpApi & {subscribePresentation?:SubscribePresentation,historyReports?:import('./acp-history.js').HistoryReports}} AcpPresentationApi */
 /** @typedef {{operationId?: string, requestId:string, cancelled: boolean, cancelRequested?:boolean, admission:AbortController, admitted:Promise<void>, failure?:unknown, settled: Promise<void>, stopDisplay?:()=>void}} Turn */
 
 const a = methods.agent;
@@ -621,7 +621,7 @@ export function serveAcp(api, directory, stream, mode = 'compact', progressDispl
         if(!attachmentAdmissions.has(sessionId))attachmentAdmissions.set(sessionId,new AbortController());
         await replayHistory(session,id=>api.inspect(id),async update=>{
           if(!replaySignal.aborted)await sendUpdate(client,sessionId,update);
-        },mode,progressDisplay,replaySignal,replayContent);
+        },mode,progressDisplay,replaySignal,replayContent,api.historyReports);
         checkLoad();
         if(changed.length)await sendUpdate(client,sessionId,acpOwnMessage('Stored settings no longer available for future prompts: '+changed.join('; '),{source:'history',recovered:true},sessionId));
         checkLoad();

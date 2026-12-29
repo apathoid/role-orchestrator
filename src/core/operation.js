@@ -34,7 +34,7 @@ import { admitFindings, admitPublication, contextIdentityConflict, evidenceRefs,
  *   {kind: 'attempt.reserved', actionId: string, attemptId: string, reasoningDecisionId?: string} |
  *   {kind: 'attempt.dispatched', attemptId: string, route?: DispatchRoute, controllerRouteFrom?: string} |
  *   {kind: 'attempt.cancel_requested', attemptId: string, source: CancellationSource} |
- *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true, statusLookup?: true, controllerStop?: true, controllerBinding?: string, controllerUntransferredFrom?: string, controllerRestoreResolvedFrom?: string, controllerRestoreUnresolvedFrom?: string} |
+ *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true, statusLookup?: true, controllerStop?: true, controllerBinding?: string, controllerUntransferredFrom?: string, controllerRestoreResolvedFrom?: string, controllerRestoreUnresolvedFrom?: string, controllerRecoveryBinding?: string, controllerSetupReleased?: true, controllerPriorRetired?: true} |
  *   {kind:'controller.released',attemptId:string,controllerBinding:string} |
  *   {kind:'findings.published',attemptId:string,findings:readonly Finding[],observations?:readonly Observation[]} |
  *   {kind: 'controller.responded', decision: Decision, attemptId?: string, admissions?: readonly Admission[]} |
@@ -368,10 +368,11 @@ export function controllerConfirmation(event) {
 }
 
 /** @typedef {Pick<DispatchRoute,'authorityRef'|'configurationRef'|'providerId'|'profileId'>} ControllerRoute */
-/** @typedef {{confirmation: NonNullable<ReturnType<typeof controllerConfirmation>>, route: DispatchRoute, contradicted: boolean}} ControllerRelease */
+/** @typedef {{confirmation: {attemptId:string,binding?:string}, route: DispatchRoute,
+ * contradicted: boolean, recoveryOnly?: true}} ControllerRelease */
 /** @typedef {{route?: DispatchRoute, settled: boolean, executed: boolean, blocked: boolean,
  * inheritedBlocked: boolean, inherited?: ControllerRelease, inheritedEligible: boolean,
- * release?: ControllerRelease, forwarded: boolean, restoreRequired: boolean,
+ * release?: ControllerRelease, recovery?: ControllerRelease, forwarded: boolean, restoreRequired: boolean,
  * restoreResolved: boolean, restoreUnresolved: boolean, restoreBlocked: boolean,
  * setupOutcome?: Outcome}} ControllerDispatch */
 
@@ -385,11 +386,10 @@ function compatibleControllerRoute(saved, route, crossProfile = false) {
 
 /** @typedef {Extract<Event,{kind:'attempt.outcome'}>} ControllerReceipt */
 
-/** Legacy format readers may associate a correlated retirement observation with
- * the decoded receipt. The journal body and its provenance remain unchanged.
- * @type {WeakSet<ControllerReceipt>}
+/** A format reader derives compatibility facts from the original receipt.
+ * Core correlates them to an eligible dispatch and inherited source.
+ * @typedef {(event:ControllerReceipt)=>'retired'|'ambiguous_setup'|'ambiguous_replacement'|undefined} LegacyControllerEvidenceReader
  */
-export const legacyControllerRetirement = new WeakSet();
 
 /** @param {Omit<ControllerReceipt, 'eventId'|'receivedAt'|'operationId'>} event */
 function isPrePromptFailure(event) {
@@ -449,8 +449,9 @@ export function confirmsControllerRestoreRefusal(event) {
 /** A replay-local index. A dispatch captures its predecessor once. Forwarded
  * releases share one contradiction flag, so a late receipt never walks the chain.
  * Structural replay still recognizes R7 markers written after a contradiction.
+ * @param {LegacyControllerEvidenceReader} [legacyEvidence]
  */
-export function controllerOwnership() {
+export function controllerOwnership(legacyEvidence) {
   /** @type {Map<string, ControllerDispatch>} */
   const dispatches = new Map();
   /** @type {ControllerDispatch|undefined} */
@@ -462,6 +463,7 @@ export function controllerOwnership() {
   /** @param {ControllerRoute|undefined} route @param {boolean} [crossProfile] */
   function candidate(route, crossProfile = false) {
     if (!latest?.settled || !compatibleControllerRoute(latest.route, route, crossProfile)) return;
+    if (latest.recovery) return latest.blocked ? undefined : latest.recovery;
     if (latest.forwarded) {
       if (!latest.inheritedBlocked && compatibleControllerRoute(latest.inherited?.route, route, crossProfile)) return latest.inherited;
     } else if (!latest.blocked) return latest.release;
@@ -474,10 +476,10 @@ export function controllerOwnership() {
     if (event.kind === 'action.cancelled') pending.delete(event.actionId);
     if (event.kind === 'attempt.dispatched' && controllerDispatch) {
       const inherited = candidate(event.route, event.controllerRouteFrom !== undefined);
-      const inheritedRestriction = Boolean(inherited && latest?.forwarded && latest.restoreRequired);
+      const inheritedRestriction = Boolean(inherited && (inherited.recoveryOnly || latest?.forwarded && latest.restoreRequired));
       latest = {
         route: event.route, inherited,
-        inheritedEligible: Boolean(inherited && !inherited.contradicted && !latest?.restoreBlocked &&
+        inheritedEligible: Boolean(inherited?.confirmation.binding && !inherited.contradicted && !latest?.restoreBlocked &&
           compatibleRestoreApproval(inherited.route, event.route)),
         settled: false, executed: false, blocked: false, inheritedBlocked: false, forwarded: false,
         restoreRequired: inheritedRestriction, restoreBlocked: inheritedRestriction && Boolean(latest?.restoreBlocked),
@@ -522,31 +524,46 @@ export function controllerOwnership() {
       const ordinarySetupFailure = primary && entry === latest && entry.inheritedEligible && !entry.executed &&
         event.controllerStop && !event.late && !event.statusLookup && event.controllerUntransferredFrom === undefined &&
         isControllerSetupFailure(event);
-      const legacyResolution = ordinarySetupFailure && entry.restoreRequired && legacyControllerRetirement.has(event) &&
-        !event.outcome.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED');
-      const resolved = event.controllerRestoreResolvedFrom !== undefined || legacyResolution;
-      const unresolved = event.controllerRestoreUnresolvedFrom !== undefined;
+      const legacy = ordinarySetupFailure ? legacyEvidence?.(event) : undefined;
+      const legacyResolution = legacy === 'retired' || legacy === 'ambiguous_replacement';
+      const inheritedSource = entry.inherited?.confirmation.binding ? entry.inherited.confirmation.attemptId : undefined;
+      // A legacy marker may be readable against its writer's lineage while
+      // naming a source the current replay has already retired or replaced.
+      const resolved = legacyResolution || (entry.inheritedEligible && inheritedSource !== undefined &&
+        event.controllerRestoreResolvedFrom === inheritedSource);
+      const unresolved = entry.inheritedEligible && inheritedSource !== undefined &&
+        event.controllerRestoreUnresolvedFrom === inheritedSource;
       entry.restoreResolved ||= Boolean(resolved);
       entry.restoreUnresolved ||= unresolved;
+      const recoveryBinding = event.controllerRecoveryBinding;
+      const setupReleased = event.controllerSetupReleased === true;
+      const unknownReplacement = legacy === 'ambiguous_replacement';
+      if (entry.route && (recoveryBinding !== undefined || unknownReplacement)) {
+        entry.recovery ??= {
+          confirmation: {attemptId: event.outcome.attemptId, binding: recoveryBinding},
+          route: entry.route, contradicted: false, recoveryOnly: true,
+        };
+      }
 
       // Unknown transport outcome is provisional evidence, so a later
       // correlated response can establish the real result.
-      const provisional = firstReceipt && entry.inheritedEligible && event.dispatchCertainty === 'unknown' &&
+      const provisional = firstReceipt && event.dispatchCertainty === 'unknown' &&
         event.outcome.terminal === 'unknown' && event.outcome.effect === 'unknown' &&
         !event.resultRef && !event.findings?.length && !event.registeredObservationRefs?.length &&
         event.outcome.outputRefs.every(item => item.source === 'host_observed') &&
         !(event.observations ?? []).some(item => item.source !== 'host_observed') &&
         !Object.values(event.outcome.usage).some(amount => amount !== null && amount > 0);
-      const localEvidence = ordinarySetupFailure || resolved || (unresolved && isControllerSetupFailure(event, true));
+      const localEvidence = ordinarySetupFailure || resolved || setupReleased || recoveryBinding !== undefined ||
+        (unresolved && isControllerSetupFailure(event, true));
       if (localEvidence) entry.setupOutcome = event.outcome;
       const repeatedSetup = entry.setupOutcome && isPrePromptFailure(event) &&
         sameRecord(entry.setupOutcome, event.outcome) &&
         !(event.observations ?? []).some(item => item.source !== 'host_observed');
-      const nonTransfer = event.controllerUntransferredFrom !== undefined;
+      const nonTransfer = inheritedSource !== undefined && event.controllerUntransferredFrom === inheritedSource;
       const contradiction = !provisional && !localEvidence && !repeatedSetup && contradictsNonTransfer(event);
       if (contradiction) entry.executed = true;
 
-      entry.restoreRequired ||= unresolved ||
+      entry.restoreRequired ||= unresolved || legacy === 'ambiguous_setup' ||
         (nonTransfer && confirmsControllerRestoreRefusal(event)) ||
         (entry.restoreResolved && contradiction);
       if (entry.restoreRequired) {
@@ -559,25 +576,29 @@ export function controllerOwnership() {
         entry.forwarded = true;
       }
       if (entry.forwarded && contradiction && entry.inherited) entry.inherited.contradicted = true;
+      if (contradiction && entry.recovery) entry.recovery.contradicted = true;
     }
   }
 
   return {
     observe,
-    /** @param {ControllerRoute} route @returns {{attemptId:string,binding:string,restoreRequired?:true}|{blocked:true}|undefined} */
+    /** @param {ControllerRoute} route @returns {{attemptId:string,binding:string,restoreRequired?:true,recoveryOnly?:true}|{blocked:true,reason?:'missing_recovery_target'}|undefined} */
     continuation(route) {
       const release = candidate(route, true);
       if (!release) return;
-      if (latest?.forwarded && latest.restoreRequired) {
-        return release.contradicted || latest.restoreBlocked
-          ? {blocked: true} : {...release.confirmation, restoreRequired: true};
+      const {attemptId, binding} = release.confirmation;
+      if (binding === undefined) return {blocked: true, reason: 'missing_recovery_target'};
+      if (release.recoveryOnly || latest?.forwarded && latest.restoreRequired) {
+        return release.contradicted || latest?.restoreBlocked
+          ? {blocked: true} : {attemptId, binding, restoreRequired: true, ...(release.recoveryOnly && {recoveryOnly: true})};
       }
-      if (!release.contradicted) return release.confirmation;
+      if (!release.contradicted) return {attemptId, binding};
     },
     /** @param {DispatchRoute|undefined} route @param {string} source */
     verifiesRoute(route, source) {
       const release = candidate(route, true);
-      return Boolean(release && !release.contradicted && !latest?.restoreBlocked &&
+      return Boolean(release?.confirmation.binding && !release.contradicted && !latest?.restoreBlocked &&
+        compatibleRestoreApproval(release.route, route) &&
         release.confirmation.attemptId === source && candidate(route) !== release);
     },
     /** @param {string} attemptId @param {string} source @param {boolean} requiresPriorRestriction */
@@ -587,37 +608,46 @@ export function controllerOwnership() {
         entry.inheritedEligible && !entry.executed && entry.inherited?.confirmation.attemptId === source &&
         (!requiresPriorRestriction || entry.restoreRequired));
     },
+    /** @param {string} attemptId @param {string|undefined} binding @param {boolean} retiredPrior */
+    verifiesSetupEvidence(attemptId, binding, retiredPrior) {
+      const entry = dispatches.get(attemptId);
+      return Boolean(entry?.route && entry === latest && !entry.blocked && !entry.inheritedBlocked &&
+        !entry.release && !entry.recovery && !entry.executed && !entry.restoreResolved && !entry.restoreUnresolved &&
+        (!entry.restoreRequired || retiredPrior) &&
+        (binding === undefined || binding !== entry.inherited?.confirmation.binding));
+    },
     /** @param {string} attemptId @param {string} source @param {boolean} historical */
     verifies(attemptId, source, historical) {
       const entry = dispatches.get(attemptId);
-      return Boolean(entry && !entry.executed && entry.inherited?.confirmation.attemptId === source &&
+      return Boolean(entry && !entry.executed && entry.inherited?.confirmation.binding &&
+        entry.inherited.confirmation.attemptId === source && compatibleRestoreApproval(entry.inherited.route, entry.route) &&
         (historical || entry.inheritedEligible));
     },
   };
 }
 
-/** @param {readonly Event[]} events @param {Iterable<Attempt>} attempts */
-function replayControllerOwnership(events, attempts) {
+/** @param {readonly Event[]} events @param {Iterable<Attempt>} attempts @param {LegacyControllerEvidenceReader} [legacyEvidence] */
+function replayControllerOwnership(events, attempts, legacyEvidence) {
   const controllers = new Set();
   for (const attempt of attempts) {
     if (attempt.attemptId === attempt.actionId) controllers.add(attempt.attemptId);
   }
-  const ownership = controllerOwnership();
+  const ownership = controllerOwnership(legacyEvidence);
   for (const event of events) {
     ownership.observe(event, event.kind === 'attempt.dispatched' && controllers.has(event.attemptId));
   }
   return ownership;
 }
 
-/** @param {readonly Event[]} events @param {Iterable<Attempt>} attempts @param {ControllerRoute} route */
-export function releasedController(events, attempts, route) {
-  const continuation = controllerContinuation(events, attempts, route);
-  return continuation && !('blocked' in continuation) ? continuation : undefined;
+/** @param {readonly Event[]} events @param {Iterable<Attempt>} attempts @param {ControllerRoute} route @param {LegacyControllerEvidenceReader} [legacyEvidence] */
+export function releasedController(events, attempts, route, legacyEvidence) {
+  const continuation = controllerContinuation(events, attempts, route, legacyEvidence);
+  return continuation && !('blocked' in continuation) && !continuation.recoveryOnly ? continuation : undefined;
 }
 
-/** @param {readonly Event[]} events @param {Iterable<Attempt>} attempts @param {ControllerRoute} route */
-export function controllerContinuation(events, attempts, route) {
-  return replayControllerOwnership(events, attempts).continuation(route);
+/** @param {readonly Event[]} events @param {Iterable<Attempt>} attempts @param {ControllerRoute} route @param {LegacyControllerEvidenceReader} [legacyEvidence] */
+export function controllerContinuation(events, attempts, route, legacyEvidence) {
+  return replayControllerOwnership(events, attempts, legacyEvidence).continuation(route);
 }
 
 /** Validate a local receipt using the basis captured before its dispatch.
@@ -655,24 +685,34 @@ export function validControllerRestoreEvidence(attempt, event, generation, owner
   const unresolved = event.controllerRestoreUnresolvedFrom;
   const resolved = event.controllerRestoreResolvedFrom;
   const source = unresolved ?? resolved;
-  if (source === undefined) return true;
+  const recovery = event.controllerRecoveryBinding;
+  const released = event.controllerSetupReleased;
+  const retired = event.controllerPriorRetired;
+  if (retired !== undefined && (retired !== true || resolved === undefined)) return false;
+  if (source === undefined && recovery === undefined && released === undefined) return true;
+  const setupEvidence = recovery !== undefined || released !== undefined;
+  if (setupEvidence && (unresolved !== undefined || recovery !== undefined && released !== undefined ||
+      recovery !== undefined && !validBindingValue(recovery) || released !== undefined && released !== true)) return false;
   return !(unresolved !== undefined && resolved !== undefined) &&
-    attempt.actionId === attempt.attemptId && attempt.generation === generation &&
+    attempt.actionId === attempt.attemptId && attempt.route !== undefined && attempt.generation === generation &&
     (event.late ? attempt.status === 'terminal' : attempt.status === 'dispatched') &&
     (attempt.cancellation ? addressedStop && ['user', 'client'].includes(attempt.cancellation) :
       (event.late || event.controllerStop)) &&
     !event.statusLookup && event.controllerUntransferredFrom === undefined &&
     (unresolved ? isPrePromptFailure(event) : isControllerSetupFailure(event, true)) &&
     !event.outcome.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED') &&
-    ownership.verifiesRestoreEvidence(attempt.attemptId, source, resolved !== undefined);
+    (source === undefined || ownership.verifiesRestoreEvidence(attempt.attemptId, source,
+      resolved !== undefined && !retired && !setupEvidence)) &&
+    (!setupEvidence || ownership.verifiesSetupEvidence(attempt.attemptId, recovery, resolved !== undefined));
 }
 
-/** @param {Operation} state @param {Omit<ControllerReceipt,'eventId'|'operationId'|'receivedAt'>} event */
-export function admitsControllerRestoreEvidence(state, event) {
+/** @param {Operation} state @param {Omit<ControllerReceipt,'eventId'|'operationId'|'receivedAt'>} event
+ * @param {LegacyControllerEvidenceReader} [legacyEvidence] */
+export function admitsControllerRestoreEvidence(state, event, legacyEvidence) {
   const attempt = state.attempts.find(item => item.attemptId === event.outcome.attemptId);
   return Boolean(attempt && (state.status === 'active' || state.status === 'waiting' || state.status === 'cancelled' &&
     state.events.findLast(item => item.kind === 'operation.cancelled')?.preserveControllerSession) &&
-    validControllerRestoreEvidence(attempt, event, state.generation, replayControllerOwnership(state.events, state.attempts),
+    validControllerRestoreEvidence(attempt, event, state.generation, replayControllerOwnership(state.events, state.attempts, legacyEvidence),
       state.status === 'cancelled'));
 }
 
@@ -881,8 +921,9 @@ export function validModelResult(events, receipt, throughRevision = events.lengt
   return pointers.length===1 && pointers[0].source==='model_claim' && pointers[0].kind==='output';
 }
 
-/** @param {Operation} state @param {Event} incoming @param {string} [finalSourceCandidate] Host-owned finalization candidate, not an accepted relation. @returns {Transition} */
-export function applyEvent(state, incoming, finalSourceCandidate) {
+/** @param {Operation} state @param {Event} incoming @param {string} [finalSourceCandidate] Host-owned finalization candidate, not an accepted relation.
+ * @param {LegacyControllerEvidenceReader} [legacyEvidence] @returns {Transition} */
+export function applyEvent(state, incoming, finalSourceCandidate, legacyEvidence) {
   let event = incoming;
   const attemptId = incoming.kind === 'attempt.outcome' ? incoming.outcome.attemptId
     : incoming.kind === 'action.cancelled'
@@ -967,8 +1008,9 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
       if (item.kind === 'operation.continued' || item.kind === 'operation.recovered') lookingForStop = false;
       if (lookingForStop && item.kind === 'operation.cancelled') releaseStop = item;
     }
-    if (event.kind === 'controller.released' && item.kind === 'attempt.outcome' &&
-        item.outcome.attemptId === attemptId && item.controllerUntransferredFrom !== undefined) nonTransferRecorded = true;
+    if (event.kind === 'controller.released' && item.kind === 'attempt.outcome' && item.outcome.attemptId === attemptId &&
+        (item.controllerUntransferredFrom !== undefined || item.controllerRecoveryBinding !== undefined ||
+          item.controllerSetupReleased !== undefined)) nonTransferRecorded = true;
     if (incomingIdentities && !identityCollision) {
       identityCollision = someContextIdentity(item, conflicts) || (item.kind === 'operation.continued' &&
         someUserContextIdentity(item.input, ref => conflicts(ref, undefined, false)));
@@ -1016,7 +1058,7 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
       if (state.status === 'finished') return reject('INVALID_PROPOSAL');
       if (event.route?.authorityRef !== undefined && event.route.authorityRef !== state.authorityRef) return reject('IDENTITY_CONFLICT');
       if (event.controllerRouteFrom !== undefined && (attempt.actionId !== attempt.attemptId ||
-          !replayControllerOwnership(state.events, state.attempts).verifiesRoute(event.route, event.controllerRouteFrom))) return reject('INVALID_PROPOSAL');
+          !replayControllerOwnership(state.events, state.attempts, legacyEvidence).verifiesRoute(event.route, event.controllerRouteFrom))) return reject('INVALID_PROPOSAL');
       return apply(updateAttempt({
         ...attempt, status: 'dispatched', dispatchedAt: event.receivedAt, route: event.route, dispatchCertainty: 'unknown',
       }), 'DISPATCH_STARTED');
@@ -1041,9 +1083,11 @@ export function applyEvent(state, incoming, finalSourceCandidate) {
       if (event.controllerUntransferredFrom !== undefined &&
           !validControllerNonTransfer(attempt, event, state.generation, state.status === 'cancelled' &&
           state.events.findLast(item => item.kind === 'operation.cancelled')?.preserveControllerSession === true,
-          replayControllerOwnership(state.events, state.attempts))) return reject('INVALID_PROPOSAL');
-      if ((event.controllerRestoreResolvedFrom !== undefined || event.controllerRestoreUnresolvedFrom !== undefined) &&
-          !admitsControllerRestoreEvidence(state, event)) {
+          replayControllerOwnership(state.events, state.attempts, legacyEvidence))) return reject('INVALID_PROPOSAL');
+      if ((event.controllerRestoreResolvedFrom !== undefined || event.controllerRestoreUnresolvedFrom !== undefined ||
+           event.controllerRecoveryBinding !== undefined || event.controllerSetupReleased !== undefined ||
+           event.controllerPriorRetired !== undefined) &&
+          !admitsControllerRestoreEvidence(state, event, legacyEvidence)) {
         return reject('INVALID_PROPOSAL');
       }
       if (!validOutcomeOrigin(attempt,event) || !validRegisteredObservationRefs(state.events,event) || !validModelResult(state.events,event)) return reject('INVALID_PROPOSAL');

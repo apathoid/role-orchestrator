@@ -1,3 +1,6 @@
+export const deliveryMaxEvents = 128;
+export const deliveryMaxBytes = 1024 * 1024;
+
 /**
  * Bounded, ephemeral FIFO for a single consumer. One in-flight delivery
  * counts against the data budget; one separate slot is reserved for a gap.
@@ -5,10 +8,9 @@
  * @template T
  * @template G
  * @param {(notice: T | G) => void | Promise<void>} listener
- * @param {(prior: G | undefined, dropped: T) => G} gapFor
+ * @param {(prior: G | undefined, dropped: T, count: number) => G} gapFor
  */
 export function createBoundedDelivery(listener, gapFor) {
-  const maxEvents = 128, maxBytes = 1024 * 1024;
   /** @type {{value: T, bytes: number}[]} */
   const queue = [];
   /** @type {G | undefined} */
@@ -53,12 +55,19 @@ export function createBoundedDelivery(listener, gapFor) {
     /** @param {T} value @param {number} size */
     enqueue(value, size) {
       if (closed || finishing) return;
-      if (gap !== undefined || queue.length + inFlight >= maxEvents - 1 || size > maxBytes - bytes) {
-        gap = gapFor(gap, value); dropped++;
+      if (gap !== undefined || queue.length + inFlight >= deliveryMaxEvents - 1 || size > deliveryMaxBytes - bytes) {
+        gap = gapFor(gap, value, 1); dropped++;
       } else {
         queue.push({ value, bytes: size });
         bytes += size;
       }
+      wake();
+    },
+    /** @param {T} first @param {number} count */
+    omit(first, count) {
+      if (closed || finishing) return;
+      gap = gapFor(gap, first, count);
+      dropped += count;
       wake();
     },
     close,

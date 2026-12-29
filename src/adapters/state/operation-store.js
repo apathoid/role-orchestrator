@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createLocalStateStore, LocalStoreError, probeLocalStore, readLocalOperation } from './local-store.js';
+import { legacyAcpControllerEvidence } from '../acp/legacy-continuity.js';
 
 /** @import {ArtifactStore, ArtifactRetention, StateStore, StateListEntry} from '../../core/ports.js' */
 
@@ -150,6 +151,7 @@ export function createOperationStateStore(directory,ownership={}){
   }
 
   return {
+    legacyControllerEvidence: legacyAcpControllerEvidence,
     supportsUserPayloadCommit:true,
     // While an Operation writer remains owned after preparation, retention
     // is not rerun and writes to a digest can only publish identical bytes.

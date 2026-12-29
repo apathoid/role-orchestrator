@@ -11,6 +11,7 @@ import { boundedText, acpAccepted, acpExecutionInline, acpOwnMessage } from './p
 /** @typedef {{sessionId:string,cwd:string,controllerProfile?:string,userSettings?:import('../core/contracts.js').UserSettings,operations:string[],requests:SessionRequest[]}} Session */
 /** @typedef {Pick<Operation,'operationId'|'status'|'waiting'|'assessment'>} ReplyState */
 /** @typedef {{text?:string,stopReason:StopReason}} Reply */
+/** @typedef {(operation:Operation)=>ReturnType<typeof historicalOutcomeReports>} HistoryReports */
 /** @typedef {(operationId:string,turn:import('../core/ports.js').OrderedTurn,signal:AbortSignal,onOmitted:(ref:string)=>void)=>Promise<ContentBlock[]|undefined>} ReplayContent */
 
 /** @param {string} sessionId @param {string} requestId */
@@ -28,7 +29,7 @@ export function operationReply(operation){
     return {stopReason:reason.code==='RESOURCE_LIMIT'?'max_turn_requests':'refusal',text:reason.profileId?
       'Error: '+reason.code+' operation='+operation.operationId+' profile='+reason.profileId+
         (reason.feature?' feature='+reason.feature+' option='+reason.featureOption+' cause='+reason.featureCause:
-          reason.resource?.startsWith('user_content:')?' resource='+reason.resource:
+          (reason.resource?.startsWith('user_content:') || reason.resource === 'controller_recovery_target_unavailable')?' resource='+reason.resource:
            ' reasoningLevel='+(reason.reasoningLevel??'(default)')+' available='+(reason.availableLevels??[]).join(',')+(reason.reasoningCause?' cause='+reason.reasoningCause:'')):
       'Waiting: '+reason.code};
   }
@@ -137,8 +138,9 @@ function journalUpdates(operation,index,mode,reports){
  * @param {Session} session @param {(id:string)=>Promise<Operation>} inspect
  * @param {(update:SessionUpdate)=>Promise<void>} emit @param {PresentationMode} mode
  * @param {ProgressDisplay} display @param {AbortSignal} [signal] @param {ReplayContent} [replayContent]
+ * @param {HistoryReports} [classifyReports]
  */
-export async function replayHistory(session,inspect,emit,mode,display,signal,replayContent){
+export async function replayHistory(session,inspect,emit,mode,display,signal,replayContent,classifyReports=historicalOutcomeReports){
   // Keep at most one full snapshot, even when many Operations interleave.
   // A revisit reads the append-only journal again; recorded response IDs remain exact.
   /** @type {Operation|undefined} */
@@ -222,7 +224,7 @@ export async function replayHistory(session,inspect,emit,mode,display,signal,rep
     const durableId=operationRequestId(session.sessionId,request.requestId);
     const range=turnRange(operation,durableId);
     const inline=(request.progressDisplay??display)==='inline';
-    if(inline&&!classified){reports=historicalOutcomeReports(operation);classified=true;}
+    if(inline&&!classified){reports=classifyReports(operation);classified=true;}
     if(range){
       seen.add(id);
       const prior=seenBoundary.get(id);
@@ -286,7 +288,7 @@ export async function replayHistory(session,inspect,emit,mode,display,signal,rep
     if(!operation||signal?.aborted)continue;
     await orphanRecords(operation,0,operation.events.length);
     if(display==='inline'){
-      reports=historicalOutcomeReports(operation);
+      reports=classifyReports(operation);
       await background(operation,0,operation.events.length);
     }
     reports.clear();

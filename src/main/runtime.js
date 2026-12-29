@@ -1,3 +1,4 @@
+import { historicalOutcomeReports } from '../core/snapshot.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { emitDiagnostic } from '../core/diagnostics.js';
 import { mkdir } from 'node:fs/promises';
@@ -198,10 +199,11 @@ export async function openRuntime(options, onStoreOpen) {
     function subscribePresentation(scope, listener) {
       /** @type {ReturnType<typeof createBoundedDelivery<Exclude<import('../hosts/local-control.js').ControlNotice,{channel:'gap'}>, Extract<import('../hosts/local-control.js').ControlNotice,{channel:'gap'}>>>} */
       const delivery = createBoundedDelivery(listener,
-        (/** @type {Extract<import('../hosts/local-control.js').ControlNotice,{channel:'gap'}> | undefined} */ prior) =>
-          (/** @type {const} */ ({channel:'gap', droppedCount:(prior?.droppedCount ?? 0)+1, reason:'overflow'})));
+        (/** @type {Extract<import('../hosts/local-control.js').ControlNotice,{channel:'gap'}> | undefined} */ prior, _dropped, count) =>
+          (/** @type {const} */ ({channel:'gap', droppedCount:(prior?.droppedCount ?? 0)+count, reason:'overflow'})));
       const activity = coordinator.attachActivity(scope, {close:delivery.close,
-        enqueue: (event, bytes) => delivery.enqueue({channel:'activity', event}, bytes)});
+        enqueue: (event, bytes) => delivery.enqueue({channel:'activity', event}, bytes),
+        omit: (event, count) => delivery.omit({channel:'activity', event}, count)});
       const execution = diagnostics.attach(scope, {close:delivery.close,
         enqueue: (notice, bytes) => delivery.enqueue({channel:'execution', ...notice}, bytes)});
       const detach = () => { activity(); execution(); };
@@ -211,6 +213,8 @@ export async function openRuntime(options, onStoreOpen) {
     /** @param {string} operationId */
     const trace = async operationId => operationTrace(await inspect(operationId), redaction);
     const api = Object.freeze({ submit, resume, inspect, inspectFinding, findRequest, bindHistoricalResponse, cancel, settleOrphan, closeOwnedOperation, lifecycle, settings,
+      historyReports: (/** @type {import('../core/operation.js').Operation} */ operation) =>
+        historicalOutcomeReports(operation, store.legacyControllerEvidence),
       ownsOperation:store.ownsOperation,
       async inputCapabilities(){
         const entries=await catalog.list();

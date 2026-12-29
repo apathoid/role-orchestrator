@@ -2248,6 +2248,21 @@ See [engineering status](../docs/roadmap/STATUS.md#c36-r11-engineering-verificat
 | C36R11-T43 | UNVERIFIED | Requires delivery and five successful push workflows at the final SHA. |
 | C36R11-T44 | UNVERIFIED | Final Russian engineering report and criterion-level delivery evidence pending. |
 
+## C36-R13 verification
+
+| External criteria | Executable boundary |
+| --- | --- |
+| T01–T03 | Frozen R12 source, kit digests, named negative controls and trusted Catalog assignments. |
+| T04–T08 | Mixed-writer disk prefixes, retired-session selection, restart and re-encoding, route and grant controls. |
+| T09–T15 | ACP SDK correlated restore and close, setup release, recovery-only binding, late receipts and route isolation. |
+| T16–T19 | Historical receipt equivalence and ambiguity, confirmed retirement, recovery on a compatible route or the precise technical refusal. |
+| T20–T23 | Rejected and accepted Stop, activity ordering, reentry, scope isolation and host delivery limits. |
+| T24–T27 | Sixteen successor Stop cases, retained original text, repeat input identity and CLI/ACP start presentation. |
+| T28–T33 | Composed SDK and native provider probes, context series, matched resources and the external 357-row C36 audit. |
+| T34–T36 | Independent integrated review, unchanged kit and stock checks, exact-SHA workflows and delivery. |
+
+The unchanged R13 kit retains four raw failures from superseded Stop assertions in nested archival suites. Its checker validates the expected names and successor cases. Current-revision and native results require separate evidence.
+
 ## C36-R12 verification
 
 C36-R12 builds on R11 at `1041742586f416281305211fa5f604241ecfd24b`. The external acceptance CSV records observed commands, revisions and gaps for historical and current criteria. The inherited requirements, acceptance boundaries and manual checks remain in this matrix.

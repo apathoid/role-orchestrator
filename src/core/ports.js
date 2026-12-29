@@ -75,8 +75,13 @@
  * controllerRestoreUnresolved attests that the supplied binding was acquired
  * but its release remains unconfirmed. Both apply to a correlated not_sent
  * failure. Neither establishes a reusable detached binding or authorizes a retry.
+ * controllerSetupReleased attests release of a session acquired before setup failed.
+ * controllerRecoveryBinding is an opaque target for recovering a distinct acquired
+ * session whose release remains unconfirmed. It is never an ordinary continuation.
+ * Either may accompany confirmed retirement of the supplied prior binding.
  * @typedef {{outcome: Outcome, output?: unknown, outputObservationRef?: string, outputObservationParsed?: true, findings?: unknown, dispatchCertainty: 'not_sent' | 'sent' | 'unknown',
  *   controllerRestoreResolved?: true, controllerRestoreUnresolved?: true,
+ *   controllerSetupReleased?: true, controllerRecoveryBinding?: string,
  *   reasoningUnavailable?: 'session_option_unavailable' | 'session_option_rejected',
  *   settingUnavailable?: {feature:'collaborationMode'|'approvalMode',option:string,cause:string},
  *   contentUnavailable?: {cause:'native_modality_unavailable'|'resource_transport_unavailable'|'payload_unavailable'|'native_prompt_frame_limit'|'user_content_not_deliverable',ref?:string},
@@ -108,6 +113,7 @@
  * @typedef {{
  *   open: (retention?: ArtifactRetention) => Promise<void>,
  *   load: (operationId: string) => Promise<Operation | undefined>,
+ *   legacyControllerEvidence?:import('./operation.js').LegacyControllerEvidenceReader,
  *   supportsUserPayloadCommit?:true,
  *   stableOwnedArtifacts?:true,
  *   acquireOperation?: (operationId: string, create?: boolean, prepare?: boolean) => Promise<void>,

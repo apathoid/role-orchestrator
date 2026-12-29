@@ -13,6 +13,96 @@ const peer = fileURLToPath(new URL('../fixtures/c36r9-acp-peer.js', import.meta.
 const linux = {skip: process.platform !== 'linux', timeout: 15_000};
 
 for (const method of ['resume', 'load']) {
+  for (const origin of ['missing', 'local']) {
+    test(`R13 ACP ${method} ${origin} tracks replacement after failed setup and close`, linux, () =>
+      withOwnedRun('R13-acp-replacement-release', async cwd => {
+        const {read, start} = await fixture(cwd, 'r13-' + method, undefined, true, origin);
+        await using call = await start({controllerRestoreRequired: true});
+        const result = await call.running;
+        assert.equal(result.dispatchCertainty, 'not_sent');
+        assert.equal(result.outcome.diagnostics[0].code, 'PROVIDER_START_FAILED');
+        assert.equal(result.controllerRestoreResolved, true);
+        assert.equal(result.controllerRestoreUnresolved, undefined);
+        assert.deepEqual(JSON.parse(result.controllerRecoveryBinding), [cwd, 'B']);
+        assert.deepEqual((await read()).filter(row => ['resume', 'load', 'new', 'close', 'prompt'].includes(row.method))
+          .map(row => [row.method, row.sessionId]),
+        [[method, 'A'], ...(origin === 'local' ? [['close', 'A']] : []), ['new', 'B'], ['close', 'B']]);
+      }));
+  }
+}
+
+test('R13 ACP tracks first new session after failed setup and close', linux, () =>
+  withOwnedRun('R13-acp-first-release', async cwd => {
+    const {read, start} = await fixture(cwd, 'r13-resume', undefined, true, 'missing');
+    await using call = await start({controllerBinding: undefined});
+    const result = await call.running;
+    assert.equal(result.dispatchCertainty, 'not_sent');
+    assert.equal(result.outcome.diagnostics[0].code, 'PROVIDER_START_FAILED');
+    assert.deepEqual(JSON.parse(result.controllerRecoveryBinding), [cwd, 'B']);
+    assert.deepEqual((await read()).filter(row => ['new', 'close', 'prompt'].includes(row.method))
+      .map(row => [row.method, row.sessionId]), [['new', 'B'], ['close', 'B']]);
+  }));
+
+for (const method of ['resume', 'load']) {
+  for (const [variant, expected] of [['missing', 'B'], ['missing-b', 'C'], ['busy-b', null], ['no-method-b', null]]) {
+    test(`R13 ACP ${method} recovery ${variant} requires positive ownership`, linux, t =>
+      withOwnedRun('R13-acp-recovery', async cwd => {
+        const {read, start} = await fixture(cwd, 'r13-' + method, undefined, true, variant);
+        await using first = await start({controllerRestoreRequired:true});
+        const failed = await first.running;
+        await first.close();
+        assert.ok(failed.controllerRecoveryBinding);
+        await using next = await start({controllerBinding:failed.controllerRecoveryBinding, controllerRestoreRequired:true});
+        const result = await next.running;
+        await next.close();
+        const wire = (await read()).filter(row => ['resume', 'load', 'new', 'close', 'prompt'].includes(row.method));
+        t.diagnostic(JSON.stringify(wire));
+        assert.deepEqual(wire.filter(row => row.method === 'prompt').map(row => row.sessionId), expected ? [expected] : []);
+        assert.equal(result.dispatchCertainty, expected ? 'sent' : 'not_sent');
+        assert.equal(wire.filter(row => row.method === 'new').length, variant === 'missing-b' ? 2 : 1);
+        assert.equal(wire.filter(row => row.method === method && row.sessionId === 'A').length, 1);
+      }));
+  }
+}
+
+test('R13 ACP records confirmed replacement release after failed setup', linux, () =>
+  withOwnedRun('R13-acp-confirmed-release', async cwd => {
+    const {start} = await fixture(cwd, 'r13-resume', undefined, true, 'ack');
+    await using call = await start({controllerRestoreRequired:true});
+    const result = await call.running;
+    assert.equal(result.controllerRestoreResolved, true);
+    assert.equal(result.controllerSetupReleased, true);
+    assert.equal(result.controllerRecoveryBinding, undefined);
+  }));
+
+for (const method of ['resume', 'load']) {
+  test(`R13 ACP Stop during replacement setup retains recovery for ${method}`, linux, t =>
+    withOwnedRun('R13-acp-stop-recovery', async cwd => {
+      const {read, start} = await fixture(cwd, 'r13-' + method, undefined, true, 'stop-b');
+      await using first = await start({controllerRestoreRequired:true});
+      const deadline = performance.now() + 4000;
+      while (!(await read()).some(row => row.method === 'set' && row.sessionId === 'B')) {
+        assert.ok(performance.now() < deadline);
+        await delay(10);
+      }
+      first.controller.abort('user');
+      const stopped = await first.running;
+      await first.close();
+      assert.equal(stopped.dispatchCertainty, 'not_sent');
+      assert.equal(stopped.outcome.diagnostics[0].code, 'CANCELLED');
+      assert.equal(stopped.controllerRestoreResolved, true);
+      assert.ok(stopped.controllerRecoveryBinding);
+      await using next = await start({controllerBinding:stopped.controllerRecoveryBinding, controllerRestoreRequired:true});
+      assert.equal((await next.running).dispatchCertainty, 'sent');
+      await next.close();
+      const wire = (await read()).filter(row => ['resume', 'load', 'new', 'close', 'prompt'].includes(row.method));
+      t.diagnostic(JSON.stringify(wire));
+      assert.deepEqual(wire.filter(row => row.method === 'prompt').map(row => row.sessionId), ['B']);
+      assert.equal(wire.filter(row => row.method === 'new').length, 1);
+    }));
+}
+
+for (const method of ['resume', 'load']) {
   for (const close of ['refuse', 'ack']) {
     test(`R12 ACP ${method} records acquired A after model error and ${close} close`, linux, () =>
       withOwnedRun('R12-acp-setup-close', async cwd => {

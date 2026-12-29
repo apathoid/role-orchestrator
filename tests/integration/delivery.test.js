@@ -111,3 +111,31 @@ test('C15.1 committed execution facts are scoped, lazy and excluded from diagnos
   assert.ok(sink.every(item=>!JSON.stringify(item).includes('private model objective')));
   stream.close();
 });
+
+test('C36R13 rejected Stop releases the bounded activity prefix and gap to the original subscribers', async () => {
+  const stream = createActivityStream(), seen = [], late = [], other = [];
+  const scope = {operationId:'op', attemptId:'first', profileId:'fixture', providerId:'fixture'};
+  const report = stream.bind(scope, () => true);
+  const subscription = stream.subscribe(scope, item => seen.push(item));
+  const unrelated = stream.subscribe({...scope, operationId:'other'}, item => other.push(item));
+  const rejected = stream.hold(scope.operationId);
+  for (let index = 0; index < 200; index++) report({kind:'reasoning', payload:index});
+  await tick();
+  assert.deepEqual(seen, []);
+  const newer = stream.subscribe(scope, item => late.push(item));
+  rejected();
+  assert.equal(await subscription.finish(), 0);
+  assert.deepEqual(seen.slice(0, -1).map(item => item.payload), Array.from({length:127}, (_, index) => index));
+  assert.equal(seen.at(-1).kind, 'gap');
+  assert.equal(seen.at(-1).droppedCount, 73);
+  assert.deepEqual(late, []);
+  assert.deepEqual(other, []);
+  const accepted = stream.hold(scope.operationId);
+  report({kind:'reasoning', payload:'discarded'});
+  stream.discardHeld(scope.operationId);
+  accepted();
+  assert.equal(await newer.finish(), 0);
+  assert.deepEqual(late, []);
+  unrelated();
+  stream.close();
+});

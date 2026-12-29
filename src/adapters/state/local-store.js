@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { artifactRef, expiredArtifacts } from './artifact-retention.js';
 import { sameRecord } from '../../core/operation.js';
 import { decodeSnapshot, encodeSnapshot } from '../../core/snapshot.js';
-import { legacyAcpControllerRetirement } from '../acp/legacy-continuity.js';
+import { legacyAcpControllerEvidence } from '../acp/legacy-continuity.js';
 
 /** @import {ArtifactRetention, ArtifactRead, ArtifactStore, CommitResult, SnapshotUnavailableReason, StateListEntry, StateStore} from '../../core/ports.js' */
 /** @import {Operation} from '../../core/operation.js' */
@@ -63,7 +63,7 @@ function localSnapshots(root, io) {
     } catch (error) {
       throw new LocalStoreError('corrupt_snapshot', error);
     }
-    const parsed = decodeSnapshot(serialized, legacyAcpControllerRetirement);
+    const parsed = decodeSnapshot(serialized, legacyAcpControllerEvidence);
     if (parsed.kind !== 'accepted') {
       throw new LocalStoreError(parsed.kind === 'corrupt' ? 'corrupt_snapshot' : parsed.kind);
     }
@@ -368,6 +368,7 @@ export function createLocalStateStore(directory, io = fs, readOnly = false, defe
   }
 
   return {
+    legacyControllerEvidence: legacyAcpControllerEvidence,
     supportsUserPayloadCommit:true,
     maintain(retention){
       return serialize(async()=>{
@@ -460,7 +461,7 @@ export function createLocalStateStore(directory, io = fs, readOnly = false, defe
             return { kind: 'committed' };
           }
           if (next.revision !== (expectedRevision ?? -1) + 1) return unavailable;
-          const serialized=encodeSnapshot(next);
+          const serialized=encodeSnapshot(next, legacyAcpControllerEvidence);
           if(payloads.length){
             const names=new Set(await io.readdir(root));
             const expected=new Set([next.request,...next.events.flatMap(event=>event.kind==='operation.continued'?[event.input]:[])]

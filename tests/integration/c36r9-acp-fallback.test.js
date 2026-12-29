@@ -355,3 +355,48 @@ test('R9 SDK Controller fallback transfers B after Stop and Store reopen with on
         await reopened.close();
       }
     }));
+
+for (const method of ['resume', 'load']) {
+  test(`C36R13 ${method} recovers B after refused setup and close across Store restarts`,
+    {skip: process.platform !== 'linux', timeout: 15_000}, t =>
+      withOwnedRun('c36r13-sdk-restart', async cwd => {
+        const trace = join(cwd, 'wire.jsonl');
+        const directory = join(cwd, 'state');
+        await writeFile(trace, '');
+        let operationId;
+        async function turn(requestId, variant) {
+          const store = createOperationStateStore(directory);
+          await store.open();
+          const provider = createAcpProvider({providerId:'fixture', configuration:{controllerIntent:'text', launch:{
+            command:process.execPath, args:[peer, trace, 'r13-' + method, variant],
+          }}});
+          const {api} = setup({store, profile, provider, idPrefix:requestId + '-', maxInvocations:5});
+          try {
+            const submission = operationId ? await api.resume(operationId, {requestId, text:'Authorized ' + requestId})
+              : await api.submit(request({workspaceContext:{cwd}}));
+            const state = await submission.completion;
+            operationId = state.operationId;
+            return state;
+          } finally {
+            await api.close();
+            await store.close();
+          }
+        }
+
+        assert.equal((await turn('first', 'missing')).assessment?.answer, 'completed A');
+        const failed = await turn('failed', 'missing');
+        assert.equal(failed.waiting?.reason.code, 'PROVIDER_START_FAILED');
+        assert.equal(failed.attempts.at(-1).dispatchCertainty, 'not_sent');
+        const blocked = await turn('blocked', 'busy-b');
+        const recovered = await turn('recover', 'missing');
+        const wire = (await readFile(trace, 'utf8')).trim().split('\n').map(JSON.parse);
+        const lifecycle = wire.filter(row => [method, 'new', 'prompt'].includes(row.method))
+          .map(row => [row.method, row.sessionId]);
+        t.diagnostic(JSON.stringify(lifecycle));
+        assert.equal(blocked.waiting?.reason.code, 'CONTROLLER_RESTORE_UNCONFIRMED');
+        assert.equal(blocked.attempts.at(-1).dispatchCertainty, 'not_sent');
+        assert.equal(recovered.assessment?.answer, 'completed B');
+        assert.deepEqual(lifecycle, [['new', 'A'], ['prompt', 'A'], [method, 'A'], ['new', 'B'],
+          [method, 'B'], [method, 'B'], ['prompt', 'B']]);
+      }));
+}

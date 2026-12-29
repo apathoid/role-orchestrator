@@ -147,6 +147,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     let sessionRequestStarted = false;
     let priorRestoreResolved = false;
     let priorRestoreAcquired = false;
+    let acquiredSession;
+    let acquiredReleaseConfirmed = false;
     function preserveUntouchedBinding() {
       if (previousSession && previousBinding && !sessionRequestStarted && !restoreRequired &&
           invocation.userStopped?.() && dispatchRefusal() === 'CANCELLED') {
@@ -1021,6 +1023,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
               }
               session = {...restored,sessionId:restore};
               sessionId = restore;
+              acquiredSession = restore;
               priorRestoreAcquired = true;
               restoredBy = method;
               resumable = true;
@@ -1071,6 +1074,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           if (failure) {
             if (!failure.replace || !restoredBy || !restore) return failure.result;
             const detached = await abandon();
+            if (detached) acquiredReleaseConfirmed = true;
             continuity(restoredBy, 'restored_configuration_unavailable',
               detached === 'missing' ? 'session_inactive' : detached ? 'close_confirmed' : 'close_unconfirmed', failure.cause);
             if (!detached) {
@@ -1096,8 +1100,13 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           sessionRequestStarted = true;
           const created = await agent.request(a.session.new, sessionInput(), setup);
           const id = created?.sessionId;
-          if (typeof id !== 'string' || !id.trim() || id === excludedSession) return resultFor(invocation, 'PROTOCOL_ERROR');
+          if (typeof id !== 'string' || !id.trim() || id === excludedSession ||
+              (invocation.kind === 'controller' && Buffer.byteLength(JSON.stringify([cwd, id])) > 4096)) {
+            return resultFor(invocation, 'PROTOCOL_ERROR');
+          }
           sessionId = id;
+          acquiredSession = id;
+          acquiredReleaseConfirmed = false;
           session = created;
           resumable = restorationMethods.some(method => !unavailableMethods.has(method));
           const failure = await confirmConfiguration(created);
@@ -1251,6 +1260,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         if (sessionId) {
           const closeResult = await closeNative(sessionId);
           closeConfirmed = closeResult === 'closed';
+          if (closeResult) acquiredReleaseConfirmed = true;
           if (priorRestoreAcquired && sessionId === previousSession && closeResult) priorRestoreResolved = true;
         }
       }
@@ -1294,7 +1304,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         errorRef = publish({ ref: 'acp-error', sourceId: invocation.attemptId,
           kind: error instanceof RequestError && !connection?.signal.aborted ? 'provider_report' : 'host_transport',
           completeness: text.length > maxErrorBytes ? 'truncated' : 'complete',
-          value: { message: text.subarray(0, maxErrorBytes).toString('utf8'), code: error instanceof RequestError ? error.code : null } });
+          value: { message: text.subarray(0, maxErrorBytes).toString('utf8'), code: error instanceof RequestError ? error.code : null,
+            ...(!acquiredSession && (previousSession || replacement) && error instanceof RequestError &&
+              error.code === -32000 && {phase:'before_acquisition'}) } });
       }
       const code = refusal ?? (signal.aborted || (error instanceof RequestError && error.code === -32800) ? 'CANCELLED' :
         !sent && error instanceof RequestError && error.code === -32000 ? 'PERMISSION_DENIED' :
@@ -1367,15 +1379,24 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     }
     const completed = !signal.aborted && result.dispatchCertainty === 'sent' && result.outcome.terminal === 'completed';
     const stopped = invocation.userStopped?.() && dispatchRefusal() === 'CANCELLED' && (promptEnded || !sent);
+    let bindingSaved = false;
     if (resumable && closeConfirmed && processResult && !cleanupCode && sessionId && (completed || stopped)) {
       const binding = JSON.stringify([cwd, sessionId]);
-      if (Buffer.byteLength(binding) <= 4096) saveBinding(binding);
+      if (Buffer.byteLength(binding) <= 4096) { saveBinding(binding); bindingSaved = true; }
     }
     if (processResult && !cleanupCode) preserveUntouchedBinding();
     for (const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stderrRef || errorRef || processRef || cleanupRef;
     result.outcome.outputRefs = refs;
     if (priorRestoreResolved && result.dispatchCertainty === 'not_sent') result.controllerRestoreResolved = true;
     if (priorRestoreAcquired && !priorRestoreResolved && result.dispatchCertainty === 'not_sent') result.controllerRestoreUnresolved = true;
+    if (invocation.kind === 'controller' && result.dispatchCertainty === 'not_sent' && acquiredSession) {
+      if (acquiredReleaseConfirmed) {
+        if (!bindingSaved) result.controllerSetupReleased = true;
+      } else if (acquiredSession !== previousSession) {
+        const binding = JSON.stringify([cwd, acquiredSession]);
+        if (Buffer.byteLength(binding) <= 4096) result.controllerRecoveryBinding = binding;
+      }
+    }
     return result;
   }
 }

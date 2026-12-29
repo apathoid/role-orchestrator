@@ -43,7 +43,7 @@ for (const [name, blocked] of [
     }});
     try {
       const loaded = await store.load(raw.operationId);
-      const release = releasedController(loaded.events, loaded.attempts, route);
+      const release = releasedController(loaded.events, loaded.attempts, route, store.legacyControllerEvidence);
       assert.equal(release?.restoreRequired === true, blocked);
       assert.equal(release !== undefined, blocked);
       const result = await (await f.api.resume(raw.operationId, {requestId:'input-r12', text:'test'})).completion;
@@ -51,7 +51,7 @@ for (const [name, blocked] of [
       assert.deepEqual(calls, [[blocked, blocked]]);
       const reloaded = await store.load(raw.operationId);
       assert.equal(reloaded.status, 'finished');
-      assert.equal(releasedController(reloaded.events, reloaded.attempts, route), undefined);
+      assert.equal(releasedController(reloaded.events, reloaded.attempts, route, store.legacyControllerEvidence), undefined);
     } finally { await f.api.close(); await store.close(); }
   }));
 }
@@ -77,7 +77,7 @@ test('C36R12-T18 unavailable or uncorrelated legacy evidence cannot release the 
     const decoded = decodeSnapshot(JSON.stringify(snapshot), legacyAcpControllerRetirement);
     if (decoded.kind === 'corrupt') continue;
     assert.equal(decoded.kind, 'accepted');
-    assert.ok(controllerContinuation(decoded.value.events, decoded.value.attempts, ledger.route));
+    assert.ok(controllerContinuation(decoded.value.events, decoded.value.attempts, ledger.route, legacyAcpControllerRetirement));
   }
 });
 
@@ -138,5 +138,5 @@ test('C36R12-T18 initialization and failed replacement are indistinguishable wit
   const state = decodeSnapshot(JSON.stringify(afterRetirement), legacyAcpControllerRetirement);
   assert.equal(state.kind, 'accepted');
   const route = state.value.attempts.at(-1).route;
-  assert.equal(controllerContinuation(state.value.events, state.value.attempts, route).restoreRequired, true);
+  assert.equal(controllerContinuation(state.value.events, state.value.attempts, route, legacyAcpControllerRetirement).restoreRequired, true);
 });

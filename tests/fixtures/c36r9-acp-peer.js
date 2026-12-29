@@ -11,7 +11,7 @@ const record = (method, fields = {}) => appendFile(trace, JSON.stringify({method
 const hasOwner = ['owner-resume', 'owner-load'].includes(scenario);
 const lostReplacement = ['lost-replacement', 'lost-replacement-no-method'].includes(busyVariant);
 const contended = hasOwner || scenario === 'store-busy';
-const loadOnly = ['only-load', 'hold-load', 'hold-effort-load', 'old-effort-load', 'owner-load', 'r12-load'].includes(scenario);
+const loadOnly = ['only-load', 'hold-load', 'hold-effort-load', 'old-effort-load', 'owner-load', 'r12-load', 'r13-load'].includes(scenario);
 const closeCases = ['hold-close', 'close-refused', 'close-missing', 'close-resource', 'close-wrong-session',
   'close-unscoped', 'close-disconnect', 'close-mixed'];
 const settingsCases = ['settings', 'reroute-approval', 'old-approval', 'old-collaboration', 'reject-approval'];
@@ -26,7 +26,7 @@ let abandonedSession;
 const choices = values => values.map(value => ({name: value, value}));
 function options() {
   return [{id: 'selection', name: 'Model', category: 'model', type: 'select',
-    currentValue: model, options: choices((scenario === 'old-model' || closeCases.includes(scenario) || (scenario.startsWith('r12-') && busyVariant === 'local')) && sessionId === 'A'
+    currentValue: model, options: choices((scenario === 'old-model' || closeCases.includes(scenario) || (scenario.startsWith('r12-') && busyVariant === 'local') || (scenario.startsWith('r13-') && busyVariant === 'local')) && sessionId === 'A'
       ? ['first'] : ['first', 'second'])},
   ...scenario === 'no-effort' || (['old-effort', 'old-effort-load'].includes(scenario) && restored && sessionId === 'A') ? [] :
     [{id: 'effort', name: 'Effort', category: 'thought_level', type: 'select',
@@ -77,14 +77,15 @@ agent()
     }
     await record('initialize');
     const initializations = (await seen()).filter(row => row.method === 'initialize').length;
-    const dropsMethod = (busyVariant === 'method-absent' && initializations === 3) ||
+    const dropsMethod = (scenario.startsWith('r13-') && busyVariant === 'no-method-b' && initializations > 1) ||
+      (busyVariant === 'method-absent' && initializations === 3) ||
       (busyVariant === 'lost-replacement-no-method' && initializations >= 4);
     if (settingsCases.includes(scenario)) {
       assert.deepEqual(params.clientCapabilities.session?.configOptions?.boolean, {});
     }
     return {protocolVersion: 1, agentCapabilities: {
       promptCapabilities: {image: true, audio: true, embeddedContext: true},
-      loadSession: loadOnly || ['unavailable-load', 'regained-resume'].includes(scenario),
+      loadSession: (loadOnly && !dropsMethod) || ['unavailable-load', 'regained-resume'].includes(scenario),
       sessionCapabilities: {
         ...(!loadOnly && !dropsMethod && !['none', 'no-close'].includes(scenario) && {resume: {}}),
         ...scenario !== 'no-close' && {close: {}},
@@ -94,7 +95,7 @@ agent()
   })
   .onRequest(native.session.new, async ({params}) => {
     const starts = (await seen()).filter(row => row.method === 'new').length;
-    sessionId = starts === 0 ? 'A' : lostReplacement && starts > 1 ? 'C' : 'B';
+    sessionId = starts === 0 ? 'A' : (lostReplacement || scenario.startsWith('r13-')) && starts > 1 ? 'C' : 'B';
     sessionInput(params);
     await record('new', {sessionId});
     if (lostReplacement && starts === 1) process.exit(3);
@@ -116,6 +117,9 @@ agent()
     restored = true;
     sessionInput(params);
     await record('resume', {sessionId: id});
+    if (scenario.startsWith('r13-') && id === 'A' && busyVariant !== 'local') throw RequestError.sessionNotFound(id);
+    if (scenario.startsWith('r13-') && id === 'B' && busyVariant === 'missing-b') throw RequestError.sessionNotFound(id);
+    if (scenario.startsWith('r13-') && id === 'B' && busyVariant === 'busy-b') throw new RequestError(-32145, 'busy');
     await rejectBusy(id);
     if (scenario === 'hold-resume') return new Promise(() => {});
     if (scenario === 'disconnect-resume') process.exit(3);
@@ -154,6 +158,9 @@ agent()
     restored = true;
     sessionInput(params);
     await record('load', {sessionId});
+    if (scenario.startsWith('r13-') && sessionId === 'A' && busyVariant !== 'local') throw RequestError.sessionNotFound(sessionId);
+    if (scenario.startsWith('r13-') && sessionId === 'B' && busyVariant === 'missing-b') throw RequestError.sessionNotFound(sessionId);
+    if (scenario.startsWith('r13-') && sessionId === 'B' && busyVariant === 'busy-b') throw new RequestError(-32145, 'busy');
     await client.notify(host.session.update, {sessionId, update: tool('same-id', 'historical tool')});
     const permission = await client.request(host.session.requestPermission, {sessionId,
       toolCall: {toolCallId: 'same-id'}, options: [{optionId: 'yes', name: 'Allow', kind: 'allow_once'}]});
@@ -165,6 +172,8 @@ agent()
   })
   .onRequest(native.session.setConfigOption, async ({params}) => {
     await record('set', {sessionId, configId: params.configId, value: params.value});
+    if (scenario.startsWith('r13-') && sessionId === 'B' && !restored && busyVariant === 'stop-b') return new Promise(() => {});
+    if (scenario.startsWith('r13-') && sessionId === 'B' && !restored) throw new RequestError(-32603, 'model setup failed');
     if (['hold-model', 'hold-new-setting', 'close-missing-stop'].includes(scenario) ||
         (scenario === 'hold-effort-load' && params.configId === 'effort') ||
         (scenario === 'store-stop-setting' && restored && (await seen()).filter(row => row.method === 'resume').length === 1)) {
@@ -192,6 +201,7 @@ agent()
   })
   .onRequest(native.session.close, async ({params}) => {
     await record('close', {sessionId: params.sessionId});
+    if (scenario.startsWith('r13-') && params.sessionId === 'B' && !restored && busyVariant !== 'ack') throw new RequestError(-32603, 'close refused');
     if (scenario.startsWith('r12-')) {
       if (['refuse', 'local', 'auth', 'cancel'].includes(busyVariant)) throw new RequestError(-32603, 'close refused');
       if (busyVariant === 'missing') throw RequestError.sessionNotFound(params.sessionId);
@@ -239,7 +249,7 @@ agent()
       assert.equal(livePermission.outcome.outcome, 'selected');
     }
     await client.notify(host.session.update, {sessionId, update: tool('same-id', 'current tool')});
-    const text = ['store-switch', 'store-stop-setting', 'old-effort', 'cli-switch'].includes(scenario) || contended
+    const text = ['store-switch', 'store-stop-setting', 'old-effort', 'cli-switch'].includes(scenario) || contended || scenario.startsWith('r13-')
       ? JSON.stringify({finalAssessment: {overall: 'complete', answer: 'completed ' + sessionId}})
       : 'current turn';
     await client.notify(host.session.update, {sessionId, update: {sessionUpdate: 'agent_message_chunk',
