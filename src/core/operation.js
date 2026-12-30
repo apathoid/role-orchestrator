@@ -1,4 +1,5 @@
 import { admitFindings, admitPublication, contextIdentityConflict, evidenceRefs, recordObservationRefs, registerContextIdentity, someContextIdentity, someUserContextIdentity } from './finding.js';
+import { isClosedLocalProcess } from './observation.js';
 
 /** @import {Assessment, CancellationSource, Decision, Outcome, ReasonCode, Request} from './contracts.js' */
 /** @import {DiagnosticEvent} from './diagnostics.js' */
@@ -438,7 +439,10 @@ function repeatsControllerSetup(initial, event, readEvidence) {
     }
     if (!body || body.source !== 'host_observed' || body.provenance?.kind !== 'host_transport' ||
         body.provenance.sourceId !== event.outcome.attemptId || pointer.source !== 'host_observed' ||
-        readEvidence?.(event, pointer, body) !== 'process_finality') return false;
+        (pointer.providerRef !== undefined && pointer.providerRef !== body.providerRef) ||
+        pointer.kind !== (body.provenance.exit?.kind === 'agent_exit' ? 'agent_exit' : 'output') ||
+        !(body.provenance.processFinality && isClosedLocalProcess(body) ||
+          readEvidence?.(event, pointer, body) === 'process_finality')) return false;
     processFinality = true;
     bodies.delete(pointer.ref);
   }

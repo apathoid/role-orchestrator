@@ -1,5 +1,5 @@
 import { providerEvidenceRef } from '../../application/evidence-identity.js';
-import { constants } from 'node:os';
+import { isClosedLocalProcess } from '../../core/observation.js';
 
 /** @import {LegacyControllerEvidenceReader} from '../../core/operation.js' */
 /** @import {Outcome} from '../../core/contracts.js' */
@@ -11,22 +11,8 @@ import { constants } from 'node:os';
  * @param {Outcome['outputRefs'][number]} pointer @param {Observation} body */
 function confirmsLocalProcessFinality(event, pointer, body) {
   const providerRef = 'acp-process';
-  if (body.providerRef !== providerRef || body.ref !== providerEvidenceRef(event.operationId, event.outcome.attemptId, providerRef) ||
-      pointer.ref !== body.ref || (pointer.providerRef !== undefined && pointer.providerRef !== providerRef) ||
-      body.completeness !== 'complete' || body.captureState || body.artifact || body.summary || body.reportedContext || body.native) return false;
-  const value = body.value;
-  if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      !('reason' in value) || !['exited', 'cancelled'].some(reason => value.reason === reason) ||
-      !('cancelRequested' in value) || value.cancelRequested !== true ||
-      !('errors' in value) || !value.errors || typeof value.errors !== 'object' || Array.isArray(value.errors) ||
-      Object.entries(value.errors).some(([key, code]) => !['stdin', 'stdout', 'stderr'].includes(key) || typeof code !== 'string') ||
-      !('exitCode' in value) || !('signal' in value) || Object.keys(value).length !== ('teardown' in value ? 6 : 5) ||
-      ('teardown' in value && value.teardown !== 'after_exchange' && value.teardown !== 'cancellation_deadline')) return false;
-  return value.exitCode === null
-    ? pointer.kind === 'output' && !body.provenance?.exit && typeof value.signal === 'string' &&
-      Object.hasOwn(constants.signals, value.signal)
-    : pointer.kind === 'agent_exit' && value.signal === null && Number.isSafeInteger(value.exitCode) &&
-      body.provenance?.exit?.kind === 'agent_exit' && body.provenance.exit.code === value.exitCode;
+  return body.providerRef === providerRef && pointer.ref === body.ref &&
+    body.ref === providerEvidenceRef(event.operationId, event.outcome.attemptId, providerRef) && isClosedLocalProcess(body);
 }
 
 /** Interpret the structured evidence earlier ACP writers actually saved.

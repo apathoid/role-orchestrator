@@ -13,6 +13,7 @@ const captureState = optional(oneOf('evicted', 'never_captured'));
 const source = oneOf('user', 'host_observed', 'provider_reported', 'model_claim');
 const sourceKind = oneOf('user', 'model', 'provider_tool', 'provider_report', 'host_transport');
 const exit = record({ kind: oneOf('agent_exit', 'tool_exit'), code: exitCode });
+const processFinality = optional((value, path) => value === true ? /** @type {const} */ (true) : invalid(path, 'true'));
 
 /** @type {Record<ReturnType<typeof sourceKind>, ReturnType<typeof source>>} */
 const sources = {
@@ -21,7 +22,7 @@ const sources = {
 };
 
 const provenance = record({
-  kind: sourceKind, sourceId: id, receivedAt: measurement, exit: optional(exit),
+  kind: sourceKind, sourceId: id, receivedAt: measurement, exit: optional(exit), processFinality,
 });
 const artifactFields = record({ ref: id, size: count, originalSize: count, truncated: (input, path) => typeof input === 'boolean' ? input : invalid(path, 'a boolean') });
 /** @type {import('./decode.js').Decoder<ArtifactReference>} */
@@ -143,7 +144,7 @@ const itemFields = record({
 
 /** @typedef {{ref: string, size: number, originalSize: number, truncated: boolean}} ArtifactReference
  * @typedef {{kind: 'user' | 'model' | 'provider_tool' | 'provider_report' | 'host_transport',
- *   sourceId: string, receivedAt?: number, exit?: {kind: 'agent_exit' | 'tool_exit', code: number}}} Provenance
+ *   sourceId: string, receivedAt?: number, exit?: {kind: 'agent_exit' | 'tool_exit', code: number}, processFinality?: true}} Provenance
  * @typedef {{ref: string, source: ReturnType<typeof source>, completeness: ReturnType<typeof completeness>,
  *   captureState?: ReturnType<typeof captureState>, value?: unknown, provenance?: Provenance, providerRef?: string, artifact?: ArtifactReference, summary?: ReturnType<typeof summary>,
  *   reportedContext?: ReturnType<typeof reportedContext>, native?: NativeMetadata}} Observation
@@ -152,9 +153,10 @@ const itemFields = record({
  *   outputKind?: Outcome['outputRefs'][number]['kind'], omittedMetadataFields?: string[],
  *   resultAttribution?: {actionId: string, profileId?: string, reports: readonly {eventId: string, terminal: Outcome['terminal'], effect: Outcome['effect'], dispatchCertainty: import('./operation.js').DispatchCertainty, late?: true}[], reportsTotal?: number}}} ContextItem
  * @typedef {{ref: string, sourceId: string, completeness: Observation['completeness'], captureState?: Observation['captureState'], value?: unknown, reportedContext?: Observation['reportedContext'], native?: Omit<NativeMetadata, 'omittedFields'>} & (
- *   {kind: 'agent_exit', exitCode: number} |
+ *   {kind: 'agent_exit', exitCode: number, processFinality?: true} |
  *   {kind: 'provider_tool', exitCode?: number} |
- *   {kind: 'model' | 'provider_report' | 'host_transport'}
+ *   {kind: 'host_transport', processFinality?: true} |
+ *   {kind: 'model' | 'provider_report'}
  * )} AdapterObservation
  * @typedef {AdapterObservation | Omit<Observation, 'provenance' | 'providerRef' | 'artifact' | 'summary' | 'native'> | ReturnType<typeof summaryReport>} ProviderObservation
  */
@@ -171,6 +173,7 @@ export const contextItem = (input, path) => {
   if (origin?.exit && origin.kind !== (origin.exit.kind === 'agent_exit' ? 'host_transport' : 'provider_tool')) {
     invalid(path + '.provenance.exit.kind', 'an exit scoped to the observed process or reported tool');
   }
+  if (origin?.processFinality && !isClosedLocalProcess(value)) invalid(path + '.provenance.processFinality', 'a scoped local process close');
   if (value.artifact && (value.value !== undefined || value.summary ||
       value.completeness !== (value.artifact.truncated ? 'truncated' : 'complete'))) {
     invalid(path + '.artifact', 'a standalone artifact with consistent completeness');
@@ -204,7 +207,7 @@ export function observation(item, origin) {
 
 const adapterFields = { ref: id, sourceId: id, completeness, captureState, value: optional(jsonValue), reportedContext, native: adapterNative };
 const adapterObservation = record({
-  ...adapterFields, kind: oneOf('agent_exit', 'provider_tool', 'model', 'provider_report', 'host_transport'), exitCode: optional(exitCode),
+  ...adapterFields, kind: oneOf('agent_exit', 'provider_tool', 'model', 'provider_report', 'host_transport'), exitCode: optional(exitCode), processFinality,
 });
 const legacyObservation = record({ ref: id, source, completeness, value: optional(jsonValue), reportedContext });
 
@@ -213,19 +216,23 @@ export function receiveProviderObservation(input, receivedAt) {
   if (input && Object.hasOwn(input, 'kind')) {
     const parsed = decode(adapterObservation, input);
     if (parsed.kind === 'rejected') return undefined;
-    const { kind, sourceId, exitCode, reportedContext, native, captureState: capture, ...fields } = parsed.value;
+    const { kind, sourceId, exitCode, processFinality, reportedContext, native, captureState: capture, ...fields } = parsed.value;
     const item = { ...fields, ...(capture && {captureState:capture}), ...(reportedContext && { reportedContext }),
       ...(native && (kind === 'provider_tool' || kind === 'provider_report') && { native }) };
+    if (processFinality && (kind !== 'host_transport' && kind !== 'agent_exit' ||
+        !isClosedLocalProcess(observation(item, {kind:'host_transport', sourceId,
+          ...(exitCode !== undefined && {exit:{kind:'agent_exit', code:exitCode}})})))) return undefined;
+    const finality = processFinality ? {processFinality} : {};
     if (kind === 'agent_exit') {
       return exitCode === undefined ? undefined : observation(item, {
-        kind: 'host_transport', sourceId, receivedAt, exit: { kind: 'agent_exit', code: exitCode },
+        kind: 'host_transport', sourceId, receivedAt, exit: { kind: 'agent_exit', code: exitCode }, ...finality,
       });
     }
     if (exitCode !== undefined && kind !== 'provider_tool') return undefined;
     if (capture && (kind !== 'provider_tool' || capture === 'evicted' ||
         fields.completeness !== 'unavailable' || fields.value !== undefined)) return undefined;
     return observation(item, {
-      kind, sourceId, receivedAt,
+      kind, sourceId, receivedAt, ...finality,
       ...(exitCode === undefined ? {} : { exit: { kind: 'tool_exit', code: exitCode } }),
     });
   }
@@ -235,6 +242,24 @@ export function receiveProviderObservation(input, receivedAt) {
   const item = reportedContext ? { ...fields, reportedContext } : fields;
   // An opaque legacy payload supplies no verified process or tool identity.
   return observation(item, { kind: source === 'model_claim' ? 'model' : 'provider_report', sourceId: item.ref, receivedAt });
+}
+
+/** @param {Observation} body */
+export function isClosedLocalProcess(body) {
+  if (body.source !== 'host_observed' || body.provenance?.kind !== 'host_transport' ||
+      body.completeness !== 'complete' || body.captureState || body.artifact || body.summary || body.reportedContext || body.native) return false;
+  const value = body.value;
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      !('reason' in value) || !['exited', 'cancelled'].some(reason => value.reason === reason) ||
+      !('cancelRequested' in value) || value.cancelRequested !== true ||
+      !('errors' in value) || !value.errors || typeof value.errors !== 'object' || Array.isArray(value.errors) ||
+      Object.entries(value.errors).some(([key, code]) => !['stdin', 'stdout', 'stderr'].includes(key) || typeof code !== 'string') ||
+      !('exitCode' in value) || !('signal' in value) || Object.keys(value).length !== ('teardown' in value ? 6 : 5) ||
+      ('teardown' in value && value.teardown !== 'after_exchange' && value.teardown !== 'cancellation_deadline')) return false;
+  return value.exitCode === null
+    ? !body.provenance.exit && typeof value.signal === 'string' && /^SIG[A-Z0-9]+$/u.test(value.signal)
+    : value.signal === null && Number.isSafeInteger(value.exitCode) &&
+      body.provenance.exit?.kind === 'agent_exit' && body.provenance.exit.code === value.exitCode;
 }
 
 /** @param {Outcome} outcome @param {readonly Observation[]} observations @returns {Outcome} */

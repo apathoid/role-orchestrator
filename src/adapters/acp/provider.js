@@ -1385,6 +1385,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const processRef = processResult && publish({ ref: replaceAfterCleanup ? 'acp-process-before-fallback' : 'acp-process',
       sourceId: invocation.attemptId, completeness: 'complete',
       ...(processResult.exitCode === null ? { kind: 'host_transport' } : { kind: 'agent_exit', exitCode: processResult.exitCode }),
+      ...(signal.aborted && !replaceAfterCleanup && !sent && processResult.started && !cleanupCode &&
+        !processResult.errors.cleanup && (processResult.exitCode !== null || processResult.signal !== null) &&
+        (processResult.reason === 'exited' || processResult.reason === 'cancelled') ? {processFinality: /** @type {const} */ (true)} : {}),
       value: { reason: processResult.reason, exitCode: processResult.exitCode, signal: processResult.signal,
         errors: processResult.errors, cancelRequested: signal.aborted, ...(teardown === undefined ? {} : { teardown }) } });
     if (replaceAfterCleanup && processResult && !cleanupCode) {

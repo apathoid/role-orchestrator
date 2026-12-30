@@ -455,6 +455,8 @@ for (const method of ['resume', 'load']) {
             restoreRequired:true, recoveryOnly:true};
           assert.deepEqual(read(receipts.slice(0, lateIndex)), recovery);
           assert.deepEqual(read(receipts), recovery);
+          assert.deepEqual(controllerContinuation(receipts, stopped.attempts, route), recovery);
+          assert.equal(decodeSnapshot(JSON.stringify(stopped)).kind, 'accepted');
           const snapshot = decodeSnapshot(JSON.stringify(stopped), legacyAcpControllerEvidence);
           assert.equal(snapshot.kind, 'accepted');
           assert.deepEqual(read(snapshot.value.events), recovery);
