@@ -21,9 +21,14 @@ const sources = {
   provider_report: 'provider_reported', host_transport: 'host_observed',
 };
 
-const provenance = record({
+const provenanceFields = record({
   kind: sourceKind, sourceId: id, receivedAt: measurement, exit: optional(exit), processFinality,
 });
+/** @type {import('./decode.js').Decoder<Provenance>} */
+const provenance = (input, path) => {
+  const { processFinality, ...fields } = provenanceFields(input, path);
+  return processFinality ? { ...fields, processFinality } : fields;
+};
 const artifactFields = record({ ref: id, size: count, originalSize: count, truncated: (input, path) => typeof input === 'boolean' ? input : invalid(path, 'a boolean') });
 /** @type {import('./decode.js').Decoder<ArtifactReference>} */
 const artifact = (input, path) => {
