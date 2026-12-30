@@ -1011,12 +1011,23 @@ agent()
       const get=async nativeToolCallId=>(await call('evidence_list',{query:{nativeToolCallId}})).items[0];
       const fetchEvidence=ref=>call('evidence_fetch',{ref,representation:'value'});
       if (scenario === 'c36r2-protected-window') {
+        // An ACP response confirms that the client handled the preceding
+        // notifications. MCP reads use a separate connection and can overtake
+        // those notifications, even after notify() has written them.
+        const drainUpdates = async () => {
+          const reply = await client.request(c.session.requestPermission,{sessionId,
+            toolCall:{toolCallId:'capture-barrier'},
+            options:[{optionId:'deny',name:'Deny',kind:'reject_once'}]});
+          assert.deepEqual(reply,{outcome:{outcome:'cancelled'}});
+        };
         try {
           await send('protected',500000);
+          await drainUpdates();
           const anchor = await get('protected');
           const finding = {findingId:'protected-window',subject:'Capture',claim:'Protected body',supports:[anchor.ref]};
           assert.equal((await call('publish_findings',{findings:[finding]})).kind,'committed');
           for (let index=1; index<400; index++) await send('small-'+index,10);
+          await drainUpdates();
           const before = new Map();
           for (let index=1; index<400; index++) {
             const item = await get('small-'+index);
@@ -1024,6 +1035,7 @@ agent()
           }
           assert.ok(before.size>250);
           for (let index=0; index<340; index++) await send('cannot-fit-'+index,400000);
+          await drainUpdates();
           for (const [ref,value] of before) {
             assert.equal(value.kind,'value');
             assert.deepEqual(await fetchEvidence(ref),value);
