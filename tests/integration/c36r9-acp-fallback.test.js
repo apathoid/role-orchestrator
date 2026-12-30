@@ -467,11 +467,20 @@ for (const method of ['resume', 'load']) {
             receipt => receipt.outcome.outputRefs.push(receipt.outcome.outputRefs.at(-1)),
             receipt => receipt.observations.find(item => item.providerRef === 'acp-process').value.cancelRequested = false,
             receipt => receipt.observations.find(item => item.providerRef === 'acp-process').provenance.sourceId = 'foreign',
+            receipt => receipt.observations.find(item => item.providerRef === 'acp-process').providerRef = 'other',
+            receipt => {
+              const body = receipt.observations.find(item => item.providerRef === 'acp-process');
+              receipt.outcome.outputRefs.find(item => item.ref === body.ref).providerRef = body.providerRef = 'other';
+            },
           ]) {
             const contradictory = structuredClone(late);
             corrupt(contradictory);
             assert.equal(read([...receipts.slice(0, lateIndex), contradictory, late])?.blocked, true);
           }
+          const wrongAlias = structuredClone(late);
+          wrongAlias.observations.find(item => item.providerRef === 'acp-process').providerRef = 'other';
+          assert.equal(controllerContinuation([...receipts.slice(0, lateIndex), wrongAlias],
+            stopped.attempts, route)?.blocked, true);
           const recovered = await turn('recovered', target === 'A' ? 'recover-a' : 'missing');
           assert.equal(recovered.assessment?.answer, 'completed ' + target);
           const following = await turn('following', target === 'A' ? 'recover-a' : 'missing');

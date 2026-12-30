@@ -5,7 +5,8 @@
 - Implementation baseline `f68cdfb91e0fb6f9f3e14b39ded8828b8881cb3f` on `feature/native-controller-continuity`. The archive checksum and the pinned R10–R13 checkouts were verified. Local verification uses Node.js 24.21.0, Nix 2.35.6 and ACP SDK 2.12.1.
 - Late pre-prompt Stop receipts now preserve an eligible recovery probe when the appended local process record and any previously recorded restore diagnostic are correlated. Unconfirmed historical setup contracts preserve the restriction under the compatible route. Setup release and predecessor retirement are independent. Activity holds share each subscriber's live delivery budget.
 - The integrated upgrade and guard fixtures passed 22/22 and 12/12. Four actual-SDK Store-restart cases covered both first acquisition and replacement through each restore method. The historical setter series passed 36/36. The strictly new-only route remains fenced while release is unconfirmed. The archive checks that expect fresh dispatch on that route are preserved as evidence.
-- Exact-SHA independent review, distribution, CI results and native scope are recorded in the delivery report. Original C36 closure remains a separate evaluation. See the [R14 acceptance entries](../../tests/ACCEPTANCE_MATRIX.md#c36-r14-verification).
+- Independent review of `6e84a3db2e568d351ea7b2bc6cc5e7cb549e7f74` found a replay alias inconsistency and a stuck path after an explicit authentication rejection from `session/new`. The follow-up associates the process proof with its registered alias and retains a fence if a new-session internal error or RPC cancellation leaves the target unknown. It preserves a later authorized input after authentication refusal.
+- Distribution, CI results and native scope are recorded per SHA in the delivery report. Original C36 closure remains a separate evaluation. See the [R14 acceptance entries](../../tests/ACCEPTANCE_MATRIX.md#c36-r14-verification).
 
 ## C36-R13 engineering verification
 

@@ -58,10 +58,13 @@ export function bindAssessmentEvidence(value, resolve) {
  */
 export function bindOutcomeEvidence(operationId, outcome, items) {
   const resolve = evidenceAliases(items);
-  const known = new Set(items.map(item => item.ref));
+  const known = new Map(items.map(item => [item.ref, item]));
   const outputRefs = outcome.outputRefs.map(output => {
     const ref = resolve(output.ref);
-    if (known.has(ref) && ref === output.ref) return { ...output, providerRef: undefined };
+    if (known.has(ref) && ref === output.ref) {
+      const body = known.get(ref);
+      return { ...output, providerRef: body?.provenance?.processFinality ? body.providerRef : undefined };
+    }
     return {
       ...output, providerRef: output.ref,
       ref: known.has(ref) ? ref : providerEvidenceRef(operationId, outcome.attemptId, output.ref),

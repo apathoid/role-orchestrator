@@ -437,12 +437,15 @@ function repeatsControllerSetup(initial, event, readEvidence) {
       previousIndex = known.index;
       continue;
     }
+    const finality = body && (readEvidence
+      ? readEvidence(event, pointer, body) === 'process_finality'
+      : body.provenance?.processFinality && body.providerRef !== undefined &&
+        pointer.providerRef === body.providerRef && isClosedLocalProcess(body));
     if (!body || body.source !== 'host_observed' || body.provenance?.kind !== 'host_transport' ||
         body.provenance.sourceId !== event.outcome.attemptId || pointer.source !== 'host_observed' ||
         (pointer.providerRef !== undefined && pointer.providerRef !== body.providerRef) ||
         pointer.kind !== (body.provenance.exit?.kind === 'agent_exit' ? 'agent_exit' : 'output') ||
-        !(body.provenance.processFinality && isClosedLocalProcess(body) ||
-          readEvidence?.(event, pointer, body) === 'process_finality')) return false;
+        !finality) return false;
     processFinality = true;
     bodies.delete(pointer.ref);
   }

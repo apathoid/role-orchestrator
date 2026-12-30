@@ -145,6 +145,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const previousSession = readBinding(previousBinding, cwd);
     const restoreRequired = Boolean(previousSession && invocation.controllerRestoreRequired);
     let sessionRequestStarted = false;
+    /** @type {number | undefined} */
+    let newRejection;
     let priorRestoreResolved = false;
     let priorRestoreAcquired = false;
     let acquiredSession;
@@ -1108,7 +1110,11 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           acquiredSession = undefined;
           acquiredReleaseConfirmed = false;
           sessionRequestStarted = true;
-          const created = await agent.request(a.session.new, sessionInput(), setup);
+          const created = await agent.request(a.session.new, sessionInput(), setup).catch(error => {
+            if (error instanceof RequestError && !setupStop.signal.aborted && !connection?.signal.aborted &&
+                [-32000, -32603, -32800].includes(error.code)) newRejection = error.code;
+            throw error;
+          });
           const id = created?.sessionId;
           if (typeof id !== 'string' || !id.trim() || id === excludedSession) {
             return resultFor(invocation, 'PROTOCOL_ERROR');
@@ -1300,7 +1306,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // Record the phase independently of the primary diagnostic. RPC errors
       // can have the same code and message during initialize and after a
       // setter, and stderr can become the primary diagnostic in either case.
-      if (invocation.kind === 'controller' && !replacement && !sessionRequestStarted) {
+      if (invocation.kind === 'controller' && newRejection !== undefined) {
+        publish({ref:'acp-setup-phase',sourceId:invocation.attemptId,kind:'host_transport',
+          completeness:'complete',value:{phase:'new_rejected',rpcCode:newRejection}});
+      } else if (invocation.kind === 'controller' && !replacement && !sessionRequestStarted) {
         publish({ref:'acp-setup-phase',sourceId:invocation.attemptId,kind:'host_transport',
           completeness:'complete',value:{phase:'before_acquisition'}});
       }
@@ -1326,7 +1335,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           completeness: text.length > maxErrorBytes ? 'truncated' : 'complete',
           value: { message: text.subarray(0, maxErrorBytes).toString('utf8'), code: error instanceof RequestError ? error.code : null,
             ...(!acquiredSession && !priorRestoreAcquired && (previousSession || replacement) && error instanceof RequestError &&
-              error.code === -32000 && {phase:'before_acquisition'}) } });
+              newRejection === undefined && error.code === -32000 && {phase:'before_acquisition'}) } });
       }
       const code = refusal ?? (signal.aborted || (error instanceof RequestError && error.code === -32800) ? 'CANCELLED' :
         !sent && error instanceof RequestError && error.code === -32000 ? 'PERMISSION_DENIED' :
@@ -1412,10 +1421,14 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     result.outcome.outputRefs = refs;
     if (priorRestoreResolved && result.dispatchCertainty === 'not_sent') result.controllerRestoreResolved = true;
     if (priorRestoreAcquired && !priorRestoreResolved && result.dispatchCertainty === 'not_sent') result.controllerRestoreUnresolved = true;
-    if (invocation.kind === 'controller' && result.dispatchCertainty === 'not_sent' && acquiredSession) {
-      if (acquiredReleaseConfirmed) {
+    if (invocation.kind === 'controller' && result.dispatchCertainty === 'not_sent') {
+      if (newRejection === -32603 || newRejection === -32800) {
+        // The provider replied but did not return an addressable session.
+        // Neither an internal error nor cancellation establishes no acquisition.
+        result.controllerRecoveryBinding = false;
+      } else if (acquiredSession && acquiredReleaseConfirmed) {
         if (!bindingSaved) result.controllerSetupReleased = true;
-      } else if (acquiredSession !== previousSession) {
+      } else if (acquiredSession && acquiredSession !== previousSession) {
         const binding = JSON.stringify([cwd, acquiredSession]);
         result.controllerRecoveryBinding = Buffer.byteLength(binding) <= 4096 ? binding : false;
       }

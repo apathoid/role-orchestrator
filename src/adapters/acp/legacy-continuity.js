@@ -10,8 +10,8 @@ import { isClosedLocalProcess } from '../../core/observation.js';
  * @param {Parameters<LegacyControllerEvidenceReader>[0]} event
  * @param {Outcome['outputRefs'][number]} pointer @param {Observation} body */
 function confirmsLocalProcessFinality(event, pointer, body) {
-  const providerRef = 'acp-process';
-  return body.providerRef === providerRef && pointer.ref === body.ref &&
+  const providerRef = body.provenance?.processFinality ? pointer.providerRef : 'acp-process';
+  return providerRef !== undefined && body.providerRef === providerRef && pointer.ref === body.ref &&
     body.ref === providerEvidenceRef(event.operationId, event.outcome.attemptId, providerRef) && isClosedLocalProcess(body);
 }
 
@@ -105,6 +105,11 @@ export function legacyAcpControllerEvidence(event, pointer, body) {
         'text' in auxiliaryDiagnostic && typeof auxiliaryDiagnostic.text === 'string' &&
         'receivedBytes' in auxiliaryDiagnostic && Number.isSafeInteger(auxiliaryDiagnostic.receivedBytes))) ||
       (error.ref !== diagnostic?.ref && log?.ref !== diagnostic?.ref)) return 'disputed_setup';
+    if (!retired && rpcCode === -32000 && phases.length === 1 && correlated(phase, 'host_observed') &&
+        phase.provenance?.kind === 'host_transport' && phase.completeness === 'complete' &&
+        phase.value && typeof phase.value === 'object' && Object.keys(phase.value).length === 2 &&
+        'phase' in phase.value && phase.value.phase === 'new_rejected' &&
+        'rpcCode' in phase.value && phase.value.rpcCode === rpcCode) return;
     return retired || event.controllerRestoreResolvedFrom !== undefined
       ? 'ambiguous_replacement' : 'ambiguous_setup';
   }

@@ -31,7 +31,7 @@ async function restore(method, id) {
   if (failure === 'busy') throw new RequestError(-32145, 'session busy', {sessionId:id});
   if (failure === 'unavailable') throw RequestError.methodNotFound(native.session[method]);
   sessionId = id;
-  if (failure === 'new-deny') return {configOptions:[{...config(model).configOptions[0], options:choices.slice(0, 1)}]};
+  if (failure.startsWith('new-')) return {configOptions:[{...config(model).configOptions[0], options:choices.slice(0, 1)}]};
   return config(model);
 }
 

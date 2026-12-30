@@ -64,7 +64,6 @@ async function scenario(cwd) {
         const receipt = persisted.events.findLast(event => event.kind === 'attempt.outcome' && !event.late);
         const attempts = persisted.events.filter(event => event.kind === 'attempt.outcome' &&
           event.outcome.attemptId === receipt.outcome.attemptId);
-        assert.ok(rows.length, JSON.stringify(receipt));
         const prompt = rows.find(row => row.method === 'prompt');
         if (prompt) {
           assert.equal(prompt.model, 'second');
@@ -209,17 +208,29 @@ test('R14 an explicitly selected independent route uses a fresh ACP session in t
     t.diagnostic(JSON.stringify(continued.rows));
   }));
 
-test('R14 ACP retirement of A is independent of failure before a replacement ID is returned', linux, t =>
-  withOwnedRun('r14-acp-retired-before-replacement', async cwd => {
-    const {run} = await scenario(cwd);
-    assert.equal((await run('resume')).state.assessment?.answer, 'completed S1');
-    const failed = await run('resume', 'new-deny');
-    assert.deepEqual(failed.rows.map(row => [row.method, row.sessionId]), [
-      ['initialize', undefined], ['resume', 'S1'], ['close', 'S1'], ['new', 'S2'],
-    ]);
-    assert.equal(failed.receipt.controllerPriorRetired, true);
-    assert.equal(failed.receipt.controllerSetupReleased, undefined);
-    assert.equal(failed.receipt.controllerRecoveryBinding, undefined);
-    assert.ok(!failed.receipt.observations.some(item => item.providerRef === 'acp-setup-phase'));
-    t.diagnostic(JSON.stringify(failed.rows));
-  }));
+for (const predecessor of [false, true]) {
+  for (const [failure, rpcCode] of [['deny', -32000], ['internal', -32603], ['cancel', -32800]]) {
+    test('R14 ACP new ' + failure + ' with predecessor=' + predecessor, linux, t =>
+      withOwnedRun('r14-acp-new-rejection', async cwd => {
+        const {run} = await scenario(cwd);
+        if (predecessor) assert.equal((await run('resume')).state.assessment?.answer, 'completed S1');
+        const failed = await run('resume', 'new-' + failure, 'verbose');
+        assert.deepEqual(methods(failed.rows), predecessor ? ['initialize', 'resume', 'close', 'new'] : ['initialize', 'new']);
+        assert.equal(failed.receipt.controllerPriorRetired, predecessor ? true : undefined);
+        assert.equal(failed.receipt.controllerSetupReleased, undefined);
+        assert.equal(failed.receipt.dispatchCertainty, 'not_sent');
+        const resumed = await run('resume');
+        if (failure === 'deny') {
+          assert.deepEqual(methods(resumed.rows), ['initialize', 'new', 'set', 'prompt', 'close']);
+          assert.equal(resumed.state.assessment?.answer, 'completed S' + (predecessor ? 3 : 2));
+        } else {
+          assert.deepEqual(resumed.rows, []);
+          assert.equal(resumed.state.waiting?.reason.code, 'CONTROLLER_RESTORE_UNCONFIRMED');
+        }
+        const phase = failed.receipt.observations.find(item => item.providerRef === 'acp-setup-phase');
+        assert.deepEqual(phase?.value, {phase:'new_rejected', rpcCode});
+        assert.equal(failed.receipt.controllerRecoveryBinding, failure === 'deny' ? undefined : false);
+        t.diagnostic(JSON.stringify({failure:failed.rows, following:resumed.rows, phase}));
+      }));
+  }
+}
