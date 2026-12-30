@@ -5,6 +5,7 @@ import test from 'node:test';
 import {withOwnedRun} from '../../scripts/owned-run.mjs';
 import {legacyAcpControllerRetirement as legacyAcpControllerEvidence} from '../../src/adapters/acp/legacy-continuity.js';
 import {createOperationStateStore, operationDirectory} from '../../src/adapters/state/operation-store.js';
+import {providerEvidenceRef} from '../../src/application/evidence-identity.js';
 import {controllerContinuation, releasedController} from '../../src/core/operation.js';
 import {decodeSnapshot, encodeSnapshot, historicalOutcomeReports} from '../../src/core/snapshot.js';
 import {final, setup} from '../fixtures/application.js';
@@ -125,6 +126,39 @@ test('C36R13-T17/T19 legacy A remains probeable after restart', () => withOwnedR
   assert.equal(state.operationId, original.operationId);
   assert.deepEqual(json(state.events.slice(0, original.revision)), original.events);
 }));
+
+test('C36R14 legacy RPC diagnostics preserve the restriction independently of capture and stderr', async () => {
+  const initial = await loadFixture('legacy-r11-acquired-a');
+  const route = initial.attempts.at(-1).route;
+  for (const [reason, code, terminal] of [
+    ['PERMISSION_DENIED', -32000, 'failed'], ['PROVIDER_START_FAILED', -32603, 'failed'], ['CANCELLED', -32800, 'cancelled'],
+  ]) {
+    const state = structuredClone(initial);
+    const event = lastReceipt(state);
+    const error = event.observations.find(body => body.providerRef === 'acp-error');
+    assert.ok(error);
+    error.completeness = 'truncated';
+    error.value = {message: 'x'.repeat(4096), code};
+    event.outcome.terminal = terminal;
+    event.outcome.diagnostics[0].code = reason;
+    state.attempts.at(-1).outcome = event.outcome;
+    const stderrRef = providerEvidenceRef(state.operationId, event.outcome.attemptId, 'acp-stderr');
+    event.observations.push({...error, ref:stderrRef, providerRef:'acp-stderr', completeness:'complete',
+      value:{text:'fixture stderr',receivedBytes:14}});
+    event.outcome.outputRefs.push({ref:stderrRef, kind:'output', source:'provider_reported'});
+    event.outcome.diagnostics[0].ref = stderrRef;
+    const decoded = decodeSnapshot(JSON.stringify(state), legacyAcpControllerEvidence);
+    assert.equal(decoded.kind, 'accepted');
+    const read = value => controllerContinuation(value.events, value.attempts, route, legacyAcpControllerEvidence);
+    assert.equal(read(decoded.value)?.restoreRequired, true);
+    error.completeness = 'unavailable';
+    delete error.value;
+    assert.deepEqual(read(state), {blocked:true, reason:'missing_recovery_target'});
+    event.observations.splice(event.observations.indexOf(error), 1);
+    event.outcome.diagnostics[0].ref = error.ref;
+    assert.deepEqual(read(state), {blocked:true, reason:'missing_recovery_target'});
+  }
+});
 
 test('C36R13-T17/T19 replacement with no saved target holds the compatible route and preserves history', () =>
   withOwnedRun('c36r13-legacy-b', async cwd => {

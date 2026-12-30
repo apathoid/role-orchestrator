@@ -645,7 +645,12 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     /** @type {NodeJS.Timeout | undefined} */
     let cancelDeadline;
     let promptEnded = false;
+    // The pinned SDK returns this RequestError by identity when setup stops
+    // waiting. A provider reply with the same code is a different object.
+    const setupInterrupted = new RequestError(-32800, 'Request cancelled');
+    const setupStop = new AbortController();
     const cancellation = addAbortListener(signal, () => {
+      setupStop.abort(setupInterrupted);
       if (invocation.kind === 'controller' && invocation.userStopped?.() && (promptEnded || (sessionId && !sent))) return;
       if (!active || !sessionId) {
         // Setup and post-end-turn finalization may have an owned process but
@@ -791,7 +796,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             _meta: { roleOrchestratorExtensions: extensions },
           }),
         },
-      }, { cancellationSignal: signal, stopWaitingOnCancel: true });
+      }, { cancellationSignal: setupStop.signal, stopWaitingOnCancel: true });
       const setupRefusal = dispatchRefusal();
       if (setupRefusal) return refusedDispatch(setupRefusal);
       if (initialized.protocolVersion !== PROTOCOL_VERSION) return resultFor(invocation, 'PROTOCOL_ERROR');
@@ -847,10 +852,11 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       /** @returns {NewSessionRequest} */
       const sessionInput = () => ({cwd, mcpServers: mcp
         ? [{type: 'http', name: bridgeName, url: mcp.url, headers: []}] : []});
-      const setup = { cancellationSignal: signal, stopWaitingOnCancel: true };
+      const setup = { cancellationSignal: setupStop.signal, stopWaitingOnCancel: true };
       // Configuration helpers can perform multiple RPCs. Recheck admission
       // between awaits, including between a legacy mode change and model set.
       function checkSetup() {
+        setupStop.signal.throwIfAborted();
         if (dispatchRefusal()) throw new Error('ACP setup admission closed');
         connection?.signal.throwIfAborted();
       }
@@ -945,7 +951,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         checkSetup();
         const initialMode = session.modes?.currentModeId;
         const modelIssue = await configureSession(agent, a.session, session, invocation.profile.model,
-          typeof mode === 'string' ? mode : undefined, signal,
+          typeof mode === 'string' ? mode : undefined, setupStop.signal,
           error => error instanceof RequestError && !requestRefusal(error) && !connection?.signal.aborted,
           checkSetup);
         checkSetup();
@@ -960,7 +966,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           if (!bindings.reasoningEffort && invocation.reasoning?.mode === 'selectable' &&
               item.binding.id === thoughtOption(session.configOptions)?.id) return configurationFailure(item.kind, 'conflicting_active_bindings');
           try {
-            const issue = await configureBoundOption(agent, a.session, session, item.binding, item.value, signal);
+            const issue = await configureBoundOption(agent, a.session, session, item.binding, item.value, setupStop.signal);
             checkSetup();
             if (issue) return configurationFailure(item.kind, issue);
           } catch (error) {
@@ -971,7 +977,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         }
         if (invocation.reasoning?.mode === 'selectable' && legacy?.kind !== 'reasoningEffort') {
           try {
-            const issue = await configureReasoning(agent, a.session, session, invocation.reasoning, signal, bindings.reasoningEffort);
+            const issue = await configureReasoning(agent, a.session, session, invocation.reasoning, setupStop.signal, bindings.reasoningEffort);
             checkSetup();
             if (issue) return configurationFailure('reasoningEffort', issue);
           } catch (error) {
@@ -1097,6 +1103,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           // Sending new consumes the sole fallback. If its effect is unknown,
           // never issue a second new in this Invocation.
           safeReplacement = undefined;
+          // Release of a restored session belongs to the retired predecessor.
+          // It cannot attest to release of the replacement being requested.
+          acquiredSession = undefined;
+          acquiredReleaseConfirmed = false;
           sessionRequestStarted = true;
           const created = await agent.request(a.session.new, sessionInput(), setup);
           const id = created?.sessionId;
@@ -1105,7 +1115,6 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           }
           sessionId = id;
           acquiredSession = id;
-          acquiredReleaseConfirmed = false;
           // The native acquisition already happened. Keep its ID for the
           // scoped close even when it cannot become a durable binding.
           if (invocation.kind === 'controller' && Buffer.byteLength(JSON.stringify([cwd, id])) > 4096) {
@@ -1288,6 +1297,13 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       result = await exchange();
     } catch (error) {
       reportCaptureCoverage();
+      // Record the phase independently of the primary diagnostic. RPC errors
+      // can have the same code and message during initialize and after a
+      // setter, and stderr can become the primary diagnostic in either case.
+      if (invocation.kind === 'controller' && !replacement && !sessionRequestStarted) {
+        publish({ref:'acp-setup-phase',sourceId:invocation.attemptId,kind:'host_transport',
+          completeness:'complete',value:{phase:'before_acquisition'}});
+      }
       // The SDK rejects pending RPCs with the actual connection close reason.
       // A provider RequestError containing similar text is not this failure.
       const resourceFailure = error instanceof MessageTooLargeError;
@@ -1303,13 +1319,13 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           kind:'host_transport',completeness:'complete',
           value:{reason:'restore_setup_failed', rpcCode:error instanceof RequestError ? error.code : null}});
       }
-      else if (error instanceof Error) {
+      else if (error instanceof Error && error !== setupInterrupted) {
         const text = Buffer.from(error.message);
         errorRef = publish({ ref: 'acp-error', sourceId: invocation.attemptId,
           kind: error instanceof RequestError && !connection?.signal.aborted ? 'provider_report' : 'host_transport',
           completeness: text.length > maxErrorBytes ? 'truncated' : 'complete',
           value: { message: text.subarray(0, maxErrorBytes).toString('utf8'), code: error instanceof RequestError ? error.code : null,
-            ...(!acquiredSession && (previousSession || replacement) && error instanceof RequestError &&
+            ...(!acquiredSession && !priorRestoreAcquired && (previousSession || replacement) && error instanceof RequestError &&
               error.code === -32000 && {phase:'before_acquisition'}) } });
       }
       const code = refusal ?? (signal.aborted || (error instanceof RequestError && error.code === -32800) ? 'CANCELLED' :

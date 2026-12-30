@@ -1,6 +1,8 @@
 export const deliveryMaxEvents = 128;
 export const deliveryMaxBytes = 1024 * 1024;
 
+/** @typedef {{source?: object}} Deferral */
+
 /**
  * Bounded, ephemeral FIFO for a single consumer. One in-flight delivery
  * counts against the data budget; one separate slot is reserved for a gap.
@@ -9,12 +11,17 @@ export const deliveryMaxBytes = 1024 * 1024;
  * @template G
  * @param {(notice: T | G) => void | Promise<void>} listener
  * @param {(prior: G | undefined, dropped: T, count: number) => G} gapFor
+ * @param {(prior: G, extra: G) => G} [mergeGaps] Required for deferrals with a cancellable source.
  */
-export function createBoundedDelivery(listener, gapFor) {
-  /** @type {{value: T, bytes: number}[]} */
+export function createBoundedDelivery(listener, gapFor, mergeGaps) {
+  /** @type {{value: T, bytes: number, deferred?: Deferral}[]} */
   const queue = [];
   /** @type {G | undefined} */
   let gap;
+  // One pending gap, with compact contributions from live cancellable sources.
+  /** @type {Map<object, {gap: G, count: number}>} */
+  const deferredLosses = new Map();
+  let gapDeferred = false;
   let bytes = 0, inFlight = 0, running = false, closed = false, finishing = false, dropped = 0, flightCount = 0, failed = 0;
   const drained = Promise.withResolvers();
   /** @type {Promise<number> | undefined} */
@@ -25,16 +32,24 @@ export function createBoundedDelivery(listener, gapFor) {
     closed = true;
     const omitted = remaining();
     queue.length = 0; bytes = 0; gap = undefined; dropped = 0;
+    deferredLosses.clear();
     drained.resolve(omitted);
+  }
+  function ready() {
+    return queue.length ? !queue[0].deferred : dropped > 0 && !gapDeferred;
   }
   function wake() {
     if (running || closed) return;
+    if (!ready()) {
+      if (finishing && !queue.length && !dropped) close();
+      return;
+    }
     running = true;
     queueMicrotask(() => { void drain(); });
   }
   async function drain() {
     try {
-      while (!closed) {
+      while (!closed && ready()) {
         const entry = queue.shift();
         const notice = entry?.value ?? gap;
         if (notice === undefined) break;
@@ -47,27 +62,57 @@ export function createBoundedDelivery(listener, gapFor) {
       }
     } finally {
       running = false;
-      if (!closed && (queue.length || gap !== undefined)) wake();
-      else if (finishing) close();
+      wake();
     }
   }
+  /** @param {G} extra */
+  function keepLoss(extra) {
+    if (gap === undefined) gap = extra;
+    else if (mergeGaps) gap = mergeGaps(gap, extra);
+  }
   return {
-    /** @param {T} value @param {number} size */
-    enqueue(value, size) {
+    /** @param {T} value @param {number} size @param {Deferral} [deferred] */
+    enqueue(value, size, deferred) {
       if (closed || finishing) return;
-      if (gap !== undefined || queue.length + inFlight >= deliveryMaxEvents - 1 || size > deliveryMaxBytes - bytes) {
-        gap = gapFor(gap, value, 1); dropped++;
+      if (dropped || queue.length + inFlight >= deliveryMaxEvents - 1 || size > deliveryMaxBytes - bytes) {
+        const source = deferred?.source;
+        if (source) {
+          if (!mergeGaps) throw new TypeError('Cancellable delivery requires a gap merger');
+          const portion = deferredLosses.get(source);
+          deferredLosses.set(source, {gap:gapFor(portion?.gap, value, 1), count:(portion?.count ?? 0) + 1});
+        } else gap = gapFor(gap, value, 1);
+        dropped++;
+        if (deferred) gapDeferred = true;
       } else {
-        queue.push({ value, bytes: size });
+        queue.push({ value, bytes: size, deferred });
         bytes += size;
       }
       wake();
     },
-    /** @param {T} first @param {number} count */
-    omit(first, count) {
-      if (closed || finishing) return;
-      gap = gapFor(gap, first, count);
-      dropped += count;
+    releaseDeferred() {
+      for (const entry of queue) entry.deferred = undefined;
+      for (const portion of deferredLosses.values()) keepLoss(portion.gap);
+      deferredLosses.clear();
+      gapDeferred = false;
+      wake();
+    },
+    /** @param {object} source @param {boolean} discard */
+    settleDeferred(source, discard) {
+      for (let index = queue.length - 1; index >= 0; index--) {
+        const entry = queue[index];
+        if (entry.deferred?.source !== source) continue;
+        if (discard) {
+          queue.splice(index, 1);
+          bytes -= entry.bytes;
+        } else entry.deferred = {};
+      }
+      const portion = deferredLosses.get(source);
+      if (portion) {
+        deferredLosses.delete(source);
+        if (discard) dropped -= portion.count;
+        else keepLoss(portion.gap);
+      }
+      if (!dropped) gapDeferred = false;
       wake();
     },
     close,
@@ -79,8 +124,7 @@ export function createBoundedDelivery(listener, gapFor) {
     finish(timeoutMs = 250) {
       if (finishResult) return finishResult;
       finishing = true;
-      if (!running && !queue.length && gap === undefined) close();
-      else wake();
+      wake();
       const timer = setTimeout(close, timeoutMs);
       finishResult = drained.promise.then(omitted => { clearTimeout(timer); return omitted; });
       return finishResult;

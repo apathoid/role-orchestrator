@@ -1,6 +1,12 @@
 <a name="архитектурные-решения-и-компромиссы"></a>
 # Architectural decisions and trade-offs
 
+## C36-R14 — Confirm process cleanup and native ownership independently
+
+The ACP adapter classifies the structured observations its historical writers saved. Core applies those facts only to an eligible Controller dispatch and checks the original receipt, pointer order and journal lineage. Separating late process cleanup from native ownership preserves recovery across restart without granting authority to replace a session or erase native history. Ignoring appended output pointers wholesale would also ignore evidence of possible execution.
+
+Older writers could persist identical receipts for an acknowledged close and a refused close. The same legacy initialization error can also appear after acquisition. Preserve probe-only access to a known compatible target and fence the compatible route when its target is unknown. Current adapter observations mark the phase before a session request, and explicit receipts distinguish verified release from an unresolved acquisition. Fresh fallback requires a provider-specific positive fact about absence or release before prompt. A method inventory or local process exit supplies no such guarantee.
+
 | ID | Decision and problem | Alternative / reason rejected | Cost and limits |
 |---|---|---|---|
 | D01 | One model-owned cycle instead of a mandatory workflow; different tasks need different actions | Host routing by words and fixed stages reduces autonomy and duplicates reasoning | The model may select a poor method; transparent criteria, context and selected checks help |

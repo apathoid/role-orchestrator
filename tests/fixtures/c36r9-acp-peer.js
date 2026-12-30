@@ -120,7 +120,7 @@ agent()
     restored = true;
     sessionInput(params);
     await record('resume', {sessionId: id});
-    if (scenario.startsWith('r13-') && id === 'A' && busyVariant !== 'local') throw RequestError.sessionNotFound(id);
+    if (scenario.startsWith('r13-') && id === 'A' && !['local', 'recover-a'].includes(busyVariant)) throw RequestError.sessionNotFound(id);
     if (scenario.startsWith('r13-') && id === 'B' && busyVariant === 'missing-b') throw RequestError.sessionNotFound(id);
     if (scenario.startsWith('r13-') && id === 'B' && busyVariant === 'busy-b') throw new RequestError(-32145, 'busy');
     await rejectBusy(id);
@@ -161,7 +161,7 @@ agent()
     restored = true;
     sessionInput(params);
     await record('load', {sessionId});
-    if (scenario.startsWith('r13-') && sessionId === 'A' && busyVariant !== 'local') throw RequestError.sessionNotFound(sessionId);
+    if (scenario.startsWith('r13-') && sessionId === 'A' && !['local', 'recover-a'].includes(busyVariant)) throw RequestError.sessionNotFound(sessionId);
     if (scenario.startsWith('r13-') && sessionId === 'B' && busyVariant === 'missing-b') throw RequestError.sessionNotFound(sessionId);
     if (scenario.startsWith('r13-') && sessionId === 'B' && busyVariant === 'busy-b') throw new RequestError(-32145, 'busy');
     await client.notify(host.session.update, {sessionId, update: tool('same-id', 'historical tool')});
@@ -175,7 +175,10 @@ agent()
   })
   .onRequest(native.session.setConfigOption, async ({params}) => {
     await record('set', {sessionId, configId: params.configId, value: params.value});
-    if (scenario.startsWith('r13-') && sessionId === 'B' && !restored && busyVariant === 'stop-b') return new Promise(() => {});
+    if (scenario.startsWith('r13-') && !restored &&
+        (busyVariant === 'stop-a' && sessionId === 'A' || busyVariant === 'stop-b' && sessionId === 'B')) {
+      return new Promise(() => {});
+    }
     if (scenario.startsWith('r13-') && scenario !== 'r13-oversized' && sessionId === 'B' && !restored) {
       throw new RequestError(-32603, 'model setup failed');
     }
@@ -206,6 +209,9 @@ agent()
   })
   .onRequest(native.session.close, async ({params}) => {
     await record('close', {sessionId: params.sessionId});
+    if (scenario.startsWith('r13-') && params.sessionId === 'A' && !restored && busyVariant === 'stop-a') {
+      throw new RequestError(-32603, 'close refused');
+    }
     if (scenario === 'r13-oversized' && params.sessionId.startsWith('X') && busyVariant.endsWith('-refuse')) {
       throw new RequestError(-32603, 'close refused');
     }

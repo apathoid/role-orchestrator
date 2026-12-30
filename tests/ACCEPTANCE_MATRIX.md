@@ -2309,3 +2309,17 @@ C36-R12 builds on R11 at `1041742586f416281305211fa5f604241ecfd24b`. The externa
 | C36R12-T38 | Full static, regression, PTY, package, removal, Nix, comparative and resource checks. |
 | C36R12-T39 | Matching final local and remote revision and five successful push workflows. |
 | C36R12-T40 | Russian engineering report, checked CSV, evidence archive and native cards. |
+## C36-R14 verification
+
+Baseline `f68cdfb91e0fb6f9f3e14b39ded8828b8881cb3f`. The external R14 kit remains outside the project. The delivery report records its raw counts, exact revisions, the criterion-by-criterion CSV and native evidence.
+
+| Criterion | Repository evidence and verification boundary |
+|---|---|
+| C36R14-T01–T03 | Pinned R10–R13 inputs and unchanged archive checks. RED distinguishes known product failures from sensitivity to real stderr capture in a mock SDK suite. |
+| C36R14-T04–T10 | `c36r9-acp-fallback.test.js` exercises actual SDK Stop on first and replacement acquisitions, Store restart, both restore methods, continuation and hostile receipt variants. The external stop, prefix, upgrade and guard suites cover historical journal shapes and related fallback cases. |
+| C36R14-T11–T15 | `c36r13-replay.test.js` preserves old bytes and distinguishes a known target from incomplete or disputed diagnostics. `c36r14-acp-lifecycle.test.js` tests initialization and setup with current records, reopening, positive release and the retired prior ID. |
+| C36R14-T16–T19 | `c36r14-acp-lifecycle.test.js` tests fresh-only, close-only, a returning restore method and an explicitly selected independent route. Safe recovery on a permanently new-only route with unknown release remains an open product question. |
+| C36R14-T20–T24 | `c36r14-activity-delivery.test.js` and `c36r14-activity-presentation.test.js` exercise audience isolation, count and byte limits, FIFO, Stop admission, gap ranges and live start on CLI and ACP with Worker activity. |
+| C36R14-T25–T28 | The external context experiment measures exact paired records on the final serialized prompt with complete originals. The experimental form is excluded from the product. |
+| C36R14-T29–T35 | Original C36 checkpoint coverage and live provider limitations require separate evidence. `c36-continuity-comparison.mjs --r14` pins the R13 wire comparator and includes warmups. |
+| C36R14-T36–T40 | Source, local tests, strict external checks, workflow conclusions and native integration are distinct evidence. See the exact-SHA delivery report for their dispositions. |

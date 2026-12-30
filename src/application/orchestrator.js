@@ -179,8 +179,11 @@ export function createOrchestrator(deps) {
     } };
   };
 
-  /** @param {string} attemptId */
-  function releaseAttempt(attemptId) {
+  /** @param {string} attemptId @param {string} operationId @param {AbortSignal} stop */
+  function releaseAttempt(attemptId, operationId, stop) {
+    // Reports stay cancellable through attempt settlement, including a Stop
+    // queued by the last progress or readiness notification.
+    activity.retireHeld(operationId, stop);
     liveAttempts.delete(attemptId);
     releaseSlot();
   }
@@ -1216,12 +1219,16 @@ export function createOrchestrator(deps) {
   const userStops = new WeakSet();
   /** @param {string} operationId @param {CancellationSource} source @param {boolean} [preserveControllerSession] */
   function stopOperation(operationId, source, preserveControllerSession = false) {
-    activity.discardHeld(operationId);
     const controller = running.get(operationId)?.signal;
-    if (controller && preserveControllerSession && !controller.signal.aborted) userStops.add(controller.signal);
-    controller?.abort(source);
+    if (controller && !controller.signal.aborted) {
+      if (preserveControllerSession) userStops.add(controller.signal);
+      activity.discardHeld(operationId, controller.signal);
+      controller.abort(source);
+    }
     for (const worker of workers.get(operationId)?.values() ?? []) {
-      if (preserveControllerSession && !worker.stop.signal.aborted) userStops.add(worker.stop.signal);
+      if (worker.stop.signal.aborted) continue;
+      if (preserveControllerSession) userStops.add(worker.stop.signal);
+      activity.discardHeld(operationId, worker.stop.signal);
       worker.stop.abort(source);
     }
     releaseSlot();
@@ -1870,7 +1877,7 @@ export function createOrchestrator(deps) {
         let publishInferredStart;
         const reportActivity = activity.bind({ operationId: state.operationId, attemptId,
           profileId: selectedProfile.profileId, providerId: selectedProfile.providerId, actionId:context.actionId, invocationKind:context.kind },
-        () => acceptingActivity && isActive(), () => publishInferredStart?.());
+        () => acceptingActivity && isActive(), () => publishInferredStart?.(), stop);
         /** @type {ContextItem[]} */ const publishedItems=[];
         /** @type {Set<string>} */ const ownFindingRefs=new Set();
         /** @type {Set<string>} */ const acknowledgedEvents=new Set();
@@ -2845,7 +2852,7 @@ export function createOrchestrator(deps) {
       });
       return true;
     } finally {
-      releaseAttempt(attemptId);
+      releaseAttempt(attemptId, state.operationId, stop);
     }
   }
 
@@ -3002,7 +3009,7 @@ export function createOrchestrator(deps) {
       let settleCancellation = [];
       const response = await invoke(reserved.state, attemptId, stop, execution, correction, undefined, undefined, lookups, undefined, cleanupDeadline)
         .catch(error => {
-          releaseAttempt(attemptId);
+          releaseAttempt(attemptId, operationId, stop);
           throw error;
         });
       const next = await serialize(async () => {
@@ -3186,7 +3193,7 @@ export function createOrchestrator(deps) {
           category:rejectionCategory, reason:correction, result: response.declaredResult});
         const threshold = decisionRecovery(rejectedState).thresholdRejection;
         return threshold ? technicalWait(rejectedState, decisionRecoveryReason(rejectedState, threshold)) : rejectedState;
-      }).finally(() => releaseAttempt(attemptId));
+      }).finally(() => releaseAttempt(attemptId, operationId, stop));
       if(stop.aborted)return next;
       if (next.status !== 'active') {
         if (controllerFailureWaiting(next)) {

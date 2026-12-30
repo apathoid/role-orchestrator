@@ -9,6 +9,9 @@ import { createOperationStateStore } from '../../src/adapters/state/operation-st
 import { withOwnedRun } from '../../scripts/owned-run.mjs';
 import { setup } from '../fixtures/application.js';
 import { request } from '../fixtures/core.js';
+import { legacyAcpControllerEvidence } from '../../src/adapters/acp/legacy-continuity.js';
+import { controllerContinuation } from '../../src/core/operation.js';
+import { decodeSnapshot } from '../../src/core/snapshot.js';
 
 const peer = fileURLToPath(new URL('../fixtures/c36r9-acp-peer.js', import.meta.url));
 const profile = {profileId: 'selected', providerId: 'fixture', model: 'second'};
@@ -399,6 +402,84 @@ for (const method of ['resume', 'load']) {
         assert.deepEqual(lifecycle, [['new', 'A'], ['prompt', 'A'], [method, 'A'], ['new', 'B'],
           [method, 'B'], [method, 'B'], ['prompt', 'B']]);
       }));
+}
+
+for (const method of ['resume', 'load']) {
+  for (const target of ['A', 'B']) {
+    test(`C36R14 Stop during setup preserves ${method} of ${target} across Store restart`,
+      {skip: process.platform !== 'linux', timeout: 15_000}, () =>
+        withOwnedRun('c36r14-sdk-stop-reopen', async cwd => {
+          const trace = join(cwd, 'wire.jsonl');
+          const root = join(cwd, 'state');
+          await writeFile(trace, '');
+          const rows = async () => (await readFile(trace, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
+          let operationId;
+          async function turn(id, variant, stop = false) {
+            const store = createOperationStateStore(root);
+            await store.open();
+            const provider = createAcpProvider({providerId:'fixture', configuration:{controllerIntent:'text', mcpBridge:false, launch:{
+              command:process.execPath, args:[peer, trace, 'r13-' + method, variant],
+            }}});
+            const {api} = setup({store, profile, provider, idPrefix:id + '-', maxInvocations:7});
+            try {
+              const text = id === 'stopped' || id === 'recovered' ? 'same authorized text' : id;
+              const submission = operationId ? await api.resume(operationId, {requestId:id, text}) :
+                await api.submit(request({requestId:id, text, workspaceContext:{cwd}}));
+              operationId = submission.operation.operationId;
+              if (stop) {
+                const deadline = performance.now() + 5000;
+                while (!(await rows()).some(row => row.method === 'set' && row.sessionId === target)) {
+                  assert.ok(performance.now() < deadline, 'SDK did not reach the stopped setter');
+                  await delay(10);
+                }
+                await api.cancel(operationId);
+              }
+              await submission.completion;
+              await api.close();
+              return await store.load(operationId);
+            } finally {
+              await api.close();
+              await store.close();
+            }
+          }
+          if (target === 'B') assert.equal((await turn('first', 'missing')).assessment?.answer, 'completed A');
+          const stopped = await turn('stopped', 'stop-' + target.toLowerCase(), true);
+          assert.equal(stopped.status, 'cancelled');
+          const route = stopped.attempts.at(-1).route;
+          const primary = stopped.events.findIndex(event => event.controllerRecoveryBinding);
+          const lateIndex = stopped.events.findIndex((event, index) => index > primary && event.kind === 'attempt.outcome' && event.late);
+          assert.ok(primary >= 0 && lateIndex > primary);
+          const receipts = stopped.events;
+          const read = events => controllerContinuation(events, stopped.attempts, route, legacyAcpControllerEvidence);
+          const recovery = {attemptId:stopped.attempts.at(-1).attemptId, binding:JSON.stringify([cwd, target]),
+            restoreRequired:true, recoveryOnly:true};
+          assert.deepEqual(read(receipts.slice(0, lateIndex)), recovery);
+          assert.deepEqual(read(receipts), recovery);
+          const snapshot = decodeSnapshot(JSON.stringify(stopped), legacyAcpControllerEvidence);
+          assert.equal(snapshot.kind, 'accepted');
+          assert.deepEqual(read(snapshot.value.events), recovery);
+          const late = receipts[lateIndex];
+          assert.deepEqual(read([...receipts, {...late, eventId:'repeat'}]), recovery);
+          for (const corrupt of [
+            receipt => receipt.outcome.outputRefs.pop(),
+            receipt => receipt.outcome.outputRefs.push(receipt.outcome.outputRefs.at(-1)),
+            receipt => receipt.observations.find(item => item.providerRef === 'acp-process').value.cancelRequested = false,
+            receipt => receipt.observations.find(item => item.providerRef === 'acp-process').provenance.sourceId = 'foreign',
+          ]) {
+            const contradictory = structuredClone(late);
+            corrupt(contradictory);
+            assert.equal(read([...receipts.slice(0, lateIndex), contradictory, late])?.blocked, true);
+          }
+          const recovered = await turn('recovered', target === 'A' ? 'recover-a' : 'missing');
+          assert.equal(recovered.assessment?.answer, 'completed ' + target);
+          const following = await turn('following', target === 'A' ? 'recover-a' : 'missing');
+          assert.equal(following.assessment?.answer, 'completed ' + target);
+          const wire = await rows();
+          assert.deepEqual(wire.filter(row => row.method === 'new').map(row => row.sessionId), target === 'A' ? ['A'] : ['A', 'B']);
+          assert.deepEqual(wire.filter(row => row.method === 'prompt').map(row => row.sessionId), target === 'A' ? ['A','A'] : ['A','B','B']);
+          assert.deepEqual(wire.filter(row => row.method === method).map(row => row.sessionId), target === 'A' ? ['A','A'] : ['A','B','B']);
+        }));
+  }
 }
 
 for (const acquisition of ['first', 'replacement']) {

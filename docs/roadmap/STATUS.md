@@ -1,5 +1,12 @@
 # Current engineering status
 
+## C36-R14 engineering verification
+
+- Implementation baseline `f68cdfb91e0fb6f9f3e14b39ded8828b8881cb3f` on `feature/native-controller-continuity`. The archive checksum and the pinned R10–R13 checkouts were verified. Local verification uses Node.js 24.21.0, Nix 2.35.6 and ACP SDK 2.12.1.
+- Late pre-prompt Stop receipts now preserve an eligible recovery probe when the appended local process record and any previously recorded restore diagnostic are correlated. Unconfirmed historical setup contracts preserve the restriction under the compatible route. Setup release and predecessor retirement are independent. Activity holds share each subscriber's live delivery budget.
+- The integrated upgrade and guard fixtures passed 22/22 and 12/12. Four actual-SDK Store-restart cases covered both first acquisition and replacement through each restore method. The historical setter series passed 36/36. The strictly new-only route remains fenced while release is unconfirmed. The archive checks that expect fresh dispatch on that route are preserved as evidence.
+- Exact-SHA independent review, distribution, CI results and native scope are recorded in the delivery report. Original C36 closure remains a separate evaluation. See the [R14 acceptance entries](../../tests/ACCEPTANCE_MATRIX.md#c36-r14-verification).
+
 ## C36-R13 engineering verification
 
 - Implementation baseline `9ddcbe33fbd32f9cce01ecf823c8e796ff088d4d` on `feature/native-controller-continuity`. The kit digest check passed. Local baseline used Node.js 24.21.0 and ACP SDK 2.12.1. The raw R13 baseline reproduced 42/72 continuity and 7/8 activity cases.

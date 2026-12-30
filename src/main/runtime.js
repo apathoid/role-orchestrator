@@ -200,15 +200,15 @@ export async function openRuntime(options, onStoreOpen) {
       /** @type {ReturnType<typeof createBoundedDelivery<Exclude<import('../hosts/local-control.js').ControlNotice,{channel:'gap'}>, Extract<import('../hosts/local-control.js').ControlNotice,{channel:'gap'}>>>} */
       const delivery = createBoundedDelivery(listener,
         (/** @type {Extract<import('../hosts/local-control.js').ControlNotice,{channel:'gap'}> | undefined} */ prior, _dropped, count) =>
-          (/** @type {const} */ ({channel:'gap', droppedCount:(prior?.droppedCount ?? 0)+count, reason:'overflow'})));
-      const activity = coordinator.attachActivity(scope, {close:delivery.close,
-        enqueue: (event, bytes) => delivery.enqueue({channel:'activity', event}, bytes),
-        omit: (event, count) => delivery.omit({channel:'activity', event}, count)});
+          (/** @type {const} */ ({channel:'gap', droppedCount:(prior?.droppedCount ?? 0)+count, reason:'overflow'})),
+        (prior, extra) => ({...prior, droppedCount:prior.droppedCount + extra.droppedCount}));
+      const activity = coordinator.attachActivity(scope, {...delivery,
+        enqueue: (event, bytes, deferred) => delivery.enqueue({channel:'activity', event}, bytes, deferred)});
       const execution = diagnostics.attach(scope, {close:delivery.close,
         enqueue: (notice, bytes) => delivery.enqueue({channel:'execution', ...notice}, bytes)});
       const detach = () => { activity(); execution(); };
-      return Object.assign(() => { detach(); delivery.close(); },
-        { finish: () => { detach(); return delivery.finish(); } });
+      return Object.assign(detach,
+        { finish: () => { execution(); return activity.finish(); } });
     }
     /** @param {string} operationId */
     const trace = async operationId => operationTrace(await inspect(operationId), redaction);

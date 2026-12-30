@@ -374,7 +374,7 @@ export function controllerConfirmation(event) {
  * inheritedBlocked: boolean, inherited?: ControllerRelease, inheritedEligible: boolean,
  * release?: ControllerRelease, recovery?: ControllerRelease, forwarded: boolean, restoreRequired: boolean,
  * restoreResolved: boolean, restoreUnresolved: boolean, restoreBlocked: boolean,
- * setupOutcome?: Outcome}} ControllerDispatch */
+ * setupReceipt?: ControllerReceipt}} ControllerDispatch */
 
 /** @param {DispatchRoute|undefined} saved @param {ControllerRoute|undefined} route @param {boolean} [crossProfile] */
 function compatibleControllerRoute(saved, route, crossProfile = false) {
@@ -388,7 +388,9 @@ function compatibleControllerRoute(saved, route, crossProfile = false) {
 
 /** A format reader derives compatibility facts from the original receipt.
  * Core correlates them to an eligible dispatch and inherited source.
- * @typedef {(event:ControllerReceipt)=>'retired'|'ambiguous_setup'|'ambiguous_replacement'|undefined} LegacyControllerEvidenceReader
+ * With a pointer and body it interprets only local process finality.
+ * @typedef {(event:ControllerReceipt, pointer?:Outcome['outputRefs'][number], body?:Observation)=>
+ *   'retired'|'ambiguous_setup'|'ambiguous_replacement'|'disputed_setup'|'process_finality'|undefined} LegacyControllerEvidenceReader
  */
 
 /** @param {Omit<ControllerReceipt, 'eventId'|'receivedAt'|'operationId'>} event */
@@ -398,6 +400,58 @@ function isPrePromptFailure(event) {
     !event.resultRef && !event.controllerBinding &&
     !event.findings?.length && !event.registeredObservationRefs?.length &&
     !Object.values(event.outcome.usage).some(amount => amount !== null && amount > 0);
+}
+
+/** @param {ControllerReceipt} initial @param {ControllerReceipt} event
+ * @param {LegacyControllerEvidenceReader|undefined} readEvidence */
+function repeatsControllerSetup(initial, event, readEvidence) {
+  if (!event.late || event.statusLookup || initial.operationId !== event.operationId || !isPrePromptFailure(event) ||
+      event.controllerStop || event.controllerUntransferredFrom !== undefined ||
+      event.controllerRestoreResolvedFrom !== undefined || (event.controllerRestoreUnresolvedFrom !== undefined &&
+        event.controllerRestoreUnresolvedFrom !== initial.controllerRestoreUnresolvedFrom) ||
+      event.controllerRecoveryBinding !== undefined || event.controllerSetupReleased || event.controllerPriorRetired) return false;
+  const {outputRefs: original, ...outcome} = initial.outcome;
+  const {outputRefs: received, ...updated} = event.outcome;
+  if (received.length < original.length || !sameRecord(outcome, updated) ||
+      !original.every((pointer, index) => sameRecord(pointer, received[index]))) return false;
+  const refs = new Set(received.map(pointer => pointer.ref));
+  const added = received.slice(original.length);
+  const observations = event.observations ?? [];
+  const bodies = new Map(observations.map(body => [body.ref, body]));
+  if (refs.size !== received.length || bodies.size !== observations.length) return false;
+  const originals = new Map((initial.observations ?? []).map((body, index) => [body.ref, {body, index}]));
+  let previousIndex = -1;
+  let processFinality = false;
+  for (const pointer of added) {
+    const body = bodies.get(pointer.ref);
+    const known = originals.get(pointer.ref);
+    // R13 could publish the restore diagnostic in the first receipt's bodies
+    // before populating its pointer list. Its late pointer links that saved body.
+    if (!processFinality && known && known.index > previousIndex &&
+        known.body.source === 'host_observed' && known.body.provenance?.kind === 'host_transport' &&
+        known.body.provenance.sourceId === event.outcome.attemptId && pointer.source === known.body.source &&
+        pointer.kind === (known.body.provenance.exit?.kind === 'agent_exit' ? 'agent_exit' : 'output') &&
+        (pointer.providerRef === undefined || pointer.providerRef === known.body.providerRef) &&
+        (!body || sameRecord(body, known.body))) {
+      previousIndex = known.index;
+      continue;
+    }
+    if (!body || body.source !== 'host_observed' || body.provenance?.kind !== 'host_transport' ||
+        body.provenance.sourceId !== event.outcome.attemptId || pointer.source !== 'host_observed' ||
+        readEvidence?.(event, pointer, body) !== 'process_finality') return false;
+    processFinality = true;
+    bodies.delete(pointer.ref);
+  }
+  // A repeat may omit old bodies. Any body supplied again must be identical.
+  return (!added.length || processFinality) &&
+    [...bodies.values()].every(body => {
+      const original = originals.get(body.ref);
+      if (original) return sameRecord(body, original.body);
+      // The in-process port can record an unreferenced transport note with a
+      // repeated unchanged outcome. The note supplies no restoration proof.
+      return !added.length && !refs.has(body.ref) && body.source === 'host_observed' &&
+        body.provenance?.kind === 'host_transport' && !body.provenance.exit && body.providerRef === undefined;
+    });
 }
 
 /** @param {Omit<ControllerReceipt, 'eventId'|'receivedAt'|'operationId'>} event */
@@ -511,7 +565,10 @@ export function controllerOwnership(legacyEvidence) {
     }
     if (event.kind === 'findings.published') {
       const entry = dispatches.get(event.attemptId);
-      if (entry) entry.executed = true;
+      if (entry) {
+        entry.executed = true;
+        if (entry.recovery) entry.recovery.contradicted = true;
+      }
     }
     if (event.kind === 'attempt.outcome') {
       const primary = pending.delete(event.outcome.attemptId);
@@ -521,11 +578,12 @@ export function controllerOwnership(legacyEvidence) {
       entry.settled = true;
       if (entry.release) return;
 
-      const ordinarySetupFailure = primary && entry === latest && entry.inheritedEligible && !entry.executed &&
-        event.controllerStop && !event.late && !event.statusLookup && event.controllerUntransferredFrom === undefined &&
-        isControllerSetupFailure(event);
-      const legacy = ordinarySetupFailure ? legacyEvidence?.(event) : undefined;
-      const legacyResolution = legacy === 'retired' || legacy === 'ambiguous_replacement';
+      const setupReceipt = primary && entry === latest && entry.route && !entry.executed &&
+        event.controllerStop && !event.late && !event.statusLookup && event.controllerUntransferredFrom === undefined;
+      const legacy = setupReceipt && isPrePromptFailure(event) ? legacyEvidence?.(event) : undefined;
+      const attestedSetup = legacy && isControllerSetupFailure(event, true);
+      const ordinarySetupFailure = setupReceipt && entry.inheritedEligible && isControllerSetupFailure(event);
+      const legacyResolution = attestedSetup && entry.inheritedEligible && (legacy === 'retired' || legacy === 'ambiguous_replacement');
       const inheritedSource = entry.inherited?.confirmation.binding ? entry.inherited.confirmation.attemptId : undefined;
       // A legacy marker may be readable against its writer's lineage while
       // naming a source the current replay has already retired or replaced.
@@ -537,11 +595,12 @@ export function controllerOwnership(legacyEvidence) {
       entry.restoreUnresolved ||= unresolved;
       const recoveryBinding = event.controllerRecoveryBinding;
       const setupReleased = event.controllerSetupReleased === true;
-      const unknownReplacement = legacy === 'ambiguous_replacement';
-      if (entry.route && (recoveryBinding !== undefined || unknownReplacement)) {
+      const unknownTarget = legacy === 'ambiguous_replacement' || legacy === 'disputed_setup' ||
+        legacy === 'ambiguous_setup' && (!entry.inheritedEligible || !attestedSetup);
+      if (entry.route && (recoveryBinding !== undefined || unknownTarget)) {
         entry.recovery ??= {
           confirmation: {attemptId: event.outcome.attemptId, binding: recoveryBinding === false ? undefined : recoveryBinding},
-          route: entry.route, contradicted: false, recoveryOnly: true,
+          route: entry.route, contradicted: entry.executed, recoveryOnly: true,
         };
       }
 
@@ -553,14 +612,16 @@ export function controllerOwnership(legacyEvidence) {
         event.outcome.outputRefs.every(item => item.source === 'host_observed') &&
         !(event.observations ?? []).some(item => item.source !== 'host_observed') &&
         !Object.values(event.outcome.usage).some(amount => amount !== null && amount > 0);
-      const localEvidence = ordinarySetupFailure || resolved || setupReleased || recoveryBinding !== undefined ||
+      const localEvidence = ordinarySetupFailure || legacy === 'ambiguous_setup' || unknownTarget ||
+        resolved || setupReleased || recoveryBinding !== undefined ||
         (unresolved && isControllerSetupFailure(event, true));
-      if (localEvidence) entry.setupOutcome = event.outcome;
-      const repeatedSetup = entry.setupOutcome && isPrePromptFailure(event) &&
-        sameRecord(entry.setupOutcome, event.outcome) &&
-        !(event.observations ?? []).some(item => item.source !== 'host_observed');
+      const recordedSetup = entry.setupReceipt;
+      const repeatedSetup = recordedSetup && repeatsControllerSetup(recordedSetup, event, legacyEvidence);
+      if (localEvidence) entry.setupReceipt ??= event;
       const nonTransfer = inheritedSource !== undefined && event.controllerUntransferredFrom === inheritedSource;
-      const contradiction = !provisional && !localEvidence && !repeatedSetup && contradictsNonTransfer(event);
+      const contradiction = !provisional && !repeatedSetup &&
+        (recordedSetup && event.late ? !sameRecord(outcomeReport(recordedSetup), outcomeReport(event)) :
+          !localEvidence && contradictsNonTransfer(event));
       if (contradiction) entry.executed = true;
 
       entry.restoreRequired ||= unresolved || legacy === 'ambiguous_setup' ||
