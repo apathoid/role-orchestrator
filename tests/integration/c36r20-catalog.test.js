@@ -154,8 +154,12 @@ test('C36R20 F06 ordinal is not authorization and current scope invalidates curs
 test('C36R20 F06 exact incremental compact packing agrees with serialized envelope accounting',()=>{
   const keys=['a	'.repeat(100),'b\"'.repeat(30),'c🪙'.repeat(15),'d\\'.repeat(10),'e','f','g','h','i','j','k','l','z-last'];
   const all=[...keys.map(profile),...keys.map(skill),...keys.map(tool)];
-  // Slow, independent reference: append each fitting ID by serializing its
-  // entire tentative projection; then reduce only the zero-valued counters.
+  // Slow, independent reference: serialize the actual tentative wire
+  // projection, not the internal zero counters (R21 exact-envelope rule).
+  function projected({omitted,...body}){
+    const remaining=Object.fromEntries(Object.entries(omitted).filter(([,n])=>n));
+    return Object.keys(remaining).length?{...body,omitted:remaining}:body;
+  }
   function expected(maxBytes){
     const sorted=keys.toSorted();
     const full={kind:'available',roles:[],profiles:sorted,skills:sorted,tools:sorted};
@@ -165,11 +169,9 @@ test('C36R20 F06 exact incremental compact packing agrees with serialized envelo
     for(const category of ['profiles','skills','tools'])for(const id of sorted){
       const candidate={...packed,[category]:[...packed[category],id],
         omitted:{...packed.omitted,[category]:packed.omitted[category]-1}};
-      if(bytes(candidate)<=maxBytes)packed=candidate;
+      if(bytes(projected(candidate))<=maxBytes)packed=candidate;
     }
-    const {omitted,...body}=packed;
-    const remaining=Object.fromEntries(Object.entries(omitted).filter(([,n])=>n));
-    const final=Object.keys(remaining).length?{...body,omitted:remaining}:body;
+    const final=projected(packed);
     return bytes(final)<=maxBytes?final:{kind:'unavailable',reason:'budget'};
   }
   for(const budget of [64,128,255,256,257,511,512,513,1023,1024,1025,2048,8192]){

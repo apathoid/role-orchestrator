@@ -116,7 +116,7 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
           // Current writer's technical disposition is distinct from optional
           // diagnostic text. All phase/retirement witnesses must still name
           // the same attempt and have canonical, complete host pointers.
-          if (!['same','distinct','initial'].includes(String(value.targetRelation)) ||
+          if (typeof value.targetRelation!=='string' || !['same','distinct','initial'].includes(value.targetRelation) ||
               value.targetRelation==='initial' && value.priorRetired ||
               value.targetRelation==='same' && (!value.priorRetired || !value.acquiredReleased)) return;
           /** @param {string} ref */
@@ -154,8 +154,8 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
             if(data.reason==='method_unavailable'&&data.isolation==='method_not_run'&&Object.keys(data).length===3)continue;
             if(retired)return;
             if(data.reason==='session_missing'&&data.isolation==='session_inactive'&&Object.keys(data).length===3 ||
-                data.reason==='restored_configuration_unavailable'&&['close_confirmed','session_inactive'].includes(String(data.isolation))&&
-                Object.keys(data).length===4&&'cause' in data&&['native_selector_missing','native_option_unavailable','native_mode_unavailable','legacy_mode_readback_unavailable'].includes(String(data.cause))) retired=true;
+                data.reason==='restored_configuration_unavailable'&&typeof data.isolation==='string'&&['close_confirmed','session_inactive'].includes(data.isolation)&&
+                Object.keys(data).length===4&&'cause' in data&&typeof data.cause==='string'&&['native_selector_missing','native_option_unavailable','native_mode_unavailable','legacy_mode_readback_unavailable'].includes(data.cause)) retired=true;
             else return;
           }
           if(value.targetRelation==='same'&&retired || Boolean(value.priorRetired)!==(retired||value.targetRelation==='same'))return;

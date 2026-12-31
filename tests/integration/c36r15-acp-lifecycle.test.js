@@ -1404,7 +1404,7 @@ for(const method of ['resume','load'])test('R21 current disposition rejects malf
   await run(method);await run(method,{failure:'restore-busy'});
   const trial=await run(method,{failure:'missing-setter-cancelled',closeAt:'deadline',gateReply:true,captureNative:true,stopAt:'adapter-reply'});
   assert.equal(trial.receipts[0].controllerSetupReleased,true);
-  for(const [key,value] of [['phase','new_refused'],['targetRelation','same'],['priorRetired',false],['processRef','foreign-attempt']]){
+  for(const [key,value] of [['phase','new_refused'],['targetRelation','same'],['targetRelation',['distinct']],['priorRetired',false],['processRef','foreign-attempt']]){
     const bad=structuredClone(trial.persisted);
     const marker=bad.events.flatMap(e=>e.observations??[]).find(b=>b.providerRef==='acp-setup-disposition');
     assert.ok(marker);marker.value[key]=value;
