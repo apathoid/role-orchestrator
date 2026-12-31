@@ -234,7 +234,12 @@ test('C15.6 actual committed fact and native renderer modes preserve full determ
       assert.equal(state.events.flatMap(e=>e.findings??[]).length,2);
       if(!['headless','disconnected'].includes(mode))assert.ok(rendered>0);
       t.diagnostic('C15_MODES '+JSON.stringify({mode,firstMs,completionMs,rendered,bytes}));
-      return {state,events,invocations:invocations.map(({signal,userStopped,isActive,dispatchRefusal,contextAccess,catalogDiscovery,evidenceAccess,captureObservation,evictObservationPayload,evictObservationDescriptor,publishFindings,preflightIntent,externalTools,permissions,interactions,...stable})=>stable)};
+      // The setup-receipt callback is invocation-local (like dispatchRefusal),
+      // so compare its presence and role, not the identity of its closure.
+      for (const invocation of invocations) assert.equal(typeof invocation.reportControllerSetupReceipt,
+        invocation.kind === 'controller' ? 'function' : 'undefined');
+      return {state,events,invocations:invocations.map(({signal,userStopped,reportControllerSetupReceipt,isActive,dispatchRefusal,contextAccess,catalogDiscovery,evidenceAccess,captureObservation,evictObservationPayload,evictObservationDescriptor,publishFindings,preflightIntent,externalTools,permissions,interactions,...stable})=>
+        ({...stable,hasControllerSetupReceipt:typeof reportControllerSetupReceipt==='function'}))};
     }finally{gate.resolve();execution?.();activity?.();cli?.close();stream.close();await api.close();}
   }
   const expected=await run('headless');
