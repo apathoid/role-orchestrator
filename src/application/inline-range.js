@@ -173,7 +173,7 @@ function jsonView(value){
 }
 
 /** @param {unknown} value */
-function inlineView(value){
+export function inlineRangeView(value){
   if(typeof value==='string'&&value.isWellFormed()){
     const totalBytes=Buffer.byteLength(value);
     return {format:/** @type {const} */('utf8'),totalBytes,read:textView(value,false,totalBytes)};
@@ -186,15 +186,17 @@ function inlineView(value){
  * Do not keep a shared Store load or a second version of its source alive.
  * @param {AbortSignal} [lifetime] */
 export function inlineRangeViews(lifetime){
-  /** @type {Map<import('../core/observation.js').ContextItem,ReturnType<typeof inlineView>>} */
+  /** @type {Map<import('../core/observation.js').ContextItem,ReturnType<typeof inlineRangeView>>} */
   const recent=new Map();
   const clear=()=>recent.clear();
   lifetime?.addEventListener('abort',clear,{once:true});
   return {clear,
+    /** @param {import('../core/observation.js').ContextItem} item */
+    forget:item=>{recent.delete(item);},
     /** @param {import('../core/observation.js').ContextItem} item @param {boolean} local */
     get(item,local){
       let view=local?recent.get(item):undefined;
-      if(!view)view=inlineView(item.value);
+      if(!view)view=inlineRangeView(item.value);
       if(local&&!lifetime?.aborted){
         recent.delete(item);recent.set(item,view);
         if(recent.size>entries){const oldest=recent.keys().next().value;if(oldest)recent.delete(oldest);}

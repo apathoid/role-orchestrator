@@ -23,7 +23,7 @@ import { maxStderrBytes } from './setup-diagnostic.js';
 /** @typedef {{capabilities: (operationId: string) => {requests: string[], notifications: string[]},
  * request: (method: string, params: Record<string, unknown>, scope: ToolScope) => Promise<unknown>,
  * notify: (method: string, params: Record<string, unknown>, scope: ToolScope) => Promise<void>}} ExtensionRelay */
-/** @typedef {{attemptId: string, stop: AbortController, result: Promise<ProviderResult>, finished?: Promise<ProviderResult>, completed?: boolean, cleanup?: Promise<unknown>, reportSetupOnClose?: () => void, controllerBinding?: string, completedReplacement?: {attemptId:string,priorBinding:string,closedBinding:string}}} Call */
+/** @typedef {{attemptId: string, stop: AbortController, result: Promise<ProviderResult>, finished?: Promise<ProviderResult>, completed?: boolean, cleanup?: Promise<unknown>, reportSetupOnClose?: () => void, controllerBinding?: string, completedReplacement?: {attemptId:string,priorBinding:string,closedBinding:string,absent?:true}}} Call */
 /** @typedef {{profile: Profile, call?: Call, closing?: ReturnType<ProviderPort['close']>}} Session */
 
 const maxOutputBytes = 1024 * 1024;
@@ -110,9 +110,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         cleanup => { call.cleanup = cleanup; }, result => {
           call.completed = true;
           ready.resolve(result);
-        }, (binding,prior) => {
-          call.controllerBinding = binding;
-          if (prior) call.completedReplacement = {attemptId:call.attemptId,priorBinding:prior,closedBinding:binding};
+        }, (binding,prior,absent) => {
+          if (!absent) call.controllerBinding = binding;
+          if (prior) call.completedReplacement = {attemptId:call.attemptId,priorBinding:prior,closedBinding:binding,...(absent&&{absent})};
         }));
       // A final pre-prompt restriction is a correlated setup fact, not a
       // reusable close receipt. Deliver it before returning local ownership:
@@ -161,14 +161,14 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           await call.cleanup;
         }
         sessions.delete(handle);
-        return call?.controllerBinding ? {controllerBinding:call.controllerBinding,
+        return call?.controllerBinding || call?.completedReplacement ? {controllerBinding:call.controllerBinding,
           ...(call.completedReplacement && {completedReplacement:call.completedReplacement})} : undefined;
       })();
       return state.closing;
     },
   };
 
-  /** @param {Invocation} invocation @param {AbortSignal} signal @param {Parameters<ProviderPort['invoke']>[2]} observe @param {Parameters<ProviderPort['invoke']>[3]} activity @param {(cleanup: Promise<unknown>) => void} registerCleanup @param {(result: ProviderResult) => void} complete @param {(binding:string,completedReplacementOf?:string) => void} saveBinding
+  /** @param {Invocation} invocation @param {AbortSignal} signal @param {Parameters<ProviderPort['invoke']>[2]} observe @param {Parameters<ProviderPort['invoke']>[3]} activity @param {(cleanup: Promise<unknown>) => void} registerCleanup @param {(result: ProviderResult) => void} complete @param {(binding:string,completedReplacementOf?:string,absent?:true) => void} saveBinding
    * @param {{excludedSession: string, refs: Outcome['outputRefs'], unavailableMethods: ReadonlySet<string>}} [replacement] @returns {Promise<ProviderResult>} */
   async function run(invocation, signal, observe, activity, registerCleanup, complete, saveBinding, replacement) {
     const cwd = resolve(defaultCwd, invocation.workspaceContext?.cwd ?? '.');
@@ -424,7 +424,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     let toolIdentityIncomplete = false;
     let line = 0;
     const updates = new Set();
-    /** @type {Map<string, ToolCallUpdate>} */
+    /** @type {Map<string, {update:ToolCallUpdate,bytes:number}>} */
     const tools = new Map();
     // ACP IDs are session-scoped, but this bounded map sees only the live prompt.
     // null: a restored session's chunk without an explicit current status.
@@ -560,7 +560,13 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // Once history is full, only protocol identity and current text are
       // consumed; do not serialize or retain further tool payloads.
       const hybridTool = Boolean(evictPayload && update.sessionUpdate !== 'agent_message_chunk');
-      const encoded = hybridTool || !truncated ? JSON.stringify(update) : undefined;
+      // An accepted native notification may not be encodable by the local
+      // history serializer. Missing history never erases a message/tool
+      // boundary or makes superseded permission fields current again.
+      let encoded;
+      if (hybridTool || !truncated) {
+        try { encoded = JSON.stringify(update); } catch { /* Treat the body as uncaptured. */ }
+      }
       let retained = false;
       if (!hybridTool && encoded !== undefined) {
         const bytes = Buffer.byteLength(encoded);
@@ -586,7 +592,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         currentResult.newAnonymousTool(!toolIdentityIncomplete);
       }
       const identity = update.sessionUpdate === 'tool_call_update' && update.toolCallId
-        ? tools.get(update.toolCallId) : undefined;
+        ? tools.get(update.toolCallId)?.update : undefined;
       if (hybridTool) {
         observedToolUpdates++;
         if (update.status === 'completed' || update.status === 'failed') observedTerminalUpdates++;
@@ -600,22 +606,20 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       } else if (retained) {
         // Previously accepted metadata remains available for permission requests.
         if (!known) toolIdentityBytes += Buffer.byteLength(JSON.stringify(update.toolCallId)) + 16;
-        tools.set(update.toolCallId, mergeToolCall(update.sessionUpdate === 'tool_call_update'
-          ? tools.get(update.toolCallId) : undefined, update));
+        tools.set(update.toolCallId, {update:mergeToolCall(identity,update),bytes:0});
       } else if (known) {
         // Capture omission is not proof that previously retained fields are
         // still current. Invalidate only fields actually superseded; never
         // retain an uncaptured nonempty payload in the identity map.
-        tools.set(update.toolCallId, omittedToolCall(update.sessionUpdate === 'tool_call_update'
-          ? tools.get(update.toolCallId) : undefined, update));
+        tools.set(update.toolCallId, {update:omittedToolCall(identity,update),bytes:0});
       } else if (!toolIdentityIncomplete) {
         const bytes = Buffer.byteLength(JSON.stringify(update.toolCallId)) + 16;
         if (toolIdentityBytes + bytes <= maxOutputBytes) {
           toolIdentityBytes += bytes;
-          tools.set(update.toolCallId, {toolCallId:update.toolCallId});
+          tools.set(update.toolCallId, {update:{toolCallId:update.toolCallId},bytes:0});
         } else toolIdentityIncomplete = true;
       }
-      if (duplicate || (!hybridTool && !retained) || encoded === undefined) return;
+      if (duplicate || (!hybridTool && !retained)) return;
       // Snapshot only identification from the existing same-call state. A
       // missing update field may inherit; an explicit clear may not. Never
       // inherit status or content, and do not enrich a new call or empty ID.
@@ -638,15 +642,15 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           ...(typeof update.status === 'string' && {status: update.status}),
           ...(inheritedFields.length && {inheritedFields}) },
       };
-      const value = {status:update.status, type:update.sessionUpdate, json:encoded};
+      const value = encoded === undefined ? undefined : {status:update.status, type:update.sessionUpdate, json:encoded};
       if (!hybridTool) {
         publish({...descriptor,value});
         return;
       }
       const descriptorBytes = Buffer.byteLength(JSON.stringify(descriptor)) + 384;
-      const bytes = Buffer.byteLength(JSON.stringify(value));
+      const bytes = value === undefined ? undefined : Buffer.byteLength(JSON.stringify(value));
       const plannedDescriptors = planDescriptors(descriptorBytes, false);
-      const plannedPayloads = plannedDescriptors && planPayloads(bytes, plannedDescriptors);
+      const plannedPayloads = bytes === undefined || !plannedDescriptors ? undefined : planPayloads(bytes, plannedDescriptors);
       const selectedDescriptors = plannedPayloads === undefined
         ? planDescriptors(descriptorBytes, true) : plannedDescriptors;
       // An impossible body may use metadata-only space, never older bodies.
@@ -657,13 +661,15 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         return;
       }
       const hasPayload = plannedPayloads !== undefined;
-      const ref = publish(hasPayload ? {...descriptor,value} :
-        {...descriptor,completeness:'unavailable',captureState:'never_captured'},
-      {descriptors:[...selectedDescriptors],payloads:plannedPayloads ?? []});
-      retainPermissionMetadata(ref && hasPayload
-        ? mergeToolCall(identity, update) : unrecordedPermissionMetadata(identity, update));
+      let ref;
+      try {
+        ref = publish(hasPayload ? {...descriptor,value} :
+          {...descriptor,completeness:'unavailable',captureState:'never_captured'},
+        {descriptors:[...selectedDescriptors],payloads:plannedPayloads ?? []});
+      } catch { /* No capture receipt. Never charge the speculative rotation. */ }
       if (!ref) {
         omittedDescriptors++;
+        retainPermissionMetadata(unrecordedPermissionMetadata(identity, update));
         return;
       }
       if (toolIds.has(update.toolCallId)) toolIds.set(update.toolCallId,true);
@@ -675,28 +681,33 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       metadataBytes += descriptorBytes;
       captureEntries++;
       if (evictDescriptor) descriptors.set(ref,{bytes:descriptorBytes,id:update.toolCallId});
-      if (hasPayload) {
+      if (hasPayload && bytes !== undefined) {
         retainedPayloadBytes += bytes;
         evictable.set(ref,bytes);
       }
+      // Account for the accepted rotation before optional permission memoization.
+      retainPermissionMetadata(hasPayload ? mergeToolCall(identity,update) : unrecordedPermissionMetadata(identity,update));
     }
     /** @param {ToolCallUpdate} candidate */
     function retainPermissionMetadata(candidate) {
       const id = candidate.toolCallId;
       const previous = tools.get(id);
-      const bytesFor = permissionMetadataSize;
-      const available = permissionMetadataLimit - permissionMetadataBytes + (previous ? bytesFor(previous) : 0);
-      const {rawInput, content, locations, ...identity} = candidate;
-      const minimal = bytesFor({...identity, locations}) <= available ? {...identity, locations} : identity;
-      if (previous) permissionMetadataBytes -= bytesFor(previous);
-      if (bytesFor(minimal) > available) {
-        tools.delete(id);
-        return;
+      // Never remeasure the previous entry: the serializer's available
+      // stack can differ across callbacks. Remove its exact original charge.
+      if (previous) { tools.delete(id); permissionMetadataBytes -= previous.bytes; }
+      const available = permissionMetadataLimit - permissionMetadataBytes;
+      const {rawInput,content,locations,...identity} = candidate;
+      let retained = identity;
+      let bytes = permissionMetadataSize(identity);
+      if (bytes > available) return;
+      for (const [key,field] of /** @type {const} */ ([['locations',locations],['rawInput',rawInput],['content',content]])) {
+        if (field == null) continue;
+        const next = {...retained,[key]:field};
+        const size = permissionMetadataSize(next);
+        if (size <= available) { retained = next; bytes = size; }
       }
-      const withInput = rawInput != null && bytesFor({...minimal, rawInput}) <= available ? {...minimal, rawInput} : minimal;
-      const retained = content != null && bytesFor({...withInput, content}) <= available ? {...withInput, content} : withInput;
-      tools.set(id, retained);
-      permissionMetadataBytes += bytesFor(retained);
+      tools.set(id,{update:retained,bytes});
+      permissionMetadataBytes += bytes;
     }
     /** @template {keyof ClientRequestParamsByMethod} M @param {M} method @param {boolean} enabled */
     function forward(method, enabled) {
@@ -778,12 +789,12 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           const interrupted = Promise.withResolvers();
           const listener = addAbortListener(permissionSignal, () => interrupted.resolve({ kind: 'cancelled' }));
           try {
-            const previous = tools.get(params.toolCall.toolCallId);
+            const previous = tools.get(params.toolCall.toolCallId)?.update;
             const tool = mergeToolCall(previous, params.toolCall);
             // A permission request is itself a ToolCallUpdate. It must not
             // make a subsequent sparse request fall back to superseded data.
             if (evictPayload) retainPermissionMetadata(tool);
-            else if (previous) tools.set(params.toolCall.toolCallId, omittedToolCall(previous, params.toolCall));
+            else if (previous) tools.set(params.toolCall.toolCallId, {update:omittedToolCall(previous,params.toolCall),bytes:0});
             const { title, kind, locations, rawInput, content } = tool;
             const reply = await Promise.race([interrupted.promise, invocation.permissions.request({
               providerRequestId: JSON.stringify([sessionId, requestId]),
@@ -1539,7 +1550,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       const refusal = dispatchRefusal();
       if (!refusal) {
         const fallback = await run(invocation, signal, observe, activity, registerCleanup, complete,
-          (binding, replaced) => saveBinding(binding,replaced && priorRestore.resolved ? previousBinding : undefined),
+          (binding, replaced, absent) => saveBinding(binding,replaced && priorRestore.resolved ? previousBinding : undefined,absent),
           {excludedSession: replaceAfterCleanup, refs, unavailableMethods});
         if (priorRestore.resolved && fallback.dispatchCertainty === 'not_sent') fallback.controllerRestoreResolved = true;
         return fallback;
@@ -1563,6 +1574,15 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         bindingSaved = true;
       }
     }
+    // A conclusively absent completed successor retires the prior line but
+    // must not be published as a reusable binding (or as an unsent prompt).
+    if (!bindingSaved && completedPrompt && acquiredReleaseConfirmed && !closeConfirmed && processResult && !cleanupCode &&
+        acquiredSession && acquiredSession===sessionId) {
+      const prior=priorRestore.resolved && previousSession!==sessionId ? previousBinding :
+        replacement?.excludedSession && replacement.excludedSession!==sessionId ? invocation.controllerBinding : undefined;
+      const binding=JSON.stringify([cwd,sessionId]);
+      if(prior && Buffer.byteLength(binding)<=4096) saveBinding(binding,prior,true);
+    }
     if (processResult && !cleanupCode) preserveUntouchedBinding();
     for (const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stderrRef || errorRef || processRef || cleanupRef;
     result.outcome.outputRefs = refs;
@@ -1584,13 +1604,19 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     // diagnostic. A setter and initialize can return the exact same RPC error.
     // Neither stderr nor the child exiting says which resource was released.
     if (invocation.kind === 'controller' && !sent && processResult && !cleanupCode &&
-        result.dispatchCertainty === 'not_sent' && result.outcome.diagnostics[0]?.code === 'PERMISSION_DENIED' &&
+        result.dispatchCertainty === 'not_sent' && result.outcome.diagnostics.length===1 &&
         !result.controllerRestoreUnresolved && result.controllerRecoveryBinding === undefined) {
-      if (result.controllerSetupReleased || result.controllerRestoreResolved) {
+      if (result.controllerSetupReleased || result.controllerRestoreResolved && result.outcome.diagnostics[0].code==='PERMISSION_DENIED') {
+        const diagnostic=result.outcome.diagnostics[0];
+        // The preflight setting diagnostic already has a canonical body,
+        // but early setting failures did not add it to the native pointers.
+        if (diagnostic.ref && diagnostic.code==='CAPABILITY_UNAVAILABLE' && !refs.some(pointer=>pointer.ref===diagnostic.ref))
+          refs.push({ref:diagnostic.ref,kind:'output',source:'host_observed',providerRef:undefined});
+
         publish({ref:'acp-setup-disposition',sourceId:invocation.attemptId,kind:'host_transport',completeness:'complete',
           value:{priorRetired:result.controllerRestoreResolved === true,acquiredReleased:result.controllerSetupReleased === true,
-            code:result.outcome.diagnostics[0].code,diagnosticRef:result.outcome.diagnostics[0].ref}});
-      } else if (!previousBinding && !replacement && !acquiredSession && (!sessionRequestStarted || newRejection === -32000)) {
+            code:result.outcome.diagnostics[0].code,diagnosticRef:result.outcome.diagnostics[0].ref,processRef}});
+      } else if (result.outcome.diagnostics[0].code==='PERMISSION_DENIED' && !previousBinding && !replacement && !acquiredSession && (!sessionRequestStarted || newRejection === -32000)) {
         result.controllerSetupDeliveryOnly = true;
       }
     }
@@ -1626,7 +1652,8 @@ export function extractedContentKinds(content) {
 
 /** @param {ToolCallUpdate} update */
 function permissionMetadataSize(update) {
-  return Buffer.byteLength(JSON.stringify(update)) + 32;
+  try { return Buffer.byteLength(JSON.stringify(update)) + 32; }
+  catch { return Infinity; } // Optional opaque fields need not be locally encodable.
 }
 
 /** @param {ToolCallUpdate | undefined} previous @param {ToolCallUpdate} update @returns {ToolCallUpdate} */

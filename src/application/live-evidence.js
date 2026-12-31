@@ -3,6 +3,7 @@
 /** @import {LiveEvidencePort, LiveEvidenceUnavailableReason, LiveEvidenceItem, LiveEvidenceValue, LiveEvidenceChunk} from '../core/ports.js' */
 import { projectNativeMetadata } from './native-metadata.js';
 import { copyAcceptedJson } from './accepted-json.js';
+import {inlineRangeView,inlineRangeViews} from './inline-range.js';
 import {randomUUID} from 'node:crypto';
 import {decode} from '../core/decode.js';
 import {liveDirectoryQuery,liveQueryCursor} from '../core/directory-query.js';
@@ -71,26 +72,39 @@ function evidenceMetadata(item,index) {
 
 /** Render bytes from the same captured value, including an implicit transport fallback.
  * @param {LiveEvidenceValue} result @param {{offset:number,maxBytes?:number}} range
+ * @param {ReturnType<typeof inlineRangeView>} [source] current accepted source only
  * @returns {LiveEvidenceChunk}
  */
-export function liveEvidenceChunk(result,range) {
-  // JSON escaping preserves unpaired UTF-16 code units; raw UTF-8 would replace them.
-  const format = typeof result.value === 'string' && result.value.isWellFormed() ? 'utf8' : 'json';
-  const bytes = Buffer.from(format === 'utf8' ? /** @type {string} */ (result.value) : JSON.stringify(result.value), 'utf8');
+export function liveEvidenceChunk(result,range,source=inlineRangeView(result.value)) {
+  // Size and validate before encoding the requested fragment. A transient
+  // reader also serves the MCP implicit fallback from its detached value;
+  // no second complete source encoding or source reacquisition is needed.
+  const {format,totalBytes}=source;
   const offset = range.offset;
-  if (offset > bytes.byteLength) return {kind:'unavailable',reason:'invalid_offset'};
+  if (offset > totalBytes) return {kind:'unavailable',reason:'invalid_offset'};
   const limit = Math.min(chunkBytes,range.maxBytes ?? chunkBytes);
-  if (limit === 0 && offset < bytes.byteLength) return {kind:'unavailable',reason:'budget'};
-  const end = Math.min(bytes.byteLength,offset+limit);
-  return {kind:'chunk',item:result.item,format,offset,totalBytes:bytes.byteLength,
-    base64:bytes.subarray(offset,end).toString('base64'),...(end < bytes.byteLength && {nextOffset:end})};
+  if (limit === 0 && offset < totalBytes) return {kind:'unavailable',reason:'budget'};
+  const end = Math.min(totalBytes,offset+limit);
+  return {kind:'chunk',item:result.item,format,offset,totalBytes,
+    base64:source.read(offset,end-offset).toString('base64'),...(end < totalBytes && {nextOffset:end})};
 }
 
 /**
- * @param {{observations: readonly Observation[], isActive: () => boolean,scopeId?:string,attemptId?:string,positions?:{total:()=>number,at:(index:number)=>Observation|undefined,indexOf:(ref:string)=>number}}} scope
+ * @param {{observations: readonly Observation[], isActive: () => boolean,scopeId?:string,attemptId?:string,
+ *   lifetime?:AbortSignal,positions?:{total:()=>number,at:(index:number)=>Observation|undefined,indexOf:(ref:string)=>number,
+ *     onDiscard?:(release:(item:Observation)=>void)=>()=>void}}} scope
  * @returns {LiveEvidencePort}
  */
-export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId,positions}) {
+export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId,positions,lifetime}) {
+  const ranges=inlineRangeViews(lifetime);
+  // Only the owning index can promise timely invalidation on rotation.
+  // An untracked mutable source still gets exact slices but no retained reader.
+  const unsubscribe=lifetime&&!lifetime.aborted&&positions?.onDiscard?.(ranges.forget);
+  if(unsubscribe)lifetime.addEventListener('abort',unsubscribe,{once:true});
+  const open=()=>{
+    if(!lifetime?.aborted&&isActive())return true;
+    ranges.clear();return false;
+  };
   /** @param {LiveEvidenceUnavailableReason} reason */
   const unavailable = reason => ({kind: /** @type {const} */ ('unavailable'), reason});
   const at = positions?.at ?? (index => observations[index]);
@@ -127,7 +141,7 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
   }
   return {
     list(cursor = 0, trusted,query) {
-      if (!isActive()) return unavailable('closed');
+      if (!open()) return unavailable('closed');
       // Capture the append-only array length exactly once for this traversal.
       const total = totalPositions();
       if(query!==undefined||typeof cursor==='object'){
@@ -203,7 +217,7 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
       return {kind:'available',cursor:start,total,items,resumeCursor:next,...(next < total && {nextCursor:next})};
     },
     fetch(ref, range) {
-      if (!isActive()) return unavailable('closed');
+      if (!open()) return unavailable('closed');
       if (typeof ref === 'string' ? !ref : !ref || typeof ref !== 'object' ||
           Object.keys(ref).length !== 1 || !Number.isSafeInteger(ref.index) || ref.index < 0) return unavailable('invalid_ref');
       if (range !== undefined && (!range || !Number.isSafeInteger(range.offset) || range.offset < 0 ||
@@ -222,7 +236,8 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
       const result = {kind:'value',item:metadata,value:item.value};
       // Explicit byte ranges only borrow the payload synchronously for
       // serialization; never copy the full container merely to make bytes.
-      return range === undefined ? {...result,value:copyAcceptedJson(result.value)} : liveEvidenceChunk(result,range);
+      return range === undefined ? {...result,value:copyAcceptedJson(result.value)} :
+        liveEvidenceChunk(result,range,ranges.get(item,Boolean(unsubscribe)));
     },
   };
 }

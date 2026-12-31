@@ -1,5 +1,12 @@
 # Current engineering status
 
+## C36-R20 engineering verification
+
+- Review baseline `7c5843d72d4daeb64db74e532f464271feb00b11`. The [R20 criteria](../../tests/ACCEPTANCE_MATRIX.md#c36-r20-verification) address six reproduced problems and the Worker help gap. Implementation and exact-candidate engineering evidence are separated from installed-native acceptance. The preceding 772-group criterion index plus eight new groups retains all original A/E/N requirements.
+- Correlate independent pre-prompt delivery and native setup disposition; preserve the primary local terminal receipt, fold compatible evidence with separately accounted cleanup notices, and admit a late settlement only after exact detachment while the originating generation and authority remain current. A conclusively absent completed successor permits an eligible new session, never reuse or repetition of a sent original. Old journals retain their recorded evidence; absence of a durable witness never becomes a positive fact.
+- Native accepted tool identity, independent current result, truthful capture result and superseded permission fields remain separate; reject unavailable optional serialization without exposing old metadata. Live range readers borrow only their current accepted source, with bounded local lifetime and invalidation on rotation or detach. Catalog ordinal fallback and typed-ID continuation use the actual query and membership; Worker help describes only its available retrieval aliases and does not change grants.
+- See exact-SHA engineering delivery for RED/GREEN tests, receiving-boundary evidence, historical comparisons, local/hosted results and any known discrepancies. N36-01–21, real-provider matched A–E, aggregate mandatory pending-original budget, permanently new-only unknown acquisition, markerless competing writers, crash before durable receipt, and physical release/peak resources remain separate limitations.
+
 ## C36-R19 engineering verification
 
 - Review baseline `a8eb8ca8f7671991dd8ff3d3275937953bc8fe19` matched the working remote at pickup. The [R19 criteria](../../tests/ACCEPTANCE_MATRIX.md#c36-r19-verification) address five confirmed findings (two lifecycle and three context/capture work groups). The complete external original-criterion overlay and seven new engineering groups retain the preceding 765-group index. No journal migration or historical hash rewrite.

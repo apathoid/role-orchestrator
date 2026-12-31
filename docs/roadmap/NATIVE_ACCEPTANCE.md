@@ -1,5 +1,9 @@
 # Native acceptance — open verification
 
+## C36-R20 native acceptance
+
+N36-01–21 remain open for the final installed revision. Verify actual client/provider versions, model, approval settings, confirmed native session transitions, Stop and resumed input, current permissions and visible tool details after changed or omitted capture, plus supported compaction, scoped context retrieval and concurrent independent chats. The controlled SDK, HTTP MCP, file-backed Store and CLI regression fixtures are engineering evidence, not proof of installed native provider memory, actual remote resource release, inference quality or consent behavior in a particular GUI. The full matched real-provider A–E comparison remains UNVERIFIED.
+
 ## C36-R12 native acceptance
 
 Use the installed final build and record its revision, client and provider versions, current model and approval settings, and observed session transitions. SDK peer tests establish wire behavior at their controlled boundaries. Installed providers and interactive clients require separate observations.

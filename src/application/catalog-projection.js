@@ -31,7 +31,7 @@ import {eligibleWorkerProfiles} from './configuration/catalog.js';
  *  {kind: 'tool', id: string, description: string, effect: 'read' | 'write', resource: string} |
  *  {kind: 'pair', roleId: string, profileId: string} |
  *  {kind: 'oversized', entryKind: CatalogKind, id: string, bytes: number, pairsQuery?: CatalogListRequest} |
- *  {kind: 'oversized', entryKind: 'pair', index: number, bytes: number}} CatalogListItem
+ *  {kind: 'oversized', entryKind: CatalogKind | 'pair', index: number, bytes: number, pairsQuery?: CatalogListRequest}} CatalogListItem
  * @typedef {{kind: 'available', detail: 'summary' | 'full' | 'pairs', total: number, represented: number,
  *   omitted: number, oversized: number, items: readonly CatalogListItem[],
  *   counts: {profile: number, role: number, skill: number, tool: number}, eligiblePairs: number,
@@ -223,8 +223,10 @@ const byteLength = value => Buffer.byteLength(JSON.stringify(value), 'utf8');
  * `maxBytes` (default 16 KiB) caps the serialized page including its envelope.
  * A single entry larger than the page is represented by a bounded
  * `{kind: 'oversized', entryKind, id, bytes}` descriptor and pagination
- * advances past it; if even that descriptor cannot fit, the page is an
- * explicit `budget` refusal. Requested IDs that are absent are reported as
+ * advances past it. When even the identifier cannot fit, use the selection
+ * ordinal (as for an oversized pair), not a shortened or synthetic identity.
+ * If the minimal descriptor and required continuation cannot fit, the page
+ * is an explicit `budget` refusal. Requested IDs that are absent are reported as
  * `unknown`; IDs present but structurally unprojectable are `denied`.
  *
  * @param {readonly CatalogEntry[]} listed
@@ -313,21 +315,33 @@ function catalogPage(listed, {byKind, entries, duplicates, excluded}, request, m
     if (items.length === 0) {
       // One impossible entry must not stall the traversal: keep a bounded
       // descriptor and advance, or refuse the page explicitly.
-      /** @type {CatalogListItem} */
-      const descriptor = item.kind === 'pair'
-        ? {kind:'oversized', entryKind:'pair', index:position, bytes:byteLength(item)}
-        : {kind:'oversized', entryKind:selection[position].kind, id:idOf(selection[position]), bytes:byteLength(item),
-          ...(item.kind === 'role' && item.eligibleProfiles.length > 0 && {pairsQuery:item.id.length <= catalogLookupIdLimit
-            ? {ids:[{kind:'role', id:item.id}], detail:'pairs'} : {categories:['role'], detail:'pairs'}})};
-      const descriptorProbe = {...base, items: [descriptor], represented: 1,
-        omitted: total - (position + 1), oversized: oversized + 1,
-        ...(position + 1 < total && {nextCursor: {index: position + 1, key}})};
-      // A repeated role ID in its targeted hint may itself exhaust this
-      // page. The role scan needs no ID echo and has the same pair bounds.
-      if (descriptor.entryKind === 'role' && descriptor.pairsQuery?.ids && byteLength(descriptorProbe) > maxBytes) {
-        descriptor.pairsQuery = {categories:['role'], detail:'pairs'};
+      /** @type {CatalogKind | 'pair'} */
+      const entryKind = item.kind === 'pair' ? 'pair' : selection[position].kind;
+      const itemBytes = byteLength(item);
+      const ordinal = {kind: /** @type {const} */ ('oversized'), entryKind, index:position, bytes:itemBytes};
+      /** @param {CatalogListItem} descriptor */
+      const fits = descriptor => byteLength({...base, items:[descriptor], represented:1,
+        omitted:total - (position + 1), oversized:oversized + 1,
+        ...(position + 1 < total && {nextCursor:{index:position + 1,key}})}) <= maxBytes;
+      /** @type {CatalogListItem[]} */
+      const variants = [];
+      if (item.kind !== 'pair' && entryKind !== 'pair') {
+        /** @type {CatalogListItem} */
+        const named = {kind:'oversized',entryKind,id:idOf(selection[position]),bytes:itemBytes};
+        if (item.kind === 'role' && item.eligibleProfiles.length > 0) {
+          /** @type {CatalogListRequest} */
+          const category = {categories:['role'],detail:'pairs'};
+          // Preserve the real ID and its scoped hint when possible. A role
+          // beyond the typed-ID limit (or too large to echo) uses the existing
+          // role-category pairs route. No address or grant derives from index.
+          if (item.id.length <= catalogLookupIdLimit) variants.push({...named,
+            pairsQuery:{ids:[{kind:'role',id:item.id}],detail:'pairs'}});
+          variants.push({...named,pairsQuery:category}, named, {...ordinal,entryKind,pairsQuery:category});
+        } else variants.push(named);
       }
-      if (byteLength(descriptorProbe) <= maxBytes) {
+      variants.push(ordinal);
+      const descriptor = variants.find(fits);
+      if (descriptor) {
         items.push(descriptor);
         oversized += 1;
         position += 1;
@@ -414,23 +428,24 @@ function compactDirectory({entries:indexed, byKind}, maxBytes) {
       }
     }
   }
-  for (const profileId of profiles) {
-    const candidate = {...packed, profiles: [...packed.profiles, profileId],
-      omitted: {...packed.omitted, profiles: packed.omitted.profiles - 1}};
-    if (byteLength(candidate) > maxBytes) break;
-    packed = candidate;
-  }
-  for (const skillId of skills) {
-    const candidate = {...packed, skills: [...packed.skills, skillId],
-      omitted: {...packed.omitted, skills: packed.omitted.skills - 1}};
-    if (byteLength(candidate) > maxBytes) break;
-    packed = candidate;
-  }
-  for (const toolId of tools) {
-    const candidate = {...packed, tools: [...packed.tools, toolId],
-      omitted: {...packed.omitted, tools: packed.omitted.tools - 1}};
-    if (byteLength(candidate) > maxBytes) break;
-    packed = candidate;
+  // An individual identifier cannot exhaust discovery of later fitting IDs.
+  // Keep the conservative full omission envelope used above. Increment only
+  // the JSON array/count fields that change, rather than reserializing the
+  // entire already packed directory for every remaining identifier.
+  let packedBytes = byteLength(packed);
+  for (const [key, ids] of /** @type {const} */ ([
+    ['profiles', profiles], ['skills', skills], ['tools', tools],
+  ])) {
+    const target = packed[key];
+    for (const identifier of ids) {
+      const remaining = packed.omitted[key];
+      const delta = byteLength(identifier) + (target.length ? 1 : 0) +
+        byteLength(remaining - 1) - byteLength(remaining);
+      if (packedBytes + delta > maxBytes) continue;
+      target.push(identifier);
+      packed.omitted[key] = remaining - 1;
+      packedBytes += delta;
+    }
   }
   const omitted = {
     ...(packed.omitted.roles > 0 && {roles: packed.omitted.roles}),

@@ -32,14 +32,14 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
     const native=event.outcome.diagnostics.at(-1);
     // Initial setup and rejected new have the same auth error as an acquired
     // session's setter. Only the matching Host phase proves non-acquisition.
-    if (alias==='acp-error' && native?.code==='PERMISSION_DENIED' &&
+    if (alias==='acp-error' && native && (native.code==='PERMISSION_DENIED' || native.code==='PROVIDER_START_FAILED' && (event.controllerSetupReleased || event.controllerPriorRetired)) &&
         pointer.ref===body.ref && body.ref===providerEvidenceRef(event.operationId,event.outcome.attemptId,alias) &&
         (pointer.providerRef===undefined || pointer.providerRef===alias) && body.source==='provider_reported' &&
         pointer.source===body.source && pointer.kind==='output' && body.provenance?.kind==='provider_report' &&
         body.provenance.sourceId===event.outcome.attemptId && !body.provenance.exit && body.completeness==='complete' &&
         !body.artifact && !body.captureState && !body.summary && !body.native && !body.reportedContext &&
         value && typeof value==='object' && !Array.isArray(value) && Object.keys(value).length===2 &&
-        'code' in value && value.code===-32000 && 'message' in value && typeof value.message==='string' &&
+        'code' in value && (native.code==='PERMISSION_DENIED' ? value.code===-32000 : typeof value.code==='number' && value.code!==-32000) && 'message' in value && typeof value.message==='string' &&
         Buffer.byteLength(value.message)<=4096) {
       if (native.ref!==pointer.ref) {
         const logPointer=event.outcome.outputRefs.find(item=>item.ref===native.ref);
@@ -72,11 +72,33 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
           ['CAPABILITY_UNAVAILABLE','PROTOCOL_ERROR','PROVIDER_START_FAILED'].includes(native.code) &&
           'diagnosticRef' in value && (value.diagnosticRef===null ? native.ref===pointer.ref :
             value.diagnosticRef===native.ref && native.ref!==pointer.ref)) return 'initial_refusal';
-      if (alias==='acp-setup-disposition' && native?.ref && native.ref!==pointer.ref && Object.keys(value).length===4 &&
+      if (event.controllerSetupReleased && native?.ref===pointer.ref && native.code==='CAPABILITY_UNAVAILABLE' &&
+          'phase' in value && (value.phase==='new'||value.phase==='restored') && alias==='acp-setting-failure-'+value.phase &&
+          'profileId' in value && typeof value.profileId==='string' && value.profileId.length>0 &&
+          'feature' in value && typeof value.feature==='string' && ['model','sessionMode','reasoningEffort','collaborationMode','approvalMode'].includes(value.feature) &&
+          'cause' in value && typeof value.cause==='string' && ['native_value_changed','native_mode_changed','native_selector_missing','native_selector_type','native_value_not_confirmed','native_option_unavailable','native_mode_unavailable','legacy_mode_readback_unavailable','native_request_rejected','unsupported_binding','conflicting_active_bindings','native_value_type'].includes(value.cause) &&
+          Object.keys(value).length===('option' in value?5:4) && (!('option' in value) || typeof value.option==='string')) return 'diagnostic_setup';
+      if (alias==='acp-setup-disposition' && native?.ref && native.ref!==pointer.ref && (Object.keys(value).length===4 && native.code==='PERMISSION_DENIED' || Object.keys(value).length===5 && 'processRef' in value) &&
           'code' in value && value.code===native.code && 'diagnosticRef' in value && value.diagnosticRef===native.ref &&
           'priorRetired' in value && 'acquiredReleased' in value &&
           value.priorRetired===Boolean(event.controllerPriorRetired) &&
           value.acquiredReleased===Boolean(event.controllerSetupReleased) && (value.priorRetired || value.acquiredReleased)) {
+        if ('processRef' in value) {
+          const processPointer=event.outcome.outputRefs.find(item=>item.ref===value.processRef);
+          const process=event.observations?.find(item=>item.ref===value.processRef);
+          const data=process?.value;
+          // Actual local exit is necessary for the new scoped setup marker;
+          // cancellation is not. Keep the historical reader for old auth
+          // markers without inventing evidence they did not record.
+          if (!processPointer || !process || process.providerRef!=='acp-process' ||
+              process.ref!==providerEvidenceRef(event.operationId,event.outcome.attemptId,'acp-process') ||
+              process.provenance?.sourceId!==event.outcome.attemptId || processPointer.source!==process.source ||
+              processPointer.kind!==(process.provenance.exit?.kind==='agent_exit'?'agent_exit':'output') ||
+              (processPointer.providerRef!==undefined && processPointer.providerRef!==process.providerRef) ||
+              !data || typeof data!=='object' || Array.isArray(data) || !('cancelRequested' in data) ||
+              typeof data.cancelRequested!=='boolean' ||
+              !isClosedLocalProcess({...process,value:{...data,cancelRequested:true}})) return;
+        }
         // The current close witness supplements, never overrules, native
         // phase evidence. An acquired/released B cannot also have been
         // rejected by new. If B was not acquired, the old scoped evidence
@@ -109,7 +131,8 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
           'phase' in value && value.phase === 'before_acquisition') return 'diagnostic_setup';
       if ('method' in value && (value.method === 'resume' || value.method === 'load') &&
           alias === 'acp-controller-continuity-' + value.method && Object.keys(value).length === 3 &&
-          'reason' in value && value.reason === 'restore_interrupted' &&
+          'reason' in value && typeof value.reason==='string' && ['restore_interrupted','restore_reply_unavailable','invalid_restoration_response','restoration_rejected'].includes(value.reason) &&
+          (value.reason==='restore_interrupted' || native?.code==='CONTROLLER_RESTORE_UNCONFIRMED' && native.ref===pointer.ref) &&
           'isolation' in value && value.isolation === 'not_established') return 'diagnostic_setup';
     }
     return isSetupStderr(event, pointer, body) ? 'diagnostic_stderr' : undefined;
@@ -117,7 +140,7 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
   // The earlier single-code classifier must not reinterpret a current, fully
   // witnessed retirement as a disputed legacy replacement merely because the
   // local interruption precedes the native denial in the same receipt.
-  if (event.outcome.diagnostics.length===2 && event.outcome.diagnostics[1].code==='PERMISSION_DENIED' &&
+  if (event.outcome.diagnostics.length===2 &&
       (event.controllerSetupReleased || event.controllerPriorRetired) && event.outcome.outputRefs.some(pointer=>{
         const body=event.observations?.find(item=>item.ref===pointer.ref && item.providerRef==='acp-setup-disposition');
         return body && legacyAcpControllerEvidence(event,pointer,body)==='setup_disposition';

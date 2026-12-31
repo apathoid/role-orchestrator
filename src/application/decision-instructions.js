@@ -12,6 +12,8 @@ export const controllerIntentTextCompletion = 'Return exactly one model-owned Co
 export const controllerDecisionTextCompletion = 'Return exactly one JSON object as the final Controller message, with no Markdown fences. Intermediate progress and native tool calls are allowed.';
 export const controllerSelectionTrigger = 'Context and reasoning level selections require a next-turn trigger: an Action addition, cancellation, waitPolicy or continue:true.';
 
+export const catalogPageGuidance = 'Oversized Catalog rows can show a selection index, not an identifier. Copy nextCursor with the same selection. For an oversized role use pairsQuery, or {categories:["role"],detail:"pairs"} if absent.';
+
 export const decisionCoordinationRules = `Decision fields describe transport, not an obligatory workflow: a direct finalAssessment, optional delegation,
 wait for accepted Actions, clarification, cancellation or explicit nextController.continue are all valid.
 Decision.findings saves new working notes with the Decision. Previously saved notes need not be resubmitted. Assessment.findingRefs can cite relevant saved notes; preservation does not depend on later citation.
@@ -21,7 +23,7 @@ Do not combine finalAssessment with additions, clarification or nextController. 
 Do not combine waitPolicy with nextController.continue:true. ${controllerSelectionTrigger}
 Wait targets must be nonempty. acceptedActionIds must name terminal Actions.
 retryOf and retryBasis appear together; a new Action uses a fresh actionId.
-contextRequest selects refs, cursor/workCursor, query or catalog. Requested refs must be unique. Use contextRequest.catalog for a bounded Catalog page, including when MCP is unavailable. For an oversized role, copy its pairsQuery to enumerate eligible pairs. Copy the returned Catalog cursor with the same selection.
+contextRequest selects refs, cursor/workCursor, query or catalog. Requested refs must be unique. Use contextRequest.catalog for a bounded Catalog page, including when MCP is unavailable. ${catalogPageGuidance}
 Copy nextCursor and the same query. Page offsets are not record positions. A local: viewKey cannot transfer to another invocation; use 0 for a fresh traversal.`;
 
 // The legacy Decision reference retains its original standalone guidance.

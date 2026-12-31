@@ -72,6 +72,8 @@ jobs:
         run: nix develop --no-update-lock-file --command node --test tests/integration/c36r18-scoped-retrieval.test.js
       - name: C36-R19 bounded inline range encoding and authorized seek views
         run: nix develop --no-update-lock-file --command node --test tests/integration/c36r19-inline-range.test.js
+      - name: C36-R20 bounded live evidence ranges and eviction
+        run: nix develop --no-update-lock-file --command node --test tests/integration/c36r20-live-range.test.js
       - name: Verify committed lock files unchanged
         if: always()
         run: git diff --exit-code -- flake.lock package-lock.json
@@ -96,6 +98,8 @@ jobs:
         run: nix develop --no-update-lock-file --command npm ci --ignore-scripts --no-audit --no-fund
       - name: C20-R independent ACP result capture scale (actual SDK, GC)
         run: nix develop --no-update-lock-file --command node --expose-gc scripts/c20r-acp-capture-probe.mjs
+      - name: C36-R20 native capture failure and accepted rotation
+        run: nix develop --no-update-lock-file --command node --test tests/contracts/c36r20-tool-capture.test.js
       - name: Verify committed lock files unchanged
         if: always()
         run: git diff --exit-code -- flake.lock package-lock.json

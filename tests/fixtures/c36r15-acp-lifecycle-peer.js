@@ -137,6 +137,8 @@ agent()
   .onRequest(native.session.load, ({params}) => restore('load', params))
   .onRequest(native.session.setConfigOption, async ({params}) => {
     await record('set', {sessionId:params.sessionId, value:params.value});
+    if(scenario.endsWith('setter-old'))return config(model);
+    if(scenario.endsWith('setter-internal'))throw RequestError.internalError();
     if (scenario.endsWith('stop-set')) {
       await new Promise((resolve, reject) => {
         process.stderr.write(stderrText, error => error ? reject(error) : resolve());
@@ -151,6 +153,9 @@ agent()
   })
   .onRequest(native.session.close, async ({params}) => {
     await record('close', {sessionId:params.sessionId});
+    if(scenario==='missing-close-gone')throw RequestError.sessionNotFound(params.sessionId);
+    if(scenario==='missing-close-other')throw RequestError.sessionNotFound('S777');
+    if(scenario==='missing-close-ambiguous')throw new RequestError(-32002,'missing',{sessionId:params.sessionId,active:true});
     if (scenario.endsWith('stop-set') || scenario.endsWith('stop-after-id') ||
         scenario.endsWith('new-oversized-close-refused') || scenario === 'deny-set') {
       await record('close-refused', {sessionId:params.sessionId});

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { boundedFieldError, count, decode, id, invalid, oneOf, optional, record } from '../core/decode.js';
 import { liveEvidenceChunk } from '../application/live-evidence.js';
-import { controllerDecisionTextCompletion, controllerIntentTextCompletion, controllerSelectionTrigger } from '../application/decision-instructions.js';
+import { catalogPageGuidance, controllerDecisionTextCompletion, controllerIntentTextCompletion, controllerSelectionTrigger } from '../application/decision-instructions.js';
 import { controllerIntentInputDescription } from '../application/controller-intent-instructions.js';
 import { contextReference } from '../core/contracts.js';
 import {historyDirectoryQuery,liveDirectoryQuery,evidenceReference,historyListCursor,liveQueryCursor} from '../core/directory-query.js';
@@ -136,6 +136,7 @@ const publicationTool={
 
 const helpTopics = ['completion', 'history', 'findings', 'evidence', 'original_input', 'worker_selection', 'effort', 'context', 'catalog'];
 const helpSummary = 'Read brief guidance for the current invocation. Copy nextCursor with the same topics to continue.';
+const workerSelectionHelp = 'contextRefs selects inline and retrievable Worker records. accessibleRefs adds retrieval-only access.';
 /** @type {import('../core/decode.js').Decoder<string[]>} */
 const helpTopicSelection = (input, path) => Array.isArray(input) && input.length > 0 && input.length <= helpTopics.length &&
   input.every(topic => typeof topic === 'string' && topic.length > 0 && topic.length <= 64)
@@ -318,12 +319,18 @@ export async function startMcpBridge({ kind, contextAccess, catalogDiscovery, ev
     help.set('original_input', 'Use the initial/latest user refs in host:invocation-context to select accepted originals. Historical recordKind user selects original messages.');
     help.set('worker_selection', 'Worker delegation is optional. Select an eligible role and profile using the supplied Catalog information. Native capabilities are independent of the Catalog.');
     help.set('effort', 'Select reasoningLevel using the profile’s supported logical levels. ' + controllerSelectionTrigger);
-    help.set('context', 'contextRefs selects inline and retrievable Worker records. accessibleRefs adds retrieval-only access. For the next Controller, pair contextRequest with a valid trigger.');
+    help.set('context', workerSelectionHelp + ' For the next Controller, pair contextRequest with a valid trigger.');
     help.set('catalog', catalogToolName ?
-      'Use ' + catalogToolName + ' to discover visible roles, skills and tools. For an oversized role, copy its pairsQuery and page with nextCursor.' :
-      'Consult the supplied Catalog projection. For an oversized role, copy its pairsQuery to nextController.contextRequest.catalog.');
+      'Use ' + catalogToolName + ' to discover visible roles, skills and tools. ' + catalogPageGuidance :
+      'Use nextController.contextRequest.catalog to request pages from the supplied Catalog projection. ' + catalogPageGuidance);
   }
   if (contextListToolName && contextFetchToolName) {
+    if (!controller && kind === 'delegate') {
+      help.set('original_input', 'Use ' + contextListToolName + ' with query.recordKind:"user" to locate authorized original messages, then ' +
+        contextFetchToolName + ' to read the visible record. Unlisted or unavailable original input cannot be recovered through help.');
+      help.set('context', 'The Controller chooses your scope. ' + workerSelectionHelp +
+        ' Read authorized records and your own acknowledged publications through the available history tools. Help grants no additional access.');
+    }
     help.set('history', contextListToolName + ' — ' + historyListSummary + ' ' + contextFetchToolName + ' — ' + fetchShortDescription);
   }
   if (evidenceListToolName && evidenceFetchToolName) {
@@ -578,7 +585,7 @@ export async function startMcpBridge({ kind, contextAccess, catalogDiscovery, ev
         if (evidenceBatchToolName) tools.push({...evidenceBatchTool,name:evidenceBatchToolName});
         if(publicationToolName)tools.push({...publicationTool,name:publicationToolName,annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false}});
         if (catalogToolName && catalogDiscovery) tools.push({name:catalogToolName,
-          description:'List permitted Role Orchestrator catalog entries and eligible Worker pairs. Copy nextCursor with the same selection.',
+          description:'List permitted Role Orchestrator catalog entries and eligible Worker pairs. ' + catalogPageGuidance,
           inputSchema:catalogDiscovery.inputSchema,
           annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}});
         if (helpToolName) tools.push({...helpTool,name:helpToolName});

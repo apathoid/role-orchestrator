@@ -7,7 +7,7 @@ import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, controllerContinuation, admitsControllerRestoreEvidence, witnessedSetupDelivery, witnessedSetupDisposition, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, workerAuthorityWithdrawn } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, controllerContinuation, admitsControllerRestoreEvidence, witnessedSetupDelivery, witnessedSetupDisposition, setupCleanupNote, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, workerAuthorityWithdrawn } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
 import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, previousUserDispatch, workerResultProjectionGaps } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
@@ -1286,9 +1286,10 @@ export function createOrchestrator(deps) {
     let priorControllerSource;
     /** @type {string|undefined} */ let requiredPriorBinding;
     /** @type {string|undefined} */ let completedReplacementFrom;
+    let completedReplacementAbsent=false;
     /** @param {string} source */
     const replacementObservation=source=>observation({ref:'host:completed-replacement:'+attemptId,completeness:'complete',
-      value:{priorAttemptId:source,completed:true,closed:true}},{kind:'host_transport',sourceId:attemptId,receivedAt:clock.now()});
+      value:{priorAttemptId:source,completed:true,closed:true,...(completedReplacementAbsent&&{absent:true})}},{kind:'host_transport',sourceId:attemptId,receivedAt:clock.now()});
     /** @type {string | undefined} */
     let controllerUntransferredFrom;
     /** @type {ContextItem[] | undefined} */
@@ -1414,6 +1415,36 @@ export function createOrchestrator(deps) {
           event.outcome.attemptId===attemptId && event.resultRef===resultRef) ? resultRef : undefined,
       };
       if (!validModelResult(current.events,receipt)) receipt.resultRef=undefined;
+      const primary=current.events.find(event=>event.kind==='attempt.outcome' && !event.late &&
+        event.outcome.attemptId===attemptId);
+      const pending=primary?.kind==='attempt.outcome' && !primary.controllerSetupReleased && !primary.controllerRestoreResolvedFrom &&
+        !primary.controllerRestoreUnresolvedFrom && !primary.controllerSetupDeliveryOnly &&
+        primary.controllerRecoveryBinding===undefined &&
+        primary.observations?.some(body=>body.ref==='host:cleanup-pending:'+attemptId && setupCleanupNote(body,attemptId));
+      const scopedPending=pending && reply && !handoff && reply.controllerRecoveryBinding===undefined &&
+        (hasRestoreEvidence(evidence) || reply.controllerSetupDeliveryOnly) && reply.dispatchCertainty==='not_sent';
+      const eligibleSetup=scopedPending && reply && !registration.conflicts.length && !handoff &&
+        (hasRestoreEvidence(evidence) || reply.controllerSetupDeliveryOnly) &&
+        reply.dispatchCertainty==='not_sent' && authority.authorize(current.authorityRef,attempt.route?.profileId??'')==='ALLOWED' &&
+        current.generation===attempt.generation && !current.events.some(event=>event.kind==='attempt.outcome' &&
+          event.outcome.attemptId===attemptId && event.controllerSetupSettled);
+      const detached=known.some(body=>body.ref==='host:cleanup-detached:'+attemptId && setupCleanupNote(body,attemptId));
+      // The setup callback may arrive just before close returns. Keep that
+      // exact bounded receipt until its own cleanup acknowledgement, never
+      // forward a recovery target while a handle remains undetached.
+      if(eligibleSetup && !detached)return current;
+      const witnessed=eligibleSetup && reply && witnessedSetup(reply,reply.controllerSetupDeliveryOnly===true,known);
+      const nativeReason=witnessed && witnessed.diagnostics.at(-1);
+      const localReason=primary?.kind==='attempt.outcome' && primary.outcome.diagnostics[0];
+      const setupSettlement=witnessed && nativeReason && localReason && nativeReason.code!==localReason.code && {
+        ...receipt, ...evidence, controllerSetupSettled:/** @type {const} */(true),
+        ...(reply?.controllerSetupDeliveryOnly && {controllerSetupDeliveryOnly:reply.controllerSetupDeliveryOnly}),
+        dispatchCertainty:/** @type {const} */('not_sent'),
+        outcome:{...witnessed, terminal:localReason.code==='CANCELLED'?/** @type {const} */('cancelled'):/** @type {const} */('failed'),
+          effect:/** @type {const} */('none'),diagnostics:[localReason,nativeReason]},
+      };
+      const settleSetup=setupSettlement && admitsControllerRestoreEvidence(current,setupSettlement,store.legacyControllerEvidence);
+
       const withRestoreEvidence = {...receipt, ...evidence};
       const alreadyAttested = current.events.some(event => event.kind === 'attempt.outcome' &&
         event.outcome.attemptId === attemptId && Object.entries(evidence).every(([key,value]) =>
@@ -1431,7 +1462,10 @@ export function createOrchestrator(deps) {
         {...receipt,controllerCompletedReplacementFrom:completedReplacementFrom,dispatchCertainty:/** @type {const} */('sent'),
           outcome:{...receipt.outcome,outputRefs:[...receipt.outcome.outputRefs,
             {ref:marker.ref,kind:/** @type {const} */('output'),source:/** @type {const} */('host_observed'),providerRef:undefined}]}};
-      const finalReport=settlement && admitsControllerRestoreEvidence(current,settlement,store.legacyControllerEvidence) ? settlement : report;
+      const finalReport=settleSetup ? setupSettlement :
+        settlement && admitsControllerRestoreEvidence(current,settlement,store.legacyControllerEvidence) ? settlement :
+        scopedPending && primary?.kind==='attempt.outcome' ?
+          {...receipt,outcome:primary.outcome,dispatchCertainty:primary.dispatchCertainty,resultRef:undefined} : report;
       const previouslyUnconfirmed=latePersistenceUnconfirmed;
       latePersistenceUnconfirmed=true;
       const next=await transition(current, {
@@ -1444,6 +1478,7 @@ export function createOrchestrator(deps) {
         if(failure)throw failure.error;
       }
       latePersistenceUnconfirmed=false;
+      if(settleSetup)foldedSetupReply=reply;
       if(lateReply===reply)lateReply=undefined;
       lateObservations.splice(0,samples.length);
       return next;
@@ -1460,11 +1495,11 @@ export function createOrchestrator(deps) {
 
     /** Reconcile a final native setup reply with both observation buffers
      * while this exact invocation still owns cleanup. Nothing is consumed here.
-     * @param {ProviderResult} reply @param {boolean} deliveryOnly */
-    function witnessedSetup(reply,deliveryOnly) {
+     * @param {ProviderResult} reply @param {boolean} deliveryOnly @param {Observation[]} [known] */
+    function witnessedSetup(reply,deliveryOnly,known) {
       const native=reply.outcome;
       const mergeCleanup=native.diagnostics[0]?.code!==(signal.reason==='deadline'?'DEADLINE_EXCEEDED':'CANCELLED');
-      const candidates=mergeCleanup?[...observations,...lateObservations]:observations;
+      const candidates=(known??(mergeCleanup?[...observations,...lateObservations]:observations)).filter(body=>!setupCleanupNote(body,attemptId));
       const bodies=new Map(candidates.map(body=>[body.ref,body]));
       const refs=new Set(native.outputRefs.map(pointer=>pointer.ref));
       const diagnosticRefs=new Set(native.diagnostics.map(item=>item.ref));
@@ -2173,15 +2208,16 @@ export function createOrchestrator(deps) {
           finally{publicationCalls--;release();}
         };
         const historyView = localHistoryView(dispatched,selected);
+        const contextLifetime=AbortSignal.any([signal,toolStop.signal]);
         const contextAccess = bindContextAccess({
           state: dispatched, store, maxBytes: fetchMaxBytes, captureMaxBytes, profileId: selectedProfile.profileId, attemptId,
           selected, publishedItems, allowShare: allowContextShare, newId: () => ids.newId(), now: () => clock.now(), receive,
-          isActive, historyView, lifetime:AbortSignal.any([signal, toolStop.signal]),
+          isActive, historyView, lifetime:contextLifetime,
         });
         // Both views borrow the existing accepted observation array. Neither
         // discovers native capabilities or writes a second evidence journal.
         const evidenceAccess = bindLiveEvidenceAccess({observations, isActive, positions:live.positions,
-          scopeId:JSON.stringify([state.operationId,attemptId]),attemptId});
+          scopeId:JSON.stringify([state.operationId,attemptId]),attemptId,lifetime:contextLifetime});
         const adviseIntent = !handoff
           ? bindControllerPreflight({
             requestId: dispatched.request.requestId, attachments: userAttachments(dispatched), events: dispatched.events,
@@ -2682,12 +2718,14 @@ export function createOrchestrator(deps) {
           closed = true;
           acceptingObservations = false;
           const settlement=receipt?.completedReplacement;
-          if (!handoff && !lateWritesClosed && mayHaveSent && signal.aborted && !userStops.has(stop) && priorControllerSource &&
+          const exactAbsent=settlement?.absent===true && receipt?.controllerBinding===undefined;
+          if (!handoff && !lateWritesClosed && mayHaveSent && (exactAbsent || signal.aborted && !userStops.has(stop)) && priorControllerSource &&
               requiredPriorBinding && settlement?.attemptId===attemptId && settlement.priorBinding===requiredPriorBinding &&
-              settlement.closedBinding===receipt?.controllerBinding && settlement.closedBinding!==requiredPriorBinding &&
+              (exactAbsent || settlement.closedBinding===receipt?.controllerBinding) && settlement.closedBinding!==requiredPriorBinding &&
               typeof settlement.closedBinding==='string' && settlement.closedBinding.trim() && Buffer.byteLength(settlement.closedBinding)<=4096 &&
               authority.authorize(state.authorityRef,profile.profileId)==='ALLOWED') {
             completedReplacementFrom=priorControllerSource;
+            completedReplacementAbsent=exactAbsent;
             if(outcomeReturned) receive(replacementObservation(priorControllerSource),true);
           }
           // A handle that never received the earlier binding cannot release it.
@@ -2775,7 +2813,7 @@ export function createOrchestrator(deps) {
       outcome = {...lateReply.outcome, outputRefs: []};
     }
     const nativeSetupCode=receivedReply?.outcome.diagnostics[0]?.code;
-    const needsPositiveWitness=signal.aborted && receivedReply && nativeSetupCode==='PERMISSION_DENIED' &&
+    const needsPositiveWitness=signal.aborted && receivedReply && nativeSetupCode!==undefined && !['DEADLINE_EXCEEDED','CANCELLED'].includes(nativeSetupCode) &&
       (receivedReply.controllerSetupReleased || receivedReply.controllerRestoreResolved && receivedReply.controllerRecoveryBinding===undefined);
     const evidence=restoreEvidence(!needsPositiveWitness || receivedReply && witnessedSetup(receivedReply,false) ? receivedReply : undefined);
     const witnessedDelivery = receivedReply?.controllerSetupDeliveryOnly === true &&
@@ -2834,7 +2872,7 @@ export function createOrchestrator(deps) {
       reasoningFailure,featureFailure,contentFailure,publicationAttempted,attachmentSources,
       recoveryResource: outcome.diagnostics[0]?.code === 'CONTROLLER_RESTORE_UNCONFIRMED' ? recoveryResource : undefined,
       controllerUntransferredFrom,
-      restoreEvidence: evidence, completedReplacementFrom,
+      restoreEvidence: evidence, completedReplacementFrom, completedReplacementAbsent,
       controllerSetupDeliveryOnly: deliverySetupReported ? /** @type {const} */(true) : undefined,
       priorControllerSource,
       get controllerBinding() { return controllerBinding; },
@@ -3198,7 +3236,7 @@ export function createOrchestrator(deps) {
         const receipt = ordinaryReceipt(current,response);
         const ordinary = {...receipt, ...(stopController && {controllerStop: /** @type {const} */ (true)}),
           ...(response.controllerSetupDeliveryOnly && {controllerSetupDeliveryOnly:response.controllerSetupDeliveryOnly})};
-        const settlement = response.completedReplacementFrom && !addressedStop &&
+        const settlement = response.completedReplacementFrom && (!addressedStop || response.completedReplacementAbsent) &&
           !keepBinding && !hasRestoreEvidence(response.restoreEvidence) &&
           {...ordinary,controllerCompletedReplacementFrom:response.completedReplacementFrom};
         const evidence = {...ordinary, ...response.restoreEvidence};

@@ -107,7 +107,7 @@
  *   lookupStatus?: (query: {operationId: string, attemptId: string, profile: Profile, signal: AbortSignal}) =>
  *     Promise<Pick<ProviderResult, 'outcome' | 'dispatchCertainty'> | undefined>,
  *   cancel: (session: ProviderSession, attemptId: string) => Promise<void>,
- *   close: (session: ProviderSession) => Promise<void | {controllerBinding: string, completedReplacement?: {attemptId:string, priorBinding:string, closedBinding:string}}>
+ *   close: (session: ProviderSession) => Promise<void | {controllerBinding?: string, completedReplacement?: {attemptId:string, priorBinding:string, closedBinding:string, absent?:true}}>
  * }} ProviderPort
  *
  * @typedef {'corrupt_snapshot' | 'unsupported_version' | 'io'} SnapshotUnavailableReason

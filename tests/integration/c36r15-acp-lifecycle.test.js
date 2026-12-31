@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {withOwnedRun} from '../../scripts/owned-run.mjs';
 import {createAcpProvider} from '../../src/adapters/acp/provider.js';
+import {createAuthorityGrant} from '../../src/main/index.js';
 import {legacyAcpControllerEvidence} from '../../src/adapters/acp/legacy-continuity.js';
 import {createOperationStateStore} from '../../src/adapters/state/operation-store.js';
 import {providerEvidenceRef} from '../../src/application/evidence-identity.js';
@@ -32,7 +33,7 @@ async function scenario(cwd) {
   let turn = 0;
   return {
     read,
-    async run(capability, {forcePreflight = false, failure = '', stopAt, timeout, text, originalRef, alterReceipt, interruptOn, gateFinalProcess = false, afterGrace = false, extraReport = false, independent = false, providerCwd, closeAt = 'stop', gateReply = false, expectRecovery = false, expectUnresolved = false, expectDelivery = false} = {}) {
+    async run(capability, {forcePreflight = false, failure = '', stopAt, timeout, text, originalRef, alterReceipt, interruptOn, gateFinalProcess = false, afterGrace = false, extraReport = false, independent = false, providerCwd, closeAt = 'stop', gateReply = false, expectRecovery = false, expectUnresolved = false, expectDelivery = false, setupGrace, realTimers=false, beforeRelease, captureNative=false} = {}) {
       turn++;
       const offset = (await read()).length;
       const readTurn = async () => (await read()).slice(offset);
@@ -50,8 +51,9 @@ async function scenario(cwd) {
       const closeGate=Promise.withResolvers(), reachedClose=Promise.withResolvers(), aborted=Promise.withResolvers();
       const executor = providerCwd || gateReply || interruptOn || stopAt==='post-result-close' ? {...provider,
         async close(handle) {
+          if(setupGrace==='after'){reachedClose.resolve();await closeGate.promise;}
           const result=await provider.close(handle);
-          if(stopAt==='post-result-close' || afterGrace) { reachedClose.resolve(); await closeGate.promise; }
+          if(stopAt==='post-result-close' || afterGrace && setupGrace!=='after') { reachedClose.resolve(); await closeGate.promise; }
           return result;
         }, async invoke(handle, invocation, ...args) {
         const delegated = {...invocation,...(forcePreflight && {requiredCapabilities:['unsupported-test-capability']}),...(providerCwd && {workspaceContext:{cwd:providerCwd}})};
@@ -86,25 +88,27 @@ async function scenario(cwd) {
       // A loaded runner may take longer to launch the peer than any short
       // wall-clock deadline. Capture only this invocation's deadline timer;
       // cleanup and other scheduling retain their normal timers.
-      const gateBudget = 60_001;
+      const gateBudget = realTimers?1500:60_001;
       let expireAfterReply;
       const gatedDeadline = closeAt === 'deadline' && {
         invocationTimeoutMs:gateBudget,
         schedule(ms, expire) {
-          if(afterGrace && ms===2000) { const task=setImmediate(expire); return ()=>clearImmediate(task); }
+          if(afterGrace && !realTimers && ms===2000) { const task=setImmediate(expire); return ()=>clearImmediate(task); }
           if (ms !== gateBudget) {
             const timer = setTimeout(expire,ms);
             return () => clearTimeout(timer);
           }
           assert.equal(expireAfterReply,undefined,'one outstanding invocation deadline');
           expireAfterReply = expire;
-          return () => { expireAfterReply = undefined; };
+          const timer=realTimers?setTimeout(expire,ms):undefined;
+          return () => { expireAfterReply = undefined;clearTimeout(timer); };
         },
       };
-      const {api} = setup({store, provider:executor, profile, idPrefix:'r15-' + turn + '-', maxInvocations:20,
+      const authority=createAuthorityGrant({reference:'fixture-authority',origin:'user',profileIds:[profile.profileId]});
+      const {api} = setup({authority,store, provider:executor, profile, idPrefix:'r15-' + turn + '-', maxInvocations:20,
         ...(timeout && {invocationTimeoutMs:timeout}),...gatedDeadline});
       let id;
-      let state;
+      let state;let beforeLate;let nativeResult;
       // Child-side write completion alone does not mean RO has consumed stderr.
       // Observe this exact child's pipe after the adapter attached its synchronous
       // data handler. The final assertion below independently checks persistence.
@@ -144,28 +148,29 @@ async function scenario(cwd) {
           else if (closeAt === 'deadline') {
             assert.equal(stopAt,'adapter-reply');
             assert.equal(typeof expireAfterReply,'function');
-            expireAfterReply();
+            if(!realTimers)expireAfterReply();
           } else await api.cancel(id);
         }
         state = await op.completion;
         if(afterGrace){
           assert.equal(state.events.findLast(e=>e.kind==='attempt.outcome')?.controllerCompletedReplacementFrom,undefined);
-          await reachedClose.promise; closeGate.resolve();
+          await reachedClose.promise; beforeLate=await store.load(id);
+          await beforeRelease?.({api,id,state:beforeLate,authority}); closeGate.resolve();
           const until=performance.now()+4000;
-          while(!(await api.inspect(id)).events.some(e=>e.controllerCompletedReplacementFrom)){
+          while(!(await api.inspect(id)).events.some(e=>setupGrace ? e.late&&e.observations?.some(b=>b.ref.startsWith('host:cleanup-detached:')) : e.controllerCompletedReplacementFrom)){
             assert.ok(performance.now()<until,'late close receipt was not acknowledged'); await delay(5);
           }
         }
         if (gateReply) {
-          const attested = await replyReady.promise;
-          if (gateFinalProcess) { assert.equal(attested.dispatchCertainty,'sent'); } else if (expectDelivery) {
+          const attested = await replyReady.promise;nativeResult=attested;
+          if (captureNative) { /* Test code independently verifies the final typed facts. */ } else if (gateFinalProcess) { assert.equal(attested.dispatchCertainty,'sent'); } else if (expectDelivery) {
             assert.equal(attested.dispatchCertainty,'not_sent');
           } else if (expectUnresolved) assert.equal(attested.controllerRestoreUnresolved,true);
           else assert.equal(attested.controllerRecoveryBinding, expectRecovery);
           // Both handle close and the operation completion have preceded
           // this final invoke return. The correlated setup fact must already
           // be durable; deferring it to this receipt is not sufficient.
-          if (!expectDelivery && !gateFinalProcess) assert.ok(state.events.some(event => expectUnresolved ? event.controllerRestoreUnresolvedFrom !== undefined : event.controllerRecoveryBinding === expectRecovery));
+          if (!captureNative && !expectDelivery && !gateFinalProcess) assert.ok(state.events.some(event => expectUnresolved ? event.controllerRestoreUnresolvedFrom !== undefined : event.controllerRecoveryBinding === expectRecovery));
           gate.resolve();
         }
         assert.equal(state.operationId, id);
@@ -184,7 +189,7 @@ async function scenario(cwd) {
         const attempt = persisted.attempts.at(-1);
         const receipts = persisted.events.filter(event => event.kind === 'attempt.outcome' &&
           event.outcome.attemptId === attempt?.attemptId);
-        return {state, persisted, receipts, rows:await readTurn(), input};
+        return {state, beforeLate,nativeResult,persisted, receipts, rows:await readTurn(), input};
       } finally { await reopened.close(); }
     },
   };
@@ -1159,3 +1164,134 @@ test('R19 interrupted disposition cannot override contradictory stored phase evi
     assert.equal(decodeSnapshot(JSON.stringify(snapshot),legacyAcpControllerEvidence).kind,'corrupt',fault);
   }
 }));
+
+for(const method of ['resume','load'])for(const [kind,history,scenarioName] of [
+  ['fresh-readback',[],'setter-old'],
+  ['required-rpc',['','restore-busy'],'setter-internal'],
+  ['replacement-readback',['','restore-busy'],'missing-setter-old'],
+  ['replacement-rpc',['','restore-busy'],'missing-setter-internal'],
+]) for(const closeAt of ['none','deadline','shutdown','attachment','stop']){
+  test('R20 setup disposition and pending literal: '+[method,kind,closeAt].join('/'),linux,()=>withOwnedRun('r20-setter',async cwd=>{
+    const {run}=await scenario(cwd);
+    for(const failure of history)await run(method,{failure});
+    const trial=await run(method,{failure:scenarioName,text:'R20 setup unsent literal',
+      ...(closeAt!=='none'&&{closeAt,gateReply:true,captureNative:true,stopAt:'adapter-reply'})});
+    assert.ok(!trial.rows.some(row=>row.method==='prompt'));
+    assert.equal(trial.receipts[0].dispatchCertainty,'not_sent');
+    if(closeAt!=='none')assert.equal(trial.nativeResult.controllerSetupReleased,true);
+    const next=await run(method,{text:'R20 next literal'});
+    assert.equal(next.state.status,'finished');
+    const wire=next.rows.find(row=>row.method==='prompt');
+    assert.equal(wire.text.split('R20 setup unsent literal').length-1,closeAt==='stop'?0:1);
+    assert.equal(wire.text.split('R20 next literal').length-1,1);
+    assert.ok(next.rows.some(row=>row.method==='new'));
+    if(closeAt==='deadline' && kind==='replacement-readback'){
+      const bad=structuredClone(trial.persisted);
+      const event=bad.events.find(e=>e.kind==='attempt.outcome'&&e.controllerSetupReleased);
+      const proof=event.observations.find(b=>b.providerRef==='acp-setting-failure-new');
+      proof.value.cause='fabricated host note';
+      assert.equal(decodeSnapshot(JSON.stringify(bad),legacyAcpControllerEvidence).kind,'corrupt');
+    }
+  }));
+}
+
+for(const method of ['resume','load'])for(const timing of ['before','after']) for(const [kind,history,failure] of [
+  ['initial-auth',[],'new-auth'],
+  ['required-auth',['','restore-busy'],'restore-auth'],
+  ['required-positive',['','restore-busy'],'missing-allow-close-deny-set'],
+  ['required-nonauth',['','restore-busy'],'missing-setter-internal'],
+  ['ambiguous',[''],'ambiguous-busy'],
+]){
+  test('R20 setup callback across actual cleanup ownership: '+[method,timing,kind].join('/'),linux,()=>withOwnedRun('r20-grace-setup',async cwd=>{
+    const {run}=await scenario(cwd);
+    for(const previous of history)await run(method,{failure:previous});
+    const ended=await run(method,{failure,gateReply:true,afterGrace:true,setupGrace:timing,closeAt:'deadline',
+      captureNative:true,stopAt:'adapter-reply',realTimers:method==='resume'&&kind==='required-auth',
+      text:'R20 setup pending after grace'});
+    assert.equal(ended.nativeResult.dispatchCertainty,'not_sent');
+    assert.equal(ended.beforeLate.generation,ended.persisted.generation);
+    const [main]=ended.receipts;
+    assert.ok(main.observations.some(b=>b.ref==='host:cleanup-pending:'+main.outcome.attemptId));
+    if(timing==='after'){
+      assert.equal(main.dispatchCertainty,'unknown');
+      const settlement=ended.receipts.find(e=>e.controllerSetupSettled);
+      assert.ok(settlement);
+      assert.deepEqual(settlement.outcome.diagnostics.map(d=>d.code),['DEADLINE_EXCEEDED',ended.nativeResult.outcome.diagnostics.at(-1).code]);
+      assert.equal(settlement.dispatchCertainty,'not_sent');
+      const duplicate=applyEvent(ended.persisted,settlement,undefined,legacyAcpControllerEvidence);
+      assert.equal(duplicate.kind,'duplicate');
+      assert.equal(applyEvent(ended.beforeLate,settlement,undefined,legacyAcpControllerEvidence).kind,'applied');
+      const stale={...ended.beforeLate,generation:ended.beforeLate.generation+1};
+      assert.equal(applyEvent(stale,settlement,undefined,legacyAcpControllerEvidence).kind,'rejected');
+      for(const mutate of [
+        (s,r)=>r.outcome.diagnostics[1].ref='unguarded',
+        (s,r)=>r.observations=r.observations.filter(b=>!b.ref.startsWith('host:cleanup-detached:')),
+        (s,r)=>r.controllerRecoveryBinding='forged address',
+        (s,r)=>r.controllerStop=true,
+        (s,r)=>{const body=s.events.flatMap(e=>e.observations??[]).find(b=>b.ref===r.outcome.diagnostics[1].ref);
+          if(body)body.provenance.sourceId='foreign-attempt';},
+        ...(kind==='required-positive'||kind==='required-nonauth' ? [
+          (s,r)=>{const b=s.events.flatMap(e=>e.observations??[]).find(b=>b.providerRef==='acp-setup-disposition'&&b.provenance.sourceId===r.outcome.attemptId);b.value.processRef='foreign-process';},
+          (s,r)=>{const b=s.events.flatMap(e=>e.observations??[]).find(b=>b.providerRef==='acp-setup-disposition'&&b.provenance.sourceId===r.outcome.attemptId);b.value.acquiredReleased=false;}
+        ] : []),
+      ]){
+        const bad=structuredClone(ended.persisted);mutate(bad,bad.events.find(e=>e.eventId===settlement.eventId));
+        assert.equal(decodeSnapshot(JSON.stringify(bad),legacyAcpControllerEvidence).kind,'corrupt');
+      }
+    }else assert.equal(main.dispatchCertainty,'not_sent');
+    const next=await run(method,{text:'R20 next after grace'});
+    assert.equal(next.state.status,'finished');
+    const wire=next.rows.find(row=>row.method==='prompt');
+    assert.equal(wire.text.split('R20 setup pending after grace').length-1,1);
+    assert.equal(wire.text.split('R20 next after grace').length-1,1);
+    assert.ok(next.rows.some(row=>kind==='required-auth'||kind==='ambiguous'?row.method===method&&row.sessionId==='S1':row.method==='new'));
+  }));
+}
+
+for(const method of ['resume','load'])for(const closeAt of ['none','deadline','shutdown','attachment','stop'])for(const result of ['gone','other','ambiguous']){
+  test('R20 completed replacement exact absence versus unrelated denial: '+[method,closeAt,result].join('/'),linux,()=>withOwnedRun('r20-absent-completed',async cwd=>{
+    const {run}=await scenario(cwd);
+    await run(method);await run(method,{failure:'restore-busy'});
+    const ended=await run(method,{failure:'missing-close-'+result,text:'R20 completed successor literal',
+      ...(closeAt!=='none'&&{gateReply:true,captureNative:true,gateFinalProcess:true,stopAt:'adapter-reply',closeAt})});
+    assert.equal(ended.rows.find(row=>row.method==='prompt').sessionId,'S2');
+    const primary=ended.receipts[0];
+    const next=await run(method,{text:'R20 next after completed successor'});
+    if(result==='gone'){
+      assert.equal(primary.dispatchCertainty,'sent');
+      assert.ok(primary.controllerCompletedReplacementFrom);
+      assert.equal(primary.controllerBinding,undefined);
+      assert.equal(next.state.status,'finished');
+      assert.equal(next.rows.find(row=>row.method==='prompt').sessionId,'S3');
+      assert.ok(!next.rows.find(row=>row.method==='prompt').text.includes(ended.input.text));
+    }else assert.deepEqual(next.rows,[]);
+  }));
+}
+
+for(const fault of ['revoked','new-generation','wrong-attempt','wrong-phase','extra-model-body']){
+  test('R20 no late setup delivery/retirement grant outside its exact pending owner: '+fault,linux,()=>withOwnedRun('r20-pending-fence',async cwd=>{
+    const {run}=await scenario(cwd);
+    await run('resume');await run('resume',{failure:'restore-busy'});
+    let newer;
+    const ended=await run('resume',{failure:'missing-allow-close-deny-set',stopAt:'adapter-reply',captureNative:true,
+      gateReply:true,setupGrace:'after',afterGrace:true,closeAt:'deadline',
+      extraReport:fault==='extra-model-body'?'model':false,
+      alterReceipt(receipt){
+        if(fault==='wrong-attempt')receipt.outcome.attemptId='another-attempt';
+        if(fault==='wrong-phase')receipt.outcome.diagnostics[0].ref='unobserved-native-reply';
+        return receipt;
+      },
+      async beforeRelease({api,id,state,authority}){
+        if(fault==='revoked') authority.revoke();
+        if(fault==='new-generation'){
+          const resumed=await api.resume(id,{requestId:'during-pending-owner',text:'Do not dispatch the late native binding'});
+          newer=await resumed.completion;
+          assert.ok(newer.generation>state.generation);
+        }
+      }});
+    assert.ok(!ended.receipts.some(e=>e.controllerSetupSettled || e.controllerSetupReleased));
+    assert.equal(ended.receipts[0].dispatchCertainty,'unknown');
+    const next=await run('resume');
+    assert.deepEqual(next.rows,[]);
+  }));
+}
