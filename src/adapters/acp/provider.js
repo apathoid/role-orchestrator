@@ -1262,8 +1262,17 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           acquiredSession = id;
           // The native acquisition already happened. Keep its ID for the
           // scoped close even when it cannot become a durable binding.
-          if (invocation.kind === 'controller' && Buffer.byteLength(JSON.stringify([cwd, id])) > 4096) {
-            return resultFor(invocation, 'PROTOCOL_ERROR');
+          if (invocation.kind === 'controller') {
+            const bindingBytes=Buffer.byteLength(JSON.stringify([cwd,id]));
+            if(bindingBytes>4096){
+              // A valid acquisition with an unrepresentable address is
+              // distinct from a malformed reply, and must still be closed.
+              // Persist only the size refusal, never the oversized ID.
+              const refused=resultFor(invocation,'PROTOCOL_ERROR');
+              refused.outcome.diagnostics[0].ref=publish({ref:'acp-setup-binding-limit',sourceId:invocation.attemptId,
+                kind:'host_transport',completeness:'complete',value:{phase:'new_acquired',bindingBytes,limit:4096}});
+              return refused;
+            }
           }
           session = created;
           resumable = restorationMethods.some(method => !unavailableMethods.has(method));

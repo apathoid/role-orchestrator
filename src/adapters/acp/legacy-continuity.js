@@ -72,6 +72,11 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
           ['CAPABILITY_UNAVAILABLE','PROTOCOL_ERROR','PROVIDER_START_FAILED'].includes(native.code) &&
           'diagnosticRef' in value && (value.diagnosticRef===null ? native.ref===pointer.ref :
             value.diagnosticRef===native.ref && native.ref!==pointer.ref)) return 'initial_refusal';
+      if(event.controllerSetupReleased && native?.code==='PROTOCOL_ERROR' && native.ref===pointer.ref &&
+          alias==='acp-setup-binding-limit' && Object.keys(value).length===3 &&
+          'phase' in value && value.phase==='new_acquired' && 'limit' in value && value.limit===4096 &&
+          'bindingBytes' in value && typeof value.bindingBytes==='number' && Number.isSafeInteger(value.bindingBytes) &&
+          value.bindingBytes>value.limit) return 'diagnostic_binding_limit';
       if (event.controllerSetupReleased && native?.ref===pointer.ref && native.code==='CAPABILITY_UNAVAILABLE' &&
           'phase' in value && (value.phase==='new'||value.phase==='restored') && alias==='acp-setting-failure-'+value.phase &&
           'profileId' in value && typeof value.profileId==='string' && value.profileId.length>0 &&

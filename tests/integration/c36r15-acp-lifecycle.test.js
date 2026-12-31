@@ -1200,6 +1200,7 @@ for(const method of ['resume','load'])for(const timing of ['before','after']) fo
   ['required-auth',['','restore-busy'],'restore-auth'],
   ['required-positive',['','restore-busy'],'missing-allow-close-deny-set'],
   ['required-nonauth',['','restore-busy'],'missing-setter-internal'],
+  ['binding-limit',['','restore-busy'],'missing-new-oversized'],
   ['ambiguous',[''],'ambiguous-busy'],
 ]){
   test('R20 setup callback across actual cleanup ownership: '+[method,timing,kind].join('/'),linux,()=>withOwnedRun('r20-grace-setup',async cwd=>{
@@ -1230,7 +1231,7 @@ for(const method of ['resume','load'])for(const timing of ['before','after']) fo
         (s,r)=>r.controllerStop=true,
         (s,r)=>{const body=s.events.flatMap(e=>e.observations??[]).find(b=>b.ref===r.outcome.diagnostics[1].ref);
           if(body)body.provenance.sourceId='foreign-attempt';},
-        ...(kind==='required-positive'||kind==='required-nonauth' ? [
+        ...(kind==='required-positive'||kind==='required-nonauth'||kind==='binding-limit' ? [
           (s,r)=>{const b=s.events.flatMap(e=>e.observations??[]).find(b=>b.providerRef==='acp-setup-disposition'&&b.provenance.sourceId===r.outcome.attemptId);b.value.processRef='foreign-process';},
           (s,r)=>{const b=s.events.flatMap(e=>e.observations??[]).find(b=>b.providerRef==='acp-setup-disposition'&&b.provenance.sourceId===r.outcome.attemptId);b.value.acquiredReleased=false;}
         ] : []),
@@ -1293,5 +1294,49 @@ for(const fault of ['revoked','new-generation','wrong-attempt','wrong-phase','ex
     assert.equal(ended.receipts[0].dispatchCertainty,'unknown');
     const next=await run('resume');
     assert.deepEqual(next.rows,[]);
+  }));
+}
+
+for(const method of ['resume','load'])for(const closeAt of ['none','deadline','shutdown','attachment','stop'])for(const confirmed of [true,false]){
+  test('R20 unrepresentable acquired replacement is released only by its exact close: '+[method,closeAt,confirmed].join('/'),linux,()=>withOwnedRun('r20-binding-limit',async cwd=>{
+    const {run}=await scenario(cwd);
+    await run(method);await run(method,{failure:'restore-busy'});
+    const trial=await run(method,{failure:'missing-new-oversized'+(confirmed?'':'-close-refused'),text:'R20 binding limit original',
+      ...(closeAt!=='none'&&{closeAt,gateReply:true,captureNative:true,stopAt:'adapter-reply'})});
+    assert.ok(!trial.rows.some(row=>row.method==='prompt'));
+    const primary=trial.receipts[0];
+    const diagnostic=trial.receipts.flatMap(e=>e.observations??[]).find(b=>b.providerRef==='acp-setup-binding-limit');
+    assert.ok(diagnostic.value.bindingBytes>4096);
+    assert.deepEqual(Object.keys(diagnostic.value).sort(),['bindingBytes','limit','phase']);
+    assert.equal(diagnostic.value.phase,'new_acquired');
+    const allocated=trial.rows.find(row=>row.method==='allocated').sessionId;
+    assert.ok(Buffer.byteLength(allocated)>4096);
+    assert.ok(trial.rows.some(row=>row.method==='close'&&row.sessionId===allocated));
+    assert.ok(!JSON.stringify(trial.persisted).includes(allocated));
+    const next=await run(method,{text:'R20 binding limit next'});
+    if(confirmed){
+      assert.equal(primary.dispatchCertainty,'not_sent');
+      assert.ok(primary.controllerSetupReleased);
+      const prompt=next.rows.find(r=>r.method==='prompt');
+      assert.equal(prompt.sessionId,'S3');
+      assert.equal(prompt.text.split('R20 binding limit original').length-1,closeAt==='stop'?0:1);
+      assert.equal(prompt.text.split('R20 binding limit next').length-1,1);
+      if(closeAt==='deadline'){
+        for(const mutate of [
+          b=>{b.value.phase='before_acquisition';},
+          b=>{b.value.bindingBytes=4096;},
+          b=>{b.value.bindingBytes='oversized';},
+          b=>{b.value.limit=4000;},
+          b=>{b.provenance.sourceId='foreign-attempt';}
+        ]){
+          const malformed=structuredClone(trial.persisted);
+          mutate(malformed.events.flatMap(e=>e.observations??[]).find(b=>b.ref===diagnostic.ref));
+          assert.equal(decodeSnapshot(JSON.stringify(malformed),legacyAcpControllerEvidence).kind,'corrupt');
+        }
+      }
+    }else{
+      assert.ok(!primary.controllerSetupReleased);
+      assert.deepEqual(next.rows,[]);
+    }
   }));
 }

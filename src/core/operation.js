@@ -395,7 +395,7 @@ function compatibleControllerRoute(saved, route, crossProfile = false) {
  * Neither an allocated journal event ID nor a persistence timestamp is proof
  * of an observed diagnostic. Its payload can be checked before commit.
  * @typedef {(event:Omit<ControllerReceipt,'eventId'|'receivedAt'>, pointer?:Outcome['outputRefs'][number], body?:Observation, projection?:'recorded_retirement')=>
- *   'retired'|'unconfirmed_restore'|'ambiguous_setup'|'ambiguous_replacement'|'disputed_setup'|'process_finality'|'diagnostic_stderr'|'diagnostic_setup'|'delivery_refusal'|'setup_disposition'|'initial_refusal'|undefined} LegacyControllerEvidenceReader
+ *   'retired'|'unconfirmed_restore'|'ambiguous_setup'|'ambiguous_replacement'|'disputed_setup'|'process_finality'|'diagnostic_stderr'|'diagnostic_setup'|'delivery_refusal'|'setup_disposition'|'initial_refusal'|'diagnostic_binding_limit'|undefined} LegacyControllerEvidenceReader
  */
 
 /** @param {Omit<ControllerReceipt, 'eventId'|'receivedAt'|'operationId'>} event */
@@ -618,7 +618,8 @@ export function witnessedSetupDisposition(event,readEvidence,restriction=false) 
         (restriction && native.ref===pointer.ref ||
          !restriction && (native.code==='PERMISSION_DENIED'||native.code==='PROVIDER_START_FAILED') && body.source==='provider_reported' ||
          !restriction && native.code==='CAPABILITY_UNAVAILABLE' && native.ref===pointer.ref) ||
-        !restriction && native.ref===pointer.ref && proof==='process_finality' && ['CANCELLED','DEADLINE_EXCEEDED'].includes(native.code)) nativeError=true;
+        !restriction && native.ref===pointer.ref && (proof==='diagnostic_binding_limit' ||
+          proof==='process_finality' && ['CANCELLED','DEADLINE_EXCEEDED'].includes(native.code))) nativeError=true;
     if (body.source==='host_observed' && body.provenance.kind==='host_transport' && body.completeness==='complete') continue;
     if (proof!=='diagnostic_stderr' && proof!=='diagnostic_setup') return false;
   }
