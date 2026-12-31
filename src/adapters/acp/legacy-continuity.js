@@ -36,6 +36,17 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
         !body.provenance.exit && !body.provenance.processFinality && !body.summary && !body.native && !body.artifact &&
         !body.reportedContext && !body.captureState && body.completeness === 'complete' &&
         value && typeof value === 'object' && !Array.isArray(value)) {
+      // Earlier in-process SDK contracts can return a distinct cancellation
+      // RequestError instead of the local setupInterrupted identity. Its
+      // bounded host diagnostic may complete the same negative receipt, not
+      // assert a release or confer native ownership.
+      if (alias === 'acp-error' && Object.keys(value).length === 2 &&
+          'message' in value && typeof value.message === 'string' &&
+          value.message.isWellFormed() && Buffer.byteLength(value.message) <= 4096 &&
+          'code' in value && value.code === -32800 &&
+          event.outcome.diagnostics.some(item =>
+            item.code === 'CONTROLLER_RESTORE_UNCONFIRMED' && item.ref === pointer.ref))
+        return 'diagnostic_setup';
       if (alias === 'acp-setup-phase' && Object.keys(value).length === 1 &&
           'phase' in value && value.phase === 'before_acquisition') return 'diagnostic_setup';
       if ('method' in value && (value.method === 'resume' || value.method === 'load') &&

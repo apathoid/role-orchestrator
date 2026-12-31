@@ -628,3 +628,66 @@ for (const method of ['resume','load']) {
       completed(await run(method),'S2','new');
     }));
 }
+
+// A distinct cancellation error object (instead of the SDK's local
+// interruption identity) adds a bounded diagnostic after initialize stops.
+// Preserve the restricted earlier address, but never treat that body as proof
+// of release. Exercise the persisted receipt shape with both original and
+// replacement targets, then its negative correlation/shape controls.
+for (const method of ['resume','load']) for (const target of ['original','replacement']) {
+  test('R16 distinct setup RPC cancellation error augments negative receipt: '+method+'/'+target, linux, () =>
+    withOwnedRun('r16-cancel-rpc-diagnostic', async cwd => {
+      const {run} = await scenario(cwd);
+      const old = await run(method);
+      completed(old,'S1','new');
+      if (target==='replacement') await run(method,{failure:'missing-stop-set',stopAt:'setter-held'});
+      else await run(method,{failure:'restore-busy'});
+      const held = await run(method,{failure:'initialize-stop',stopAt:'initialize'});
+      const {persisted} = held;
+      const route = persisted.attempts.at(-1).route;
+      const [primary, late] = held.receipts;
+      assert.ok(primary.controllerRestoreUnresolvedFrom);
+      assert.equal(late.late,true);
+      const read = events=>controllerContinuation(events,persisted.attempts,route,legacyAcpControllerEvidence);
+      const expected = read(persisted.events);
+      assert.equal(expected.binding,JSON.stringify([cwd,target==='replacement'?'S2':'S1']));
+      assert.equal(expected.restoreRequired,true);
+      const patched = structuredClone(persisted);
+      const first = patched.events.find(e=>e.eventId===primary.eventId);
+      const last = patched.events.find(e=>e.eventId===late.eventId);
+      const attemptId = primary.outcome.attemptId;
+      const ref = providerEvidenceRef(persisted.operationId,attemptId,'acp-error');
+      const error = {ref,providerRef:'acp-error',source:'host_observed',completeness:'complete',
+        provenance:{kind:'host_transport',sourceId:attemptId,receivedAt:100},
+        value:{message:'opaque cancellation diagnostic',code:-32800}};
+      const update = outcome=>{for (const d of outcome.diagnostics) d.ref=ref;};
+      update(first.outcome);update(last.outcome);
+      update(patched.attempts.at(-1).outcome);
+      last.observations.splice(-1,0,error);
+      last.outcome.outputRefs.splice(-1,0,{ref,source:'host_observed',kind:'output'});
+      patched.attempts.at(-1).outcome.outputRefs = structuredClone(last.outcome.outputRefs);
+      assert.deepEqual(read(patched.events),expected);
+      const decoded = decodeSnapshot(encodeSnapshot(patched,legacyAcpControllerEvidence),legacyAcpControllerEvidence);
+      assert.equal(decoded.kind,'accepted');
+      assert.deepEqual(read(decoded.value.events),expected);
+      const cases = [
+        e=>{e.provenance.sourceId='foreign-attempt';},
+        e=>{e.providerRef='unrelated-alias';},
+        e=>{e.ref='foreign-ref';},
+        e=>{e.value.code=-32000;},
+        e=>{e.value.message='x'.repeat(4097);},
+        e=>{e.value.message='\uD800';},
+        e=>{e.value.extra=true;},
+        e=>{e.provenance.kind='provider_tool';},
+        e=>{e.completeness='truncated';},
+        e=>{e.native={kind:'tool_call'};},
+      ];
+      for (const mutate of cases) {
+        const variant=structuredClone(patched.events);
+        mutate(variant.find(e=>e.eventId===late.eventId).observations.find(o=>o.providerRef==='acp-error'));
+        assert.equal(read(variant)?.blocked,true,mutate.toString());
+      }
+      const next = await run(method);
+      completed(next,target==='replacement'?'S2':'S1',method);
+    }));
+}
