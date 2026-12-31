@@ -112,7 +112,7 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
               typeof data.cancelRequested!=='boolean' ||
               !isClosedLocalProcess({...process,value:{...data,cancelRequested:true}})) return;
         }
-        if ('phase' in value && 'targetRelation' in value) {
+        if ('phase' in value && 'targetRelation' in value && 'processRef' in value) {
           // Current writer's technical disposition is distinct from optional
           // diagnostic text. All phase/retirement witnesses must still name
           // the same attempt and have canonical, complete host pointers.

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {join} from 'node:path';
+import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {createAcpProvider} from '../../src/main/index.js';
 import {createOperationStateStore} from '../../src/adapters/state/operation-store.js';
@@ -86,3 +87,26 @@ test('R21 advisory preflight flags invalid Worker assignments without admitting 
   assert.equal(result.advisory,true);
   assert.deepEqual(result.issues.map(i=>i.path),['$.additions[1].roleId','$.additions[2].roleId']);
 });
+
+
+test('R21 exact compact pair reaches actual no-MCP ACP prompt',{skip:process.platform!=='linux'},()=>withOwnedRun('r21-catalog-wire',async cwd=>{
+  const profile=id=>({kind:'profile',value:{profileId:id,providerId:'fixture',model:'fake'}});
+  const envelope=id=>({kind:'available',roles:[{id,profiles:['primary']}],profiles:[],skills:[],tools:[],omitted:{profiles:2}});
+  const id='r'.repeat(8192-Buffer.byteLength(JSON.stringify(envelope(''))));
+  const records=[profile('primary'),profile('a'.repeat(17000)),{kind:'role',value:{id,instructions:'Steer',preferredProfiles:['primary']}}];
+  for(const extra of ['', 'r']){
+    const entries=[...records.slice(0,2),{...records[2],value:{...records[2].value,id:id+extra}}];
+    const trace=join(cwd,'catalog.json');
+    const provider=createAcpProvider({providerId:'fixture',configuration:{controllerIntent:'text',mcpBridge:false,launch:{command:process.execPath,args:[peer,'catalog',trace]}}});
+    const {api}=setup({provider,catalog:{async list(){return entries;},async resolve(){}},maxInvocations:1,
+      authority:{reference:'fixture-authority',authorize(){return 'ALLOWED';},authorizeOperationManagement(){return 'ALLOWED';}}});
+    try{
+      const state=await(await api.submit(request({workspaceContext:{cwd}}))).completion;
+      assert.equal(state.assessment?.answer,'NEW');
+      const actual=JSON.parse(await readFile(trace,'utf8'));
+      assert.ok(Buffer.byteLength(JSON.stringify(actual))<=8192);
+      if(!extra)assert.deepEqual(actual,envelope(id));
+      else assert.deepEqual(actual.roles,[]);
+    }finally{await api.close();}
+  }
+}));
