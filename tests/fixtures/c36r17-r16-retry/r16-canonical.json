@@ -1,0 +1,424 @@
+{
+  "schemaVersion": 1,
+  "operationId": "id-1",
+  "request": {
+    "schemaVersion": 1,
+    "requestId": "request-1",
+    "text": "Literal task",
+    "attachments": [],
+    "userConstraints": [],
+    "configurationRef": "test-config"
+  },
+  "authorityRef": "fixture-authority",
+  "initialAuthorityRef": "fixture-authority",
+  "limits": {
+    "maxInvocations": 8,
+    "maxConcurrentInvocations": 2
+  },
+  "acceptedAt": 100,
+  "generation": 0,
+  "revision": 12,
+  "status": "waiting",
+  "transcriptRefs": [],
+  "attempts": [
+    {
+      "attemptId": "id-3",
+      "actionId": "id-3",
+      "generation": 0,
+      "reservedAt": 100,
+      "status": "terminal",
+      "dispatchCertainty": "sent",
+      "dispatchedAt": 100,
+      "route": {
+        "configurationRef": "test-config",
+        "profileId": "primary",
+        "providerId": "fixture",
+        "model": "fake",
+        "authorityRef": "fixture-authority",
+        "idempotencyKey": "id-3",
+        "reasoning": {
+          "mode": "native"
+        }
+      },
+      "outcome": {
+        "schemaVersion": 1,
+        "attemptId": "id-3",
+        "terminal": "completed",
+        "effect": "none",
+        "diagnostics": [],
+        "outputRefs": [],
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "cost": null
+        }
+      },
+      "endedAt": 100
+    },
+    {
+      "attemptId": "id-11",
+      "actionId": "original",
+      "generation": 0,
+      "reservedAt": 100,
+      "status": "terminal",
+      "dispatchCertainty": "sent",
+      "dispatchedAt": 100,
+      "route": {
+        "configurationRef": "test-config",
+        "profileId": "primary",
+        "providerId": "fixture",
+        "model": "fake",
+        "idempotencyKey": "id-11",
+        "requestHash": "2f036a7c85dbc1104f8ea994759448e85e614be6b670d953d0ae10e309bd37f1",
+        "reasoning": {
+          "mode": "native"
+        }
+      },
+      "outcome": {
+        "schemaVersion": 1,
+        "attemptId": "id-11",
+        "terminal": "completed",
+        "effect": "confirmed",
+        "diagnostics": [],
+        "outputRefs": [],
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "cost": null
+        }
+      },
+      "endedAt": 100
+    },
+    {
+      "attemptId": "id-18",
+      "actionId": "id-18",
+      "generation": 0,
+      "reservedAt": 100,
+      "status": "terminal",
+      "dispatchCertainty": "sent",
+      "dispatchedAt": 100,
+      "route": {
+        "configurationRef": "test-config",
+        "profileId": "primary",
+        "providerId": "fixture",
+        "model": "fake",
+        "authorityRef": "fixture-authority",
+        "idempotencyKey": "id-18",
+        "reasoning": {
+          "mode": "native"
+        }
+      },
+      "outcome": {
+        "schemaVersion": 1,
+        "attemptId": "id-18",
+        "terminal": "completed",
+        "effect": "none",
+        "diagnostics": [],
+        "outputRefs": [],
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "cost": null
+        }
+      },
+      "endedAt": 100
+    }
+  ],
+  "events": [
+    {
+      "kind": "attempt.reserved",
+      "attemptId": "id-3",
+      "actionId": "id-3",
+      "operationId": "id-1",
+      "eventId": "id-4",
+      "receivedAt": 100
+    },
+    {
+      "kind": "attempt.dispatched",
+      "attemptId": "id-3",
+      "route": {
+        "configurationRef": "test-config",
+        "profileId": "primary",
+        "providerId": "fixture",
+        "model": "fake",
+        "authorityRef": "fixture-authority",
+        "idempotencyKey": "id-3",
+        "reasoning": {
+          "mode": "native"
+        }
+      },
+      "operationId": "id-1",
+      "eventId": "id-5",
+      "receivedAt": 100
+    },
+    {
+      "kind": "attempt.outcome",
+      "outcome": {
+        "schemaVersion": 1,
+        "attemptId": "id-3",
+        "terminal": "completed",
+        "effect": "none",
+        "diagnostics": [],
+        "outputRefs": [],
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "cost": null
+        }
+      },
+      "dispatchCertainty": "sent",
+      "observations": [
+        {
+          "ref": "controller-output:id-3",
+          "completeness": "complete",
+          "value": {
+            "schemaVersion": 1,
+            "decisionId": "decision-id-3",
+            "operationId": "id-1",
+            "contextCursor": 2,
+            "additions": [
+              {
+                "actionId": "original",
+                "kind": "delegate",
+                "roleId": "fixture-worker",
+                "objective": "Apply one effect",
+                "expectedResult": "Outcome",
+                "profileId": "primary",
+                "contextRefs": [
+                  "request-1"
+                ],
+                "dependsOn": []
+              }
+            ],
+            "cancellations": [],
+            "waitPolicy": {
+              "kind": "all_requested",
+              "targets": [
+                {
+                  "kind": "action",
+                  "id": "original"
+                }
+              ]
+            }
+          },
+          "source": "model_claim",
+          "provenance": {
+            "kind": "model",
+            "sourceId": "id-3",
+            "receivedAt": 100
+          }
+        }
+      ],
+      "resultRef": "controller-output:id-3",
+      "operationId": "id-1",
+      "eventId": "id-9",
+      "receivedAt": 100
+    },
+    {
+      "kind": "controller.responded",
+      "decision": {
+        "schemaVersion": 1,
+        "decisionId": "decision-id-3",
+        "operationId": "id-1",
+        "contextCursor": 2,
+        "additions": [
+          {
+            "actionId": "original",
+            "kind": "delegate",
+            "objective": "Apply one effect",
+            "profileId": "primary",
+            "roleId": "fixture-worker",
+            "contextRefs": [
+              "request-1"
+            ],
+            "dependsOn": [],
+            "expectedResult": "Outcome"
+          }
+        ],
+        "cancellations": [],
+        "waitPolicy": {
+          "kind": "all_requested",
+          "targets": [
+            {
+              "kind": "action",
+              "id": "original"
+            }
+          ]
+        }
+      },
+      "attemptId": "id-3",
+      "admissions": [
+        {
+          "kind": "accepted",
+          "action": {
+            "actionId": "original",
+            "kind": "delegate",
+            "objective": "Apply one effect",
+            "profileId": "primary",
+            "roleId": "fixture-worker",
+            "contextRefs": [
+              "request-1"
+            ],
+            "dependsOn": [],
+            "expectedResult": "Outcome"
+          }
+        }
+      ],
+      "operationId": "id-1",
+      "eventId": "id-10",
+      "receivedAt": 100
+    },
+    {
+      "kind": "attempt.reserved",
+      "attemptId": "id-11",
+      "actionId": "original",
+      "operationId": "id-1",
+      "eventId": "id-12",
+      "receivedAt": 100
+    },
+    {
+      "kind": "attempt.dispatched",
+      "attemptId": "id-11",
+      "route": {
+        "configurationRef": "test-config",
+        "profileId": "primary",
+        "providerId": "fixture",
+        "model": "fake",
+        "idempotencyKey": "id-11",
+        "requestHash": "2f036a7c85dbc1104f8ea994759448e85e614be6b670d953d0ae10e309bd37f1",
+        "reasoning": {
+          "mode": "native"
+        }
+      },
+      "operationId": "id-1",
+      "eventId": "id-13",
+      "receivedAt": 100
+    },
+    {
+      "kind": "attempt.outcome",
+      "outcome": {
+        "schemaVersion": 1,
+        "attemptId": "id-11",
+        "terminal": "completed",
+        "effect": "confirmed",
+        "diagnostics": [],
+        "outputRefs": [],
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "cost": null
+        }
+      },
+      "dispatchCertainty": "sent",
+      "observations": [],
+      "operationId": "id-1",
+      "eventId": "id-17",
+      "receivedAt": 100
+    },
+    {
+      "kind": "attempt.reserved",
+      "attemptId": "id-18",
+      "actionId": "id-18",
+      "operationId": "id-1",
+      "eventId": "id-19",
+      "receivedAt": 100
+    },
+    {
+      "kind": "attempt.dispatched",
+      "attemptId": "id-18",
+      "route": {
+        "configurationRef": "test-config",
+        "profileId": "primary",
+        "providerId": "fixture",
+        "model": "fake",
+        "authorityRef": "fixture-authority",
+        "idempotencyKey": "id-18",
+        "reasoning": {
+          "mode": "native"
+        }
+      },
+      "operationId": "id-1",
+      "eventId": "id-20",
+      "receivedAt": 100
+    },
+    {
+      "kind": "attempt.outcome",
+      "outcome": {
+        "schemaVersion": 1,
+        "attemptId": "id-18",
+        "terminal": "completed",
+        "effect": "none",
+        "diagnostics": [],
+        "outputRefs": [],
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "cost": null
+        }
+      },
+      "dispatchCertainty": "sent",
+      "observations": [
+        {
+          "ref": "controller-output:id-18",
+          "completeness": "complete",
+          "value": {
+            "schemaVersion": 1,
+            "decisionId": "decision-id-18",
+            "operationId": "id-1",
+            "contextCursor": 0,
+            "additions": [],
+            "cancellations": [],
+            "clarification": {
+              "question": "Continue?"
+            }
+          },
+          "source": "model_claim",
+          "provenance": {
+            "kind": "model",
+            "sourceId": "id-18",
+            "receivedAt": 100
+          }
+        }
+      ],
+      "resultRef": "controller-output:id-18",
+      "operationId": "id-1",
+      "eventId": "id-24",
+      "receivedAt": 100
+    },
+    {
+      "kind": "controller.responded",
+      "decision": {
+        "schemaVersion": 1,
+        "decisionId": "decision-id-18",
+        "operationId": "id-1",
+        "contextCursor": 0,
+        "additions": [],
+        "cancellations": [],
+        "clarification": {
+          "question": "Continue?"
+        }
+      },
+      "attemptId": "id-18",
+      "admissions": [],
+      "operationId": "id-1",
+      "eventId": "id-25",
+      "receivedAt": 100
+    },
+    {
+      "kind": "operation.waiting",
+      "waiting": {
+        "kind": "question",
+        "questionId": "question:id-26",
+        "question": "Continue?"
+      },
+      "operationId": "id-1",
+      "eventId": "id-27",
+      "receivedAt": 100
+    }
+  ],
+  "waiting": {
+    "kind": "question",
+    "questionId": "question:id-26",
+    "question": "Continue?"
+  }
+}

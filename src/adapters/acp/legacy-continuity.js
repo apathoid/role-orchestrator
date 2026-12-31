@@ -86,6 +86,9 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
       pointer?.source === source && pointer.kind === 'output';
   }
   let retired = false;
+  let peerCancelled = false;
+  const peerCancellationClaim = !event.late && cancelled && event.outcome.diagnostics.length === 1 &&
+    ['resume','load'].some(method => diagnostic.ref === providerEvidenceRef(event.operationId, attemptId, 'acp-controller-continuity-' + method));
   let conflictingContinuity = ['acp-controller-continuity-resume', 'acp-controller-continuity-load'].some(providerRef => {
     const pointer = pointers.get(providerEvidenceRef(event.operationId, attemptId, providerRef));
     return pointer !== undefined && (!names(providerRef, pointer) || pointer.source !== 'host_observed' || pointer.kind !== 'output' ||
@@ -98,7 +101,7 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
         !value || typeof value !== 'object' || Array.isArray(value) ||
         !('method' in value) || !('reason' in value) || !('isolation' in value) ||
         (value.method !== 'resume' && value.method !== 'load') ||
-        body.providerRef !== 'acp-controller-continuity-' + value.method || methods.has(value.method) || retired) {
+        body.providerRef !== 'acp-controller-continuity-' + value.method || methods.has(value.method) || retired || peerCancelled) {
       conflictingContinuity = true;
       break;
     }
@@ -111,6 +114,8 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
       ['native_selector_missing', 'native_option_unavailable', 'native_mode_unavailable',
         'legacy_mode_readback_unavailable'].includes(value.cause);
     if (absence || abandoned) retired = true;
+    else if (peerCancellationClaim && body.ref === diagnostic.ref && fields === 3 &&
+        value.reason === 'cancelled' && value.isolation === 'not_established') peerCancelled = true;
     else if (fields !== 3 || value.reason !== 'method_unavailable' || value.isolation !== 'method_not_run') {
       conflictingContinuity = true;
       break;
@@ -187,6 +192,22 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
   const diagnosticIsStderr = names('acp-stderr', logPointer) && logPointer?.source === 'provider_reported' &&
     logPointer.kind === 'output' && logPointer.ref === diagnostic?.ref;
   const validStderr = logPointer && stderr.length === 1 && isSetupStderr(event, logPointer, log);
+
+  // Older writers already distinguished a peer-cancelled restore from a
+  // local Stop. Only the diagnostic's complete attempt-scoped restore
+  // observation identifies this case, not the primary CANCELLED code, a
+  // process exit, or a stderr message. Core binds it to the eligible
+  // predecessor and never upgrades the restriction to ordinary reuse.
+  if (peerCancellationClaim) {
+    // Validation-only projection: these earlier writers did not recognize
+    // this restriction when they saved relations for a subsequent attempt.
+    if (projection === 'recorded_retirement') return;
+    if (!peerCancelled || conflictingContinuity || priorRetired || claims(phaseAlias) || claims('acp-error') ||
+        claims('acp-process-before-fallback') || claims('acp-setting-failure-new') ||
+        bodies.some(body => body.source !== 'host_observed' && !(validStderr && body === log)))
+      return 'disputed_setup';
+    return 'unconfirmed_restore';
+  }
 
   // These older setup failures did not persist the disposition of a native
   // session. Only use the diagnostic's scoped pointer, not its text or code

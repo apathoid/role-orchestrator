@@ -1,3 +1,4 @@
+import { workerContextSelection } from './worker-context-selection.js';
 import { admitFindings, checkAssessment, evidenceRefs, findingRef } from '../core/finding.js';
 import { bindAssessmentEvidence, bindFindingEvidence, evidenceAliases } from './evidence-identity.js';
 
@@ -53,9 +54,10 @@ export function bindControllerPreflight({requestId, attachments = [], events, ob
       const assessmentValue = assessment && {
         ...bindAssessmentEvidence(assessment,resolve),author:profileId,
       };
-      const actions = value.additions.map(item => ({
-        refs: [...item.contextRefs, ...(item.accessibleRefs ?? [])].map(resolve),
-      }));
+      const actions = value.additions.map(item => {
+        const {inline, retrievalOnly} = workerContextSelection(item.contextRefs, item.accessibleRefs, resolve);
+        return {refs:[...inline, ...retrievalOnly]};
+      });
       // admitFindings mutates its passed sets. Materialize only the canonical
       // refs that this Intent can possibly read or collide with.
       const relevant = new Set();

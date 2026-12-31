@@ -23,7 +23,7 @@ import { maxStderrBytes } from './setup-diagnostic.js';
 /** @typedef {{capabilities: (operationId: string) => {requests: string[], notifications: string[]},
  * request: (method: string, params: Record<string, unknown>, scope: ToolScope) => Promise<unknown>,
  * notify: (method: string, params: Record<string, unknown>, scope: ToolScope) => Promise<void>}} ExtensionRelay */
-/** @typedef {{attemptId: string, stop: AbortController, result: Promise<ProviderResult>, finished?: Promise<ProviderResult>, completed?: boolean, cleanup?: Promise<unknown>, controllerBinding?: string}} Call */
+/** @typedef {{attemptId: string, stop: AbortController, result: Promise<ProviderResult>, finished?: Promise<ProviderResult>, completed?: boolean, cleanup?: Promise<unknown>, reportSetupOnClose?: () => void, controllerBinding?: string}} Call */
 /** @typedef {{profile: Profile, call?: Call, closing?: Promise<void | {controllerBinding:string}>}} Session */
 
 const maxOutputBytes = 1024 * 1024;
@@ -115,16 +115,23 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // reusable close receipt. Deliver it before returning local ownership:
       // a wrapper may settle invoke() after close() settles.
       void call.finished.then(result => {
-        if (signal.aborted && result.dispatchCertainty === 'not_sent' &&
+        if (result.dispatchCertainty === 'not_sent' &&
             (result.controllerRecoveryBinding !== undefined || result.controllerRestoreUnresolved)) {
-          try {
-            invocation.reportControllerSetupReceipt?.({
-              outcome: result.outcome, dispatchCertainty: result.dispatchCertainty,
-              controllerRecoveryBinding: result.controllerRecoveryBinding,
-              controllerRestoreResolved: result.controllerRestoreResolved,
-              controllerRestoreUnresolved: result.controllerRestoreUnresolved,
-            });
-          } catch { /* Ordinary result remains available to invoke(). */ }
+          const report = () => {
+            try {
+              invocation.reportControllerSetupReceipt?.({
+                outcome: result.outcome, dispatchCertainty: result.dispatchCertainty,
+                controllerRecoveryBinding: result.controllerRecoveryBinding,
+                controllerRestoreResolved: result.controllerRestoreResolved,
+                controllerRestoreUnresolved: result.controllerRestoreUnresolved,
+              });
+            } catch { /* Ordinary result remains available to invoke(). */ }
+          };
+          if (signal.aborted) report();
+          // The adapter can finish before an outer executor returns invoke().
+          // If the owner cancels in that interval, deliver the existing fact
+          // before its close acknowledgment. Normal close creates no report.
+          else call.reportSetupOnClose = () => { if (invocation.signal.aborted) report(); };
         }
         ready.resolve(result);
       }, ready.reject);
@@ -143,6 +150,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         if (call) {
           if (!call.completed) call.stop.abort();
           await call.finished;
+          call.reportSetupOnClose?.();
           // Invocation finality and confirmation of process detachment are separate.
           await call.cleanup;
         }
@@ -388,9 +396,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const updates = new Set();
     /** @type {Map<string, ToolCallUpdate>} */
     const tools = new Map();
-    // Both live IDs and tombstones share the invocation's identity budget.
-    // A summary chunk changes lifecycle only when its ID is first seen.
-    /** @type {Map<string, boolean>} true only for known in-progress IDs */
+    // ACP IDs are session-scoped, but this bounded map sees only the live prompt.
+    // null: a restored session's chunk without an explicit current status.
+    /** @type {Map<string, boolean|null>} true only for known in-progress IDs */
     const compactions = new Map();
     let compactionIdentityBytes = 0;
     let forgottenCompactionIds = false;
@@ -413,7 +421,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           item.kind === 'host_transport' || item.kind === 'agent_exit' ? 'host_observed' : 'provider_reported' });
       return ref;
     }
-    /** @param {string} id @param {number} bytes @param {boolean} inProgress */
+    /** @param {string} id @param {number} bytes @param {boolean|null} inProgress */
     function rememberCompaction(id, bytes, inProgress) {
       if (!compactions.has(id)) {
         const fits = () => compactions.size < 32 && compactionIdentityBytes + bytes <= 4096;
@@ -450,7 +458,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         if (!live && !['completed','failed','cancelled'].includes(update.status)) incompleteCompactionTracking = true;
         rememberCompaction(compactionId,idBytes,live);
       } else if (!forgottenCompactionIds && !compactions.has(compactionId)) {
-        rememberCompaction(compactionId,idBytes,true);
+        rememberCompaction(compactionId,idBytes,restoredBy ? null : true);
       }
       // Journal the native patches in arrival order, with no second assembled
       // summary. Absence means no patch; null and an empty summary are clears.
@@ -468,11 +476,12 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     }
     function finishCompactions() {
       const interrupted = [...compactions].filter(([,live]) => live).map(([id]) => id);
-      if (interrupted.length || omittedCompactionUpdates || incompleteCompactionTracking) {
+      const unknown = incompleteCompactionTracking || [...compactions.values()].includes(null);
+      if (interrupted.length || omittedCompactionUpdates || unknown) {
         publish({ref:'acp-compaction-coverage',sourceId:invocation.attemptId,kind:'host_transport',
           completeness:'complete',value:{kind:'native_compaction_coverage',
             interrupted,omittedUpdates:omittedCompactionUpdates,
-            interruptionCoverage:incompleteCompactionTracking ? 'unknown' : 'tracked'}});
+            interruptionCoverage:unknown ? 'unknown' : 'tracked'}});
       }
       compactions.clear();
     }
@@ -1124,6 +1133,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
               if (refused) {
                 const result = refusedDispatch(refused);
                 result.outcome.diagnostics[0].ref = continuity(method, refused === 'CANCELLED' ? 'cancelled' : 'authorization_required', 'not_established');
+                // -32800 cancels this RPC, not any attachment the peer may
+                // already have made. Preserve the native primary reason and
+                // the independent restriction; no prompt was dispatched.
+                if (refused === 'CANCELLED' && restoreMayHaveReachedPeer) result.controllerRestoreUnresolved = true;
                 return result;
               }
               if (error.code === -32601) {

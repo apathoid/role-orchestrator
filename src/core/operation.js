@@ -370,7 +370,7 @@ export function controllerConfirmation(event) {
 
 /** @typedef {Pick<DispatchRoute,'authorityRef'|'configurationRef'|'providerId'|'profileId'>} ControllerRoute */
 /** @typedef {{confirmation: {attemptId:string,binding?:string}, route: DispatchRoute,
- * contradicted: boolean, recoveryOnly?: true, retrospectiveUnknown?: true}} ControllerRelease */
+ * contradicted: boolean, recoveryOnly?: true, retrospectiveRestriction?: true}} ControllerRelease */
 /** @typedef {{route?: DispatchRoute, settled: boolean, executed: boolean, blocked: boolean,
  * inheritedBlocked: boolean, scopeInvalidated?: boolean, inheritedScopeInvalidated?: boolean, inherited?: ControllerRelease, inheritedEligible: boolean,
  * release?: ControllerRelease, recovery?: ControllerRelease, forwarded: boolean, restoreRequired: boolean,
@@ -392,8 +392,10 @@ function compatibleControllerRoute(saved, route, crossProfile = false) {
  * With a pointer and body it interprets local process finality and setup diagnostics.
  * The recorded-retirement projection is for validating historical links only;
  * it must not participate in live admission or retrospective ownership.
- * @typedef {(event:ControllerReceipt, pointer?:Outcome['outputRefs'][number], body?:Observation, projection?:'recorded_retirement')=>
- *   'retired'|'ambiguous_setup'|'ambiguous_replacement'|'disputed_setup'|'process_finality'|'diagnostic_stderr'|'diagnostic_setup'|undefined} LegacyControllerEvidenceReader
+ * Neither an allocated journal event ID nor a persistence timestamp is proof
+ * of an observed diagnostic. Its payload can be checked before commit.
+ * @typedef {(event:Omit<ControllerReceipt,'eventId'|'receivedAt'>, pointer?:Outcome['outputRefs'][number], body?:Observation, projection?:'recorded_retirement')=>
+ *   'retired'|'unconfirmed_restore'|'ambiguous_setup'|'ambiguous_replacement'|'disputed_setup'|'process_finality'|'diagnostic_stderr'|'diagnostic_setup'|undefined} LegacyControllerEvidenceReader
  */
 
 /** @param {Omit<ControllerReceipt, 'eventId'|'receivedAt'|'operationId'>} event */
@@ -575,7 +577,9 @@ export function controllerOwnership(legacyEvidence) {
         // unresolved target across a compatible same-provider switch; never
         // infer a usable binding or transfer authorization from its absence.
         const compatible = candidate(event.route, true);
-        if (compatible?.retrospectiveUnknown && compatible.confirmation.binding === undefined) inherited = compatible;
+        if (compatible?.retrospectiveRestriction) inherited = compatible.confirmation.binding === undefined ? compatible :
+          {route:compatible.route, confirmation:{attemptId:compatible.confirmation.attemptId},
+            contradicted:false, recoveryOnly:true, retrospectiveRestriction:true};
       }
       const inheritedRestriction = Boolean(inherited && (inherited.recoveryOnly || latest?.forwarded && latest.restoreRequired));
       latest = {
@@ -617,7 +621,11 @@ export function controllerOwnership(legacyEvidence) {
         // turn, however, establishes the new line without rewriting its history.
         const supersedes = event.kind === 'attempt.outcome' && !entry.settled && !event.late && !event.statusLookup &&
           event.dispatchCertainty === 'sent' && event.outcome.terminal === 'completed';
-        if (!entry.inherited?.retrospectiveUnknown || supersedes) {
+        // A valid close on the exact known target (e.g. addressed Stop on
+        // an upgraded reader's probe) settles that restriction. Closing a
+        // different target, or a target with an unknown predecessor, cannot.
+        const sameTarget = entry.inherited?.confirmation.binding !== undefined && confirmation.binding === entry.inherited.confirmation.binding;
+        if (!entry.inherited?.retrospectiveRestriction || supersedes || sameTarget) {
           entry.release ??= { confirmation, route: entry.route, contradicted: false };
           entry.executed = true;
           if (event.kind === 'controller.released') entry.forwarded = false;
@@ -637,7 +645,7 @@ export function controllerOwnership(legacyEvidence) {
       if (!entry) return;
       const firstReceipt = !entry.settled;
       entry.settled = true;
-      if (entry.inherited?.retrospectiveUnknown && firstReceipt && !event.late && !event.statusLookup &&
+      if (entry.inherited?.retrospectiveRestriction && firstReceipt && !event.late && !event.statusLookup &&
           event.dispatchCertainty === 'sent' && event.outcome.terminal === 'completed') {
         // A genuine later completed turn is the user's recorded new line.
         // Its old predecessor must not be reanimated even if this turn did
@@ -656,7 +664,12 @@ export function controllerOwnership(legacyEvidence) {
       const stoppedSetup = entry === latest && entry.addressedStop && event.late && !entry.executed &&
         !entry.setupReceipt && !entry.forwarded && !entry.blocked && entry.route;
       const legacy = (setupReceipt || stoppedSetup) && isPrePromptFailure(event) ? legacyEvidence?.(event) : undefined;
+      const ambiguousSetup = legacy === 'ambiguous_setup' || legacy === 'unconfirmed_restore';
       const attestedSetup = legacy && isControllerSetupFailure(event, true);
+      // Old writers did not keep this restriction. Mark its provenance on
+      // the shared predecessor, not as a new release of this attempt.
+      if (legacy === 'unconfirmed_restore' && attestedSetup && entry.inheritedEligible && entry.inherited)
+        entry.inherited.retrospectiveRestriction = true;
       const ordinarySetupFailure = setupReceipt && entry.inheritedEligible && isControllerSetupFailure(event);
       const legacyResolution = attestedSetup && entry.inheritedEligible && (legacy === 'retired' || legacy === 'ambiguous_replacement');
       const inheritedSource = entry.inherited?.confirmation.binding ? entry.inherited.confirmation.attemptId : undefined;
@@ -671,12 +684,19 @@ export function controllerOwnership(legacyEvidence) {
       const recoveryBinding = event.controllerRecoveryBinding;
       const setupReleased = event.controllerSetupReleased === true;
       const unknownTarget = legacy === 'ambiguous_replacement' || legacy === 'disputed_setup' ||
-        legacy === 'ambiguous_setup' && (!entry.inheritedEligible || !attestedSetup);
-      if (entry.route && !entry.inherited?.retrospectiveUnknown && (recoveryBinding !== undefined || unknownTarget)) {
+        ambiguousSetup && (!entry.inheritedEligible || !attestedSetup);
+      // A historical writer could start B without first resolving the old
+      // cancelled restore of A. Neither address represents both owners.
+      // Live evidence cannot take this path: its admission requires prior
+      // retirement. A correlated retirement of known A permits recording B.
+      const retrospective = entry.inherited?.retrospectiveRestriction;
+      const knownRetrospective = retrospective && entry.inherited?.confirmation.binding !== undefined;
+      if (entry.route && (!retrospective || knownRetrospective) && (recoveryBinding !== undefined || unknownTarget)) {
+        const competing = knownRetrospective && !resolved;
         entry.recovery ??= {
-          confirmation: {attemptId: event.outcome.attemptId, binding: recoveryBinding === false ? undefined : recoveryBinding},
+          confirmation: {attemptId: event.outcome.attemptId, binding: competing || recoveryBinding === false ? undefined : recoveryBinding},
           route: entry.route, contradicted: entry.executed, recoveryOnly: true,
-          ...(recoveryBinding === undefined && unknownTarget && {retrospectiveUnknown: true}),
+          ...((competing || recoveryBinding === undefined && unknownTarget) && {retrospectiveRestriction: true}),
         };
       }
 
@@ -688,7 +708,7 @@ export function controllerOwnership(legacyEvidence) {
         event.outcome.outputRefs.every(item => item.source === 'host_observed') &&
         !(event.observations ?? []).some(item => item.source !== 'host_observed') &&
         !Object.values(event.outcome.usage).some(amount => amount !== null && amount > 0);
-      const localEvidence = ordinarySetupFailure || legacy === 'ambiguous_setup' || unknownTarget ||
+      const localEvidence = ordinarySetupFailure || ambiguousSetup || unknownTarget ||
         resolved || setupReleased || recoveryBinding !== undefined ||
         (unresolved && isControllerSetupFailure(event, true));
       const recordedSetup = entry.setupReceipt;
@@ -700,7 +720,7 @@ export function controllerOwnership(legacyEvidence) {
           !localEvidence && contradictsNonTransfer(event));
       if (contradiction) entry.executed = true;
 
-      entry.restoreRequired ||= unresolved || legacy === 'ambiguous_setup' ||
+      entry.restoreRequired ||= unresolved || ambiguousSetup ||
         (nonTransfer && confirmsControllerRestoreRefusal(event)) ||
         (entry.restoreResolved && contradiction);
       if (entry.restoreRequired) {
@@ -735,13 +755,13 @@ export function controllerOwnership(legacyEvidence) {
      * interpretation. It says nothing about releasing the unresolved target.
      * @param {DispatchRoute|undefined} route */
     retrospectiveRouteFence(route) {
-      return Boolean(candidate(route, true)?.retrospectiveUnknown);
+      return Boolean(candidate(route, true)?.retrospectiveRestriction);
     },
     /** @param {string} attemptId */
     retrospectiveSetupFence(attemptId) {
       const entry = dispatches.get(attemptId);
       return Boolean(entry && entry === latest && !entry.blocked && !entry.inheritedBlocked &&
-        entry.inherited?.retrospectiveUnknown && !entry.release);
+        entry.inherited?.retrospectiveRestriction && !entry.release);
     },
     /** @param {DispatchRoute|undefined} route @param {string} source */
     verifiesRoute(route, source) {

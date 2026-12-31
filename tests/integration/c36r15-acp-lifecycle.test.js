@@ -32,7 +32,7 @@ async function scenario(cwd) {
   let turn = 0;
   return {
     read,
-    async run(capability, {failure = '', stopAt, timeout, text, originalRef, independent = false, providerCwd, closeAt = 'stop', gateReply = false, expectRecovery = false, expectUnresolved = false} = {}) {
+    async run(capability, {failure = '', stopAt, timeout, text, originalRef, alterReceipt, extraReport = false, independent = false, providerCwd, closeAt = 'stop', gateReply = false, expectRecovery = false, expectUnresolved = false} = {}) {
       turn++;
       const offset = (await read()).length;
       const readTurn = async () => (await read()).slice(offset);
@@ -51,19 +51,40 @@ async function scenario(cwd) {
         const delegated = {...invocation,...(providerCwd && {workspaceContext:{cwd:providerCwd}})};
         if (gateReply) {
           const report = delegated.reportControllerSetupReceipt;
+          const extra = extraReport && args[0]({ref:'extra-provider-report',kind:'provider_report',sourceId:invocation.attemptId,
+            completeness:'complete',value:{text:'A genuine provider report that is not a scoped setup diagnostic'}});
           delegated.reportControllerSetupReceipt = receipt => {
             // A correlated callback is not a grant to report another attempt.
             report?.({...receipt,outcome:{...receipt.outcome,attemptId:'unrelated-attempt'}});
-            report?.(receipt);
-            report?.(receipt); // replay of the exact negative fact
+            const scoped = alterReceipt ? alterReceipt(structuredClone(receipt)) : receipt;
+            if (extra) scoped.outcome.outputRefs.push({ref:extra,kind:'output',source:'provider_reported'});
+            report?.(scoped);
+            report?.(scoped); // replay of the exact negative fact
           };
         }
         const result = await provider.invoke(handle, delegated, ...args);
         if (gateReply) { replyReady.resolve(result); await gate.promise; }
         return result;
       }} : provider;
+      // A loaded runner may take longer to launch the peer than any short
+      // wall-clock deadline. Capture only this invocation's deadline timer;
+      // cleanup and other scheduling retain their normal timers.
+      const gateBudget = 60_001;
+      let expireAfterReply;
+      const gatedDeadline = closeAt === 'deadline' && {
+        invocationTimeoutMs:gateBudget,
+        schedule(ms, expire) {
+          if (ms !== gateBudget) {
+            const timer = setTimeout(expire,ms);
+            return () => clearTimeout(timer);
+          }
+          assert.equal(expireAfterReply,undefined,'one outstanding invocation deadline');
+          expireAfterReply = expire;
+          return () => { expireAfterReply = undefined; };
+        },
+      };
       const {api} = setup({store, provider:executor, profile, idPrefix:'r15-' + turn + '-', maxInvocations:20,
-        ...(timeout && {invocationTimeoutMs:timeout})});
+        ...(timeout && {invocationTimeoutMs:timeout}),...gatedDeadline});
       let id;
       let state;
       // Child-side write completion alone does not mean RO has consumed stderr.
@@ -87,15 +108,22 @@ async function scenario(cwd) {
           assert.equal(id, operationId);
         }
         if (stopAt) {
-          const deadline = performance.now() + 4000;
-          while (!(await readTurn()).some(row => row.method === stopAt) ||
-              stopAt === 'setter-held' && !received.equals(setterDiagnostic)) {
-            assert.ok(performance.now() < deadline, 'Did not reach peer/Host barrier: ' + stopAt);
-            await delay(10);
+          if (stopAt === 'adapter-reply') await replyReady.promise;
+          else {
+            const deadline = performance.now() + 4000;
+            while (!(await readTurn()).some(row => row.method === stopAt) ||
+                stopAt === 'setter-held' && !received.equals(setterDiagnostic)) {
+              assert.ok(performance.now() < deadline, 'Did not reach peer/Host barrier: ' + stopAt);
+              await delay(10);
+            }
           }
           if (closeAt === 'shutdown') await api.close();
           else if (closeAt === 'attachment') await api.closeOwnedOperation(id, () => true);
-          else await api.cancel(id);
+          else if (closeAt === 'deadline') {
+            assert.equal(stopAt,'adapter-reply');
+            assert.equal(typeof expireAfterReply,'function');
+            expireAfterReply();
+          } else await api.cancel(id);
         }
         state = await op.completion;
         if (gateReply) {
@@ -689,5 +717,121 @@ for (const method of ['resume','load']) for (const target of ['original','replac
       }
       const next = await run(method);
       completed(next,target==='replacement'?'S2':'S1',method);
+    }));
+}
+
+for (const method of ['resume','load']) {
+  test('R17 peer-cancelled restore retains a scoped negative receipt: ' + method, linux, () =>
+    withOwnedRun('r17-peer-cancel', async cwd => {
+      const {run} = await scenario(cwd);
+      const old = await run(method);
+      completed(old,'S1','new');
+      const stopped = await run(method,{failure:'restore-cancelled'});
+      assert.deepEqual(methods(stopped.rows),['initialize',method,'attached-before-cancel']);
+      assert.ok(stopped.rows.slice(1).every(row=>row.sessionId==='S1'));
+      const [receipt] = stopped.receipts;
+      assert.equal(stopped.state.waiting?.reason.code,'CANCELLED');
+      assert.equal(receipt.dispatchCertainty,'not_sent');
+      assert.equal(receipt.outcome.effect,'none');
+      assert.equal(receipt.outcome.terminal,'cancelled');
+      const attemptId = old.persisted.attempts.at(-1).attemptId;
+      assert.equal(receipt.controllerRestoreUnresolvedFrom,attemptId);
+      assert.equal(receipt.controllerBinding,undefined);
+      assert.equal(receipt.controllerSetupReleased,undefined);
+      const route = stopped.persisted.attempts.at(-1).route;
+      assert.deepEqual(controllerContinuation(stopped.persisted.events,stopped.persisted.attempts,route,legacyAcpControllerEvidence),
+        {attemptId,binding:JSON.stringify([cwd,'S1']),restoreRequired:true});
+      // No new-only fallback for this Operation, but no global lock either.
+      refused(await run('fresh'));
+      completed(await run(method,{independent:true}),'S2','new');
+      completed(await run(method),'S1',method);
+    }));
+  test('R17 native auth rejection is distinct from cancelled restoration: ' + method, linux, () =>
+    withOwnedRun('r17-peer-auth', async cwd => {
+      const {run} = await scenario(cwd);
+      completed(await run(method),'S1','new');
+      const denied = await run(method,{failure:'restore-auth'});
+      assert.equal(denied.state.waiting?.reason.code,'PERMISSION_DENIED');
+      assert.deepEqual(methods(denied.rows),['initialize',method]);
+      assert.ok(denied.receipts.every(row=>row.controllerRestoreUnresolvedFrom===undefined));
+      completed(await run(method),'S2','new');
+    }));
+}
+
+for (const method of ['resume','load']) for (const closeAt of ['stop','shutdown','attachment','deadline']) {
+  test('R17 owner close after cancelled restore reply precedes outer return: ' + method + '/' + closeAt, linux, () =>
+    withOwnedRun('r17-gated-peer-cancel', async cwd => {
+      const {run} = await scenario(cwd);
+      const old = await run(method);
+      completed(old,'S1','new');
+      const stopped = await run(method,{failure:'restore-cancelled',gateReply:true,expectUnresolved:true,
+        stopAt:'adapter-reply',closeAt});
+      if (closeAt==='deadline') {
+        assert.equal(stopped.state.waiting?.reason.code,'DEADLINE_EXCEEDED');
+        assert.deepEqual(stopped.receipts[0].outcome.diagnostics.map(item=>item.code),['DEADLINE_EXCEEDED','CANCELLED']);
+      } else assert.equal(stopped.state.status,'cancelled');
+      assert.deepEqual(methods(stopped.rows),['initialize',method,'attached-before-cancel']);
+      assert.ok(stopped.receipts.some(row=>row.controllerRestoreUnresolvedFrom===old.persisted.attempts.at(-1).attemptId));
+      completed(await run(method),'S1',method);
+    }));
+}
+
+for (const invalid of ['missing','foreign-source','model-claim','extra-provider-report']) {
+  test('R17 cancelled restore does not promote unverified pointers: ' + invalid, linux, () =>
+    withOwnedRun('r17-gated-peer-negative', async cwd => {
+      const {run} = await scenario(cwd);
+      completed(await run('resume'),'S1','new');
+      const stopped = await run('resume',{failure:'restore-cancelled',gateReply:true,expectUnresolved:true,
+        stopAt:'adapter-reply',extraReport:invalid==='extra-provider-report',alterReceipt(receipt) {
+          const ref = receipt.outcome.outputRefs[0];
+          if (invalid === 'missing') ref.ref = 'not-an-accepted-observation';
+          else if (invalid === 'foreign-source') ref.providerRef = 'foreign-alias';
+          else if (invalid === 'model-claim') ref.source = 'model_claim';
+          return receipt;
+        }});
+      assert.deepEqual(stopped.receipts[0].outcome.outputRefs,[]);
+      const after = await run('resume');
+      assert.ok(!methods(after.rows).includes('new'));
+      assert.equal(after.state.waiting?.reason.code,'CONTROLLER_RESTORE_UNCONFIRMED');
+    }));
+}
+
+for (const failure of ['deny-set','new-internal']) for (const closeAt of ['stop','shutdown','attachment','deadline']) {
+  test('R17 owner close preserves completed negative acquisition: ' + failure + '/' + closeAt, linux, () =>
+    withOwnedRun('r17-gated-acquisition', async cwd => {
+      const {run} = await scenario(cwd);
+      const known = failure === 'deny-set';
+      const target = known ? JSON.stringify([cwd,'S1']) : false;
+      const stopped = await run('resume',{failure,gateReply:true,expectRecovery:target,
+        stopAt:'adapter-reply',closeAt});
+      const primary = stopped.receipts[0];
+      assert.equal(primary.controllerRecoveryBinding,target);
+      assert.equal(primary.outcome.diagnostics[0].code,closeAt==='deadline'?'DEADLINE_EXCEEDED':'CANCELLED');
+      assert.equal(primary.outcome.diagnostics.length,2);
+      assert.ok(primary.outcome.diagnostics[1].ref);
+      assert.equal(primary.dispatchCertainty,'not_sent');
+      const next = await run('resume');
+      if (known) completed(next,'S1','resume');
+      else {
+        assert.equal(next.state.waiting?.reason.code,'CONTROLLER_RESTORE_UNCONFIRMED');
+        assert.equal(next.state.waiting.reason.resource,'controller_recovery_target_unavailable');
+        assert.deepEqual(next.rows,[]);
+      }
+    }));
+}
+
+for (const closeAt of ['stop','deadline']) {
+  test('R17 owner close preserves separately captured setup stderr: ' + closeAt, linux, () =>
+    withOwnedRun('r17-gated-stderr', async cwd => {
+      const {run} = await scenario(cwd);
+      completed(await run('resume'),'S1','new');
+      const stopped = await run('resume',{failure:'restore-cancelled-stderr',gateReply:true,expectUnresolved:true,
+        stopAt:'adapter-reply',closeAt});
+      const primary = stopped.receipts[0];
+      const stderr = primary.observations.find(row=>row.providerRef==='acp-stderr');
+      assert.equal(stderr?.value.text,setterDiagnostic.toString());
+      assert.ok(primary.outcome.outputRefs.some(pointer=>pointer.ref===stderr.ref));
+      assert.ok(primary.outcome.diagnostics.every(diagnostic=>diagnostic.ref!==stderr.ref));
+      completed(await run('resume'),'S1','resume');
     }));
 }

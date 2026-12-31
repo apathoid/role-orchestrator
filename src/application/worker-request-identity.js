@@ -1,3 +1,4 @@
+import {canonicalWorkerSelection} from './worker-context-selection.js';
 import {createHash} from 'node:crypto';
 
 /** @import {Action} from '../core/contracts.js' */
@@ -17,7 +18,7 @@ import {createHash} from 'node:crypto';
  *   attachments: Handoff['attachments'], requiredCapabilities: readonly string[],approvalMode?:import('../core/ports.js').NativeSetting}} input
  */
 export function workerRequestHash({handoff, action, context, instructions, skillInstructions, attachments, requiredCapabilities, approvalMode}) {
-  const {actionId, retryOf, retryBasis, ...semanticAction} = action;
+  const {actionId, retryOf, retryBasis, ...semanticAction} = {...action, ...canonicalWorkerSelection(action)};
   const payload = {
     // Earlier hashes covered loaded skill text that the built-in renderer did
     // not send. Do not reuse that historical idempotency key for corrected input.

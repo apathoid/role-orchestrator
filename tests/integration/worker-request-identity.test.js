@@ -15,7 +15,15 @@ test('C11R review P1: hashing covers effective instructions, evidence and restri
   assert.match(original,/^[0-9a-f]{64}$/);
   assert.equal(workerRequestHash({...base,action:{...action,actionId:'second',retryOf:'original',
     retryBasis:'provider_idempotency'}}),original);
+  assert.equal(workerRequestHash({...base,action:{...action,contextRefs:['request','request'],
+    accessibleRefs:['request','request']}}),original);
   for(const changed of [
+    {...base,handoff:{...handoff,authorityRef:'different-grant'}},
+    {...base,handoff:{...handoff,profile:{...handoff.profile,profileId:'another-profile'}}},
+    {...base,handoff:{...handoff,userConstraints:['read only']}},
+    {...base,approvalMode:{nativeValue:'other',binding:{providerId:'provider'}}},
+    {...base,action:{...action,roleId:'different-role'}},
+    {...base,action:{...action,accessibleRefs:['additional-grant']}},
     {...base,handoff:{...handoff,objective:'Edit B'}},
     {...base,handoff:{...handoff,expectedResult:'Other'}},
     {...base,instructions:['rule B']},

@@ -13,6 +13,7 @@ import { controllerContext, controllerInstructions, pendingControllerHistoryRequ
 import { decisionRecovery } from './decision-recovery.js';
 import { handoffContext, materializeSkillInstructions, prepareHandoff } from './handoff.js';
 import { workerSourceIdentities } from './worker-source.js';
+import { canonicalWorkerSelection } from './worker-context-selection.js';
 import { workerRequestHash } from './worker-request-identity.js';
 import { findingHistory } from './finding-history.js';
 import { bindContextAccess, localHistoryView, materializeControllerHistory } from './context-access.js';
@@ -1319,6 +1320,9 @@ export function createOrchestrator(deps) {
     let receivedReply;
     /** @type {ProviderResult | undefined} */
     let lateReply;
+    /** Exact final negative reply already represented alongside a different
+     * local interruption. @type {ProviderResult | undefined} */
+    let foldedSetupReply;
     // The setup callback is final, negative evidence only. A matching
     // invoke reply may arrive later; do not reconcile the same setup twice.
     let setupReceiptReported = false;
@@ -1378,12 +1382,21 @@ export function createOrchestrator(deps) {
       const observations=registration.observations;
       known.push(...observations);
       if(registration.conflicts.length)trace(current,'attempt.observation_invalid','IDENTITY_CONFLICT',attemptId);
-      if (!reply && !observations.length){
+      // Deduplicate only after the combined outcome and the *same* negative
+      // evidence were committed. New observations and different native
+      // replies still use the ordinary late receipt/conflict rules.
+      const evidence = restoreEvidence(reply);
+      const alreadyFolded = reply && reply === foldedSetupReply && !registration.conflicts.length &&
+        hasRestoreEvidence(evidence) && current.events.some(event =>
+          event.kind === 'attempt.outcome' && !event.late && !event.statusLookup && sameRecord(event.outcome,outcome) &&
+          Object.entries(evidence).every(([key,value]) => /** @type {Record<string,unknown>} */ (event)[key] === value));
+      if ((!reply || alreadyFolded) && !observations.length){
         if(latePersistenceUnconfirmed){
           const failure=await commit(current,current.revision,attemptId);
           if(failure)throw failure.error;
           latePersistenceUnconfirmed=false;
         }
+        if (alreadyFolded && lateReply === reply) lateReply = undefined;
         lateObservations.splice(0,samples.length);return current;
       }
       const receipt = {
@@ -1394,7 +1407,6 @@ export function createOrchestrator(deps) {
           event.outcome.attemptId===attemptId && event.resultRef===resultRef) ? resultRef : undefined,
       };
       if (!validModelResult(current.events,receipt)) receipt.resultRef=undefined;
-      const evidence = restoreEvidence(reply);
       const withRestoreEvidence = {...receipt, ...evidence};
       const alreadyAttested = current.events.some(event => event.kind === 'attempt.outcome' &&
         event.outcome.attemptId === attemptId && Object.entries(evidence).every(([key,value]) =>
@@ -2680,8 +2692,37 @@ export function createOrchestrator(deps) {
     if (signal.aborted && hasRestoreEvidence(evidence)) {
       // A correlated cancelled setup receipt retains its diagnostic identity
       // even when a non-addressed shutdown revoked positive reuse authority.
-      if (receivedReply?.outcome.terminal === 'cancelled' && signal.reason !== 'deadline') {
-        outcome = {...receivedReply.outcome, outputRefs: []};
+      if (receivedReply) {
+        const native = receivedReply.outcome;
+        const refs = new Set(native.outputRefs.map(pointer => pointer.ref));
+        const diagnosticRefs = new Set(native.diagnostics.map(item => item.ref));
+        const payload = {kind:/** @type {const} */('attempt.outcome'),operationId:state.operationId,
+          dispatchCertainty:receivedReply.dispatchCertainty,outcome:native};
+        // A setup reply can finish while observations still belong to the
+        // ordinary receipt. Accept the pointers all-or-nothing. An extra
+        // provider body must be an explicitly classified bounded diagnostic.
+        const fullyObserved = setupReceiptReported && refs.size === native.outputRefs.length &&
+          native.diagnostics.length > 0 && native.diagnostics.every(item => item.ref !== undefined && refs.has(item.ref)) &&
+          !Object.values(native.usage).some(amount => amount !== null && amount > 0) &&
+          native.outputRefs.every(pointer => {
+            const body = liveObservation(pointer.ref);
+            return body && body.provenance?.sourceId === attemptId && !body.summary && !body.native && !body.reportedContext &&
+              !body.artifact && !body.captureState && (body.provenance.kind === 'host_transport' ||
+                body.provenance.kind === 'provider_report' && (diagnosticRefs.has(pointer.ref) ||
+                  store.legacyControllerEvidence?.(payload,pointer,body) === 'diagnostic_stderr')) &&
+              body.source === pointer.source && (pointer.providerRef === undefined || pointer.providerRef === body.providerRef) &&
+              pointer.kind === (body.provenance.exit?.kind === 'agent_exit' ? 'agent_exit' : 'output');
+          });
+        const bound = fullyObserved ? bindOutcomeEvidence(state.operationId,native,observations) : undefined;
+        const witnessed = bound && sameRecord(bound,native) ? bound : undefined;
+        const localCode = signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : 'CANCELLED';
+        if (witnessed && native.diagnostics[0]?.code === localCode) outcome = witnessed;
+        else if (native.terminal === 'cancelled' && localCode === 'CANCELLED') outcome = {...native,outputRefs:[]};
+        else if (witnessed && outcome.diagnostics[0]?.code === localCode && native.diagnostics[0]?.code !== localCode) {
+          outcome = {...outcome, diagnostics:[...outcome.diagnostics,...witnessed.diagnostics],
+            outputRefs:witnessed.outputRefs,usage:witnessed.usage};
+          foldedSetupReply = receivedReply;
+        }
       }
       // The attested reply did not send a prompt. Keep the local interruption
       // and preserve the adapter's attachment evidence independently.
@@ -3129,13 +3170,7 @@ export function createOrchestrator(deps) {
             });
           const value = {
             ...parsed.value,
-            additions: parsed.value.additions.map(action => {
-              const contextRefs = action.contextRefs.map(resolve);
-              const inline = new Set(contextRefs);
-              const accessibleRefs = [...new Set(action.accessibleRefs?.map(resolve))]
-                .filter(ref => !inline.has(ref)).sort();
-              return { ...action, contextRefs, accessibleRefs: accessibleRefs.length ? accessibleRefs : undefined };
-            }),
+            additions: parsed.value.additions.map(action => ({...action, ...canonicalWorkerSelection(action, resolve)})),
             findings: parsed.value.findings && bindFindingEvidence(parsed.value.findings, resolve),
             finalAssessment: parsed.value.finalAssessment && bindAssessmentEvidence(parsed.value.finalAssessment, resolve),
           };

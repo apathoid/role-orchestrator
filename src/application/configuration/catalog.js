@@ -1,5 +1,7 @@
 /** @import {Configuration} from './decode-config.js' */
 /** @import {Capability, Catalog, CatalogEntry, ProviderDescription} from '../../core/ports.js' */
+/** @typedef {{kind: 'eligible', role: Extract<CatalogEntry, {kind: 'role'}>['value'], profile: Extract<CatalogEntry, {kind: 'profile'}>['value']} |
+ *   {kind: 'ineligible', category: 'role' | 'profile', resource: string}} WorkerEligibility */
 
 /**
  * Capture the model-facing portion of trusted configuration. Launch commands,
@@ -99,21 +101,48 @@ export function createCatalog(configuration, descriptions = [], skills, tools = 
  *
  * @param {readonly CatalogEntry[]} entries Current catalog entries.
  * @param {{roleId?: string, profileId: string}} action
- * @returns {{kind: 'eligible', role: Extract<CatalogEntry, {kind: 'role'}>['value'], profile: Extract<CatalogEntry, {kind: 'profile'}>['value']} |
- *   {kind: 'ineligible', category: 'role' | 'profile', resource: string}}
+ * @returns {WorkerEligibility}
  */
 export function workerEligibility(entries, { roleId, profileId }) {
+  const role = roleId === undefined ? undefined : entries.find(item => item.kind === 'role' && item.value.id === roleId);
+  return checkAssignment(roleId, role, profileId, id => entries.find(item => item.kind === 'profile' && item.value.profileId === id));
+}
+
+/** Enumerate the same predicate over one projectable role and the current
+ * visible profile index. Set membership avoids rescanning a grant for each
+ * edge; the set lives only while this role is enumerated.
+ * @param {Extract<CatalogEntry, {kind: 'role'}>} role
+ * @param {ReadonlyMap<string, CatalogEntry> | undefined} profiles */
+export function* eligibleWorkerProfiles(role, profiles) {
+  const grant = role.value.preferredProfiles;
+  if (!Array.isArray(grant)) return;
+  const indexedGrant = new Set(grant);
+  /** @param {string} id */
+  const resolveProfile = id => profiles?.get(id);
+  for (const id of indexedGrant) {
+    if (typeof id !== 'string') continue;
+    const result = checkAssignment(role.value.id, role, id, resolveProfile, indexedGrant);
+    if (result.kind === 'eligible') yield result.profile;
+  }
+}
+
+/** Shared technical predicate. Point assignment need not index the whole
+ * catalog; bulk discovery supplies an index over this same role's grant.
+ * @param {string | undefined} roleId @param {CatalogEntry | undefined} role
+ * @param {string} profileId @param {(id: string) => CatalogEntry | undefined} resolveProfile
+ * @param {ReadonlySet<string>} [indexedGrant]
+ * @returns {WorkerEligibility} */
+function checkAssignment(roleId, role, profileId, resolveProfile, indexedGrant) {
   if (roleId === undefined) return { kind: 'ineligible', category: 'role', resource: 'missing_role' };
-  const role = entries.find(item => item.kind === 'role' && item.value.id === roleId);
   if (role?.kind !== 'role') return { kind: 'ineligible', category: 'role', resource: roleId };
   const allowed = role.value.preferredProfiles;
   // An absent grant is not a wildcard and a malformed entry grants nothing.
   if (!Array.isArray(allowed) || allowed.length === 0) {
     return { kind: 'ineligible', category: 'role', resource: 'no_allowed_profiles:' + roleId };
   }
-  const profile = entries.find(item => item.kind === 'profile' && item.value.profileId === profileId);
+  const profile = resolveProfile(profileId);
   if (profile?.kind !== 'profile') return { kind: 'ineligible', category: 'profile', resource: profileId };
-  if (!allowed.includes(profileId)) {
+  if (!(indexedGrant ? indexedGrant.has(profileId) : allowed.includes(profileId))) {
     return { kind: 'ineligible', category: 'role', resource: 'disallowed_pair:' + roleId + ':' + profileId };
   }
   return { kind: 'eligible', role: role.value, profile: profile.value };

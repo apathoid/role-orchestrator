@@ -1,3 +1,4 @@
+import { workerContextSelection } from './worker-context-selection.js';
 import { workerSourceIdentities } from './worker-source.js';
 import { workerEligibility } from './configuration/catalog.js';
 import { workspaceContextFor } from '../core/operation.js';
@@ -176,7 +177,7 @@ export async function materializeSkillInstructions(selected, catalog, maxBytes, 
  * @param {readonly string[]} [accessibleRefs] @returns {ContextItem[] | undefined}
  */
 export function handoffContext(operation, refs, maxBytes, lookups, projectText = false, accessibleRefs = []) {
-  const selected = new Set(refs);
+  const {inline:selected, retrievalOnly:additionalRefs} = workerContextSelection(refs, accessibleRefs);
   const { facts, totals } = coordinationFactWindow(operation, lookups, 32);
   const includeFacts = facts.unresolvedAttempts.length || facts.cancellations.length || facts.effectUncertainties.length;
   const factsRef = 'host:operation-state';
@@ -189,7 +190,6 @@ export function handoffContext(operation, refs, maxBytes, lookups, projectText =
     factsItem = { ref: factsRef, source: 'host_observed', completeness: capped ? 'truncated' : 'complete',
       value: capped ? { totals, ...facts } : facts };
   }
-  const additionalRefs = new Set(accessibleRefs.filter(ref => !selected.has(ref)));
   const additional = new Set();
   /** @type {Map<string, ContextItem>} */
   const found = new Map();

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { copyFile, mkdir, readFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { withOwnedRun } from '../../scripts/owned-run.mjs';
+import { createOperationStateStore, operationDirectory } from '../../src/adapters/state/operation-store.js';
 import { final, setup } from '../fixtures/application.js';
 import { outcome, request } from '../fixtures/core.js';
 
@@ -16,19 +20,30 @@ function propose(invocation, ...actions) {
   });
 }
 
-async function scenario({ supportsIdempotency, approveRetry, basis, originalEffect = 'unknown', retryChanges = {}, withAttachment = false }) {
+async function scenario({ supportsIdempotency, approveRetry, basis, originalEffect = 'unknown', retryChanges = {}, withAttachment = false,
+  originalChanges, onWorker, preflights, store, archived }) {
   const effects = [];
   const knownKeys = new Map();
   const objective = 'Apply one effect';
   const contextRefs = withAttachment ? ['request-1','external-attachment'] : ['request-1'];
   const task = (id, text, opts = {}) => delegate(id, text, {contextRefs, ...opts});
+  if (archived) {
+    const original = archived.attempts.find(a => a.actionId === 'original');
+    assert.equal(original.outcome.effect, 'confirmed');
+    knownKeys.set(original.route.idempotencyKey, objective);
+    effects.push('original');
+  }
   const env = setup({
-    supportsIdempotency, approveRetry, maxInvocations: 8, maxConcurrentInvocations: 2,
+    store, ...(archived && {idPrefix:'resumed-'}),
+    // Keep the cold-Store proof about the old key, not incidental changes in
+    // transient in-flight sibling facts during asynchronous filesystem commits.
+    supportsIdempotency, approveRetry, maxInvocations: 8, maxConcurrentInvocations: archived ? 1 : 2,
     // A configured flag is insufficient to authorize use of a provider key.
     capabilities: { 'attempt.idempotency': { support: 'supported', source: 'configured' } },
-    respond(invocation) {
+    respond(invocation, _ordinal, observe) {
       if (invocation.kind === 'delegate') {
         if (invocation.objective === objective) {
+          onWorker?.(invocation);
           const previous = knownKeys.get(invocation.idempotencyKey);
           if (previous) assert.equal(invocation.objective, previous);
           else if (originalEffect !== 'none' || invocation.actionId !== 'original') {
@@ -50,7 +65,11 @@ async function scenario({ supportsIdempotency, approveRetry, basis, originalEffe
       if (!prior) {
         const admitted=invocation.context.some(item=>item.ref.startsWith('decision:') &&
           item.value?.additions?.some(action=>action.actionId==='original'));
-        if(!admitted)return propose(invocation, task('original', objective));
+        if (!admitted) {
+          const result = propose(invocation, task('original', objective, originalChanges?.(observe)));
+          if (preflights) preflights.push(invocation.preflightIntent(result.output));
+          return result;
+        }
         // A settled historical outcome need not appear in the current preview.
         // Model-selected WorkMap supplies its original attempt identity.
         return final(invocation,{finalAssessment:undefined,nextController:{continue:true,contextRequest:{workCursor:0}}});
@@ -59,13 +78,16 @@ async function scenario({ supportsIdempotency, approveRetry, basis, originalEffe
         return final(invocation, { finalAssessment: undefined, clarification: { question: 'Continue?' } });
       }
       if (!context.outcomes.some(item => item.actionId === 'read')) {
-        return propose(invocation, task('replacement', objective, { ...retryChanges, retryOf: prior.attemptId, retryBasis: basis }),
+        const changes = typeof retryChanges === 'function' ? retryChanges() : retryChanges;
+        const result = propose(invocation, task('replacement', objective, { ...changes, retryOf: prior.attemptId, retryBasis: basis }),
           delegate('read', 'Read independent facts'));
+        if (preflights) preflights.push(invocation.preflightIntent(result.output));
+        return result;
       }
       return final(invocation);
     },
   });
-  const waiting = await (await env.api.submit(request({
+  const waiting = archived ?? await (await env.api.submit(request({
     attachments: withAttachment ? [{ref:'external-attachment',mediaType:'text/plain'}] : [],
   }))).completion;
   const finished = await (await env.api.resume(waiting.operationId, {
@@ -159,3 +181,90 @@ test('C11R review P1: identical attachment refs do not establish byte-equivalent
   assert.equal(retry.dispatchCertainty,'not_sent');
   assert.equal(invocations.filter(i=>i.kind==='delegate'&&i.actionId==='replacement').length,0);
 });
+
+const provenRetry = {basis:'provider_idempotency', supportsIdempotency:true, originalEffect:'confirmed'};
+
+function assertRetry(result, allowed) {
+  const {effects, first, finished, invocations, respondErrors} = result;
+  assert.deepEqual(respondErrors, []);
+  assert.deepEqual(effects, ['original']);
+  assert.ok(invocations.some(i => i.actionId === 'read'), 'independent sibling dispatched');
+  const sent = invocations.find(i => i.actionId === 'replacement');
+  const replacement = finished.attempts.find(a => a.actionId === 'replacement');
+  if (allowed) {
+    assert.ok(sent, 'equivalent effective input dispatched');
+    assert.ok(first.route.idempotencyKey);
+    assert.equal(sent.idempotencyKey, first.route.idempotencyKey);
+    assert.equal(replacement.route.requestHash, first.route.requestHash);
+    assert.equal(replacement.outcome.effect, 'confirmed');
+  } else {
+    assert.equal(sent, undefined);
+    assert.equal(replacement.dispatchCertainty, 'not_sent');
+    assert.equal(replacement.outcome.diagnostics[0]?.code, 'RETRY_NOT_AUTHORIZED');
+  }
+}
+
+for (const mode of ['equivalent', 'reorder-inline', 'exchange-retrieval-grant', 'move-inline-to-retrieval']) {
+  test('C36R17 canonical alias/inline/retrieval retry: ' + mode, async () => {
+    const refs = {}, scopes = [], preflights = [];
+    const result = await scenario({...provenRetry, preflights,
+      originalChanges(observe) {
+        for (const id of ['one','two','three','outside'])
+          refs[id] = observe({ref:id,kind:'provider_tool',sourceId:id,completeness:'complete',value:'Evidence ' + id});
+        return {contextRefs:['one',refs.one,'request-1','one'],accessibleRefs:['two','three','one','two']};
+      },
+      retryChanges() {
+        if (mode === 'reorder-inline') return {contextRefs:['request-1',refs.one],accessibleRefs:[refs.two,refs.three]};
+        if (mode === 'exchange-retrieval-grant') return {contextRefs:[refs.one,'request-1'],accessibleRefs:[refs.two,refs.outside]};
+        if (mode === 'move-inline-to-retrieval') return {contextRefs:['request-1'],accessibleRefs:[refs.one,refs.two,refs.three]};
+        return {contextRefs:[refs.one,'request-1'],accessibleRefs:[refs.three,refs.two,'request-1']};
+      },
+      onWorker(i) { scopes.push(i.contextAccess.list().items.map(item => item.ref).sort()); },
+    });
+    try {
+      assertRetry(result, mode === 'equivalent');
+      const originalAction = result.finished.events.flatMap(e => e.admissions ?? [])
+        .find(a => a.kind === 'accepted' && a.action.actionId === 'original').action;
+      assert.deepEqual(originalAction.contextRefs, [refs.one,'request-1']);
+      assert.deepEqual(originalAction.accessibleRefs, [refs.two,refs.three].sort());
+      assert.deepEqual(preflights.map(p => [p.kind,p.issues]), [['checked',[]],['checked',[]]]);
+      for (const scope of scopes) assert.deepEqual(scope, ['request-1',refs.one,refs.two,refs.three].sort());
+      if (mode === 'equivalent') {
+        const [original, retried] = ['original','replacement'].map(id => result.invocations.find(i => i.actionId === id));
+        assert.deepEqual(retried.context, original.context);
+        assert.deepEqual(original.context.filter(i => i.ref !== 'host:worker-history').map(i => i.ref), [refs.one,'request-1']);
+        assert.deepEqual(scopes[1], scopes[0]);
+      }
+    } finally { await result.api.close(); }
+  });
+}
+
+// Frozen outputs from the R16 writer at d286c4b (see fixture README).
+// A genuinely different historical hash is not retroactively rewritten,
+// even when today's input describes the same presentation as that old action.
+for (const [name, oldHash, allowed] of [
+  ['canonical','2f036a7c85dbc1104f8ea994759448e85e614be6b670d953d0ae10e309bd37f1',true],
+  ['duplicate','8a408f58bb181eece3b7351cccf0c6a0695cd07cd07f5b1320eea99fbffa7a3b',false],
+]) {
+  test('C36R17 actual R16 ' + name + ' key on cold Store resume', () => withOwnedRun('r17-retry', async root => {
+    const file = new URL('../fixtures/c36r17-r16-retry/r16-' + name + '.json', import.meta.url);
+    const raw = JSON.parse(await readFile(file, 'utf8'));
+    const dir = operationDirectory(root, raw.operationId);
+    await mkdir(dir, {recursive:true});
+    await copyFile(file, join(dir, basename(dir) + '.json'));
+    const store = createOperationStateStore(root);
+    await store.open();
+    try {
+      const archived = await store.load(raw.operationId);
+      assert.equal(archived.status,'waiting');
+      const original = archived.attempts.find(a => a.actionId === 'original');
+      assert.equal(original.route.requestHash,oldHash);
+      const result = await scenario({...provenRetry, store, archived, retryChanges:{contextRefs:['request-1','request-1']}});
+      try {
+        assertRetry(result,allowed);
+        assert.equal(result.finished.attempts.find(a => a.actionId === 'original').route.requestHash,oldHash);
+        assert.deepEqual(JSON.parse(JSON.stringify(result.finished.events.slice(0,archived.events.length))),raw.events);
+      } finally { await result.api.close(); }
+    } finally { await store.close(); }
+  }));
+}

@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {decode} from '../core/decode.js';
 import {catalogKinds, catalogListRequest, catalogLookupIdLimit, sortTypedIds} from '../core/catalog-query.js';
-import {workerEligibility} from './configuration/catalog.js';
+import {eligibleWorkerProfiles} from './configuration/catalog.js';
 
 /** @import {CatalogEntry, Capability, ReasoningCatalog} from '../core/ports.js' */
 /** @import {CatalogKind, CatalogListRequest} from '../core/catalog-query.js' */
@@ -18,7 +18,7 @@ import {workerEligibility} from './configuration/catalog.js';
  * entries: launch commands, environment references, private settings and
  * skill bodies cannot appear even if a legacy Catalog implementation
  * attaches extra fields. Usable role/profile pairs reuse the single C36.2
- * technical predicate (`workerEligibility`).
+ * technical predicate used by Worker assignment.
  */
 
 /**
@@ -107,25 +107,13 @@ function indexEntries(listed) {
   return {byKind, entries, duplicates, excluded};
 }
 
-/**
- * Usable profiles for one role, decided only by the single C36.2 technical
- * predicate against the current snapshot. Order implies no priority; the
- * result is sorted for deterministic presentation.
- * @param {readonly CatalogEntry[]} entries
- * @param {Extract<CatalogEntry, {kind: 'role'}>} role
- * @returns {string[]}
- */
-function eligibleProfiles(entries, role) {
-  const grant = role.value.preferredProfiles;
-  if (!Array.isArray(grant)) return [];
-  /** @type {Set<string>} */
-  const eligible = new Set();
-  for (const profileId of grant) {
-    if (typeof profileId !== 'string') continue;
-    const assignment = workerEligibility(entries, {roleId: role.value.id, profileId});
-    if (assignment.kind === 'eligible' && !assignment.profile.unavailable) eligible.add(profileId);
+/** Presentation excludes unavailable profiles even if technically granted.
+ * @param {ReturnType<typeof indexEntries>['byKind']} byKind
+ * @param {Extract<CatalogEntry, {kind: 'role'}>} role */
+function* usableProfileIds(byKind, role) {
+  for (const profile of eligibleWorkerProfiles(role, byKind.get('profile'))) {
+    if (!profile.unavailable) yield profile.profileId;
   }
-  return [...eligible].sort();
 }
 
 /** @param {Capability} capability */
@@ -258,8 +246,6 @@ export function projectCatalogList(listed, request = {}, {maxBytes = 16 * 1024} 
 function catalogPage(listed, {byKind, entries, duplicates, excluded}, request, maxBytes) {
   const detail = request.detail ?? 'summary';
   const limit = request.limit ?? 32;
-  const eligible = eligibleByRole(entries);
-  const eligiblePairs = [...eligible.values()].reduce((sum, profiles) => sum + profiles.length, 0);
   const ids = sortTypedIds(request.ids ?? []);
   const categories = request.categories
     ? catalogKinds.filter(kind => request.categories?.includes(kind))
@@ -269,6 +255,7 @@ function catalogPage(listed, {byKind, entries, duplicates, excluded}, request, m
   for (const entry of entries) if (categories.includes(entry.kind)) chosen.add(entry.kind + ':' + idOf(entry));
   for (const item of ids) if (byKind.get(item.kind)?.has(item.id)) chosen.add(item.kind + ':' + item.id);
   const selection = entries.filter(entry => chosen.has(entry.kind + ':' + idOf(entry)));
+  const {eligible, eligiblePairs} = eligibleByRole(byKind, id => chosen.has('role:' + id));
   // Reuse the canonical grant lists. Never materialize one row per pair
   // across a large role scan: construct only the rows probed for this page.
   const groups = detail === 'pairs' ? selection.flatMap(entry => entry.kind === 'role'
@@ -355,14 +342,26 @@ function catalogPage(listed, {byKind, entries, duplicates, excluded}, request, m
   return byteLength(page) <= maxBytes ? page : {kind:'unavailable', reason:'budget'};
 }
 
-/** @param {readonly CatalogEntry[]} entries */
-function eligibleByRole(entries) {
+/** Count usable pairs across the entire snapshot. Keep and sort members only
+ * for roles in the selection; a single profile lookup needs just the count.
+ * @param {ReturnType<typeof indexEntries>['byKind']} byKind
+ * @param {(id: string) => boolean} [retain] */
+function eligibleByRole(byKind, retain) {
   /** @type {Map<string, readonly string[]>} */
   const eligible = new Map();
-  for (const entry of entries) {
-    if (entry.kind === 'role') eligible.set(entry.value.id, eligibleProfiles(entries, entry));
+  let eligiblePairs = 0;
+  for (const role of byKind.get('role')?.values() ?? []) {
+    if (role.kind !== 'role') continue;
+    const id = role.value.id;
+    /** @type {string[] | undefined} */
+    const members = !retain || retain(id) ? [] : undefined;
+    for (const profileId of usableProfileIds(byKind, role)) {
+      eligiblePairs++;
+      members?.push(profileId);
+    }
+    if (members) eligible.set(id, members.sort());
   }
-  return eligible;
+  return {eligible, eligiblePairs};
 }
 
 /**
@@ -377,12 +376,12 @@ function eligibleByRole(entries) {
  * @returns {CatalogDirectoryResult}
  */
 export function catalogDirectory(entries, maxBytes) {
-  return compactDirectory(indexEntries(entries).entries, maxBytes);
+  return compactDirectory(indexEntries(entries), maxBytes);
 }
 
-/** @param {readonly CatalogEntry[]} indexed @param {number} maxBytes @returns {CatalogDirectoryResult} */
-function compactDirectory(indexed, maxBytes) {
-  const eligible = eligibleByRole(indexed);
+/** @param {ReturnType<typeof indexEntries>} index @param {number} maxBytes @returns {CatalogDirectoryResult} */
+function compactDirectory({entries:indexed, byKind}, maxBytes) {
+  const {eligible} = eligibleByRole(byKind);
   const roles = indexed.flatMap(entry => entry.kind === 'role'
     ? [{id: entry.value.id, profiles: eligible.get(entry.value.id) ?? []}] : []).filter(row => row.profiles.length > 0);
   const profiles = indexed.flatMap(entry => entry.kind === 'profile' && !entry.value.unavailable ? [entry.value.profileId] : []);
@@ -474,9 +473,9 @@ export function bindCatalogDiscovery(permitted, isActive) {
  */
 export function controllerCatalogProjection(listed, preferences, selection, lookup) {
   const index = indexEntries(listed);
-  const {entries, byKind} = index;
+  const {byKind} = index;
   const role = preferences?.roleId === undefined ? undefined : byKind.get('role')?.get(preferences.roleId);
-  const roleId = role?.kind === 'role' && eligibleProfiles(entries, role).length ? role.value.id : undefined;
+  const roleId = role?.kind === 'role' && !usableProfileIds(byKind, role).next().done ? role.value.id : undefined;
   const skillIds = [...new Set(preferences?.skillIds.filter(id => byKind.get('skill')?.has(id)))];
   const visiblePreferences = roleId || skillIds.length ? {roleId, skillIds} : undefined;
   const directory = selection ? {
@@ -485,6 +484,6 @@ export function controllerCatalogProjection(listed, preferences, selection, look
     lookup,
     counts: Object.fromEntries(catalogKinds.map(kind => [kind, byKind.get(kind)?.size ?? 0])),
     purpose:'Discover eligible Role Orchestrator Workers and catalog resources. Delegation is optional and consumes invocation resources. Native capabilities are independent.',
-  } : compactDirectory(entries, 8 * 1024);
+  } : compactDirectory(index, 8 * 1024);
   return {directory, preferences:visiblePreferences};
 }

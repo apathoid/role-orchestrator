@@ -39,6 +39,14 @@ const output = exitAfterReply || malformedAuth ? new WritableStream({
 
 async function restore(method, params) {
   await record(method, {sessionId:params.sessionId});
+  if (scenario === 'restore-cancelled' || scenario === 'restore-cancelled-stderr') {
+    if (scenario.endsWith('-stderr')) writeSync(2,stderrText);
+    // The attachment survives this fixture process; cancelling the setup
+    // request does not retract the side effect already recorded on disk.
+    await record('attached-before-cancel', {sessionId:params.sessionId});
+    throw RequestError.requestCancelled();
+  }
+  if (scenario === 'restore-auth') throw RequestError.authRequired();
   if (scenario === 'restore-busy') throw new RequestError(-32145,'busy',{sessionId:params.sessionId,reason:'session_busy',active:true});
   if (scenario === 'restore-held') { await record('restore-held', {sessionId:params.sessionId}); return new Promise(() => {}); }
   if (scenario.startsWith('missing-')) throw RequestError.sessionNotFound(params.sessionId);
