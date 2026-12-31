@@ -1,5 +1,4 @@
 import { workerSourceIdentities } from './worker-source.js';
-import { userAttachments } from './user-content.js';
 import { workerEligibility } from './configuration/catalog.js';
 import { workspaceContextFor } from '../core/operation.js';
 import { compactContext, unavailableContext } from './context-bundle.js';
@@ -12,6 +11,26 @@ import { findingUseGuidance } from './finding-guidance.js';
 /** @import {Catalog, CatalogEntry, Invocation, SkillInstructions} from '../core/ports.js' */
 
 /** @typedef {Omit<Invocation, 'attemptId' | 'signal' | 'timeoutMs' | 'idempotencyKey' | 'context'>} Handoff */
+
+/** Keep only the selected attachment descriptors rather than collecting the
+ * entire Operation's ordered-content history. Keep original order and
+ * duplicate occurrences for the existing ambiguity/authority checks.
+ * @param {Operation} operation @param {ReadonlySet<string>} selected
+ * @returns {import('../core/ports.js').UserAttachment[]}
+ */
+function selectedAttachments(operation,selected){
+  if(!selected.size)return [];
+  /** @type {import('../core/ports.js').UserAttachment[]} */
+  const attachments=operation.request.attachments.filter(item=>selected.has(item.ref));
+  /** @param {Pick<import('../core/contracts.js').Request,'content'>} turn */
+  function add(turn){
+    for(const item of turn.content??[])
+      if(item.kind!=='text'&&selected.has(item.ref))attachments.push(item);
+  }
+  add(operation.request);
+  for(const event of operation.events)if(event.kind==='operation.continued')add(event.input);
+  return attachments;
+}
 
 /**
  * The catalog and authority reference are supplied by the Host. Role and skill
@@ -56,7 +75,7 @@ export function prepareHandoff(operation, action, catalog) {
 
   const inline = new Set(action.contextRefs);
   const selected = new Set([...inline, ...(action.accessibleRefs ?? [])]);
-  const attachments = userAttachments(operation).filter(attachment => selected.has(attachment.ref));
+  const attachments = selectedAttachments(operation,inline);
   const sources = workerSourceIdentities(operation, selected);
   const admittedAt = selected.size ? operation.events.findIndex(event => event.kind === 'controller.responded' &&
     event.decision.additions.some(candidate => candidate.actionId === action.actionId)) : -1;
@@ -175,7 +194,7 @@ export function handoffContext(operation, refs, maxBytes, lookups, projectText =
   /** @type {Map<string, ContextItem>} */
   const found = new Map();
   if (selected.size || additionalRefs.size) {
-    for (const item of operationHistory(operation, operation.events.length, projectText)) {
+    for (const item of operationHistory(operation, operation.events.length, projectText, undefined, {refs:new Set([...selected,...additionalRefs]),inline:selected})) {
       if (selected.has(item.ref) && !found.has(item.ref)) found.set(item.ref, item);
       if (additionalRefs.has(item.ref) && item.completeness !== 'unavailable') additional.add(item.ref);
     }
@@ -186,8 +205,8 @@ export function handoffContext(operation, refs, maxBytes, lookups, projectText =
     ref: 'host:worker-history', source: 'host_observed', completeness: 'complete',
     value: { additionalContextRecords: additional.size },
   });
-  const attachments = new Set(selected.size ? userAttachments(operation).map(item => item.ref) : []);
-  const attribution = selected.size ? resultAttribution(operation) : new Map();
+  const attachments = new Set(selectedAttachments(operation,selected).map(item => item.ref));
+  const attribution = selected.size ? resultAttribution(operation,undefined,selected,maxBytes) : new Map();
   const records = [...selected].filter(ref => found.has(ref) || !attachments.has(ref))
     .map(ref => {
       const item=found.get(ref)??unavailableContext(ref,'missing');

@@ -39,6 +39,8 @@ const output = exitAfterReply || malformedAuth ? new WritableStream({
 
 async function restore(method, params) {
   await record(method, {sessionId:params.sessionId});
+  if (scenario === 'restore-busy') throw new RequestError(-32145,'busy',{sessionId:params.sessionId,reason:'session_busy',active:true});
+  if (scenario === 'restore-held') { await record('restore-held', {sessionId:params.sessionId}); return new Promise(() => {}); }
   if (scenario.startsWith('missing-')) throw RequestError.sessionNotFound(params.sessionId);
   sessionId = params.sessionId;
   bridge = params.mcpServers[0]?.url;

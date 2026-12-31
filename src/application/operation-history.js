@@ -64,49 +64,127 @@ export function coordinationFacts(state, lookups) {
   return coordinationFactWindow(state, lookups).facts;
 }
 
+/** @typedef {{refs: ReadonlySet<string>, inline: ReadonlySet<string>}} HistoryScope */
+
+/** @param {HistoryScope | undefined} scope @param {string} ref */
+const selected = (scope,ref) => scope === undefined || scope.refs.has(ref);
+/** @param {HistoryScope | undefined} scope @param {string} ref */
+const inline = (scope,ref) => scope === undefined || scope.inline.has(ref);
+
+/** Retrieval-only rows need membership, availability and position, not bodies.
+ * @param {ContextItem} item @param {string} attemptId
+ * @param {{revision:number,index:number}} position @param {HistoryScope} [scope]
+ * @returns {ContextItem}
+ */
+function observedItem(item,attemptId,position,scope){
+  if(inline(scope,item.ref))return {...item,attemptId,receivedSequence:position};
+  return {ref:item.ref, source:item.source, completeness:item.completeness,attemptId,receivedSequence:position};
+}
+
 /** The same first-registration projection is used for history and the
  * invocation-local acknowledged own-publication view.
  * @param {Extract<import('../core/operation.js').Event,{kind:'findings.published'}>} event
- * @param {number} revision @returns {ContextItem[]} */
-export function publicationContextItems(event,revision){
+ * @param {number} revision @param {HistoryScope} [scope] @returns {ContextItem[]}
+ */
+export function publicationContextItems(event,revision,scope){
+  /** @type {ContextItem[]} */
+  const items=[];
   const bodies=event.observations??[];
-  return [...bodies.map((item,index)=>({...item,attemptId:event.attemptId,receivedSequence:{revision,index}})),
-    ...event.findings.map((item,index)=>({...observation({ref:findingRef(item),completeness:'complete',value:item},
+  for(const [index,item] of bodies.entries())if(selected(scope,item.ref))
+    items.push(observedItem(item,event.attemptId,{revision,index},scope));
+  for(const [index,item] of event.findings.entries()){
+    const ref=findingRef(item);
+    if(!selected(scope,ref))continue;
+    items.push({...observation({ref,completeness:'complete',...(inline(scope,ref)&&{value:item})},
       {kind:'model',sourceId:item.author,receivedAt:event.receivedAt}),
-      kind:/** @type {const} */('finding'),attemptId:event.attemptId,receivedSequence:{revision,index:bodies.length+index}}))];
+      kind:/** @type {const} */('finding'),attemptId:event.attemptId,receivedSequence:{revision,index:bodies.length+index}});
+  }
+  return items;
 }
 
 /** @typedef {{item:ContextItem,laterOutput:boolean}} ReplacedPointer */
-/** @param {Operation} state @param {number} [throughRevision] @param {boolean} [projectText]
- * @param {Map<string,ReplacedPointer>} [replacedPointers] @returns {ContextItem[]} */
-export function operationHistory(state, throughRevision = state.events.length,projectText=false,replacedPointers) {
+/** Optional Worker scope preserves the same addresses, ordering and ambiguity
+ * rules, but retains only selected refs. Position accounting may also require
+ * ownership of preceding pointers in the specific receipts of selected
+ * output-only rows; never project those rows or their bodies. All auxiliary
+ * collections are local to this projection, not a persisted history index.
+ * @param {Operation} state @param {number} [throughRevision] @param {boolean} [projectText]
+ * @param {Map<string,ReplacedPointer>} [replacedPointers] @param {HistoryScope} [scope] @returns {ContextItem[]}
+ */
+export function operationHistory(state, throughRevision = state.events.length,projectText=false,replacedPointers,scope) {
+  // A caller asking for the full replaced-pointer directory uses the existing
+  // unscoped traversal; the scoped handoff needs only current rows.
+  if(replacedPointers)scope=undefined;
   const events = throughRevision === state.events.length ? state.events : state.events.slice(0, throughRevision);
-  /** @type {ContextItem[]} */
-  const items = [
-    { ...observation({ ref: state.request.requestId, completeness: 'complete', value: projectText?userTextProjection(state.request):state.request.text },
+  /** @type {Map<string,ContextItem>} */
+  const indexed = new Map();
+  // Preserve the first address of ambiguous legacy records without retaining
+  // duplicate wrappers or changing insertion order.
+  /** @param {ContextItem} item */
+  function add(item){
+    indexed.set(item.ref,indexed.has(item.ref)
+      ? {ref:item.ref,source:'host_observed',completeness:'unavailable',unavailableReason:'ambiguous',
+        receivedSequence:indexed.get(item.ref)?.receivedSequence}
+      : item);
+  }
+  if(selected(scope,state.request.requestId))add(
+    { ...observation({ ref: state.request.requestId, completeness: 'complete',
+      ...(inline(scope,state.request.requestId)&&{value:projectText?userTextProjection(state.request):state.request.text}) },
       { kind: 'user', sourceId: state.request.requestId, receivedAt: state.acceptedAt }),
-    receivedSequence: { revision: 0, index: 0 } },
-  ];
+    receivedSequence: { revision: 0, index: 0 } });
   appendUserContent(state.request,0,state.acceptedAt);
-  const observedOwners = new Map(events.flatMap(event => event.kind === 'attempt.outcome'||event.kind==='findings.published'
-    ? (event.observations ?? []).map(item => [item.ref, observationOwner(event)])
-    : []));
+  /** @type {Map<string,string|undefined>} */
+  const observedOwners = new Map();
+  for(const event of events)if(event.kind==='attempt.outcome'||event.kind==='findings.published')
+    for(const item of event.observations??[])if(selected(scope,item.ref))
+      observedOwners.set(item.ref,observationOwner(event));
+
+  // Position offset includes unselected earlier pointers which actually
+  // registered here, even if a later body supersedes one. Retain owner
+  // identities for the prefix of each selected ref's first materialized
+  // pointer only. A later ambiguous occurrence retains the first address;
+  // repeated reports of the same selected ref need no additional prefix.
+  const ownerRefs=scope&&new Set(scope.refs);
+  if(ownerRefs&&scope){
+    /** @type {Map<string,string>} */
+    const candidateOwners=new Map();
+    const seen=new Set();
+    for(const event of events){
+      if(event.kind!=='attempt.outcome'&&event.kind!=='findings.published')continue;
+      const attemptId=event.kind==='attempt.outcome'?event.outcome.attemptId:event.attemptId;
+      for(const item of event.observations??[])if(scope.refs.has(item.ref)){
+        candidateOwners.set(item.ref,attemptId);
+        seen.add(item.ref);
+      }
+      if(event.kind!=='attempt.outcome')continue;
+      const refs=event.outcome.outputRefs;
+      let last=-1;
+      for(const [index,{ref}] of refs.entries()){
+        if(!scope.refs.has(ref)||candidateOwners.get(ref)===attemptId)continue;
+        candidateOwners.set(ref,attemptId);
+        if(observedOwners.get(ref)===attemptId||seen.has(ref))continue;
+        seen.add(ref);last=index;
+      }
+      for(let index=0;index<=last;index++)ownerRefs.add(refs[index].ref);
+    }
+  }
+
   /** @type {Map<string, string>} */
   const owners = new Map();
   for (const [index, event] of events.entries()) {
     const revision = index + 1;
     let offset = 0;
     if(event.kind==='findings.published'){
-      const published=publicationContextItems(event,revision);
-      items.push(...published);
-      for(const item of event.observations??[])owners.set(item.ref,event.attemptId);
+      const published=publicationContextItems(event,revision,scope);
+      for(const item of published)add(item);
+      for(const item of event.observations??[])if(!ownerRefs||ownerRefs.has(item.ref))owners.set(item.ref,event.attemptId);
       continue;
     }
     if (event.kind === 'attempt.outcome') {
       const attemptId=event.outcome.attemptId;
       for (const [index, item] of (event.observations ?? []).entries()) {
-        items.push({ ...item, attemptId, receivedSequence: { revision, index } });
-        owners.set(item.ref, attemptId);
+        if(selected(scope,item.ref))add(observedItem(item,attemptId,{revision,index},scope));
+        if(!ownerRefs||ownerRefs.has(item.ref))owners.set(item.ref,attemptId);
       }
       offset = event.observations?.length ?? 0;
     } else if (event.kind === 'controller.responded') {
@@ -117,7 +195,10 @@ export function operationHistory(state, throughRevision = state.events.length,pr
     } else if (event.kind === 'operation.finished') {
       append('assessment:' + event.eventId, event.assessment, 'model', event.assessment.author);
     } else if (event.kind === 'operation.continued') {
-      append(event.input.requestId, projectText?userTextProjection(event.input):event.input.text, 'user', event.input.requestId);
+      // Projecting an ordered user turn joins its text blocks into a new
+      // string. Check inline membership before touching any of its text.
+      append(event.input.requestId, inline(scope,event.input.requestId)
+        ? projectText?userTextProjection(event.input):event.input.text : undefined, 'user', event.input.requestId);
       appendUserContent(event.input,revision,event.receivedAt);
     }
 
@@ -126,8 +207,10 @@ export function operationHistory(state, throughRevision = state.events.length,pr
       const attemptId = event.kind === 'attempt.outcome' ? event.outcome.attemptId
         : event.kind === 'controller.responded' ? event.attemptId : undefined;
       for (const [index, item] of findings.entries()) {
-        items.push({
-          ...observation({ ref: findingRef(item), completeness: 'complete', value: item },
+        const ref=findingRef(item);
+        if(!selected(scope,ref))continue;
+        add({
+          ...observation({ ref, completeness: 'complete', ...(inline(scope,ref)&&{value:item}) },
             { kind: 'model', sourceId: item.author, receivedAt: event.receivedAt }),
           kind: 'finding', attemptId, receivedSequence: { revision, index: offset + index },
         });
@@ -139,11 +222,13 @@ export function operationHistory(state, throughRevision = state.events.length,pr
       /** @type {ReplacedPointer | undefined} */
       let lastReplaced;
       for (const { ref, providerRef, source, kind } of event.outcome.outputRefs) {
+        if (ownerRefs&&!ownerRefs.has(ref)) continue;
         if (owners.get(ref) === event.outcome.attemptId) continue;
         owners.set(ref, event.outcome.attemptId);
         // Reserve the event-local position even when a later observation
         // supersedes this output-only placeholder in the current projection.
         const position = offset++;
+        if(!selected(scope,ref))continue;
         if(lastReplaced)lastReplaced.laterOutput=true;
         const replaced=observedOwners.get(ref)===event.outcome.attemptId;
         if(replaced&&!replacedPointers)continue;
@@ -154,14 +239,15 @@ export function operationHistory(state, throughRevision = state.events.length,pr
         if(replaced){
           lastReplaced={item,laterOutput:false};
           replacedPointers?.set(revision+':'+position,lastReplaced);
-        }else items.push(item);
+        }else add(item);
       }
     }
 
     /** @param {string} ref @param {unknown} value @param {'user' | 'model'} kind @param {string} sourceId */
     function append(ref, value, kind, sourceId) {
-      items.push({
-        ...observation({ ref, value, completeness: 'complete' }, { kind, sourceId, receivedAt: event.receivedAt }),
+      if(!selected(scope,ref))return;
+      add({
+        ...observation({ ref, ...(inline(scope,ref)&&{value}), completeness: 'complete' }, { kind, sourceId, receivedAt: event.receivedAt }),
         receivedSequence: { revision, index: 0 },
       });
     }
@@ -173,23 +259,14 @@ export function operationHistory(state, throughRevision = state.events.length,pr
    */
   function appendUserContent(turn,revision,receivedAt){
     for(const [index,item] of (turn.content??[]).entries()){
-      if(item.kind==='text')continue;
-      items.push({...observation({ref:item.ref,completeness:'complete',value:{kind:item.kind,requestId:turn.requestId,
-        mediaType:item.mediaType,uri:item.uri,size:item.payload?.size,nativeContent:true}},
+      if(item.kind==='text'||!selected(scope,item.ref))continue;
+      add({...observation({ref:item.ref,completeness:'complete',...(inline(scope,item.ref)&&{value:{kind:item.kind,requestId:turn.requestId,
+        mediaType:item.mediaType,uri:item.uri,size:item.payload?.size,nativeContent:true}})},
         {kind:'user',sourceId:turn.requestId,receivedAt}),receivedSequence:{revision,index:index+1}});
     }
-    if(turn.agentSkill)items.push({...observation({ref:'host:user-skill:'+turn.requestId,completeness:'complete',value:turn.agentSkill},
+    const skillRef='host:user-skill:'+turn.requestId;
+    if(turn.agentSkill&&selected(scope,skillRef))add({...observation({ref:skillRef,completeness:'complete',...(inline(scope,skillRef)&&{value:turn.agentSkill})},
       {kind:'user',sourceId:turn.requestId,receivedAt}),receivedSequence:{revision,index:(turn.content?.length??0)+1}});
-  }
-  // Stores other than the local snapshot adapter must not expose either
-  // record when handed an ambiguous legacy history.
-  /** @type {Map<string, ContextItem>} */
-  const indexed = new Map();
-  for (const item of items) {
-    indexed.set(item.ref, indexed.has(item.ref)
-      ? { ref: item.ref, source: 'host_observed', completeness: 'unavailable', unavailableReason: 'ambiguous',
-        receivedSequence: indexed.get(item.ref)?.receivedSequence }
-      : item);
   }
   return [...indexed.values()];
 }
@@ -199,20 +276,69 @@ export function operationHistory(state, throughRevision = state.events.length,pr
  * are intentionally not the authoritative (possibly merged) Attempt outcome.
  * @param {Operation} state
  * @param {Map<string,number>} [latestReceiptRevision] invocation-local delivery boundary facts
+ * @param {ReadonlySet<string>} [scope] selected report references
+ * @param {number} [maxReportBytes] Worker presentation ceiling. A suffix
+ * longer than this cannot fit in any representation of the handoff.
  */
-export function resultAttribution(state,latestReceiptRevision){
-  const attempts=new Map(state.attempts.map(attempt=>[attempt.attemptId,attempt]));
-  /** @type {Map<string,NonNullable<ContextItem['resultAttribution']>>} */
+export function resultAttribution(state,latestReceiptRevision,scope,maxReportBytes){
+  const wantedAttempts=scope&&new Set();
+  if(wantedAttempts&&scope)for(const event of state.events)
+    if(event.kind==='attempt.outcome'&&event.resultRef&&scope.has(event.resultRef))wantedAttempts.add(event.outcome.attemptId);
+  const attempts=new Map();
+  for(const attempt of state.attempts)
+    if(!wantedAttempts||wantedAttempts.has(attempt.attemptId))attempts.set(attempt.attemptId,attempt);
+  /** @typedef {NonNullable<ContextItem['resultAttribution']>} Attribution */
+  /** @typedef {Attribution['reports'][number]} Report */
+  /** @type {Map<string,Omit<Attribution,'reports'> & {reports: Report[]}>} */
   const links=new Map();
+  /** @typedef {{entries: ({report:Report,bytes:number}|undefined)[],head:number,bytes:number,total:number}} ReportWindow */
+  /** @type {Map<string,ReportWindow>} */
+  const windows=new Map();
+  /** Retain the longest contiguous report suffix which could possibly fit.
+   * If a report alone cannot fit, no suffix containing it can fit either.
+   * Drop it and every prior report while preserving the original count.
+   * @param {string} ref @param {Report} report @param {number} limit
+   */
+  function retain(ref,report,limit){
+    let window=windows.get(ref);
+    if(!window){window={entries:[],head:0,bytes:0,total:0};windows.set(ref,window);}
+    window.total++;
+    // A JSON string is never shorter than its UTF-16 length in UTF-8 bytes.
+    // Avoid serializing a known impossible identifier to find its exact size.
+    const bytes=report.eventId.length>limit?Infinity:Buffer.byteLength(JSON.stringify(report));
+    if(bytes>limit){
+      window.entries=[];window.head=0;window.bytes=0;return;
+    }
+    const charge=bytes+1; // element plus separator; the last separator is free
+    while(window.head<window.entries.length&&window.bytes+charge-1>limit){
+      const removed=window.entries[window.head];
+      if(removed)window.bytes-=removed.bytes;
+      window.entries[window.head++]=undefined;
+    }
+    window.entries.push({report,bytes:charge});
+    window.bytes+=charge;
+    if(window.head*2>=window.entries.length){
+      window.entries=window.entries.slice(window.head);window.head=0;
+    }
+  }
   for(const [index,event] of state.events.entries()){
-    if(event.kind!=='attempt.outcome'||!event.resultRef)continue;
+    if(event.kind!=='attempt.outcome'||!event.resultRef||(scope&&!scope.has(event.resultRef)))continue;
     const attempt=attempts.get(event.outcome.attemptId);
     if(!attempt)continue;
     latestReceiptRevision?.set(event.resultRef,index+1);
     const prior=links.get(event.resultRef);
-    links.set(event.resultRef,{actionId:attempt.actionId,profileId:attempt.route?.profileId,
-      reports:[...(prior?.reports??[]),{eventId:event.eventId,terminal:event.outcome.terminal,
-        effect:event.outcome.effect,dispatchCertainty:event.dispatchCertainty,late:event.late}]});
+    const reports=prior?.reports??[];
+    const report={eventId:event.eventId,terminal:event.outcome.terminal,
+      effect:event.outcome.effect,dispatchCertainty:event.dispatchCertainty,late:event.late};
+    if(maxReportBytes!==undefined)retain(event.resultRef,report,maxReportBytes);
+    else reports.push(report);
+    links.set(event.resultRef,{actionId:attempt.actionId,profileId:attempt.route?.profileId,reports});
+  }
+  for(const [ref,window] of windows){
+    const link=links.get(ref);
+    if(!link)continue;
+    link.reports=window.entries.slice(window.head).flatMap(entry=>entry?[entry.report]:[]);
+    if(window.total>link.reports.length)link.reportsTotal=window.total;
   }
   return links;
 }

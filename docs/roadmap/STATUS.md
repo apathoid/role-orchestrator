@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C36-R16 engineering verification
+
+- Review baseline `40ecb48c81daa97aeb61699843acb87b7a0af46f`. The expanded review covers negative acquisition evidence across cancellation and cleanup, compaction lifecycle tracking, scoped handoff work, oversized Catalog roles and criterion-level evidence. The [R16 matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r16-verification) separates executable assertions from remaining combinations.
+- The new actual-SDK cancellation/late-receipt matrix reproduces 26 failures and five controls on the archived R15 baseline. Current scopes retain the negative fact through first/replacement acquisition, stopped restoration and repeated interruption before restoration, and preserve the positive before-RPC and correlated refusal controls (31 cases). The compaction matrix reproduces seven failures on R15. The scoped handoff matrix reproduces three failures with two controls on R15, and compares 1,760 complete/scoped history and handoff projections against that baseline. The Catalog matrix reproduces six failures on R15; pairs are discovered without speculative Worker dispatch. A byte-exact old-writer snapshot demonstrates readability of a genuinely completed later session after an earlier writer omitted a restriction; current admission must not reproduce that old behavior. Independent review added a repeated shutdown before restoration control and retained the prior R10 in-memory Store Stop/deadline cases. Final-source and hosted exact-SHA executions are reported separately.
+- Crash before the first durable acquisition receipt, the logical trusted-route compatibility rule, aggregate mandatory-input resource bounds, and permanently new-only recovery with unknown ownership remain separate documented limitations/decisions. Native providers and original C36 closure must be verified separately.
+
 ## C36-R15 engineering verification
 
 - Implementation baseline `d53f33b21135055253e6a4fe166fa1a7b37c3785` matched the remote `feature/native-controller-continuity` branch at start. The input manifest and pinned R10–R14 fixtures verified. Local versions were Node 24.21.0, Nix 2.35.6 and ACP SDK 2.12.1.

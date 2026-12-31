@@ -527,7 +527,7 @@ function validateSnapshot(value,path,legacyEvidence,onOutcome) {
         const setupEvidence = item.controllerRecoveryBinding !== undefined || item.controllerSetupReleased !== undefined;
         if ((setupEvidence || item.controllerPriorRetired !== undefined ||
             item.controllerRestoreResolvedFrom !== undefined || item.controllerRestoreUnresolvedFrom !== undefined) &&
-            (finished || (cancelled && !preserveAfterStop) ||
+            (finished ||
               (!validControllerRestoreEvidence(prior, item, generation, ownership, cancelled) &&
                 !(!setupEvidence && item.controllerPriorRetired === undefined && historicalOwnership &&
                   validControllerRestoreEvidence(prior, item, generation, historicalOwnership, cancelled)) &&

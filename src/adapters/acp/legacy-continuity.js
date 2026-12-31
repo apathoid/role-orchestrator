@@ -27,6 +27,22 @@ function confirmsLocalProcessFinality(event, pointer, body) {
 export function legacyAcpControllerEvidence(event, pointer, body, projection) {
   if (pointer && body) {
     if (confirmsLocalProcessFinality(event, pointer, body)) return 'process_finality';
+    const alias = body.providerRef;
+    const value = body.value;
+    if (alias && body.ref === providerEvidenceRef(event.operationId,event.outcome.attemptId,alias) &&
+        pointer.ref === body.ref && (pointer.providerRef === undefined || pointer.providerRef === alias) &&
+        body.source === 'host_observed' && pointer.source === body.source && pointer.kind === 'output' &&
+        body.provenance?.kind === 'host_transport' && body.provenance.sourceId === event.outcome.attemptId &&
+        !body.provenance.exit && !body.provenance.processFinality && !body.summary && !body.native && !body.artifact &&
+        !body.reportedContext && !body.captureState && body.completeness === 'complete' &&
+        value && typeof value === 'object' && !Array.isArray(value)) {
+      if (alias === 'acp-setup-phase' && Object.keys(value).length === 1 &&
+          'phase' in value && value.phase === 'before_acquisition') return 'diagnostic_setup';
+      if ('method' in value && (value.method === 'resume' || value.method === 'load') &&
+          alias === 'acp-controller-continuity-' + value.method && Object.keys(value).length === 3 &&
+          'reason' in value && value.reason === 'restore_interrupted' &&
+          'isolation' in value && value.isolation === 'not_established') return 'diagnostic_setup';
+    }
     return isSetupStderr(event, pointer, body) ? 'diagnostic_stderr' : undefined;
   }
   const [diagnostic] = event.outcome.diagnostics;

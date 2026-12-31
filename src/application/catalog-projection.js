@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {decode} from '../core/decode.js';
-import {catalogKinds, catalogListRequest, sortTypedIds} from '../core/catalog-query.js';
+import {catalogKinds, catalogListRequest, catalogLookupIdLimit, sortTypedIds} from '../core/catalog-query.js';
 import {workerEligibility} from './configuration/catalog.js';
 
 /** @import {CatalogEntry, Capability, ReasoningCatalog} from '../core/ports.js' */
@@ -29,8 +29,10 @@ import {workerEligibility} from './configuration/catalog.js';
  *  {kind: 'skill', id: string, description?: string, unavailable?: string, version?: string,
  *   resources?: readonly string[]} |
  *  {kind: 'tool', id: string, description: string, effect: 'read' | 'write', resource: string} |
- *  {kind: 'oversized', entryKind: CatalogKind, id: string, bytes: number}} CatalogListItem
- * @typedef {{kind: 'available', detail: 'summary' | 'full', total: number, represented: number,
+ *  {kind: 'pair', roleId: string, profileId: string} |
+ *  {kind: 'oversized', entryKind: CatalogKind, id: string, bytes: number, pairsQuery?: CatalogListRequest} |
+ *  {kind: 'oversized', entryKind: 'pair', index: number, bytes: number}} CatalogListItem
+ * @typedef {{kind: 'available', detail: 'summary' | 'full' | 'pairs', total: number, represented: number,
  *   omitted: number, oversized: number, items: readonly CatalogListItem[],
  *   counts: {profile: number, role: number, skill: number, tool: number}, eligiblePairs: number,
  *   duplicates: number, excluded: number,
@@ -191,11 +193,19 @@ export const catalogListInputSchema = {
       type: 'object', additionalProperties: false, required: ['kind', 'id'],
       properties: {kind: {type: 'string', enum: ['profile', 'role', 'skill', 'tool']},
         id: {type: 'string', minLength: 1}}}},
-    detail: {type: 'string', enum: ['summary', 'full']},
+    detail: {type: 'string', enum: ['summary', 'full', 'pairs']},
     limit: {type: 'integer', minimum: 1, maximum: 64},
     cursor: {type: 'object', additionalProperties: false, required: ['index', 'key'],
       properties: {index: {type: 'integer', minimum: 0}, key: {type: 'string', pattern: '^[a-f0-9]{64}$'}}},
   },
+  allOf: [{
+    if: {properties: {detail: {const:'pairs'}}, required:['detail']},
+    then: {oneOf:[
+      {required:['ids'], properties:{categories:false, ids:{type:'array', maxItems:1,
+        items:{type:'object', properties:{kind:{const:'role'}}}}}},
+      {required:['categories'], properties:{ids:false, categories:{const:['role']}}},
+    ]},
+  }],
 };
 
 /** @param {unknown} value */
@@ -212,7 +222,9 @@ const byteLength = value => Buffer.byteLength(JSON.stringify(value), 'utf8');
  * selects the whole catalog. Order is canonical (kind order, then id code-unit
  * order), duplicates are removed first-occurrence, and the same id in different
  * kinds stays distinct. `counts` and `eligiblePairs` describe the whole current
- * catalog, not the page.
+ * catalog, not the page. For one typed role or the role category, detail:'pairs'
+ * enumerates current visible grants. Totals and offsets count pairs, and the
+ * cursor additionally binds their actual membership.
  *
  * Continuation: copy `nextCursor` exactly. Its key binds both the normalized
  * selection and the catalog's canonical identity sequence, so a changed
@@ -257,7 +269,11 @@ function catalogPage(listed, {byKind, entries, duplicates, excluded}, request, m
   for (const entry of entries) if (categories.includes(entry.kind)) chosen.add(entry.kind + ':' + idOf(entry));
   for (const item of ids) if (byKind.get(item.kind)?.has(item.id)) chosen.add(item.kind + ':' + item.id);
   const selection = entries.filter(entry => chosen.has(entry.kind + ':' + idOf(entry)));
-  const total = selection.length;
+  // Reuse the canonical grant lists. Never materialize one row per pair
+  // across a large role scan: construct only the rows probed for this page.
+  const groups = detail === 'pairs' ? selection.flatMap(entry => entry.kind === 'role'
+    ? [{roleId:entry.value.id, profiles:eligible.get(entry.value.id) ?? []}] : []) : undefined;
+  const total = groups ? groups.reduce((n, group) => n + group.profiles.length, 0) : selection.length;
   /** @type {{kind: CatalogKind, id: string, status: 'unknown' | 'denied'}[]} */
   const unknown = [];
   for (const item of ids) {
@@ -266,9 +282,15 @@ function catalogPage(listed, {byKind, entries, duplicates, excluded}, request, m
       (entry.kind === 'profile' ? entry.value?.profileId : entry.value?.id) === item.id);
     unknown.push({...item, status: present ? 'denied' : 'unknown'});
   }
-  const key = createHash('sha256')
-    .update(JSON.stringify([{categories, ids, detail}, entries.map(entry => [entry.kind, idOf(entry)])]))
-    .digest('hex');
+  const hash = createHash('sha256')
+    .update(JSON.stringify([{categories, ids, detail}, entries.map(entry => [entry.kind, idOf(entry)])]));
+  if (groups) {
+    for (const {roleId, profiles} of groups) {
+      hash.update(JSON.stringify(['role', roleId]));
+      for (const profileId of profiles) hash.update(JSON.stringify(profileId));
+    }
+  }
+  const key = hash.digest('hex');
   if (request.cursor && (request.cursor.key !== key || request.cursor.index > total)) {
     return {kind: 'unavailable', reason: 'invalid_cursor'};
   }
@@ -281,9 +303,17 @@ function catalogPage(listed, {byKind, entries, duplicates, excluded}, request, m
   const items = [];
   let oversized = 0;
   let position = request.cursor?.index ?? 0;
+  let groupStart = 0, groupIndex = 0;
   while (position < total && items.length < limit) {
-    const entry = /** @type {CatalogEntry} */ (selection[position]);
-    const item = projectEntry(entry, detail, eligible);
+    /** @type {CatalogListItem} */
+    let item;
+    if (groups) {
+      while (position - groupStart >= groups[groupIndex].profiles.length) groupStart += groups[groupIndex++].profiles.length;
+      const {roleId, profiles} = groups[groupIndex];
+      item = {kind:'pair', roleId, profileId:profiles[position - groupStart]};
+    } else {
+      item = projectEntry(selection[position], detail === 'full' ? 'full' : 'summary', eligible);
+    }
     const candidate = [...items, item];
     const probe = {...base, items: candidate, represented: candidate.length,
       omitted: total - (position + 1), oversized,
@@ -297,10 +327,19 @@ function catalogPage(listed, {byKind, entries, duplicates, excluded}, request, m
       // One impossible entry must not stall the traversal: keep a bounded
       // descriptor and advance, or refuse the page explicitly.
       /** @type {CatalogListItem} */
-      const descriptor = {kind: 'oversized', entryKind: entry.kind, id: idOf(entry), bytes: byteLength(item)};
+      const descriptor = item.kind === 'pair'
+        ? {kind:'oversized', entryKind:'pair', index:position, bytes:byteLength(item)}
+        : {kind:'oversized', entryKind:selection[position].kind, id:idOf(selection[position]), bytes:byteLength(item),
+          ...(item.kind === 'role' && item.eligibleProfiles.length > 0 && {pairsQuery:item.id.length <= catalogLookupIdLimit
+            ? {ids:[{kind:'role', id:item.id}], detail:'pairs'} : {categories:['role'], detail:'pairs'}})};
       const descriptorProbe = {...base, items: [descriptor], represented: 1,
         omitted: total - (position + 1), oversized: oversized + 1,
         ...(position + 1 < total && {nextCursor: {index: position + 1, key}})};
+      // A repeated role ID in its targeted hint may itself exhaust this
+      // page. The role scan needs no ID echo and has the same pair bounds.
+      if (descriptor.entryKind === 'role' && descriptor.pairsQuery?.ids && byteLength(descriptorProbe) > maxBytes) {
+        descriptor.pairsQuery = {categories:['role'], detail:'pairs'};
+      }
       if (byteLength(descriptorProbe) <= maxBytes) {
         items.push(descriptor);
         oversized += 1;
@@ -346,8 +385,8 @@ function compactDirectory(indexed, maxBytes) {
   const eligible = eligibleByRole(indexed);
   const roles = indexed.flatMap(entry => entry.kind === 'role'
     ? [{id: entry.value.id, profiles: eligible.get(entry.value.id) ?? []}] : []).filter(row => row.profiles.length > 0);
-  const profiles = indexed.flatMap(entry => entry.kind === 'profile' ? [entry.value.profileId] : []);
-  const skills = indexed.flatMap(entry => entry.kind === 'skill' ? [entry.value.id] : []);
+  const profiles = indexed.flatMap(entry => entry.kind === 'profile' && !entry.value.unavailable ? [entry.value.profileId] : []);
+  const skills = indexed.flatMap(entry => entry.kind === 'skill' && !entry.value.unavailable ? [entry.value.id] : []);
   const tools = indexed.flatMap(entry => entry.kind === 'tool' ? [entry.value.id] : []);
   const full = {kind: /** @type {const} */ ('available'), roles, profiles, skills, tools};
   if (byteLength(full) <= maxBytes) return full;

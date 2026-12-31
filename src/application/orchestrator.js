@@ -1319,6 +1319,9 @@ export function createOrchestrator(deps) {
     let receivedReply;
     /** @type {ProviderResult | undefined} */
     let lateReply;
+    // The setup callback is final, negative evidence only. A matching
+    // invoke reply may arrive later; do not reconcile the same setup twice.
+    let setupReceiptReported = false;
     let recordingLate = false;
     let flushScheduled = false;
     // Visibility after a failed receipt write is not a durability ACK.
@@ -1393,8 +1396,11 @@ export function createOrchestrator(deps) {
       if (!validModelResult(current.events,receipt)) receipt.resultRef=undefined;
       const evidence = restoreEvidence(reply);
       const withRestoreEvidence = {...receipt, ...evidence};
+      const alreadyAttested = current.events.some(event => event.kind === 'attempt.outcome' &&
+        event.outcome.attemptId === attemptId && Object.entries(evidence).every(([key,value]) =>
+          /** @type {Record<string,unknown>} */ (event)[key] === value));
       const report = attempt.route && authority.authorize(current.authorityRef, attempt.route.profileId) === 'ALLOWED' &&
-        hasRestoreEvidence(evidence) &&
+        hasRestoreEvidence(evidence) && !alreadyAttested &&
         admitsControllerRestoreEvidence(current, withRestoreEvidence, store.legacyControllerEvidence)
         ? withRestoreEvidence : receipt;
       const previouslyUnconfirmed=latePersistenceUnconfirmed;
@@ -1423,8 +1429,8 @@ export function createOrchestrator(deps) {
       }).catch(() => trace(state, 'attempt.late_outcome_commit_failed', 'STORE_UNAVAILABLE', attemptId));
     }
 
-    /** @param {ProviderResult} reply @returns {ProviderResult | undefined} */
-    function acceptReply(reply) {
+    /** @param {ProviderResult} reply @param {boolean} [setupOnly] @returns {ProviderResult | undefined} */
+    function acceptReply(reply, setupOnly = false) {
       acceptingActivity = false;
       if (lateWritesClosed||!reply) return undefined;
       const parsed = decodeOutcome(reply.outcome);
@@ -1437,7 +1443,10 @@ export function createOrchestrator(deps) {
         parsed.value.terminal === 'failed' && reply.dispatchCertainty === 'not_sent';
       const restoreAttestation = !handoff && reply.dispatchCertainty === 'not_sent' &&
         ['failed', 'cancelled'].includes(parsed.value.terminal) && reply.output === undefined && reply.findings === undefined &&
-        !parsed.value.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED') &&
+        (!parsed.value.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED') ||
+          reply.controllerRestoreUnresolved === true && confirmsControllerRestoreRefusal({
+            kind:'attempt.outcome',outcome:parsed.value,dispatchCertainty:reply.dispatchCertainty,
+          })) &&
         !(reply.controllerRestoreResolved === true && reply.controllerRestoreUnresolved === true);
       const result = { outcome: parsed.value, dispatchCertainty: reply.dispatchCertainty,
         output: reply.output, findings: reply.findings,
@@ -1460,6 +1469,14 @@ export function createOrchestrator(deps) {
         controllerDeclaration: !handoff && parsed.value.terminal === 'completed' ? reply.controllerDeclaration : undefined,
         decisionTextError: !handoff && parsed.value.terminal === 'completed' && reply.decisionTextError &&
           ['invalid_json', 'non_object', 'depth'].includes(reply.decisionTextError) ? reply.decisionTextError : undefined };
+      if (setupOnly && result.controllerRecoveryBinding === undefined && !result.controllerRestoreUnresolved) return undefined;
+      // Matching final setup evidence already crossed the dedicated callback.
+      // A conflicting reply is still handled by the ordinary receipt path.
+      if (setupReceiptReported && receivedReply &&
+          sameRecord(receivedReply.outcome, result.outcome) &&
+          sameRecord(restoreEvidence(receivedReply), restoreEvidence(result)) &&
+          receivedReply.dispatchCertainty === result.dispatchCertainty &&
+          result.output === undefined && result.findings === undefined) return result;
       if (acceptingObservations) {
         receivedReply = result;
         if (result.output !== undefined) {
@@ -2428,6 +2445,14 @@ export function createOrchestrator(deps) {
           ...(priorRelease && {controllerBinding:priorRelease.binding,
             ...(priorRelease.restoreRequired && {controllerRestoreRequired: true})}),
           userStopped: () => userStops.has(stop) && signal.reason === stop.reason,
+          ...(!handoff && {reportControllerSetupReceipt(result) {
+            if (!signal.aborted || setupReceiptReported || receivedReply || lateWritesClosed ||
+                result.dispatchCertainty !== 'not_sent' ||
+                (result.controllerRecoveryBinding === undefined && result.controllerRestoreUnresolved !== true)) return;
+            const accepted = acceptReply(result, true);
+            if (accepted && receivedReply &&
+                (accepted.controllerRecoveryBinding !== undefined || accepted.controllerRestoreUnresolved)) setupReceiptReported = true;
+          }}),
           ...(turns?.length||attachments.some(item=>'kind' in item)?{userContentMaxBytes}:{}),
           ...(projected?.selected.length&&{orderedTurns:projected.selected}),
           ...(payloadOwner&&{readUserPayload:async (
@@ -2653,6 +2678,11 @@ export function createOrchestrator(deps) {
     }
     const evidence = restoreEvidence(receivedReply);
     if (signal.aborted && hasRestoreEvidence(evidence)) {
+      // A correlated cancelled setup receipt retains its diagnostic identity
+      // even when a non-addressed shutdown revoked positive reuse authority.
+      if (receivedReply?.outcome.terminal === 'cancelled' && signal.reason !== 'deadline') {
+        outcome = {...receivedReply.outcome, outputRefs: []};
+      }
       // The attested reply did not send a prompt. Keep the local interruption
       // and preserve the adapter's attachment evidence independently.
       certainty = 'not_sent';
@@ -3037,7 +3067,7 @@ export function createOrchestrator(deps) {
         const ordinary = {...receipt, ...(stopController && {controllerStop: /** @type {const} */ (true)})};
         const evidence = {...ordinary, ...response.restoreEvidence};
         const route = current.attempts.find(item => item.attemptId === attemptId)?.route;
-        const keepEvidence = (stopController || addressedStop) && !keepBinding && route &&
+        const keepEvidence = (stopController || current.status === 'cancelled') && !keepBinding && route &&
           hasRestoreEvidence(response.restoreEvidence) &&
           authority.authorize(current.authorityRef, route.profileId) === 'ALLOWED' &&
           admitsControllerRestoreEvidence(current, evidence, store.legacyControllerEvidence);

@@ -320,8 +320,8 @@ export async function startMcpBridge({ kind, contextAccess, catalogDiscovery, ev
     help.set('effort', 'Select reasoningLevel using the profile’s supported logical levels. ' + controllerSelectionTrigger);
     help.set('context', 'contextRefs selects inline and retrievable Worker records. accessibleRefs adds retrieval-only access. For the next Controller, pair contextRequest with a valid trigger.');
     help.set('catalog', catalogToolName ?
-      'Use ' + catalogToolName + ' to discover visible role/profile pairs, skills and tools.' :
-      'Consult the supplied Catalog projection for available role/profile pairs, skills and tools.');
+      'Use ' + catalogToolName + ' to discover visible roles, skills and tools. For an oversized role, copy its pairsQuery and page with nextCursor.' :
+      'Consult the supplied Catalog projection. For an oversized role, copy its pairsQuery to nextController.contextRequest.catalog.');
   }
   if (contextListToolName && contextFetchToolName) {
     help.set('history', contextListToolName + ' — ' + historyListSummary + ' ' + contextFetchToolName + ' — ' + fetchShortDescription);

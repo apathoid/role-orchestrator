@@ -32,7 +32,7 @@ async function scenario(cwd) {
   let turn = 0;
   return {
     read,
-    async run(capability, {failure = '', stopAt, timeout, text, originalRef, independent = false, providerCwd} = {}) {
+    async run(capability, {failure = '', stopAt, timeout, text, originalRef, independent = false, providerCwd, closeAt = 'stop', gateReply = false, expectRecovery = false, expectUnresolved = false} = {}) {
       turn++;
       const offset = (await read()).length;
       const readTurn = async () => (await read()).slice(offset);
@@ -45,8 +45,22 @@ async function scenario(cwd) {
         mcpBridge:Boolean(originalRef),
         launch:{command:process.execPath, args:[peer, trace, capability, failure, originalRef ?? '']},
       }});
-      const executor = providerCwd ? {...provider, invoke(handle, invocation, ...args) {
-        return provider.invoke(handle, {...invocation, workspaceContext:{cwd:providerCwd}}, ...args);
+      const gate = Promise.withResolvers();
+      const replyReady = Promise.withResolvers();
+      const executor = providerCwd || gateReply ? {...provider, async invoke(handle, invocation, ...args) {
+        const delegated = {...invocation,...(providerCwd && {workspaceContext:{cwd:providerCwd}})};
+        if (gateReply) {
+          const report = delegated.reportControllerSetupReceipt;
+          delegated.reportControllerSetupReceipt = receipt => {
+            // A correlated callback is not a grant to report another attempt.
+            report?.({...receipt,outcome:{...receipt.outcome,attemptId:'unrelated-attempt'}});
+            report?.(receipt);
+            report?.(receipt); // replay of the exact negative fact
+          };
+        }
+        const result = await provider.invoke(handle, delegated, ...args);
+        if (gateReply) { replyReady.resolve(result); await gate.promise; }
+        return result;
       }} : provider;
       const {api} = setup({store, provider:executor, profile, idPrefix:'r15-' + turn + '-', maxInvocations:20,
         ...(timeout && {invocationTimeoutMs:timeout})});
@@ -79,11 +93,24 @@ async function scenario(cwd) {
             assert.ok(performance.now() < deadline, 'Did not reach peer/Host barrier: ' + stopAt);
             await delay(10);
           }
-          await api.cancel(id);
+          if (closeAt === 'shutdown') await api.close();
+          else if (closeAt === 'attachment') await api.closeOwnedOperation(id, () => true);
+          else await api.cancel(id);
         }
         state = await op.completion;
+        if (gateReply) {
+          const attested = await replyReady.promise;
+          if (expectUnresolved) assert.equal(attested.controllerRestoreUnresolved,true);
+          else assert.equal(attested.controllerRecoveryBinding, expectRecovery);
+          // Both handle close and the operation completion have preceded
+          // this final invoke return. The correlated setup fact must already
+          // be durable; deferring it to this receipt is not sufficient.
+          assert.ok(state.events.some(event => expectUnresolved ? event.controllerRestoreUnresolvedFrom !== undefined : event.controllerRecoveryBinding === expectRecovery));
+          gate.resolve();
+        }
         assert.equal(state.operationId, id);
       } finally {
+        gate.resolve();
         if (stopAt === 'setter-held') spawn.unsubscribe(watch);
         try { await api.close(); } finally { await store.close(); }
       }
@@ -481,4 +508,123 @@ for (const method of ['resume', 'load']) {
         assert.equal((await read()).filter(row => row.method === 'new').length, 1);
       }));
   }
+}
+
+// R16: denial of positive reuse on a non-addressed cancellation must never
+// erase the negative acquisition fact. The same peer barrier proves either
+// the first allocation or the replacement after confirmed absence.
+for (const method of ['resume','load']) for (const target of ['first','replacement'])
+  for (const closeAt of ['shutdown','attachment','stop']) {
+    test('R16 cancelled allocated session without reply: ' + method + '/' + target + '/' + closeAt, linux, () =>
+      withOwnedRun('r16-cancelled-acquisition', async cwd => {
+        const {run} = await scenario(cwd);
+        if (target === 'replacement') completed(await run(method), 'S1', 'new');
+        const stopped = await run(method, {
+          failure:target === 'replacement' ? 'missing-new-stop' : 'new-stop',
+          stopAt:'allocated', closeAt, gateReply:closeAt === 'stop',
+          text:'R16 withdrawn acquisition input',
+        });
+        assert.equal(stopped.state.status,'cancelled');
+        assert.equal(stopped.rows.filter(row=>row.method==='allocated').length,1);
+        assert.equal(stopped.rows.find(row=>row.method==='allocated').sessionId,target==='replacement'?'S2':'S1');
+        assert.equal(stopped.rows.some(row=>row.method==='prompt'),false);
+        const facts = stopped.receipts.filter(event=>event.controllerRecoveryBinding===false);
+        assert.equal(facts.length,1, 'one correlated negative setup receipt');
+        assert.equal(facts[0].dispatchCertainty,'not_sent');
+        assert.equal(facts[0].outcome.effect,'none');
+        assert.equal(Boolean(facts[0].controllerPriorRetired),target==='replacement');
+        assert.equal(stopped.receipts.some(event=>event.controllerBinding!==undefined),false);
+        const refusedNext = await run(method);
+        refused(refusedNext);
+        assert.deepEqual(refusedNext.rows,[]);
+        // Other Operations and routes retain their independent authority.
+        completed(await run(method,{independent:true}),target==='replacement'?'S3':'S2','new');
+      }));
+  }
+
+for (const closeAt of ['shutdown','attachment','stop']) {
+  test('R16 cancelled replacement with known target: '+closeAt, linux, () =>
+    withOwnedRun('r16-cancelled-known', async cwd => {
+      const {run} = await scenario(cwd);
+      completed(await run('resume'), 'S1', 'new');
+      const target = JSON.stringify([cwd,'S2']);
+      const stopped = await run('resume', {failure:'missing-stop-set',stopAt:'setter-held',closeAt,
+        gateReply:closeAt==='stop',expectRecovery:target,text:'R16 withdrawn setter input'});
+      assert.equal(stopped.state.status,'cancelled');
+      const facts = stopped.receipts.filter(event=>event.controllerRecoveryBinding===target);
+      assert.equal(facts.length,1);
+      assert.equal(facts[0].controllerPriorRetired,true);
+      assert.equal(stopped.receipts.some(event=>event.controllerBinding!==undefined),false);
+      const next = await run('resume');
+      const prompt = completed(next,'S2','resume');
+      if(closeAt==='stop') assert.ok(!prompt.text.includes(stopped.input.text));
+      assert.equal(next.rows.filter(row=>row.method==='new').length,0);
+    }));
+}
+for (const closeAt of ['shutdown','attachment','stop']) {
+  test('R16 cancel before any session request remains fresh: '+closeAt, linux, () =>
+    withOwnedRun('r16-cancelled-initialize', async cwd => {
+      const {run} = await scenario(cwd);
+      const stopped = await run('resume',{failure:'initialize-stop',stopAt:'initialize',closeAt});
+      assert.equal(stopped.state.status,'cancelled');
+      assert.deepEqual(methods(stopped.rows),['initialize']);
+      assert.ok(stopped.receipts.every(event=>event.controllerRecoveryBinding===undefined));
+      completed(await run('resume'),'S1','new');
+    }));
+}
+
+for (const method of ['resume','load']) for (const closeAt of ['shutdown','attachment','stop']) {
+  test('R16 interrupted restoration may have acquired known A: '+method+'/'+closeAt, linux, () =>
+    withOwnedRun('r16-cancelled-restore', async cwd => {
+      const {run} = await scenario(cwd);
+      const old = await run(method);
+      completed(old,'S1','new');
+      const stopped = await run(method,{failure:'restore-held',stopAt:'restore-held',closeAt,
+        gateReply:closeAt==='stop',expectUnresolved:true,text:'R16 withdrawn restore input'});
+      assert.equal(stopped.state.status,'cancelled');
+      assert.deepEqual(methods(stopped.rows),['initialize',method,'restore-held']);
+      assert.equal(stopped.receipts.filter(e=>e.controllerRestoreUnresolvedFrom===old.persisted.attempts.at(-1).attemptId).length,1);
+      const resumed = await run(method);
+      const prompt = completed(resumed,'S1',method);
+      if(closeAt==='stop') assert.ok(!prompt.text.includes(stopped.input.text));
+      assert.equal(resumed.rows.some(row=>row.method==='new'),false);
+    }));
+}
+for (const closeAt of ['shutdown','attachment','stop']) {
+  test('R16 retained B across second cancellation before restoration: '+closeAt, linux, () =>
+    withOwnedRun('r16-cancelled-before-restore', async cwd => {
+      const {run} = await scenario(cwd);
+      completed(await run('resume'),'S1','new');
+      const stopped = await run('resume',{failure:'missing-stop-set',stopAt:'setter-held',closeAt:'shutdown'});
+      assert.equal(stopped.state.status,'cancelled');
+      const held = await run('resume',{failure:'initialize-stop',stopAt:'initialize',closeAt});
+      assert.deepEqual(methods(held.rows),['initialize']);
+      const next = await run('resume');
+      completed(next,'S2','resume');
+    }));
+}
+for (const method of ['resume','load']) {
+  test('R16 correlated busy is not release but missing permits fresh after stopped restore: '+method, linux, () =>
+    withOwnedRun('r16-cancelled-busy-missing', async cwd => {
+      const {run} = await scenario(cwd);
+      completed(await run(method),'S1','new');
+      const stopped = await run(method,{failure:'restore-held',stopAt:'restore-held',closeAt:'shutdown'});
+      assert.equal(stopped.state.status,'cancelled');
+      const busy = await run(method,{failure:'restore-busy'});
+      assert.deepEqual(methods(busy.rows),['initialize',method]);
+      assert.equal(busy.state.waiting?.reason.code,'CONTROLLER_RESTORE_UNCONFIRMED');
+      const fresh = await run(method,{failure:'missing-'});
+      assert.equal(fresh.state.status,'finished');
+      assert.deepEqual(methods(fresh.rows),['initialize',method,'new','allocated','set','prompt','close']);
+      assert.equal(fresh.rows.find(row=>row.method==='prompt').sessionId,'S2');
+    }));
+  test('R16 non-addressed cancellation before restore RPC does not create an unresolved owner: '+method, linux, () =>
+    withOwnedRun('r16-cancelled-before-rpc', async cwd => {
+      const {run} = await scenario(cwd);
+      completed(await run(method),'S1','new');
+      const stopped = await run(method,{failure:'initialize-stop',stopAt:'initialize',closeAt:'shutdown'});
+      assert.deepEqual(methods(stopped.rows),['initialize']);
+      assert.ok(stopped.receipts.every(event=>event.controllerRestoreUnresolvedFrom===undefined));
+      completed(await run(method),'S2','new');
+    }));
 }

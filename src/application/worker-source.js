@@ -11,7 +11,7 @@ export function workerSourceIdentities(state, refs, throughRevision=state.events
   const wanted=new Set(refs);
   /** @type {Map<string,string>} */ const records=new Map();
   if (!wanted.size) return records;
-  const events=throughRevision === state.events.length ? state.events : state.events.slice(0,throughRevision);
+  const eventCount=Math.min(throughRevision,state.events.length);
   /** @param {string} ref @param {string} identity */
   function add(ref,identity) {
     if (!wanted.has(ref)) return;
@@ -25,10 +25,14 @@ export function workerSourceIdentities(state, refs, throughRevision=state.events
   }
   turnRecords(state.request,0);
   const observedOwners=new Map();
-  for(const event of events) if(event.kind==='attempt.outcome'||event.kind==='findings.published')
-    for(const item of event.observations??[]) if(wanted.has(item.ref)) observedOwners.set(item.ref,observationOwner(event));
+  for(let index=0;index<eventCount;index++){
+    const event=state.events[index];
+    if(event.kind==='attempt.outcome'||event.kind==='findings.published')
+      for(const item of event.observations??[]) if(wanted.has(item.ref)) observedOwners.set(item.ref,observationOwner(event));
+  }
   const owners=new Map();
-  for(const [index,event] of events.entries()) {
+  for(let index=0;index<eventCount;index++) {
+    const event=state.events[index];
     const revision=index+1;
     let offset=0;
     if(event.kind==='findings.published') {

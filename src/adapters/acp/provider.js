@@ -111,7 +111,23 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           call.completed = true;
           ready.resolve(result);
         }, binding => { call.controllerBinding = binding; }));
-      void call.finished.then(ready.resolve, ready.reject);
+      // A final pre-prompt restriction is a correlated setup fact, not a
+      // reusable close receipt. Deliver it before returning local ownership:
+      // a wrapper may settle invoke() after close() settles.
+      void call.finished.then(result => {
+        if (signal.aborted && result.dispatchCertainty === 'not_sent' &&
+            (result.controllerRecoveryBinding !== undefined || result.controllerRestoreUnresolved)) {
+          try {
+            invocation.reportControllerSetupReceipt?.({
+              outcome: result.outcome, dispatchCertainty: result.dispatchCertainty,
+              controllerRecoveryBinding: result.controllerRecoveryBinding,
+              controllerRestoreResolved: result.controllerRestoreResolved,
+              controllerRestoreUnresolved: result.controllerRestoreUnresolved,
+            });
+          } catch { /* Ordinary result remains available to invoke(). */ }
+        }
+        ready.resolve(result);
+      }, ready.reject);
       state.call = call;
       return call.result;
     },
@@ -146,6 +162,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const restoreRequired = Boolean(previousBinding && invocation.controllerRestoreRequired);
     let sessionRequestStarted = false;
     let newMayHaveReachedPeer = false;
+    let restoreMayHaveReachedPeer = false;
     /** @type {number | undefined} */
     let newRejection;
     let priorRestoreResolved = false;
@@ -166,6 +183,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       const result = resultFor(invocation, reason, reason === 'CANCELLED' ? 'cancelled' : 'failed');
       if (restoreRequired && !sessionRequestStarted && (reason === 'CANCELLED' || reason === 'DEADLINE_EXCEEDED')) {
         result.outcome.diagnostics.push({code:'CONTROLLER_RESTORE_UNCONFIRMED', ref:undefined});
+        if (previousSession) result.controllerRestoreUnresolved = true;
       }
       return result;
     }
@@ -370,9 +388,12 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const updates = new Set();
     /** @type {Map<string, ToolCallUpdate>} */
     const tools = new Map();
-    /** @type {Set<string>} */
-    const activeCompactions = new Set();
+    // Both live IDs and tombstones share the invocation's identity budget.
+    // A summary chunk changes lifecycle only when its ID is first seen.
+    /** @type {Map<string, boolean>} true only for known in-progress IDs */
+    const compactions = new Map();
     let compactionIdentityBytes = 0;
+    let forgottenCompactionIds = false;
     let compactionBytes = 0;
     let omittedCompactionUpdates = 0;
     let incompleteCompactionTracking = false;
@@ -392,24 +413,45 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           item.kind === 'host_transport' || item.kind === 'agent_exit' ? 'host_observed' : 'provider_reported' });
       return ref;
     }
+    /** @param {string} id @param {number} bytes @param {boolean} inProgress */
+    function rememberCompaction(id, bytes, inProgress) {
+      if (!compactions.has(id)) {
+        const fits = () => compactions.size < 32 && compactionIdentityBytes + bytes <= 4096;
+        if (!fits()) {
+          incompleteCompactionTracking = true;
+          forgottenCompactionIds = true;
+          // Prefer definite live IDs. Once any identity is forgotten an
+          // unrecognized chunk alone is no proof of a new compaction.
+          if (inProgress) {
+            for (const [other, live] of compactions) {
+              if (live) continue;
+              compactions.delete(other);
+              compactionIdentityBytes -= Buffer.byteLength(other);
+              if (fits()) break;
+            }
+          }
+          if (!fits()) return;
+        }
+        compactionIdentityBytes += bytes;
+      }
+      compactions.set(id,inProgress);
+    }
     /** @param {Extract<SessionUpdate,{sessionUpdate:'compaction_update'|'compaction_summary_chunk'}>} update */
     function receiveCompaction(update) {
       const {compactionId} = update;
       const idBytes = Buffer.byteLength(compactionId);
       if (idBytes === 0 || idBytes > 256) {
         omittedCompactionUpdates++;
+        incompleteCompactionTracking = true;
         return;
       }
-      const first = !activeCompactions.has(compactionId);
-      if (update.sessionUpdate === 'compaction_update' && ['completed','failed','cancelled'].includes(update.status)) {
-        if (activeCompactions.delete(compactionId)) compactionIdentityBytes -= idBytes;
-      } else if (update.sessionUpdate === 'compaction_update' && update.status !== 'in_progress') {
-        if (activeCompactions.delete(compactionId)) compactionIdentityBytes -= idBytes;
-        incompleteCompactionTracking = true;
-      } else if (first && activeCompactions.size < 32 && compactionIdentityBytes + idBytes <= 4096) {
-        activeCompactions.add(compactionId);
-        compactionIdentityBytes += idBytes;
-      } else if (first) incompleteCompactionTracking = true;
+      if (update.sessionUpdate === 'compaction_update') {
+        const live = update.status === 'in_progress';
+        if (!live && !['completed','failed','cancelled'].includes(update.status)) incompleteCompactionTracking = true;
+        rememberCompaction(compactionId,idBytes,live);
+      } else if (!forgottenCompactionIds && !compactions.has(compactionId)) {
+        rememberCompaction(compactionId,idBytes,true);
+      }
       // Journal the native patches in arrival order, with no second assembled
       // summary. Absence means no patch; null and an empty summary are clears.
       const {sessionUpdate, ...patch} = update;
@@ -425,13 +467,14 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         completeness:'complete',value});
     }
     function finishCompactions() {
-      if (activeCompactions.size || omittedCompactionUpdates || incompleteCompactionTracking) {
+      const interrupted = [...compactions].filter(([,live]) => live).map(([id]) => id);
+      if (interrupted.length || omittedCompactionUpdates || incompleteCompactionTracking) {
         publish({ref:'acp-compaction-coverage',sourceId:invocation.attemptId,kind:'host_transport',
           completeness:'complete',value:{kind:'native_compaction_coverage',
-            interrupted:[...activeCompactions],omittedUpdates:omittedCompactionUpdates,
+            interrupted,omittedUpdates:omittedCompactionUpdates,
             interruptionCoverage:incompleteCompactionTracking ? 'unknown' : 'tracked'}});
-        activeCompactions.clear();
       }
+      compactions.clear();
     }
     let captureCoverageReported = false;
     function reportCaptureCoverage() {
@@ -785,6 +828,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
               // queued. A failed write after handoff can have sent a prefix.
               checkSetup();
               sessionRequestStarted = newMayHaveReachedPeer = true;
+            } else if ('method' in message && 'id' in message &&
+                (message.method === a.session.resume || message.method === a.session.load)) {
+              checkSetup();
+              restoreMayHaveReachedPeer = true;
             }
             await writer.write(message);
           }
@@ -922,7 +969,11 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         if (!interruption && (cause === 'restore_method_unavailable' || cause === 'restore_scope_unavailable')) {
           result.controllerRecoveryUnavailable = cause;
         }
-        if (interruption) result.outcome.diagnostics.push({code:'CONTROLLER_RESTORE_UNCONFIRMED', ref});
+        if (interruption) {
+          result.outcome.diagnostics.push({code:'CONTROLLER_RESTORE_UNCONFIRMED', ref});
+          if (restoreMayHaveReachedPeer && (method === 'resume' || method === 'load'))
+            result.controllerRestoreUnresolved = true;
+        }
         else result.outcome.diagnostics[0].ref = ref;
         return result;
       }
@@ -1044,6 +1095,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             checkSetup();
             try {
               sessionRequestStarted = true;
+              restoreMayHaveReachedPeer = !outgoing;
               const restored = /** @type {(Omit<NewSessionResponse, 'sessionId'> & {sessionId?:string}) | undefined} */ (
                 /** @type {unknown} */ (await agent.request(a.session[method], {...sessionInput(),sessionId:restore}, setup)));
               if (!restored || typeof restored !== 'object' || Array.isArray(restored) ||

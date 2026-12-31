@@ -117,13 +117,17 @@ function boundHistoryPage(item, maxBytes) {
  */
 function projectResultAttribution(bounded,resultAttribution,maxBytes){
   const full={...bounded,resultAttribution};
-  if(jsonBytes(full)<=maxBytes)return full;
   const {reports,...identity}=resultAttribution;
+  const truncated=(resultAttribution.reportsTotal??reports.length)>reports.length;
+  // A scoped Worker projection can already have discarded a provably
+  // impossible report prefix. Preserve the same partial-attribution marker
+  // and count that full-history packing would have emitted.
+  if(!truncated&&jsonBytes(full)<=maxBytes)return full;
   const omittedMetadataFields=[...new Set([...(bounded.omittedMetadataFields??[]),'resultAttribution.reports'])];
   /** @param {number} count */
   const partial=count=>({...bounded,omittedMetadataFields,
     resultAttribution:{...identity,reports:count?reports.slice(-count):[],reportsTotal:resultAttribution.reportsTotal??reports.length}});
-  let low=0,high=reports.length-1;
+  let low=0,high=truncated?reports.length:reports.length-1;
   /** @type {ContextItem | undefined} */
   let selected;
   while(low<=high){

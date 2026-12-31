@@ -64,6 +64,8 @@ jobs:
         run: |
           grep -RnE 'setTimeout|AbortSignal\.timeout|setInterval|requestTimeout|headersTimeout|schedule\(' src
           nix develop --no-update-lock-file --command node --expose-gc scripts/c20-scale-probe.mjs
+      - name: C36-R16 scoped handoff work at fixed output bounds (synthetic)
+        run: nix develop --no-update-lock-file --command node --test tests/integration/c36r16-handoff-resources.test.js
       - name: Verify committed lock files unchanged
         if: always()
         run: git diff --exit-code -- flake.lock package-lock.json

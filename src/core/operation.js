@@ -372,7 +372,7 @@ export function controllerConfirmation(event) {
 /** @typedef {{confirmation: {attemptId:string,binding?:string}, route: DispatchRoute,
  * contradicted: boolean, recoveryOnly?: true, retrospectiveUnknown?: true}} ControllerRelease */
 /** @typedef {{route?: DispatchRoute, settled: boolean, executed: boolean, blocked: boolean,
- * inheritedBlocked: boolean, inherited?: ControllerRelease, inheritedEligible: boolean,
+ * inheritedBlocked: boolean, scopeInvalidated?: boolean, inheritedScopeInvalidated?: boolean, inherited?: ControllerRelease, inheritedEligible: boolean,
  * release?: ControllerRelease, recovery?: ControllerRelease, forwarded: boolean, restoreRequired: boolean,
  * restoreResolved: boolean, restoreUnresolved: boolean, restoreBlocked: boolean,
  * addressedStop?: boolean, setupReceipt?: ControllerReceipt}} ControllerDispatch */
@@ -393,7 +393,7 @@ function compatibleControllerRoute(saved, route, crossProfile = false) {
  * The recorded-retirement projection is for validating historical links only;
  * it must not participate in live admission or retrospective ownership.
  * @typedef {(event:ControllerReceipt, pointer?:Outcome['outputRefs'][number], body?:Observation, projection?:'recorded_retirement')=>
- *   'retired'|'ambiguous_setup'|'ambiguous_replacement'|'disputed_setup'|'process_finality'|'diagnostic_stderr'|undefined} LegacyControllerEvidenceReader
+ *   'retired'|'ambiguous_setup'|'ambiguous_replacement'|'disputed_setup'|'process_finality'|'diagnostic_stderr'|'diagnostic_setup'|undefined} LegacyControllerEvidenceReader
  */
 
 /** @param {Omit<ControllerReceipt, 'eventId'|'receivedAt'|'operationId'>} event */
@@ -447,6 +447,21 @@ function repeatsControllerSetup(initial, event, readEvidence) {
         (pointer.providerRef !== undefined && pointer.providerRef !== body.providerRef) ||
         pointer.kind !== (body.provenance.exit?.kind === 'agent_exit' ? 'agent_exit' : 'output')) return false;
     const classification = readEvidence?.(event, pointer, body);
+    // A final interrupted-restore receipt may be handed off before the
+    // ordinary invocation reply joins its already captured bodies. An exact
+    // current-attempt host diagnostic may complete that negative-only receipt;
+    // it cannot supply a release or excuse an unrelated output.
+    if (!stderr && initial.controllerRestoreUnresolvedFrom !== undefined &&
+        initial.outcome.diagnostics.some(diagnostic => diagnostic.code === 'CONTROLLER_RESTORE_UNCONFIRMED') &&
+        (classification === 'diagnostic_setup' ||
+          !readEvidence && initial.outcome.diagnostics.some(diagnostic =>
+            diagnostic.code === 'CONTROLLER_RESTORE_UNCONFIRMED' && diagnostic.ref === pointer.ref) &&
+            !body.provenance.exit && !body.summary && !body.native && !body.artifact && !body.captureState &&
+            !body.reportedContext && body.completeness === 'complete' && pointer.kind === 'output') &&
+        body.source === 'host_observed' && body.provenance.kind === 'host_transport') {
+      bodies.delete(pointer.ref);
+      continue;
+    }
     if (!stderr && classification === 'diagnostic_stderr' && body.source === 'provider_reported' &&
         body.provenance.kind === 'provider_report' && body.providerRef &&
         ![...originals.values()].some(item => item.body.providerRef === body.providerRef || item.body.ref === body.providerRef) &&
@@ -540,9 +555,10 @@ export function controllerOwnership(legacyEvidence) {
   /** @param {ControllerRoute|undefined} route @param {boolean} [crossProfile] */
   function candidate(route, crossProfile = false) {
     if (!latest?.settled || !compatibleControllerRoute(latest.route, route, crossProfile)) return;
-    if (latest.recovery) return latest.blocked ? undefined : latest.recovery;
+    if (latest.recovery) return latest.scopeInvalidated ? undefined : latest.recovery;
     if (latest.forwarded) {
-      if (!latest.inheritedBlocked && compatibleControllerRoute(latest.inherited?.route, route, crossProfile)) return latest.inherited;
+      if (!(latest.restoreRequired ? latest.inheritedScopeInvalidated : latest.inheritedBlocked) &&
+          compatibleControllerRoute(latest.inherited?.route, route, crossProfile)) return latest.inherited;
     } else if (!latest.blocked) return latest.release;
   }
 
@@ -583,6 +599,10 @@ export function controllerOwnership(legacyEvidence) {
       const interrupts = route => event.kind === 'operation.cancelled' ? !event.preserveControllerSession :
         Boolean(event.trusted && (event.trusted.configurationRef !== route?.configurationRef ||
           event.trusted.authorityRef !== route?.authorityRef));
+      if (event.kind !== 'operation.cancelled') {
+        latest.scopeInvalidated ||= interrupts(latest.route);
+        latest.inheritedScopeInvalidated ||= interrupts(latest.inherited?.route);
+      }
       latest.blocked ||= interrupts(latest.route);
       latest.inheritedBlocked ||= interrupts(latest.inherited?.route);
       return;
@@ -733,14 +753,14 @@ export function controllerOwnership(legacyEvidence) {
     /** @param {string} attemptId @param {string} source @param {boolean} requiresPriorRestriction */
     verifiesRestoreEvidence(attemptId, source, requiresPriorRestriction) {
       const entry = dispatches.get(attemptId);
-      return Boolean(entry && entry === latest && !entry.blocked && !entry.inheritedBlocked && !entry.release &&
+      return Boolean(entry && entry === latest && !entry.scopeInvalidated && !entry.inheritedScopeInvalidated && !entry.release &&
         entry.inheritedEligible && !entry.executed && entry.inherited?.confirmation.attemptId === source &&
         (!requiresPriorRestriction || entry.restoreRequired));
     },
     /** @param {string} attemptId @param {string|undefined} binding @param {boolean} retiredPrior */
     verifiesSetupEvidence(attemptId, binding, retiredPrior) {
       const entry = dispatches.get(attemptId);
-      return Boolean(entry?.route && entry === latest && !entry.blocked && !entry.inheritedBlocked &&
+      return Boolean(entry?.route && entry === latest && !entry.scopeInvalidated && !entry.inheritedScopeInvalidated &&
         !entry.release && !entry.recovery && !entry.executed && !entry.restoreResolved && !entry.restoreUnresolved &&
         (!entry.restoreRequired || retiredPrior) &&
         (binding === undefined || binding !== entry.inherited?.confirmation.binding));
@@ -808,9 +828,9 @@ export function validControllerNonTransfer(attempt, event, generation, preserveA
 
 /**
  * @param {Attempt} attempt @param {Omit<ControllerReceipt,'eventId'|'operationId'|'receivedAt'>} event @param {number} generation
- * @param {ReturnType<typeof controllerOwnership>} ownership @param {boolean} addressedStop
+ * @param {ReturnType<typeof controllerOwnership>} ownership @param {boolean} cancelled
  */
-export function validControllerRestoreEvidence(attempt, event, generation, ownership, addressedStop) {
+export function validControllerRestoreEvidence(attempt, event, generation, ownership, cancelled) {
   const unresolved = event.controllerRestoreUnresolvedFrom;
   const resolved = event.controllerRestoreResolvedFrom;
   const source = unresolved ?? resolved;
@@ -825,11 +845,12 @@ export function validControllerRestoreEvidence(attempt, event, generation, owner
   return !(unresolved !== undefined && resolved !== undefined) &&
     attempt.actionId === attempt.attemptId && attempt.route !== undefined && attempt.generation === generation &&
     (event.late ? attempt.status === 'terminal' : attempt.status === 'dispatched') &&
-    (attempt.cancellation ? addressedStop && ['user', 'client'].includes(attempt.cancellation) :
+    (attempt.cancellation ? cancelled :
       (event.late || event.controllerStop)) &&
     !event.statusLookup && event.controllerUntransferredFrom === undefined &&
     (unresolved ? isPrePromptFailure(event) : isControllerSetupFailure(event, true)) &&
-    !event.outcome.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED') &&
+    (!event.outcome.diagnostics.some(item => item.code === 'CONTROLLER_RESTORE_UNCONFIRMED') ||
+      unresolved !== undefined && confirmsControllerRestoreRefusal(event)) &&
     (source === undefined || ownership.verifiesRestoreEvidence(attempt.attemptId, source,
       resolved !== undefined && !retired && !setupEvidence)) &&
     (!setupEvidence || ownership.verifiesSetupEvidence(attempt.attemptId, recovery === false ? undefined : recovery, resolved !== undefined));
@@ -839,8 +860,7 @@ export function validControllerRestoreEvidence(attempt, event, generation, owner
  * @param {LegacyControllerEvidenceReader} [legacyEvidence] */
 export function admitsControllerRestoreEvidence(state, event, legacyEvidence) {
   const attempt = state.attempts.find(item => item.attemptId === event.outcome.attemptId);
-  return Boolean(attempt && (state.status === 'active' || state.status === 'waiting' || state.status === 'cancelled' &&
-    state.events.findLast(item => item.kind === 'operation.cancelled')?.preserveControllerSession) &&
+  return Boolean(attempt && (state.status === 'active' || state.status === 'waiting' || state.status === 'cancelled') &&
     validControllerRestoreEvidence(attempt, event, state.generation, replayControllerOwnership(state.events, state.attempts, legacyEvidence),
       state.status === 'cancelled'));
 }

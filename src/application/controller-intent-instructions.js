@@ -15,7 +15,7 @@ Model-owned top-level fields (omit optional absent fields; never send null):
   nextController?: {reasoningLevel?:string,continue?:true,
     contextRequest?:{refs?:(string|{revision:number,index:number}|{ref:string|{revision:number,index:number},offset:number})[],
       cursor?:0|{revision:number,index:number,queryKey?:string,viewKey?:string},workCursor?:0|{revision:number,index:number},
-      catalog?:{categories?:string[],ids?:{kind:"profile"|"role"|"skill"|"tool",id:string}[],detail?:"summary"|"full",limit?:number,cursor?:{index:number,key:string}},
+      catalog?:{categories?:string[],ids?:{kind:"profile"|"role"|"skill"|"tool",id:string}[],detail?:"summary"|"full"|"pairs",limit?:number,cursor?:{index:number,key:string}},
       query?:{nativeToolCallId?:string,relatedTo?:string|{revision:number,index:number},nativeKind?:string,eventKind?:string,titleContains?:string,contentKinds?:string[],status?:string,completeness?:string,source?:string,attemptId?:string,recordKind?:string,direction?:"newest"|"oldest",limit?:number,previewBytes?:number}}},
   finalAssessment?: Assessment, findings?: Finding[].
 Action: {actionId:string,kind:"delegate",profileId:string,objective:string,expectedResult:string,
