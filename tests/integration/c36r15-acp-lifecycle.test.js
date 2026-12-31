@@ -32,7 +32,7 @@ async function scenario(cwd) {
   let turn = 0;
   return {
     read,
-    async run(capability, {failure = '', stopAt, timeout, text, originalRef, alterReceipt, extraReport = false, independent = false, providerCwd, closeAt = 'stop', gateReply = false, expectRecovery = false, expectUnresolved = false, expectDelivery = false} = {}) {
+    async run(capability, {forcePreflight = false, failure = '', stopAt, timeout, text, originalRef, alterReceipt, interruptOn, gateFinalProcess = false, afterGrace = false, extraReport = false, independent = false, providerCwd, closeAt = 'stop', gateReply = false, expectRecovery = false, expectUnresolved = false, expectDelivery = false} = {}) {
       turn++;
       const offset = (await read()).length;
       const readTurn = async () => (await read()).slice(offset);
@@ -47,11 +47,18 @@ async function scenario(cwd) {
       }});
       const gate = Promise.withResolvers();
       const replyReady = Promise.withResolvers();
-      const executor = providerCwd || gateReply ? {...provider, async invoke(handle, invocation, ...args) {
-        const delegated = {...invocation,...(providerCwd && {workspaceContext:{cwd:providerCwd}})};
+      const closeGate=Promise.withResolvers(), reachedClose=Promise.withResolvers(), aborted=Promise.withResolvers();
+      const executor = providerCwd || gateReply || interruptOn || stopAt==='post-result-close' ? {...provider,
+        async close(handle) {
+          const result=await provider.close(handle);
+          if(stopAt==='post-result-close' || afterGrace) { reachedClose.resolve(); await closeGate.promise; }
+          return result;
+        }, async invoke(handle, invocation, ...args) {
+        const delegated = {...invocation,...(forcePreflight && {requiredCapabilities:['unsupported-test-capability']}),...(providerCwd && {workspaceContext:{cwd:providerCwd}})};
+        if(stopAt==='post-result-close') invocation.signal.addEventListener('abort',()=>aborted.resolve(),{once:true});
         if (gateReply) {
           const report = delegated.reportControllerSetupReceipt;
-          const extra = extraReport && args[0]({ref:'extra-provider-report',kind:'provider_report',sourceId:invocation.attemptId,
+          const extra = extraReport && args[0]({ref:'extra-provider-report',kind:extraReport==='model'?'model':'provider_report',sourceId:invocation.attemptId,
             completeness:'complete',value:{text:'A genuine provider report that is not a scoped setup diagnostic'}});
           delegated.reportControllerSetupReceipt = receipt => {
             // A correlated callback is not a grant to report another attempt.
@@ -62,7 +69,17 @@ async function scenario(cwd) {
             report?.(scoped); // replay of the exact negative fact
           };
         }
+        const nativeCleanup = Promise.withResolvers();
+        const observe = args[0];
+        args[0] = item => {
+          const ref = observe(item);
+          if (interruptOn === item.ref) setImmediate(expireAfterReply);
+          if (interruptOn==='sync:'+item.ref) expireAfterReply();
+          if (item.ref === 'acp-process') nativeCleanup.resolve();
+          return ref;
+        };
         const result = await provider.invoke(handle, delegated, ...args);
+        if (gateFinalProcess) await nativeCleanup.promise;
         if (gateReply) { replyReady.resolve(result); await gate.promise; }
         return result;
       }} : provider;
@@ -74,6 +91,7 @@ async function scenario(cwd) {
       const gatedDeadline = closeAt === 'deadline' && {
         invocationTimeoutMs:gateBudget,
         schedule(ms, expire) {
+          if(afterGrace && ms===2000) { const task=setImmediate(expire); return ()=>clearImmediate(task); }
           if (ms !== gateBudget) {
             const timer = setTimeout(expire,ms);
             return () => clearTimeout(timer);
@@ -108,7 +126,8 @@ async function scenario(cwd) {
           assert.equal(id, operationId);
         }
         if (stopAt) {
-          if (stopAt === 'adapter-reply') await replyReady.promise;
+          if(stopAt==='post-result-close') await reachedClose.promise;
+          else if (stopAt === 'adapter-reply') await replyReady.promise;
           else {
             const deadline = performance.now() + 4000;
             while (!(await readTurn()).some(row => row.method === stopAt) ||
@@ -117,7 +136,10 @@ async function scenario(cwd) {
               await delay(10);
             }
           }
-          if (closeAt === 'shutdown') await api.close();
+          if(stopAt==='post-result-close') {
+            const stopped=closeAt==='shutdown'?api.close():api.closeOwnedOperation(id,()=>true);
+            await aborted.promise; closeGate.resolve(); await stopped;
+          } else if (closeAt === 'shutdown') await api.close();
           else if (closeAt === 'attachment') await api.closeOwnedOperation(id, () => true);
           else if (closeAt === 'deadline') {
             assert.equal(stopAt,'adapter-reply');
@@ -126,21 +148,29 @@ async function scenario(cwd) {
           } else await api.cancel(id);
         }
         state = await op.completion;
+        if(afterGrace){
+          assert.equal(state.events.findLast(e=>e.kind==='attempt.outcome')?.controllerCompletedReplacementFrom,undefined);
+          await reachedClose.promise; closeGate.resolve();
+          const until=performance.now()+4000;
+          while(!(await api.inspect(id)).events.some(e=>e.controllerCompletedReplacementFrom)){
+            assert.ok(performance.now()<until,'late close receipt was not acknowledged'); await delay(5);
+          }
+        }
         if (gateReply) {
           const attested = await replyReady.promise;
-          if (expectDelivery) {
+          if (gateFinalProcess) { assert.equal(attested.dispatchCertainty,'sent'); } else if (expectDelivery) {
             assert.equal(attested.dispatchCertainty,'not_sent');
           } else if (expectUnresolved) assert.equal(attested.controllerRestoreUnresolved,true);
           else assert.equal(attested.controllerRecoveryBinding, expectRecovery);
           // Both handle close and the operation completion have preceded
           // this final invoke return. The correlated setup fact must already
           // be durable; deferring it to this receipt is not sufficient.
-          if (!expectDelivery) assert.ok(state.events.some(event => expectUnresolved ? event.controllerRestoreUnresolvedFrom !== undefined : event.controllerRecoveryBinding === expectRecovery));
+          if (!expectDelivery && !gateFinalProcess) assert.ok(state.events.some(event => expectUnresolved ? event.controllerRestoreUnresolvedFrom !== undefined : event.controllerRecoveryBinding === expectRecovery));
           gate.resolve();
         }
         assert.equal(state.operationId, id);
       } finally {
-        gate.resolve();
+        gate.resolve(); closeGate.resolve();
         if (stopAt === 'setter-held') spawn.unsubscribe(watch);
         try { await api.close(); } finally { await store.close(); }
       }
@@ -932,3 +962,200 @@ for (const variant of ['missing-ref','undefined-ref','foreign-alias','provider-o
     assert.deepEqual(primary.outcome.diagnostics.map(item=>item.code),['DEADLINE_EXCEEDED']);
   }));
 }
+
+// A final adapter result and the Application's local deadline are independent
+// facts. Drive the real stdio setup, then reopen the Store and inspect the next
+// actual native prompt, not just the preceding in-memory receipt.
+for (const [i,[trigger,prior,expected,phase]] of [
+  ['initialize-auth',0,'fresh','acp-error'],
+  ['new-auth',0,'fresh','acp-error'],
+  ['allow-close-deny-set',0,'fresh','acp-error'],
+  ['allow-close-deny-set',1,'fresh','acp-error'],
+  ['allow-close-deny-set',2,'fresh','acp-error'],
+  ['missing-new-auth',2,'fresh','acp-error'],
+  ['missing-allow-close-deny-set',2,'fresh','acp-error'],
+  ['restore-auth-stderr',1,'fresh','continuity'],
+  ['restore-auth-stderr',2,'S1','continuity'],
+  ['ambiguous-busy',1,'S1','continuity'],
+  ['ambiguous-oversized',1,'S1','acp-receive-limit'],
+].entries()) for (const timing of ['after-result','during-cleanup']) {
+  const method = ['resume','load'][(i + Number(timing==='during-cleanup')) % 2];
+  test('R19 actual native non-send survives ' + [method,timing,trigger,prior].join('/'),linux,()=>
+    withOwnedRun('r19-setup-receipt',async cwd=>{
+      const {run}=await scenario(cwd);
+      if (prior) await run(method);
+      if (prior===2) await run(method,{failure:'restore-busy'});
+      const closeAt = timing==='during-cleanup'?'deadline':['shutdown','attachment','deadline'][i%3];
+      const failed=await run(method,{failure:trigger,closeAt,...(timing==='after-result'?
+        {gateReply:true,expectDelivery:true,stopAt:'adapter-reply'}:
+        {interruptOn:phase==='continuity'?'acp-controller-continuity-'+method:phase})});
+      const [primary]=failed.receipts;
+      assert.deepEqual([primary.dispatchCertainty,primary.outcome.effect],['not_sent','none']);
+      assert.deepEqual(primary.outcome.diagnostics.map(item=>item.code),[closeAt==='deadline'?'DEADLINE_EXCEEDED':'CANCELLED',
+        trigger==='ambiguous-oversized'?'RESOURCE_LIMIT':trigger.startsWith('ambiguous-')?'CONTROLLER_RESTORE_UNCONFIRMED':'PERMISSION_DENIED']);
+      const route=controllerContinuation(failed.persisted.events,failed.persisted.attempts,failed.persisted.attempts.at(-1).route,legacyAcpControllerEvidence);
+      if(expected==='fresh') assert.equal(route,undefined);
+      else {
+        assert.equal(route?.restoreRequired,true);
+        assert.equal(JSON.parse(route.binding)[1],'S1');
+      }
+      const next=await run(method);
+      assert.equal(next.state.status,'finished');
+      const sent=next.rows.find(row=>row.method==='prompt');
+      assert.equal(sent.text.split(failed.input.text).length-1,1);
+      assert.equal(sent.text.split(next.input.text).length-1,1);
+      assert.equal(next.rows.some(row=>row.method==='new'),expected==='fresh');
+    }));
+}
+
+for (const [method,closeAt] of [['resume','deadline'],['load','attachment'],['resume','shutdown']]) {
+  test('R19 completed and positively closed replacement is settled, not reusable: '+method+'/'+closeAt,linux,()=>
+    withOwnedRun('r19-completed-disposition',async cwd=>{
+      const {run}=await scenario(cwd);
+      await run(method);
+      await run(method,{failure:'restore-busy'});
+      const settled=await run(method,{failure:'missing-',closeAt,gateReply:true,stopAt:'adapter-reply',gateFinalProcess:true});
+      const turn=settled.rows.find(r=>r.method==='prompt');
+      assert.equal(turn.sessionId,'S2');
+      assert.equal(turn.text.split(settled.input.text).length-1,1);
+      assert.equal(settled.rows.filter(r=>r.method==='close'&&r.sessionId==='S2').length,1);
+      const next=await run(method);
+      const prompt=completed(next,'S3','new');
+      assert.equal(prompt.text.includes(settled.input.text),false);
+    }));
+}
+
+for (const forcePreflight of [true,false]) {
+  test('R19 first failure before session request preserves delivery: '+(forcePreflight?'local unsupported capability':'peer version'), linux, ()=>
+    withOwnedRun('r19-initial-unsupported', async cwd=>{
+      const {run}=await scenario(cwd);
+      const rejected=await run('resume',{failure:'initialize-unsupported',forcePreflight,
+        closeAt:'deadline',gateReply:true,expectDelivery:true,stopAt:'adapter-reply'});
+      assert.deepEqual(methods(rejected.rows),forcePreflight?[]:['initialize']);
+      const [primary]=rejected.receipts;
+      assert.deepEqual(primary.outcome.diagnostics.map(item=>item.code),
+        ['DEADLINE_EXCEEDED',forcePreflight?'CAPABILITY_UNAVAILABLE':'PROTOCOL_ERROR']);
+      assert.equal(primary.dispatchCertainty,'not_sent');
+      const damaged=structuredClone(rejected.persisted);
+      const event=damaged.events.find(row=>row.eventId===primary.eventId);
+      event.outcome.diagnostics[1].ref='missing-native-diagnostic';
+      event.observations.find(row=>row.providerRef==='acp-initial-setup').value.diagnosticRef='missing-native-diagnostic';
+      assert.equal(decodeSnapshot(JSON.stringify(damaged),legacyAcpControllerEvidence).kind,'corrupt');
+      const next=await run('resume');
+      assert.equal(completed(next,'S1','new').text.split(rejected.input.text).length-1,1);
+    }));
+}
+
+for (const method of ['resume','load']) {
+  test('R19 actual native completed replacement survives synchronous process observer: '+method,linux,()=>
+    withOwnedRun('r19-sealed-completion',async cwd=>{
+      const {run}=await scenario(cwd);
+      await run(method);
+      await run(method,{failure:'restore-busy'});
+      const ended=await run(method,{failure:'missing-',closeAt:'deadline',gateReply:true,gateFinalProcess:true,interruptOn:'sync:acp-process'});
+      const [local]=ended.receipts;
+      assert.equal(local.dispatchCertainty,'sent');
+      assert.ok(local.controllerCompletedReplacementFrom);
+      assert.equal(local.controllerBinding,undefined);
+      assert.equal(completed(await run(method),'S3','new').text.includes(ended.input.text),false);
+    }));
+}
+
+test('R19 reads the R18 delivery-only shape with an unreferenced complete host note',linux,()=>withOwnedRun('r19-old-host-note',async cwd=>{
+  const {run}=await scenario(cwd);
+  await run('resume');
+  const end=await run('resume',{failure:'restore-auth',closeAt:'deadline',gateReply:true,expectDelivery:true,stopAt:'adapter-reply'});
+  const old=structuredClone(end.persisted);
+  const event=old.events.find(e=>e.eventId===end.receipts[0].eventId);
+  const body=structuredClone(event.observations.find(b=>b.provenance.kind==='host_transport'));
+  const alias='unreferenced-host-note';
+  Object.assign(body,{ref:providerEvidenceRef(old.operationId,event.outcome.attemptId,alias),providerRef:alias,value:{status:'unchanged'}});
+  event.observations.push(body);
+  const bytes=JSON.stringify(old);
+  assert.equal(decodeSnapshot(bytes,legacyAcpControllerEvidence).kind,'accepted');
+  assert.equal(JSON.stringify(old),bytes);
+  body.source='provider_reported';
+  body.provenance.kind='provider_report';
+  assert.equal(decodeSnapshot(JSON.stringify(old),legacyAcpControllerEvidence).kind,'corrupt');
+}));
+
+for(const fault of ['swapped-disposition','wrong-diagnostic','missing-phase-pointer','extra-provider-report','extra-model-body']){
+  test('R19 ignores uncorrelated positive setup proofs: '+fault,linux,()=>withOwnedRun('r19-invalid-positive',async cwd=>{
+    const {run}=await scenario(cwd);
+    await run('resume');
+    await run('resume',{failure:'restore-busy'});
+    const failed=await run('resume',{failure:'missing-new-auth',closeAt:'deadline',gateReply:true,expectDelivery:true,stopAt:'adapter-reply',
+      extraReport:fault==='extra-model-body'?'model':fault==='extra-provider-report',
+      alterReceipt(receipt){
+        if(fault==='swapped-disposition') receipt.controllerSetupReleased=true;
+        if(fault==='wrong-diagnostic') receipt.outcome.diagnostics[0].ref=receipt.outcome.outputRefs.at(-1).ref;
+        if(fault==='missing-phase-pointer') receipt.outcome.outputRefs.splice(1,1);
+        return receipt;
+      }});
+    const [primary]=failed.receipts;
+    assert.equal(primary.dispatchCertainty,'unknown');
+    assert.equal(primary.controllerRestoreResolvedFrom,undefined);
+    assert.deepEqual((await run('resume')).rows,[]);
+  }));
+}
+
+for(const [method,closeAt] of [['resume','shutdown'],['load','attachment']]){
+  test('R19 retain actual completed result when interrupted waiting for its close receipt: '+method+'/'+closeAt,linux,()=>withOwnedRun('r19-after-result-close',async cwd=>{
+    const {run}=await scenario(cwd);
+    await run(method); await run(method,{failure:'restore-busy'});
+    const ended=await run(method,{failure:'missing-',closeAt,stopAt:'post-result-close'});
+    const [receipt]=ended.receipts;
+    assert.equal(ended.state.status,'cancelled');
+    assert.equal(receipt.dispatchCertainty,'sent');
+    assert.equal(receipt.outcome.terminal,'completed');
+    assert.ok(receipt.resultRef);
+    assert.ok(receipt.controllerCompletedReplacementFrom);
+    assert.equal(receipt.controllerBinding,undefined);
+    assert.equal(completed(await run(method),'S3','new').text.includes(ended.input.text),false);
+  }));
+}
+
+test('R19 actual close after cleanup grace may settle only its current pending generation',linux,()=>withOwnedRun('r19-late-close',async cwd=>{
+  const {run}=await scenario(cwd);
+  await run('resume'); await run('resume',{failure:'restore-busy'});
+  const ended=await run('resume',{failure:'missing-',closeAt:'deadline',gateReply:true,gateFinalProcess:true,afterGrace:true,stopAt:'adapter-reply'});
+  const [primary]=ended.receipts;
+  assert.equal(primary.dispatchCertainty,'unknown');
+  assert.equal(primary.controllerCompletedReplacementFrom,undefined);
+  const late=ended.receipts.find(e=>e.controllerCompletedReplacementFrom);
+  assert.equal(late?.late,true);
+  assert.equal(late.dispatchCertainty,'sent');
+  assert.equal(late.controllerBinding,undefined);
+  for(const bug of ['prior','phase','source','unbound']){
+    const snapshot=structuredClone(ended.persisted);
+    const original=snapshot.events.find(e=>e.eventId===primary.eventId);
+    const recorded=snapshot.events.find(e=>e.eventId===late.eventId);
+    if(bug==='prior') recorded.controllerCompletedReplacementFrom='unknown-attempt';
+    if(bug==='unbound') recorded.outcome.outputRefs=recorded.outcome.outputRefs.filter(p=>!p.ref.startsWith('host:completed-replacement:'));
+    const pending=original.observations.find(b=>b.ref.startsWith('host:cleanup-pending:'));
+    if(bug==='phase') pending.value.reason='close_failed';
+    if(bug==='source') pending.provenance.sourceId='unrelated';
+    assert.equal(decodeSnapshot(JSON.stringify(snapshot),legacyAcpControllerEvidence).kind,'corrupt',bug);
+  }
+  assert.equal(completed(await run('resume'),'S3','new').text.includes(ended.input.text),false);
+}));
+
+test('R19 interrupted disposition cannot override contradictory stored phase evidence',linux,()=>withOwnedRun('r19-phase-conflict',async cwd=>{
+  const {run}=await scenario(cwd);
+  await run('resume'); await run('resume',{failure:'restore-busy'});
+  const stopped=await run('resume',{failure:'missing-new-auth',closeAt:'deadline',gateReply:true,expectDelivery:true,stopAt:'adapter-reply'});
+  const [primary]=stopped.receipts;
+  assert.ok(primary.controllerPriorRetired);
+  for(const fault of ['different-rejection','false-phase','omitted-phase']){
+    const snapshot=structuredClone(stopped.persisted);
+    const event=snapshot.events.find(e=>e.eventId===primary.eventId);
+    const phase=event.observations.find(b=>b.providerRef==='acp-setup-phase');
+    if(fault==='different-rejection') phase.value.rpcCode=-32603;
+    if(fault==='false-phase') phase.value={phase:'before_acquisition'};
+    if(fault==='omitted-phase') {
+      event.observations=event.observations.filter(b=>b.ref!==phase.ref);
+      event.outcome.outputRefs=event.outcome.outputRefs.filter(p=>p.ref!==phase.ref);
+    }
+    assert.equal(decodeSnapshot(JSON.stringify(snapshot),legacyAcpControllerEvidence).kind,'corrupt',fault);
+  }
+}));

@@ -112,6 +112,38 @@ function repackHistoryNative(item,maxBytes,minimum){
 export const minimumHistoryChunk = (item, maxBytes) => item.native||item.omittedMetadataFields?.some(nativeOmission)
   ? repackHistoryNative(item,maxBytes,true) : boundRequestedByteChunk(item,maxBytes,true);
 
+/** @import {ContextDirectoryItem} from '../core/ports.js' */
+
+/** Preserve every fact of the authorized directory row except its optional
+ * preview and native projection (including labels about that projection).
+ * @param {ContextDirectoryItem} row @returns {ContextDirectoryItem} */
+function primaryDirectoryRow(row) {
+  if (!row.preview && !row.native && !row.omittedMetadataFields?.some(nativeOmission)) return row;
+  const {preview, native, omittedMetadataFields, ...base} = row;
+  const other = omittedMetadataFields?.filter(field => !nativeOmission(field));
+  return other?.length ? {...base, omittedMetadataFields:other} : base;
+}
+
+/** Spend only the surplus after reserving the delivered prefix and cursor.
+ * Keep a native projection and its original attribution/omissions together.
+ * No requery, reconstruction of previews, or access to the source body.
+ * @param {ContextDirectoryItem} row @param {ContextDirectoryItem} base @param {number} limit */
+function enrichDirectoryRow(row, base, limit) {
+  if (jsonBytes(row) <= limit) return row;
+  const {preview, ...noPreview} = row;
+  if (preview && jsonBytes(noPreview) <= limit) return noPreview;
+  let bounded = base;
+  if (row.native || row.omittedMetadataFields?.some(nativeOmission)) {
+    const marker = {...base, omittedMetadataFields:[...(base.omittedMetadataFields ?? []), 'native']};
+    if (jsonBytes(marker) <= limit) bounded = marker;
+  }
+  if (preview) {
+    const extra = {...bounded, preview};
+    if (jsonBytes(extra) <= limit) return extra;
+  }
+  return bounded;
+}
+
 /**
  * Directory pages are structured technical data, never string excerpts.
  * Advance only by the number of rows actually delivered, at either budget.
@@ -123,17 +155,25 @@ function boundHistoryPage(item, maxBytes) {
   // A known error or empty terminal page is technical metadata, not a
   // nonempty page stalled by bytes. Preserve it for the coverage report.
   if (page?.kind !== 'available' || page.items.length === 0) return undefined;
-  {
-    for (let count = page.items.length; count > 0; count--) {
-      const shortened=count<page.items.length;
-      const scanIndex=page.cursor.queryKey?page.items[count-1].scanIndex:page.cursor.index+count;
-      // Never advance a filtered traversal by matched row count.
-      if(shortened&&(scanIndex===undefined||scanIndex<=page.cursor.index))continue;
-      const nextCursor = shortened ? {...page.cursor,index:/** @type {number} */(scanIndex)} : page.nextCursor;
-      const candidate = {...item, value: {...page, items: page.items.slice(0, count), nextCursor,
-        ...(shortened&&page.scanned!==undefined&&{scanned:/** @type {number} */(scanIndex)-page.cursor.index})}};
-      if (jsonBytes(candidate) <= maxBytes) return candidate;
+  const primary = page.items.map(primaryDirectoryRow);
+  for (let count = primary.length; count > 0; count--) {
+    const shortened = count < primary.length;
+    const scanIndex = page.cursor.queryKey ? primary[count-1].scanIndex : page.cursor.index + count;
+    // Never advance a filtered traversal by matched row count.
+    if (shortened && (scanIndex === undefined || scanIndex <= page.cursor.index)) continue;
+    const items = primary.slice(0, count);
+    const candidate = {...item, value:{...page, items, ...(shortened && {
+      nextCursor:{...page.cursor,index:/** @type {number} */(scanIndex)},
+      ...(page.scanned !== undefined && {scanned:/** @type {number} */(scanIndex)-page.cursor.index})})}};
+    let remaining = maxBytes - jsonBytes(candidate);
+    if (remaining < 0) continue;
+    for (let i = 0; i < count && remaining > 0; i++) {
+      if (items[i] === page.items[i]) continue;
+      const before = jsonBytes(items[i]);
+      items[i] = enrichDirectoryRow(page.items[i], items[i], before + remaining);
+      remaining -= jsonBytes(items[i]) - before;
     }
+    return candidate;
   }
   /** @type {ContextItem} */
   const marker = {...item, completeness: 'unavailable', value: {kind:'unavailable', reason:'budget'}};

@@ -23,8 +23,8 @@ import { maxStderrBytes } from './setup-diagnostic.js';
 /** @typedef {{capabilities: (operationId: string) => {requests: string[], notifications: string[]},
  * request: (method: string, params: Record<string, unknown>, scope: ToolScope) => Promise<unknown>,
  * notify: (method: string, params: Record<string, unknown>, scope: ToolScope) => Promise<void>}} ExtensionRelay */
-/** @typedef {{attemptId: string, stop: AbortController, result: Promise<ProviderResult>, finished?: Promise<ProviderResult>, completed?: boolean, cleanup?: Promise<unknown>, reportSetupOnClose?: () => void, controllerBinding?: string}} Call */
-/** @typedef {{profile: Profile, call?: Call, closing?: Promise<void | {controllerBinding:string}>}} Session */
+/** @typedef {{attemptId: string, stop: AbortController, result: Promise<ProviderResult>, finished?: Promise<ProviderResult>, completed?: boolean, cleanup?: Promise<unknown>, reportSetupOnClose?: () => void, controllerBinding?: string, completedReplacement?: {attemptId:string,priorBinding:string,closedBinding:string}}} Call */
+/** @typedef {{profile: Profile, call?: Call, closing?: ReturnType<ProviderPort['close']>}} Session */
 
 const maxOutputBytes = 1024 * 1024;
 
@@ -110,19 +110,24 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         cleanup => { call.cleanup = cleanup; }, result => {
           call.completed = true;
           ready.resolve(result);
-        }, binding => { call.controllerBinding = binding; }));
+        }, (binding,prior) => {
+          call.controllerBinding = binding;
+          if (prior) call.completedReplacement = {attemptId:call.attemptId,priorBinding:prior,closedBinding:binding};
+        }));
       // A final pre-prompt restriction is a correlated setup fact, not a
       // reusable close receipt. Deliver it before returning local ownership:
       // a wrapper may settle invoke() after close() settles.
       void call.finished.then(result => {
         if (result.dispatchCertainty === 'not_sent' &&
-            (result.controllerRecoveryBinding !== undefined || result.controllerRestoreUnresolved || result.controllerSetupDeliveryOnly)) {
+            (result.controllerRecoveryBinding !== undefined || result.controllerRestoreUnresolved || result.controllerSetupDeliveryOnly ||
+             result.controllerSetupReleased || result.controllerRestoreResolved)) {
           const report = () => {
             try {
               invocation.reportControllerSetupReceipt?.({
                 outcome: result.outcome, dispatchCertainty: result.dispatchCertainty,
                 controllerRecoveryBinding: result.controllerRecoveryBinding,
                 controllerRestoreResolved: result.controllerRestoreResolved,
+                controllerSetupReleased: result.controllerSetupReleased,
                 controllerRestoreUnresolved: result.controllerRestoreUnresolved,
                 controllerSetupDeliveryOnly: result.controllerSetupDeliveryOnly,
               });
@@ -156,19 +161,41 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           await call.cleanup;
         }
         sessions.delete(handle);
-        return call?.controllerBinding ? {controllerBinding:call.controllerBinding} : undefined;
+        return call?.controllerBinding ? {controllerBinding:call.controllerBinding,
+          ...(call.completedReplacement && {completedReplacement:call.completedReplacement})} : undefined;
       })();
       return state.closing;
     },
   };
 
-  /** @param {Invocation} invocation @param {AbortSignal} signal @param {Parameters<ProviderPort['invoke']>[2]} observe @param {Parameters<ProviderPort['invoke']>[3]} activity @param {(cleanup: Promise<unknown>) => void} registerCleanup @param {(result: ProviderResult) => void} complete @param {(binding:string) => void} saveBinding
+  /** @param {Invocation} invocation @param {AbortSignal} signal @param {Parameters<ProviderPort['invoke']>[2]} observe @param {Parameters<ProviderPort['invoke']>[3]} activity @param {(cleanup: Promise<unknown>) => void} registerCleanup @param {(result: ProviderResult) => void} complete @param {(binding:string,completedReplacementOf?:string) => void} saveBinding
    * @param {{excludedSession: string, refs: Outcome['outputRefs'], unavailableMethods: ReadonlySet<string>}} [replacement] @returns {Promise<ProviderResult>} */
   async function run(invocation, signal, observe, activity, registerCleanup, complete, saveBinding, replacement) {
     const cwd = resolve(defaultCwd, invocation.workspaceContext?.cwd ?? '.');
     const previousBinding = !replacement && invocation.kind === 'controller' ? invocation.controllerBinding : undefined;
     const previousSession = readBinding(previousBinding, cwd);
     const restoreRequired = Boolean(previousBinding && invocation.controllerRestoreRequired);
+    /** A local refusal before *any* native session request supports delivery
+     * only. It cannot confer ownership, even if a process previously existed.
+     * @param {ProviderResult} result */
+    function initialRefusalReceipt(result) {
+      const diagnostic=result.outcome.diagnostics[0];
+      if (invocation.kind!=='controller' || previousBinding || replacement || result.dispatchCertainty!=='not_sent' ||
+          result.outcome.terminal!=='failed' || !diagnostic || !['CAPABILITY_UNAVAILABLE','PROTOCOL_ERROR','PROVIDER_START_FAILED'].includes(diagnostic.code)) return result;
+      const ref=observe({ref:'acp-initial-setup',sourceId:invocation.attemptId,kind:'host_transport',completeness:'complete',
+        value:{phase:'before_session_request',code:diagnostic.code,diagnosticRef:diagnostic.ref ?? null}});
+      if (ref!==undefined) {
+        const pointers=result.outcome.outputRefs;
+        // A pre-launch setting failure published its own host diagnosis via
+        // observe() but had no exchange-level refs collection yet.
+        if (diagnostic.ref && !pointers.some(item=>item.ref===diagnostic.ref))
+          pointers.push({ref:diagnostic.ref,kind:'output',source:'host_observed',providerRef:undefined});
+        pointers.push({ref,kind:'output',source:'host_observed',providerRef:undefined});
+        diagnostic.ref ??= ref;
+        result.controllerSetupDeliveryOnly=true;
+      }
+      return result;
+    }
     let sessionRequestStarted = false;
     let newMayHaveReachedPeer = false;
     // Only the transport handoff, a conclusive refusal, or a confirmed
@@ -224,7 +251,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     if (clientToolBridge || (mcpEnabled && invocation.externalTools)) supported.add('tools.bridge');
     if (mcpEnabled && invocation.contextAccess) supported.add('context.retrieval');
     if (invocation.permissions) supported.add('permissions.interactive');
-    if (required.some(key => !supported.has(key))) return resultFor(invocation, 'CAPABILITY_UNAVAILABLE');
+    if (required.some(key => !supported.has(key))) return initialRefusalReceipt(resultFor(invocation, 'CAPABILITY_UNAVAILABLE'));
     const { launch, nativeSettings = {} } = configuration;
     let mode = nativeSettings.mode;
     const bindings=configuration.featureBindings??{};
@@ -245,19 +272,19 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       return failure;
     }
     const unsupported=explicit.find(item=>!supportsBinding(item.binding));
-    if(unsupported)return settingFailure(unsupported.kind,'unsupported_binding');
+    if(unsupported)return initialRefusalReceipt(settingFailure(unsupported.kind,'unsupported_binding'));
     const invalidValue = explicit.find(item => typeof item.value !==
       (item.binding?.kind === 'configOption' && item.binding.optionType === 'boolean' ? 'boolean' : 'string'));
-    if (invalidValue) return settingFailure(invalidValue.kind, 'native_value_type');
+    if (invalidValue) return initialRefusalReceipt(settingFailure(invalidValue.kind, 'native_value_type'));
     const targets=explicit.map(item=>item.binding?.kind==='sessionMode'?'mode':'config:'+item.binding?.id);
-    if(new Set(targets).size!==targets.length)return settingFailure(explicit.find((item,index)=>targets.indexOf(targets[index])!==index)?.kind??explicit[0].kind,'conflicting_active_bindings');
+    if(new Set(targets).size!==targets.length)return initialRefusalReceipt(settingFailure(explicit.find((item,index)=>targets.indexOf(targets[index])!==index)?.kind??explicit[0].kind,'conflicting_active_bindings'));
     const legacy=explicit.find(item=>item.binding?.kind==='sessionMode');
-    if(legacy){if(typeof legacy.value!=='string')return settingFailure(legacy.kind,'native_value_type');mode=legacy.value;}
+    if(legacy){if(typeof legacy.value!=='string')return initialRefusalReceipt(settingFailure(legacy.kind,'native_value_type'));mode=legacy.value;}
     if (!launch || !launch.command.trim() || Object.keys(nativeSettings).some(key => key !== 'mode') ||
-        (mode !== undefined && (typeof mode !== 'string' || !mode.trim()))) return resultFor(invocation, 'PROVIDER_START_FAILED');
+        (mode !== undefined && (typeof mode !== 'string' || !mode.trim()))) return initialRefusalReceipt(resultFor(invocation, 'PROVIDER_START_FAILED'));
     let env;
     try { env = launchEnvironment(launch.env, environment); }
-    catch { return resultFor(invocation, 'PROVIDER_START_FAILED'); }
+    catch { return initialRefusalReceipt(resultFor(invocation, 'PROVIDER_START_FAILED')); }
     const stderr = capturePrefix(maxStderrBytes);
     // SDK close(error) cancels the Node stdout reader with this exact reason.
     // A distinct transport error, even with the same text, remains a failure.
@@ -295,6 +322,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     /** @type {Awaited<ReturnType<typeof startMcpBridge>> | undefined} */
     let mcp;
     let sent = false;
+    let completedPrompt=false;
     let active = false;
     const currentResult = createCurrentResult({
       attemptId:invocation.attemptId, limit:maxOutputBytes,
@@ -466,15 +494,20 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // summary. Absence means no patch; null and an empty summary are clears.
       const {sessionUpdate, ...patch} = update;
       const value = {kind:sessionUpdate, ...patch};
-      const bytes = Buffer.byteLength(JSON.stringify(value));
-      if (bytes > Math.min(64 * 1024 - compactionBytes, payloadLimit - outputBytes - retainedPayloadBytes)) {
-        omittedCompactionUpdates++;
-        return;
-      }
-      outputBytes += bytes;
-      compactionBytes += bytes;
-      publish({ref:'acp-compaction-'+ ++line,sourceId:invocation.attemptId,kind:'provider_report',
-        completeness:'complete',value});
+      // Wire delivery and a known lifecycle do not prove observation capture.
+      // Charge only a receipted patch; capture failure must not discard the
+      // independent current result or spend the budget of a later patch.
+      try {
+        const bytes = Buffer.byteLength(JSON.stringify(value));
+        if (bytes <= Math.min(64 * 1024 - compactionBytes, payloadLimit - outputBytes - retainedPayloadBytes) &&
+            publish({ref:'acp-compaction-'+ ++line,sourceId:invocation.attemptId,kind:'provider_report',
+              completeness:'complete',value}) !== undefined) {
+          outputBytes += bytes;
+          compactionBytes += bytes;
+          return;
+        }
+      } catch { /* A legal native patch can exceed the capture receiver's JSON stack. */ }
+      omittedCompactionUpdates++;
     }
     function finishCompactions() {
       const interrupted = [...compactions].filter(([,live]) => live).map(([id]) => id);
@@ -1365,6 +1398,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         // Native end_turn alone is insufficient while proposal finalization runs.
         if (result.outcome.terminal === 'completed' && !signal.aborted) {
           result.outcome.outputRefs = refs.slice();
+          completedPrompt=true;
           complete({...result,outcome:{...result.outcome,diagnostics:result.outcome.diagnostics.map(item=>({...item}))}});
         }
         return result;
@@ -1504,7 +1538,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     if (replaceAfterCleanup && processResult && !cleanupCode) {
       const refusal = dispatchRefusal();
       if (!refusal) {
-        const fallback = await run(invocation, signal, observe, activity, registerCleanup, complete, saveBinding,
+        const fallback = await run(invocation, signal, observe, activity, registerCleanup, complete,
+          (binding, replaced) => saveBinding(binding,replaced && priorRestore.resolved ? previousBinding : undefined),
           {excludedSession: replaceAfterCleanup, refs, unavailableMethods});
         if (priorRestore.resolved && fallback.dispatchCertainty === 'not_sent') fallback.controllerRestoreResolved = true;
         return fallback;
@@ -1518,9 +1553,15 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const completed = !signal.aborted && result.dispatchCertainty === 'sent' && result.outcome.terminal === 'completed';
     const stopped = invocation.userStopped?.() && dispatchRefusal() === 'CANCELLED' && (promptEnded || !sent);
     let bindingSaved = false;
-    if (resumable && closeConfirmed && processResult && !cleanupCode && sessionId && (completed || stopped)) {
+    if (resumable && closeConfirmed && processResult && !cleanupCode && sessionId && (completed || stopped || completedPrompt && acquiredSession===sessionId &&
+        (priorRestore.resolved && previousSession!==sessionId || replacement && replacement.excludedSession!==sessionId))) {
       const binding = JSON.stringify([cwd, sessionId]);
-      if (Buffer.byteLength(binding) <= 4096) { saveBinding(binding); bindingSaved = true; }
+      if (Buffer.byteLength(binding) <= 4096) {
+        const replaced = priorRestore.resolved && previousSession !== sessionId ? previousBinding :
+          replacement?.excludedSession && replacement.excludedSession!==sessionId ? invocation.controllerBinding : undefined;
+        saveBinding(binding, completedPrompt && acquiredSession===sessionId ? replaced : undefined);
+        bindingSaved = true;
+      }
     }
     if (processResult && !cleanupCode) preserveUntouchedBinding();
     for (const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stderrRef || errorRef || processRef || cleanupRef;
@@ -1539,7 +1580,21 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         result.controllerRecoveryBinding = Buffer.byteLength(binding) <= 4096 ? binding : false;
       }
     }
-    return result;
+    // Keep an explicit, attempt-scoped disposition independent of the primary
+    // diagnostic. A setter and initialize can return the exact same RPC error.
+    // Neither stderr nor the child exiting says which resource was released.
+    if (invocation.kind === 'controller' && !sent && processResult && !cleanupCode &&
+        result.dispatchCertainty === 'not_sent' && result.outcome.diagnostics[0]?.code === 'PERMISSION_DENIED' &&
+        !result.controllerRestoreUnresolved && result.controllerRecoveryBinding === undefined) {
+      if (result.controllerSetupReleased || result.controllerRestoreResolved) {
+        publish({ref:'acp-setup-disposition',sourceId:invocation.attemptId,kind:'host_transport',completeness:'complete',
+          value:{priorRetired:result.controllerRestoreResolved === true,acquiredReleased:result.controllerSetupReleased === true,
+            code:result.outcome.diagnostics[0].code,diagnosticRef:result.outcome.diagnostics[0].ref}});
+      } else if (!previousBinding && !replacement && !acquiredSession && (!sessionRequestStarted || newRejection === -32000)) {
+        result.controllerSetupDeliveryOnly = true;
+      }
+    }
+    return !sessionRequestStarted ? initialRefusalReceipt(result) : result;
   }
 }
 

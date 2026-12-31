@@ -92,7 +92,7 @@ const event = tagged('kind', {
     observations: optional(arrayOf(contextItem)), registeredObservationRefs:optional(arrayOf(id)), findings: optional(findings), resultRef: optional(id), late: optional((input, path) => input === true ? /** @type {const} */ (true) : invalid(path, 'true')),
     statusLookup:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
     controllerBinding: optional(id),
-    controllerUntransferredFrom: optional(id),
+    controllerUntransferredFrom: optional(id), controllerCompletedReplacementFrom: optional(id),
     controllerRestoreResolvedFrom: optional(id), controllerRestoreUnresolvedFrom: optional(id),
     controllerRecoveryBinding: optional((input,path)=>input===false?false:id(input,path)),
     controllerSetupReleased: optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
@@ -527,14 +527,14 @@ function validateSnapshot(value,path,legacyEvidence,onOutcome) {
           nonTransferredControllers.add(attemptId);
         }
         const setupEvidence = item.controllerRecoveryBinding !== undefined || item.controllerSetupReleased !== undefined;
-        if ((setupEvidence || item.controllerPriorRetired !== undefined ||
+        if ((setupEvidence || item.controllerCompletedReplacementFrom !== undefined || item.controllerPriorRetired !== undefined ||
             item.controllerRestoreResolvedFrom !== undefined || item.controllerRestoreUnresolvedFrom !== undefined) &&
             (finished ||
-              (!validControllerRestoreEvidence(prior, item, generation, ownership, cancelled) &&
-                !(!setupEvidence && item.controllerPriorRetired === undefined && historicalOwnership &&
-                  validControllerRestoreEvidence(prior, item, generation, historicalOwnership, cancelled)) &&
-                !(ownership.retrospectiveSetupFence(attemptId) && recordedRetirementOwnership(index) &&
-                  validControllerRestoreEvidence(prior, item, generation, /** @type {NonNullable<typeof recordedOwnership>} */ (recordedOwnership), cancelled))))) {
+              (!validControllerRestoreEvidence(prior, item, generation, ownership, cancelled, legacyEvidence) &&
+                !(!setupEvidence && !item.controllerCompletedReplacementFrom && item.controllerPriorRetired === undefined && historicalOwnership &&
+                  validControllerRestoreEvidence(prior, item, generation, historicalOwnership, cancelled, legacyEvidence)) &&
+                !(!item.controllerCompletedReplacementFrom && ownership.retrospectiveSetupFence(attemptId) && recordedRetirementOwnership(index) &&
+                  validControllerRestoreEvidence(prior, item, generation, /** @type {NonNullable<typeof recordedOwnership>} */ (recordedOwnership), cancelled, legacyEvidence))))) {
           invalid(at + '.kind', 'a correlated Controller restoration report for the current dispatch');
         }
         if (setupEvidence || item.controllerSetupDeliveryOnly) nonTransferredControllers.add(attemptId);

@@ -1,5 +1,12 @@
 # Current engineering status
 
+## C36-R19 engineering verification
+
+- Review baseline `a8eb8ca8f7671991dd8ff3d3275937953bc8fe19` matched the working remote at pickup. The [R19 criteria](../../tests/ACCEPTANCE_MATRIX.md#c36-r19-verification) address five confirmed findings (two lifecycle and three context/capture work groups). The complete external original-criterion overlay and seven new engineering groups retain the preceding 765-group index. No journal migration or historical hash rewrite.
+- Preserve proven prompt non-send independently of native resource disposition and ordinary binding reuse authority. Validate the final setup receipt and its exact correlated evidence; fold compatible local and native causes without treating independent observations of the same failure as contradictory. A positively closed completed replacement may settle a retired predecessor without replaying the sent input or granting a reusable session after technical interruption. Check both receipt orderings, cold reopen, known-target-only recovery and genuine contradictions. Unrecorded historical facts do not become known merely by opening them in this version.
+- The no-MCP history page packs the maximal deliverable primary prefix and stable query/cursor before optional enrichment. Inline range views avoid repeated full-source encoding under the same bounded envelope and authorization; arbitrary backwards structured seeks and exceptionally wide/deep JSON may rescan. Count compaction capture only on successful receiver acceptance; serialization/receiver refusal and exceptions are omission, not evidence that the underlying lifecycle is interrupted.
+- Exact candidate SHA, independent repetitions, receipt ordering controls, historical comparison, cumulative source encoding, local and hosted test results and distribution outcomes are reported in the external verification rather than a self-referential commit identifier. Native N36-01–21, full real-provider A–E, aggregate mandatory pending-original budget, peak resource contention, unknown acquisition on permanently new-only routes, markerless competing earlier writer history and crash before any durable receipt remain separate limitations.
+
 ## C36-R18 engineering verification
 
 - Review baseline `1eae6b79d650e501dbcc2c26362238ba2e0ec289` matched the working remote at pickup. The [R18 verification](../../tests/ACCEPTANCE_MATRIX.md#c36-r18-verification) covers the four independently reproduced R16/R17 defects and fixes the missing E15/A338 evidence associations. No prior journal or dispatch hash rewriting.

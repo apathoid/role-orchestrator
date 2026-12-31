@@ -100,7 +100,9 @@ test('C35-R1 non-MCP Controller contextRequest accepts query, preserves sparse c
     assert.equal(returned.value.kind,'available');assert.equal(returned.value.items.length,6);
     assert.ok(returned.value.items.every(i=>i.native.title==='wanted'));
     const original=returned.value;
-    const short=boundContextItem(returned,Math.floor(Buffer.byteLength(JSON.stringify(returned))*.7));
+    // Measure against the primary rows, not optional enrichment that can be dropped.
+    const primary={...returned,value:{...original,items:original.items.map(({native,preview,...item})=>item)}};
+    const short=boundContextItem(returned,Math.floor(Buffer.byteLength(JSON.stringify(primary))*.7));
     assert.ok(short&&short.value.kind==='available'&&short.value.items.length<original.items.length);
     const last=short.value.items.at(-1);
     assert.equal(short.value.nextCursor.index,last.scanIndex);
@@ -195,7 +197,8 @@ test('C35-R2 actual non-MCP sparse and partially packed pages traverse a frozen 
   const query={titleContains:'wanted',direction:'oldest',limit:32,previewBytes:64};
   let turns=0,pages=0,firstRevision,partial=false,empty=0,done=false;
   const expected=[],actual=[];
-  const env=setup({maxInvocations:20,context:{controllerMaxBytes:8192},async respond(inv,_count,observe){
+  // Force shortening of the primary page, even after shedding all optional row metadata.
+  const env=setup({maxInvocations:20,context:{controllerMaxBytes:5200},async respond(inv,_count,observe){
     turns++;
     const host=inv.context.find(i=>i.ref==='host:invocation-context').value;
     if(turns===1){

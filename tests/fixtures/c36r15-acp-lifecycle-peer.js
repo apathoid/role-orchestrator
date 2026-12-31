@@ -59,6 +59,7 @@ async function restore(method, params) {
       default: assert.fail('Unexpected restore fixture');
     }
   }
+  if (scenario === 'restore-auth-stderr') { writeSync(2,stderrText); throw RequestError.authRequired(); }
   if (scenario === 'restore-auth') throw RequestError.authRequired();
   if (scenario === 'restore-busy') throw new RequestError(-32145,'busy',{sessionId:params.sessionId,reason:'session_busy',active:true});
   if (scenario === 'restore-held') { await record('restore-held', {sessionId:params.sessionId}); return new Promise(() => {}); }
@@ -87,6 +88,7 @@ async function fetchOriginal() {
 agent()
   .onRequest(native.initialize, async () => {
     await record('initialize');
+    if (scenario === 'initialize-auth') throw RequestError.authRequired();
     if (scenario === 'initialize-eof') process.exit(0);
     if (scenario.startsWith('missing-then-initialize-')) {
       const rows = (await readFile(trace, 'utf8')).trim().split('\n').map(JSON.parse);
@@ -99,7 +101,7 @@ agent()
       }
     }
     if (scenario === 'initialize-stop') return new Promise(() => {});
-    return {protocolVersion:1, agentCapabilities:{
+    return {protocolVersion:scenario==='initialize-unsupported'?7:1, agentCapabilities:{
       ...(originalRef && {mcpCapabilities:{http:true}}),
       loadSession:capability === 'load',
       sessionCapabilities:{
@@ -143,7 +145,7 @@ agent()
       // Keep the request pending while the Host processes addressed Stop.
       return new Promise(() => {});
     }
-    if (scenario === 'deny-set') throw RequestError.authRequired();
+    if (scenario.endsWith('allow-close-deny-set') || scenario === 'deny-set') throw RequestError.authRequired();
     model = params.value;
     return config(model);
   })

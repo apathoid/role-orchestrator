@@ -70,6 +70,8 @@ jobs:
         run: nix develop --no-update-lock-file --command node --test tests/integration/c36r17-catalog.test.js
       - name: C36-R18 scoped cold Worker retrieval and independent MCP ports
         run: nix develop --no-update-lock-file --command node --test tests/integration/c36r18-scoped-retrieval.test.js
+      - name: C36-R19 bounded inline range encoding and authorized seek views
+        run: nix develop --no-update-lock-file --command node --test tests/integration/c36r19-inline-range.test.js
       - name: Verify committed lock files unchanged
         if: always()
         run: git diff --exit-code -- flake.lock package-lock.json

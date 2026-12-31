@@ -3,6 +3,7 @@ import { hasLaterVisibleOutput, operationHistory } from './operation-history.js'
 import { observation } from '../core/observation.js';
 import { decode } from '../core/decode.js';
 import { projectNativeMetadata } from './native-metadata.js';
+import { inlineRangeViews } from './inline-range.js';
 import { copyAcceptedJson } from './accepted-json.js';
 import {historyDirectoryQuery,historyListCursor} from '../core/directory-query.js';
 import {directoryQueryKey,directoryScanLimit,matchesDirectory,hasCallIdentity,addDirectoryPreviews} from './directory-projection.js';
@@ -172,7 +173,7 @@ export function localHistoryView(state,selected) {
  *   state: Operation, store: StateStore, maxBytes: number, captureMaxBytes?: number, profileId: string, attemptId: string,
  *   selected?: ReadonlySet<string>, publishedItems?: readonly ContextItem[], allowShare?: ContextShare, isActive: () => boolean,
  *   newId: () => string, now: () => number, receive: (item: Observation) => void,
- *   historyView?: ReturnType<typeof localHistoryView>
+ *   lifetime?: AbortSignal, historyView?: ReturnType<typeof localHistoryView>
  * }} scope
  * @returns {ContextPort}
  */
@@ -196,6 +197,7 @@ export function bindContextAccess(scope) {
     ? scope.historyView : localHistoryView(state,selected);
   const projection = selected?{refs:selected,inline:selected}:undefined;
   const localHistory = historyView.items;
+  const ranges = inlineRangeViews(scope.lifetime);
   const latestRevision=()=>publishedItems.at(-1)?.receivedSequence?.revision??state.events.length;
   // Only invocation-local derived views; the cursor itself carries the
   // journal boundary and needs no persisted pagination state.
@@ -314,7 +316,7 @@ export function bindContextAccess(scope) {
     },
 
     async fetch(ref, sourceOperationId = state.operationId, range) {
-      if (!isActive()) return unavailable('closed');
+      if (!isActive()) { ranges.clear(); return unavailable('closed'); }
       if (typeof sourceOperationId !== 'string') return unavailable('denied');
       if (range !== undefined && (!range || typeof range !== 'object' ||
           !Number.isSafeInteger(range.offset) || range.offset < 0 ||
@@ -362,15 +364,10 @@ export function bindContextAccess(scope) {
           return unavailable(item.unavailableReason === 'duplicate_inline' ? 'payload' :
             item.unavailableReason ?? item.captureState ?? 'payload');
         }
-        /** @type {'utf8' | 'json' | 'binary'} */
-        const format = item.artifact ? 'binary' :
-          typeof item.value === 'string' && item.value.isWellFormed() ? 'utf8' : 'json';
-        /** @type {Buffer | undefined} */
-        const inline = item.artifact || item.value === undefined ? undefined :
-          Buffer.from(format === 'utf8' ? /** @type {string} */ (item.value) :
-            JSON.stringify(item.value), 'utf8');
+        const inline = item.artifact || item.value === undefined ? undefined : ranges.get(item,!sharedRequest);
         if (!item.artifact && !inline) return unavailable('payload');
-        const totalBytes = item.artifact?.size ?? inline?.length ?? 0;
+        const format = inline?.format ?? 'binary';
+        const totalBytes = item.artifact?.size ?? inline?.totalBytes ?? 0;
         if (range.offset > totalBytes) return unavailable('invalid_offset');
         const responseLimit = Math.min(maxBytes, range.maxBytes ?? maxBytes);
         const metadata = {...directoryEntry(item,false), provenance:item.provenance, artifact:item.artifact};
@@ -417,10 +414,10 @@ export function bindContextAccess(scope) {
             return unavailable(permission === 'allowed' ? 'payload' : permission);
           }
         } else {
-          chunk = /** @type {Buffer} */ (inline).subarray(range.offset, range.offset + wanted);
+          chunk = /** @type {NonNullable<typeof inline>} */ (inline).read(range.offset,wanted);
         }
         const end = range.offset + chunk.byteLength;
-        const result = { ...envelope, base64: Buffer.from(chunk).toString('base64'),
+        const result = { ...envelope, base64: Buffer.from(chunk.buffer,chunk.byteOffset,chunk.byteLength).toString('base64'),
           nextOffset: end < totalBytes ? end : undefined };
         if (Buffer.byteLength(JSON.stringify(result)) > responseLimit) return unavailable('budget');
         // Detach only the bounded returned metadata (including native arrays).
