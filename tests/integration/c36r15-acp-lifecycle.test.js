@@ -33,7 +33,7 @@ async function scenario(cwd) {
   let turn = 0;
   return {
     read,
-    async run(capability, {forcePreflight = false, failure = '', stopAt, timeout, text, originalRef, alterReceipt, interruptOn, gateFinalProcess = false, afterGrace = false, extraReport = false, independent = false, providerCwd, closeAt = 'stop', gateReply = false, expectRecovery = false, expectUnresolved = false, expectDelivery = false, setupGrace, realTimers=false, beforeRelease, captureNative=false} = {}) {
+    async run(capability, {forcePreflight = false, failure = '', stopAt, timeout, text, originalRef, alterReceipt, interruptOn, gateFinalProcess = false, afterGrace = false, extraReport = false, independent = false, providerCwd, closeAt = 'stop', gateReply = false, expectRecovery = false, expectUnresolved = false, expectDelivery = false, setupGrace, realTimers=false, beforeRelease, captureNative=false,omitOptionalDiagnostic=false} = {}) {
       turn++;
       const offset = (await read()).length;
       const readTurn = async () => (await read()).slice(offset);
@@ -49,7 +49,7 @@ async function scenario(cwd) {
       const gate = Promise.withResolvers();
       const replyReady = Promise.withResolvers();
       const closeGate=Promise.withResolvers(), reachedClose=Promise.withResolvers(), aborted=Promise.withResolvers();
-      const executor = providerCwd || gateReply || interruptOn || stopAt==='post-result-close' ? {...provider,
+      const executor = providerCwd || gateReply || interruptOn || omitOptionalDiagnostic || stopAt==='post-result-close' ? {...provider,
         async close(handle) {
           if(setupGrace==='after'){reachedClose.resolve();await closeGate.promise;}
           const result=await provider.close(handle);
@@ -74,6 +74,7 @@ async function scenario(cwd) {
         const nativeCleanup = Promise.withResolvers();
         const observe = args[0];
         args[0] = item => {
+          if(omitOptionalDiagnostic&&item.ref==='acp-error')return undefined;
           const ref = observe(item);
           if (interruptOn === item.ref) setImmediate(expireAfterReply);
           if (interruptOn==='sync:'+item.ref) expireAfterReply();
@@ -1340,3 +1341,89 @@ for(const method of ['resume','load'])for(const closeAt of ['none','deadline','s
     }
   }));
 }
+
+// R21: independently assert receiving-boundary delivery, native target and
+// cold Store state, not the shape of the transient diagnostic.
+for (const method of ['resume','load']) for (const [failure, history, target, oldSent] of [
+  ['initialize-auth',[''],'new',false],
+  ['initialize-unsupported',[''],'new',false],
+  ['initialize-auth',['','restore-busy'],method,false],
+  ['initialize-unsupported',['','restore-busy'],method,false],
+  ['setter-cancelled',[],'new',false],
+  ['missing-setter-cancelled',['','restore-busy'],'new',false],
+  ['missing-setter-long',['','restore-busy'],'new',false],
+  ['abandon-setter-cancelled',['','restore-busy'],'new',false],
+  ['missing-new-no-handler',['','restore-busy'],'new',false],
+  ['same-close-gone',['','restore-busy'],'new',true],
+  ['',['','restore-busy'],method,true],
+]) for (const ending of ['ordinary','deadline','stop']) {
+  test('R21 independent facts: '+[method,failure||'same-close',history.length,ending].join('/'),linux,()=>withOwnedRun('r21-facts',async cwd=>{
+    const {run}=await scenario(cwd);
+    for(const prior of history)await run(method,{failure:prior});
+    const trial=await run(method,{failure,text:'R21 tagged previous '+ending,
+      ...(ending!=='ordinary'&&{closeAt:ending,gateReply:true,captureNative:true,gateFinalProcess:oldSent,
+        stopAt:'adapter-reply'})});
+    assert.equal(trial.rows.filter(r=>r.method==='prompt').length,Number(oldSent));
+    assert.equal(trial.persisted.status,trial.state.status);
+    const next=await run(method,{text:'R21 distinct next '+ending});
+    assert.equal(next.state.status,'finished',JSON.stringify(next.state.waiting));
+    const prompt=next.rows.find(r=>r.method==='prompt');
+    const expectedTarget=oldSent&&ending==='deadline'?'new':target;
+    assert.ok(next.rows.some(r=>r.method===expectedTarget));
+    assert.equal(next.rows.filter(r=>r.method==='prompt').length,1);
+    assert.equal(prompt.text.split(trial.input.text).length-1,oldSent||ending==='stop'?0:1);
+    assert.equal(prompt.text.split(next.input.text).length-1,1);
+  }));
+}
+
+for(const method of ['resume','load'])test('R21 exact setup disposition survives optional diagnostic omission: '+method,linux,()=>withOwnedRun('r21-optional-diagnostic',async cwd=>{
+  const {run}=await scenario(cwd);
+  await run(method);await run(method,{failure:'restore-busy'});
+  const trial=await run(method,{failure:'missing-setter-internal',omitOptionalDiagnostic:true,
+    text:'R21 original omitted diagnostic',closeAt:'deadline',gateReply:true,captureNative:true,stopAt:'adapter-reply'});
+  assert.equal(trial.rows.filter(r=>r.method==='prompt').length,0);
+  assert.equal(trial.nativeResult.controllerSetupReleased,true);
+  assert.equal(trial.receipts[0].dispatchCertainty,'not_sent');
+  const next=await run(method,{text:'R21 next omitted diagnostic'});
+  const prompt=completed(next,'S3','new');
+  assert.equal(prompt.text.split(trial.input.text).length-1,1);
+}));
+
+for (const method of ['resume','load'])test('R21 other method refusal cannot release unknown acquisition: '+method,linux,()=>withOwnedRun('r21-other-method',async cwd=>{
+  const {run}=await scenario(cwd);
+  await run(method);await run(method,{failure:'restore-busy'});
+  const trial=await run(method,{failure:'missing-new-wrong-method',text:'R21 ambiguous acquisition'});
+  assert.equal(trial.rows.filter(r=>r.method==='prompt').length,0);
+  assert.equal(trial.receipts[0].controllerRecoveryBinding,false);
+  const next=await run(method);
+  assert.deepEqual(next.rows,[]);
+}));
+
+for(const method of ['resume','load'])test('R21 current disposition rejects malformed proof on cold replay: '+method,linux,()=>withOwnedRun('r21-disposition-tamper',async cwd=>{
+  const {run}=await scenario(cwd);
+  await run(method);await run(method,{failure:'restore-busy'});
+  const trial=await run(method,{failure:'missing-setter-cancelled',closeAt:'deadline',gateReply:true,captureNative:true,stopAt:'adapter-reply'});
+  assert.equal(trial.receipts[0].controllerSetupReleased,true);
+  for(const [key,value] of [['phase','new_refused'],['targetRelation','same'],['priorRetired',false],['processRef','foreign-attempt']]){
+    const bad=structuredClone(trial.persisted);
+    const marker=bad.events.flatMap(e=>e.observations??[]).find(b=>b.providerRef==='acp-setup-disposition');
+    assert.ok(marker);marker.value[key]=value;
+    assert.equal(decodeSnapshot(JSON.stringify(bad),legacyAcpControllerEvidence).kind,'corrupt',key);
+  }
+}));
+
+for(const method of ['resume','load'])test('R21 setter cancellation after cleanup grace: '+method,linux,()=>withOwnedRun('r21-grace',async cwd=>{
+  const {run}=await scenario(cwd);
+  await run(method);await run(method,{failure:'restore-busy'});
+  const ended=await run(method,{failure:'missing-setter-cancelled',text:'R21 pending across grace',
+    gateReply:true,afterGrace:true,setupGrace:'after',closeAt:'deadline',captureNative:true,
+    stopAt:'adapter-reply',realTimers:method==='resume'});
+  assert.equal(ended.receipts[0].dispatchCertainty,'unknown');
+  const settlement=ended.receipts.find(e=>e.controllerSetupSettled);
+  assert.ok(settlement);
+  assert.equal(settlement.dispatchCertainty,'not_sent');
+  assert.equal(settlement.controllerSetupReleased,true);
+  const next=await run(method,{text:'R21 next after grace'});
+  const prompt=completed(next,'S3','new');
+  assert.equal(prompt.text.split(ended.input.text).length-1,1);
+}));

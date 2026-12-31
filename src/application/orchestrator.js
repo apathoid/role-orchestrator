@@ -16,7 +16,7 @@ import { workerSourceIdentities } from './worker-source.js';
 import { canonicalWorkerSelection } from './worker-context-selection.js';
 import { workerRequestHash } from './worker-request-identity.js';
 import { findingHistory } from './finding-history.js';
-import { bindContextAccess, localHistoryView, materializeControllerHistory } from './context-access.js';
+import { bindContextAccess, localContextRefAllowed, localHistoryView, materializeControllerHistory } from './context-access.js';
 import { bindLiveEvidenceAccess } from './live-evidence.js';
 import { defaultContextBudgets, maximumContextBudgetBytes } from './context-bundle.js';
 import { lookupAttempt } from './recovery.js';
@@ -1436,7 +1436,7 @@ export function createOrchestrator(deps) {
       const witnessed=eligibleSetup && reply && witnessedSetup(reply,reply.controllerSetupDeliveryOnly===true,known);
       const nativeReason=witnessed && witnessed.diagnostics.at(-1);
       const localReason=primary?.kind==='attempt.outcome' && primary.outcome.diagnostics[0];
-      const setupSettlement=witnessed && nativeReason && localReason && nativeReason.code!==localReason.code && {
+      const setupSettlement=witnessed && nativeReason && localReason && (nativeReason.code!==localReason.code || reply?.controllerSetupReleased) && {
         ...receipt, ...evidence, controllerSetupSettled:/** @type {const} */(true),
         ...(reply?.controllerSetupDeliveryOnly && {controllerSetupDeliveryOnly:reply.controllerSetupDeliveryOnly}),
         dispatchCertainty:/** @type {const} */('not_sent'),
@@ -1498,14 +1498,14 @@ export function createOrchestrator(deps) {
      * @param {ProviderResult} reply @param {boolean} deliveryOnly @param {Observation[]} [known] */
     function witnessedSetup(reply,deliveryOnly,known) {
       const native=reply.outcome;
-      const mergeCleanup=native.diagnostics[0]?.code!==(signal.reason==='deadline'?'DEADLINE_EXCEEDED':'CANCELLED');
+      const positive=reply.controllerSetupReleased || reply.controllerRestoreResolved && reply.controllerRecoveryBinding===undefined;
+      const mergeCleanup=positive||deliveryOnly||native.diagnostics[0]?.code!==(signal.reason==='deadline'?'DEADLINE_EXCEEDED':'CANCELLED');
       const candidates=(known??(mergeCleanup?[...observations,...lateObservations]:observations)).filter(body=>!setupCleanupNote(body,attemptId));
       const bodies=new Map(candidates.map(body=>[body.ref,body]));
       const refs=new Set(native.outputRefs.map(pointer=>pointer.ref));
       const diagnosticRefs=new Set(native.diagnostics.map(item=>item.ref));
       const payload={kind:/** @type {const} */('attempt.outcome'),operationId:state.operationId,
-        dispatchCertainty:reply.dispatchCertainty,outcome:native,observations:candidates,...restoreEvidence(reply)};
-      const positive=reply.controllerSetupReleased || reply.controllerRestoreResolved && reply.controllerRecoveryBinding===undefined;
+        dispatchCertainty:reply.dispatchCertainty,outcome:native,observations:candidates,controllerSetupDeliveryOnly:reply.controllerSetupDeliveryOnly,...restoreEvidence(reply)};
       if (bodies.size!==candidates.length || refs.size!==native.outputRefs.length || refs.size!==bodies.size ||
           !native.diagnostics.length || !native.diagnostics.every(item=>item.ref!==undefined && refs.has(item.ref)) ||
           Object.values(native.usage).some(amount=>amount!==null && amount>0) ||
@@ -1519,7 +1519,7 @@ export function createOrchestrator(deps) {
             const proof=store.legacyControllerEvidence?.(payload,pointer,body);
             return body.source==='host_observed' && body.provenance.kind==='host_transport' ||
               body.source==='provider_reported' && body.provenance.kind==='provider_report' &&
-              (proof==='diagnostic_stderr' || deliveryOnly && proof==='delivery_refusal' ||
+              (proof==='diagnostic_stderr' || deliveryOnly && (proof==='delivery_refusal' || proof==='diagnostic_setup') ||
                 (positive ? proof==='diagnostic_setup' : diagnosticRefs.has(pointer.ref)));
           }) || positive && !witnessedSetupDisposition(payload,store.legacyControllerEvidence) ||
           deliveryOnly && !witnessedSetupDelivery(payload,store.legacyControllerEvidence)) return;
@@ -2114,6 +2114,18 @@ export function createOrchestrator(deps) {
                 }
                 return {kind:'previously_committed',refs:requestedRefs};
               }
+              if(selected){
+                const freshRefs=new Set(fresh.map(findingRef));
+                const allowed=(/** @type {string} */ ref)=>{
+                  if(freshRefs.has(ref)||samples.some(body=>body.ref===ref&&body.completeness!=='unavailable'))return true;
+                  if(!localContextRefAllowed(selected,ref,ownFindingRefs.has(ref)))return false;
+                  if(ownFindingRefs.has(ref))return true;
+                  const item=historyView.resolve(ref);
+                  return Boolean(item&&item.completeness!=='unavailable');
+                };
+                if(fresh.some(finding=>[...finding.supports,...(finding.supersedes?[finding.supersedes]:[])].some(ref=>!allowed(ref))))
+                  return {kind:'rejected',reason:'invalid_proposal'};
+              }
               // Only explicit supports and their structural raw-summary closure
               // can move from the accepted live array to the journal.
               const live=new Map(samples.map(item=>[item.ref,item]));
@@ -2221,7 +2233,7 @@ export function createOrchestrator(deps) {
         const adviseIntent = !handoff
           ? bindControllerPreflight({
             requestId: dispatched.request.requestId, attachments: userAttachments(dispatched), events: dispatched.events,
-            observations, lookup: liveObservation, resolveAlias: liveAlias, profileId: selectedProfile.profileId, isActive,ownFindingRefs,
+            observations, lookup: liveObservation, resolveAlias: liveAlias, profileId: selectedProfile.profileId, isActive,ownFindingRefs,catalog:()=>visibleCatalog(),
           }) : undefined;
         // Bind only addresses that can switch between a standalone attachment
         // and a history record. MCP supplies the selected proposal's identity.
@@ -2721,7 +2733,7 @@ export function createOrchestrator(deps) {
           const exactAbsent=settlement?.absent===true && receipt?.controllerBinding===undefined;
           if (!handoff && !lateWritesClosed && mayHaveSent && (exactAbsent || signal.aborted && !userStops.has(stop)) && priorControllerSource &&
               requiredPriorBinding && settlement?.attemptId===attemptId && settlement.priorBinding===requiredPriorBinding &&
-              (exactAbsent || settlement.closedBinding===receipt?.controllerBinding) && settlement.closedBinding!==requiredPriorBinding &&
+              (exactAbsent || settlement.closedBinding===receipt?.controllerBinding) &&
               typeof settlement.closedBinding==='string' && settlement.closedBinding.trim() && Buffer.byteLength(settlement.closedBinding)<=4096 &&
               authority.authorize(state.authorityRef,profile.profileId)==='ALLOWED') {
             completedReplacementFrom=priorControllerSource;
@@ -2813,8 +2825,9 @@ export function createOrchestrator(deps) {
       outcome = {...lateReply.outcome, outputRefs: []};
     }
     const nativeSetupCode=receivedReply?.outcome.diagnostics[0]?.code;
-    const needsPositiveWitness=signal.aborted && receivedReply && nativeSetupCode!==undefined && !['DEADLINE_EXCEEDED','CANCELLED'].includes(nativeSetupCode) &&
-      (receivedReply.controllerSetupReleased || receivedReply.controllerRestoreResolved && receivedReply.controllerRecoveryBinding===undefined);
+    const needsPositiveWitness=signal.aborted && receivedReply && nativeSetupCode!==undefined &&
+      (receivedReply.controllerSetupReleased || receivedReply.controllerRestoreResolved && receivedReply.controllerRecoveryBinding===undefined &&
+        !['DEADLINE_EXCEEDED','CANCELLED'].includes(nativeSetupCode));
     const evidence=restoreEvidence(!needsPositiveWitness || receivedReply && witnessedSetup(receivedReply,false) ? receivedReply : undefined);
     const witnessedDelivery = receivedReply?.controllerSetupDeliveryOnly === true &&
       outcome.diagnostics.length === 1 && outcome.diagnostics[0].code === (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : 'CANCELLED') &&

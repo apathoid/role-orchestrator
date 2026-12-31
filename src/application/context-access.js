@@ -12,6 +12,13 @@ import {directoryQueryKey,directoryScanLimit,matchesDirectory,hasCallIdentity,ad
 /** @import {ContextDirectoryItem, ContextFetch, ContextPort, ContextShare, StateStore, ContextList} from '../core/ports.js' */
 /** @import {ContextItem, Observation} from '../core/observation.js' */
 
+/** Local historical membership is the same for retrieval and evidence
+ * relations. Own acknowledged publications do not widen selected membership.
+ * @param {ReadonlySet<string>|undefined} selected @param {string} ref @param {boolean} own */
+export function localContextRefAllowed(selected,ref,own=false){
+  return !selected||own||selected.has(ref);
+}
+
 const pageRecords = 32;
 const pageBytes = 8192;
 
@@ -331,7 +338,7 @@ export function bindContextAccess(scope) {
       const own = sharedRequest ? undefined : publishedItems.find(item=>typeof ref==='string'?item.ref===ref:
         item.receivedSequence?.revision===ref.revision&&item.receivedSequence.index===ref.index);
       const historical=!sharedRequest&&typeof ref!=='string'&&!own ? historyView.resolve(ref) : undefined;
-      if (selected && !own && !selected.has(historical?.ref ?? (typeof ref === 'string' ? ref : ''))) return unavailable('denied');
+      if (!localContextRefAllowed(selected,historical?.ref ?? (typeof ref === 'string' ? ref : ''),Boolean(own))) return unavailable('denied');
       const allowed = () => recheckSharedRead(ref,sourceOperationId)==='allowed';
       let source = state;
       if (sharedRequest) {

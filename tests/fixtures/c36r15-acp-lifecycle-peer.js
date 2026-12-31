@@ -65,6 +65,7 @@ async function restore(method, params) {
   if (scenario === 'restore-held') { await record('restore-held', {sessionId:params.sessionId}); return new Promise(() => {}); }
   if (scenario.startsWith('missing-')) throw RequestError.sessionNotFound(params.sessionId);
   sessionId = params.sessionId;
+  if(scenario.startsWith('abandon-'))return {configOptions:[]};
   bridge = params.mcpServers[0]?.url;
   return config(model);
 }
@@ -85,7 +86,7 @@ async function fetchOriginal() {
   await record('fetch', {ref, source, value});
 }
 
-agent()
+const peer=agent()
   .onRequest(native.initialize, async () => {
     await record('initialize');
     if (scenario === 'initialize-auth') throw RequestError.authRequired();
@@ -109,8 +110,8 @@ agent()
         ...(capability === 'resume' && {resume:{}}),
       },
     }};
-  })
-  .onRequest(native.session.new, async ({params}) => {
+  });
+if(scenario!=='missing-new-no-handler')peer.onRequest(native.session.new, async ({params}) => {
     await record('new');
     const result = scenario.replace(/^missing-/, '');
     if (result === 'new-auth' || result === 'new-auth-eof') {
@@ -126,18 +127,21 @@ agent()
     if (result === 'new-stop' || result === 'new-timeout') return new Promise(() => {});
     if (malformedAuth) throw RequestError.authRequired();
     if (result === 'new-internal') throw RequestError.internalError();
+    if (result === 'new-wrong-method') throw new RequestError(-32601,'method not found',{method:'session/other'});
     if (result === 'new-cancelled') throw RequestError.requestCancelled();
     if (result === 'new-other' || exitAfterReply) throw new RequestError(-32123, 'acquisition result unavailable');
     if (result === 'new-empty') return {sessionId:'', ...config(model)};
     if (result === 'new-malformed') return {sessionId:17, ...config(model)};
     if (result === 'new-excluded') return {sessionId:'S1', ...config(model)};
     return {sessionId, ...config(model)};
-  })
-  .onRequest(native.session.resume, ({params}) => restore('resume', params))
+  });
+peer.onRequest(native.session.resume, ({params}) => restore('resume', params))
   .onRequest(native.session.load, ({params}) => restore('load', params))
   .onRequest(native.session.setConfigOption, async ({params}) => {
     await record('set', {sessionId:params.sessionId, value:params.value});
     if(scenario.endsWith('setter-old'))return config(model);
+    if(scenario.endsWith('setter-cancelled'))throw RequestError.requestCancelled();
+    if(scenario.endsWith('setter-long'))throw new RequestError(-32603,'x'.repeat(8192));
     if(scenario.endsWith('setter-internal'))throw RequestError.internalError();
     if (scenario.endsWith('stop-set')) {
       await new Promise((resolve, reject) => {
@@ -153,7 +157,7 @@ agent()
   })
   .onRequest(native.session.close, async ({params}) => {
     await record('close', {sessionId:params.sessionId});
-    if(scenario==='missing-close-gone')throw RequestError.sessionNotFound(params.sessionId);
+    if(scenario==='missing-close-gone'||scenario==='same-close-gone')throw RequestError.sessionNotFound(params.sessionId);
     if(scenario==='missing-close-other')throw RequestError.sessionNotFound('S777');
     if(scenario==='missing-close-ambiguous')throw new RequestError(-32002,'missing',{sessionId:params.sessionId,active:true});
     if (scenario.endsWith('stop-set') || scenario.endsWith('stop-after-id') ||

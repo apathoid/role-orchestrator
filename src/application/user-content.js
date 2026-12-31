@@ -30,7 +30,8 @@ export function prepareUserContent(input,maxBytes=defaultUserContentMaxBytes){
   if(input.text!==undefined||Array.isArray(input.attachments)&&input.attachments.length)return reject('$.content','Use either ordered content or legacy text/attachments');
   /** @type {ContentSegment[]} */ const content=[];
   /** @type {{bytes:Uint8Array,reference:PayloadRef}[]} */ const payloads=[];
-  let text='',total=0;
+  const textParts=[];
+  let textLength=0,total=0;
   for(const [index,block] of input.content.entries()){
     const path='$.content['+index+']';
     if(!object(block))return reject(path,'Expected content object');
@@ -40,8 +41,10 @@ export function prepareUserContent(input,maxBytes=defaultUserContentMaxBytes){
     try {total+=metadataBytes(metadata);}catch{return reject(path+'.metadata','Expected JSON metadata');}
     if(block.kind==='text'){
       if(typeof block.text!=='string')return reject(path+'.text','Expected text');
-      const start=text.length;text+=block.text;
-      content.push({kind:'text',start,end:text.length,metadata});
+      const start=textLength;textLength+=block.text.length;
+      textParts.push(block.text);
+      total+=Buffer.byteLength(block.text);
+      content.push({kind:'text',start,end:textLength,metadata});
     }else{
       const kind=block.kind;
       if(kind!=='image'&&kind!=='audio'&&kind!=='resource'&&kind!=='link')return reject(path+'.kind','Unsupported content kind');
@@ -58,6 +61,7 @@ export function prepareUserContent(input,maxBytes=defaultUserContentMaxBytes){
         encoding=block.encoding;
         if(kind!=='resource'&&encoding!=='binary')return reject(path,'Image/audio require binary encoding');
         if(encoding==='binary'&&block.data.length>Math.ceil(maxBytes/3)*4)return reject(path+'.data','Oversized base64',true);
+        if(encoding==='utf8'&&!block.data.isWellFormed())return reject(path+'.data','Text resource must be well-formed Unicode');
         const bytes=Buffer.from(block.data,encoding==='binary'?'base64':'utf8');
         if(encoding==='binary'&&bytes.toString('base64')!==block.data)return reject(path+'.data','Invalid base64');
         payload={ref:'sha256:'+createHash('sha256').update(bytes).digest('hex'),size:bytes.length,originalSize:bytes.length,truncated:false};
@@ -66,10 +70,10 @@ export function prepareUserContent(input,maxBytes=defaultUserContentMaxBytes){
       const ref='user-content:'+createHash('sha256').update(JSON.stringify([input.requestId,index])).digest('hex');
       content.push({kind,ref,mediaType,uri,payload,encoding,metadata,mimeTypeOmitted:block.mediaType===undefined&&(kind==='link'||kind==='resource')?/** @type {const} */(true):undefined});
     }
-    total+=segmentBodyBytes(text,content[content.length-1]);
+    if(block.kind!=='text')total+=segmentBodyBytes('',content[content.length-1]);
     if(total>maxBytes)return reject(path,'User content exceeds '+maxBytes+' decoded bytes',true);
   }
-  return {kind:'accepted',input:{...input,...('schemaVersion' in input&&{attachments:[]}),text,content},payloads};
+  return {kind:'accepted',input:{...input,...('schemaVersion' in input&&{attachments:[]}),text:textParts.join(''),content},payloads};
 }
 /** Text-only projection retains block boundaries without altering the durable
  * text ranges, original native blocks or request identity.

@@ -1,3 +1,4 @@
+import { workerEligibility } from './configuration/catalog.js';
 import { workerContextSelection } from './worker-context-selection.js';
 import { admitFindings, checkAssessment, evidenceRefs, findingRef } from '../core/finding.js';
 import { bindAssessmentEvidence, bindFindingEvidence, evidenceAliases } from './evidence-identity.js';
@@ -15,10 +16,10 @@ import { bindAssessmentEvidence, bindFindingEvidence, evidenceAliases } from './
  *
  * @param {{requestId:string,attachments?:readonly {ref:string}[],events:readonly Event[],observations:readonly Observation[],
  *   lookup?:(ref:string)=>Observation|undefined,resolveAlias?:(ref:string)=>string,
- *   profileId:string,isActive:()=>boolean,ownFindingRefs?:ReadonlySet<string>}} scope
+ *   profileId:string,isActive:()=>boolean,ownFindingRefs?:ReadonlySet<string>,catalog?:()=>readonly import('../core/ports.js').CatalogEntry[]}} scope
  * @returns {ControllerPreflight}
  */
-export function bindControllerPreflight({requestId, attachments = [], events, observations, lookup, resolveAlias, profileId, isActive,ownFindingRefs}) {
+export function bindControllerPreflight({requestId, attachments = [], events, observations, lookup, resolveAlias, profileId, isActive,ownFindingRefs,catalog}) {
   const historical = evidenceRefs(requestId, events);
   // Attachment identities are context selections, not evidence references.
   const attachmentRefs = new Set(attachments.map(item=>item.ref));
@@ -82,6 +83,16 @@ export function bindControllerPreflight({requestId, attachments = [], events, ob
       }
       /** @type {Extract<PreflightResult,{kind:'checked'}>['issues']} */
       const issues = [];
+      if(catalog){
+        const entries=catalog();
+        for(const [index,action] of value.additions.entries()){
+          const eligibility=workerEligibility(entries,action);
+          if(eligibility.kind==='ineligible')issues.push({
+            path:'$.additions['+index+'].'+(eligibility.category==='role'?'roleId':'profileId'),
+            expected:'eligible Worker role/profile assignment: '+eligibility.resource,
+          });
+        }
+      }
       const findingError = admitFindings(refs,findings,'$.findings',profileId);
       if (findingError) issues.push({
         path:findingError.path,expected:findingError.expected,

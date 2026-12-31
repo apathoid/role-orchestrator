@@ -154,7 +154,13 @@ test('C36.2 mixed valid, ineligible and unavailable Workers isolate refusal by a
     respond(invocation) {
       if (invocation.kind === 'delegate') return report(invocation);
       if (++controllers === 1) {
-        return final(invocation, { finalAssessment: undefined, additions, waitPolicy: wait(...additions.map(item => item.actionId)) });
+        const reply=final(invocation, { finalAssessment: undefined, additions, waitPolicy: wait(...additions.map(item => item.actionId)) });
+        const candidate={additions};
+        const advice=invocation.preflightIntent(candidate);
+        assert.equal(advice.kind,'checked');
+        assert.equal(advice.advisory,true);
+        assert.equal(advice.issues.length,5);
+        return reply;
       }
       return final(invocation);
     },

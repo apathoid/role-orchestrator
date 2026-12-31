@@ -127,13 +127,14 @@ test('C34R1 S04-S12 reference eligibility does not grant hidden body access or r
         for(const ref of ['finding:historical','finding:foreign',liveForeign])
           assert.deepEqual(await inv.contextAccess.fetch(ref),{kind:'unavailable',reason:'denied'});
         const response=await inv.publishFindings({findings:[note('uses-existing',['finding:historical','finding:foreign'])]});
-        assert.deepEqual(response,{kind:'committed',refs:['finding:uses-existing']});
+        assert.deepEqual(response,{kind:'rejected',reason:'invalid_proposal'});
+        assert.deepEqual(await inv.publishFindings({findings:[note('uses-own')]}),{kind:'committed',refs:['finding:uses-own']});
         assert.deepEqual(await inv.publishFindings({findings:[note('uses-missing',['finding:absent'])]}),{kind:'rejected',reason:'invalid_proposal'});
         assert.deepEqual(await inv.publishFindings({findings:[note('uses-live',[liveForeign])]}),{kind:'rejected',reason:'invalid_proposal'});
         assert.deepEqual(await inv.publishFindings({findings:[note('foreign')]}),{kind:'rejected',reason:'identity_conflict',diagnostic:{code:'INVALID_PROPOSAL',path:'$.findings[0].findingId',expected:'a findingId not already in use in this Operation or batch. Previously saved notes need not be resubmitted; refer to relevant saved notes by canonical refs, or revise with a new findingId and supersedes.'}});
-        const own=await inv.contextAccess.fetch('finding:uses-existing');
-        assert.equal(own.item.value.claim,'Claim uses-existing');
-        assert.deepEqual(own.item.value.supports,['finding:historical','finding:foreign']);
+        const own=await inv.contextAccess.fetch('finding:uses-own');
+        assert.equal(own.item.value.claim,'Claim uses-own');
+        assert.deepEqual(own.item.value.supports,[]);
         const list=inv.contextAccess.list();
         assert.ok(!JSON.stringify(list).includes('finding:foreign'));
         for(const ref of ['finding:historical','finding:foreign',liveForeign])
@@ -153,7 +154,7 @@ test('C34R1 S04-S12 reference eligibility does not grant hidden body access or r
     assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');
     const events=state.events.filter(e=>e.kind==='findings.published');
     assert.equal(events.length,2);
-    assert.deepEqual(events.find(e=>e.findings[0].findingId==='uses-existing').observations,[]);
+    assert.deepEqual(events.find(e=>e.findings[0].findingId==='uses-own').observations,[]);
     assert.ok(state.events.some(e=>e.kind==='attempt.outcome'&&e.findings?.some(f=>f.findingId==='ordinary-worker')));
   }finally{ready.resolve();done.resolve();await fx.api.close();}
 });

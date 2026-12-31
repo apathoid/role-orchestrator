@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C36-R21 engineering verification
+
+- Baseline `8ed7c85be6610eebc75cf8eb0d749a6fbc3f72e3`. The R21 formalization contract governs independent delivery, user obligation, native target disposition and reuse. [R21 acceptance](../../tests/ACCEPTANCE_MATRIX.md#c36-r21-verification) records the new executable families separately from original criteria.
+- Implementation uses the existing ACP/Application/Core/Store ownership and evidence paths. Current tagged setup markers distinguish phase and target relation; verified current facts survive optional diagnostic omission and compatible late cleanup. Native message identity, observed-tool diagnostics, scoped publication relations, advisory Worker eligibility, exact Catalog envelope and ordered original preparation have separate tests.
+- The 66-case SDK/Store matrix on R20 reproduced 40 failures with 26 matching controls. Abstract oracle counts are not product verification. Exact-candidate regression, hosted workflows, receiving-boundary evidence and remaining gaps must be assessed separately; installed native N36-01–21 and matched real-provider A–E remain UNVERIFIED.
+
 ## C36-R20 engineering verification
 
 - Review baseline `7c5843d72d4daeb64db74e532f464271feb00b11`. The [R20 criteria](../../tests/ACCEPTANCE_MATRIX.md#c36-r20-verification) address six reproduced problems and the Worker help gap. Implementation and exact-candidate engineering evidence are separated from installed-native acceptance. The preceding 772-group criterion index plus eight new groups retains all original A/E/N requirements.

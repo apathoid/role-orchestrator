@@ -25,6 +25,14 @@ function confirmsLocalProcessFinality(event, pointer, body) {
  * @type {LegacyControllerEvidenceReader}
  */
 export function legacyAcpControllerEvidence(event, pointer, body, projection) {
+  if(projection==='current_disposition'){
+    const claims=event.observations?.filter(row=>row.providerRef==='acp-setup-disposition'&&
+      row.value&&typeof row.value==='object'&&('phase' in row.value||'targetRelation' in row.value))??[];
+    if(!claims.length)return;
+    const [claimed]=claims;
+    const point=event.outcome.outputRefs.find(row=>row.ref===claimed.ref);
+    return claims.length===1&&point&&legacyAcpControllerEvidence(event,point,claimed)==='setup_disposition'?'setup_disposition':'disputed_setup';
+  }
   if (pointer && body) {
     if (confirmsLocalProcessFinality(event, pointer, body)) return 'process_finality';
     const alias = body.providerRef;
@@ -32,14 +40,14 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
     const native=event.outcome.diagnostics.at(-1);
     // Initial setup and rejected new have the same auth error as an acquired
     // session's setter. Only the matching Host phase proves non-acquisition.
-    if (alias==='acp-error' && native && (native.code==='PERMISSION_DENIED' || native.code==='PROVIDER_START_FAILED' && (event.controllerSetupReleased || event.controllerPriorRetired)) &&
+    if (alias==='acp-error' && native && (native.code==='PERMISSION_DENIED' || (native.code==='PROVIDER_START_FAILED'||native.code==='CANCELLED') && (event.controllerSetupReleased || event.controllerPriorRetired || event.controllerSetupDeliveryOnly)) &&
         pointer.ref===body.ref && body.ref===providerEvidenceRef(event.operationId,event.outcome.attemptId,alias) &&
         (pointer.providerRef===undefined || pointer.providerRef===alias) && body.source==='provider_reported' &&
         pointer.source===body.source && pointer.kind==='output' && body.provenance?.kind==='provider_report' &&
-        body.provenance.sourceId===event.outcome.attemptId && !body.provenance.exit && body.completeness==='complete' &&
+        body.provenance.sourceId===event.outcome.attemptId && !body.provenance.exit && ['complete','truncated'].includes(body.completeness) &&
         !body.artifact && !body.captureState && !body.summary && !body.native && !body.reportedContext &&
-        value && typeof value==='object' && !Array.isArray(value) && Object.keys(value).length===2 &&
-        'code' in value && (native.code==='PERMISSION_DENIED' ? value.code===-32000 : typeof value.code==='number' && value.code!==-32000) && 'message' in value && typeof value.message==='string' &&
+        value && typeof value==='object' && !Array.isArray(value) && (Object.keys(value).length===2 || event.controllerSetupDeliveryOnly && Object.keys(value).length===3 && 'phase' in value && value.phase==='before_acquisition') &&
+        'code' in value && (native.code==='PERMISSION_DENIED' ? value.code===-32000 : native.code==='CANCELLED'?value.code===-32800:typeof value.code==='number' && value.code!==-32000) && 'message' in value && typeof value.message==='string' &&
         Buffer.byteLength(value.message)<=4096) {
       if (native.ref!==pointer.ref) {
         const logPointer=event.outcome.outputRefs.find(item=>item.ref===native.ref);
@@ -58,7 +66,7 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
           (Object.keys(data).length===1 && data.phase==='before_acquisition' ||
            Object.keys(data).length===2 && data.phase==='new_rejected' && 'rpcCode' in data && data.rpcCode===-32000) &&
           !event.observations?.some(item=>item.providerRef?.startsWith('acp-controller-continuity-'))) return 'delivery_refusal';
-      if (event.controllerSetupReleased || event.controllerPriorRetired) return 'diagnostic_setup';
+      if (event.controllerSetupReleased || event.controllerPriorRetired || event.controllerSetupDeliveryOnly) return 'diagnostic_setup';
     }
     if (alias && body.ref === providerEvidenceRef(event.operationId,event.outcome.attemptId,alias) &&
         pointer.ref === body.ref && (pointer.providerRef === undefined || pointer.providerRef === alias) &&
@@ -69,7 +77,7 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
         value && typeof value === 'object' && !Array.isArray(value)) {
       if (alias==='acp-initial-setup' && native && Object.keys(value).length===3 &&
           'phase' in value && value.phase==='before_session_request' && 'code' in value && value.code===native.code &&
-          ['CAPABILITY_UNAVAILABLE','PROTOCOL_ERROR','PROVIDER_START_FAILED'].includes(native.code) &&
+          ['CAPABILITY_UNAVAILABLE','PROTOCOL_ERROR','PROVIDER_START_FAILED','PERMISSION_DENIED'].includes(native.code) &&
           'diagnosticRef' in value && (value.diagnosticRef===null ? native.ref===pointer.ref :
             value.diagnosticRef===native.ref && native.ref!==pointer.ref)) return 'initial_refusal';
       if(event.controllerSetupReleased && native?.code==='PROTOCOL_ERROR' && native.ref===pointer.ref &&
@@ -83,7 +91,7 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
           'feature' in value && typeof value.feature==='string' && ['model','sessionMode','reasoningEffort','collaborationMode','approvalMode'].includes(value.feature) &&
           'cause' in value && typeof value.cause==='string' && ['native_value_changed','native_mode_changed','native_selector_missing','native_selector_type','native_value_not_confirmed','native_option_unavailable','native_mode_unavailable','legacy_mode_readback_unavailable','native_request_rejected','unsupported_binding','conflicting_active_bindings','native_value_type'].includes(value.cause) &&
           Object.keys(value).length===('option' in value?5:4) && (!('option' in value) || typeof value.option==='string')) return 'diagnostic_setup';
-      if (alias==='acp-setup-disposition' && native?.ref && native.ref!==pointer.ref && (Object.keys(value).length===4 && native.code==='PERMISSION_DENIED' || Object.keys(value).length===5 && 'processRef' in value) &&
+      if (alias==='acp-setup-disposition' && native?.ref && native.ref!==pointer.ref && (Object.keys(value).length===4 && native.code==='PERMISSION_DENIED' || Object.keys(value).length===5 && 'processRef' in value || Object.keys(value).length===7 && 'processRef' in value && 'phase' in value && 'targetRelation' in value) &&
           'code' in value && value.code===native.code && 'diagnosticRef' in value && value.diagnosticRef===native.ref &&
           'priorRetired' in value && 'acquiredReleased' in value &&
           value.priorRetired===Boolean(event.controllerPriorRetired) &&
@@ -103,6 +111,61 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
               !data || typeof data!=='object' || Array.isArray(data) || !('cancelRequested' in data) ||
               typeof data.cancelRequested!=='boolean' ||
               !isClosedLocalProcess({...process,value:{...data,cancelRequested:true}})) return;
+        }
+        if ('phase' in value && 'targetRelation' in value) {
+          // Current writer's technical disposition is distinct from optional
+          // diagnostic text. All phase/retirement witnesses must still name
+          // the same attempt and have canonical, complete host pointers.
+          if (!['same','distinct','initial'].includes(String(value.targetRelation)) ||
+              value.targetRelation==='initial' && value.priorRetired ||
+              value.targetRelation==='same' && (!value.priorRetired || !value.acquiredReleased)) return;
+          /** @param {string} ref */
+          function phaseBody(ref){
+            const name=providerEvidenceRef(event.operationId,event.outcome.attemptId,ref);
+            const row=event.observations?.find(item=>item.ref===name);
+            const point=event.outcome.outputRefs.find(item=>item.ref===name);
+            if(!row||!point||row.providerRef!==ref||row.source!=='host_observed'||point.source!==row.source||
+                point.kind!=='output'||point.providerRef!==undefined&&point.providerRef!==ref||
+                row.provenance?.kind!=='host_transport'||row.provenance.sourceId!==event.outcome.attemptId||
+                row.provenance.exit||row.provenance.processFinality||row.completeness!=='complete'||row.summary||row.native||
+                row.artifact||row.reportedContext||row.captureState)return;
+            return row.value;
+          }
+          // The diagnostic may be omitted by bounded capture. In that case the
+          // canonical process pointer is the fallback diagnostic, not proof
+          // of acquisition. Required structured diagnostics still have to
+          // validate; a tagged disposition cannot repair a contradictory body.
+          const diagnosticPointer=event.outcome.outputRefs.find(item=>item.ref===native.ref);
+          const diagnosticBody=event.observations?.find(item=>item.ref===native.ref);
+          if(!diagnosticPointer||!diagnosticBody)return;
+          if(native.ref===value.processRef){
+            if(!['PERMISSION_DENIED','PROVIDER_START_FAILED','CANCELLED','DEADLINE_EXCEEDED'].includes(native.code))return;
+          }else{
+            const diagnosticProof=legacyAcpControllerEvidence(event,diagnosticPointer,diagnosticBody);
+            if(!['diagnostic_setup','diagnostic_binding_limit','diagnostic_stderr'].includes(diagnosticProof??''))return;
+          }
+          let retired=false;
+          for(const method of ['resume','load']){
+            const name='acp-controller-continuity-'+method;
+            if(!event.observations?.some(item=>item.providerRef===name))continue;
+            const data=phaseBody(name);
+            if(!data||typeof data!=='object'||Array.isArray(data)||!('method' in data)||data.method!==method||
+                !('reason' in data)||!('isolation' in data))return;
+            if(data.reason==='method_unavailable'&&data.isolation==='method_not_run'&&Object.keys(data).length===3)continue;
+            if(retired)return;
+            if(data.reason==='session_missing'&&data.isolation==='session_inactive'&&Object.keys(data).length===3 ||
+                data.reason==='restored_configuration_unavailable'&&['close_confirmed','session_inactive'].includes(String(data.isolation))&&
+                Object.keys(data).length===4&&'cause' in data&&['native_selector_missing','native_option_unavailable','native_mode_unavailable','legacy_mode_readback_unavailable'].includes(String(data.cause))) retired=true;
+            else return;
+          }
+          if(value.targetRelation==='same'&&retired || Boolean(value.priorRetired)!==(retired||value.targetRelation==='same'))return;
+          const phase=phaseBody('acp-setup-phase');
+          if(value.phase==='acquired_released'&&value.acquiredReleased&&!event.observations?.some(item=>item.providerRef==='acp-setup-phase'))return 'setup_disposition';
+          if(value.phase==='new_refused'&&!value.acquiredReleased&&retired&&phase&&typeof phase==='object'&&
+              'phase' in phase&&phase.phase==='new_rejected'&&'rpcCode' in phase&&
+              (phase.rpcCode===-32000&&Object.keys(phase).length===2 ||
+               phase.rpcCode===-32601&&Object.keys(phase).length===3&&'method' in phase&&phase.method==='session/new'))return 'setup_disposition';
+          return;
         }
         // The current close witness supplements, never overrules, native
         // phase evidence. An acquired/released B cannot also have been
@@ -236,8 +299,8 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
     'scope' in phaseValue && Object.keys(phaseValue).length === 2 ? phaseValue.scope : undefined;
   const replacementPhase = replacementScope === 'replacement' || replacementScope === 'replacement_same_process';
   const rejection = phaseValue && 'phase' in phaseValue && 'rpcCode' in phaseValue &&
-    Object.keys(phaseValue).length === 2 && phaseValue.phase === 'new_rejected' ? phaseValue.rpcCode : undefined;
-  if (claims(phaseAlias) && !earlyPhase && !replacementPhase && rejection !== -32000 && rejection !== -32603 && rejection !== -32800)
+    (Object.keys(phaseValue).length === 2 || Object.keys(phaseValue).length===3&&phaseValue.rpcCode===-32601&&'method' in phaseValue&&phaseValue.method==='session/new') && phaseValue.phase === 'new_rejected' ? phaseValue.rpcCode : undefined;
+  if (claims(phaseAlias) && !earlyPhase && !replacementPhase && rejection !== -32000 && rejection !== -32603 && rejection !== -32800 && rejection!==-32601)
     return 'disputed_setup';
   if (replacementPhase && (!retired || conflictingContinuity || !event.controllerPriorRetired || !event.controllerRestoreResolvedFrom))
     return 'disputed_setup';
@@ -341,6 +404,8 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
       return priorRetired ? 'ambiguous_replacement' : 'ambiguous_setup';
     }
   }
+
+  if(rejection===-32601&&!conflictingContinuity&&retired)return 'retired';
 
   // A correlated internal/cancellation reply to new does not prove that the
   // requested resource was never created, even if an optional body is lost.

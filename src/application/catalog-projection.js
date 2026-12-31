@@ -409,11 +409,26 @@ function compactDirectory({entries:indexed, byKind}, maxBytes) {
   /** @type {PackedDirectory} */
   let packed = {kind: 'available', roles: [], profiles: [], skills: [], tools: [],
     omitted: {roles: roles.length, profiles: profiles.length, skills: skills.length, tools: tools.length}};
+  /** @param {PackedDirectory['omitted']} counts */
+  function omission(counts) {
+    return Object.fromEntries(Object.entries(counts).filter(([,count])=>count>0));
+  }
+  /** @param {PackedDirectory} value */
+  function wire(value) {
+    const {omitted:counts,...directory}=value;
+    const omitted=omission(counts);
+    return {...directory,...(Object.keys(omitted).length&&{omitted})};
+  }
+  /** @param {PackedDirectory['omitted']} counts */
+  function omissionBytes(counts) {
+    const omitted=omission(counts);
+    return Object.keys(omitted).length ? byteLength({omitted})-1 : 0;
+  }
   // Consider every role before filling the remaining space with identifiers.
   for (const row of roles) {
     const candidate = {...packed, roles: [...packed.roles, row],
       omitted: {...packed.omitted, roles: packed.omitted.roles - 1}};
-    if (byteLength(candidate) > maxBytes) continue;
+    if (byteLength(wire(candidate)) > maxBytes) continue;
     packed = candidate;
   }
   // A role's full grant list can exceed the budget even when a usable pair fits.
@@ -422,17 +437,17 @@ function compactDirectory({entries:indexed, byKind}, maxBytes) {
       for (const profileId of row.profiles) {
         const candidate = {...packed, roles:[{id:row.id, profiles:[profileId]}],
           omitted:{...packed.omitted, roles:packed.omitted.roles - 1, pairs:row.profiles.length - 1}};
-        if (byteLength(candidate) > maxBytes) continue;
+        if (byteLength(wire(candidate)) > maxBytes) continue;
         packed = candidate;
         break choosePair;
       }
     }
   }
   // An individual identifier cannot exhaust discovery of later fitting IDs.
-  // Keep the conservative full omission envelope used above. Increment only
+  // Charge the exact final omission envelope, including disappearing zero counts. Increment only
   // the JSON array/count fields that change, rather than reserializing the
   // entire already packed directory for every remaining identifier.
-  let packedBytes = byteLength(packed);
+  let packedBytes = byteLength(wire(packed));
   for (const [key, ids] of /** @type {const} */ ([
     ['profiles', profiles], ['skills', skills], ['tools', tools],
   ])) {
@@ -440,22 +455,14 @@ function compactDirectory({entries:indexed, byKind}, maxBytes) {
     for (const identifier of ids) {
       const remaining = packed.omitted[key];
       const delta = byteLength(identifier) + (target.length ? 1 : 0) +
-        byteLength(remaining - 1) - byteLength(remaining);
+        omissionBytes({...packed.omitted,[key]:remaining-1}) - omissionBytes(packed.omitted);
       if (packedBytes + delta > maxBytes) continue;
       target.push(identifier);
       packed.omitted[key] = remaining - 1;
       packedBytes += delta;
     }
   }
-  const omitted = {
-    ...(packed.omitted.roles > 0 && {roles: packed.omitted.roles}),
-    ...(packed.omitted.profiles > 0 && {profiles: packed.omitted.profiles}),
-    ...(packed.omitted.skills > 0 && {skills: packed.omitted.skills}),
-    ...(packed.omitted.tools > 0 && {tools: packed.omitted.tools}),
-    ...(packed.omitted.pairs && {pairs: packed.omitted.pairs}),
-  };
-  const bounded = {kind: /** @type {const} */ ('available'), roles: packed.roles, profiles: packed.profiles,
-    skills: packed.skills, tools: packed.tools, ...(Object.keys(omitted).length && {omitted})};
+  const bounded = wire(packed);
   if (byteLength(bounded) > maxBytes) return {kind: 'unavailable', reason: 'budget'};
   return bounded;
 }

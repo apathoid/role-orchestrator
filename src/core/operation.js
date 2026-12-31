@@ -394,7 +394,7 @@ function compatibleControllerRoute(saved, route, crossProfile = false) {
  * it must not participate in live admission or retrospective ownership.
  * Neither an allocated journal event ID nor a persistence timestamp is proof
  * of an observed diagnostic. Its payload can be checked before commit.
- * @typedef {(event:Omit<ControllerReceipt,'eventId'|'receivedAt'>, pointer?:Outcome['outputRefs'][number], body?:Observation, projection?:'recorded_retirement')=>
+ * @typedef {(event:Omit<ControllerReceipt,'eventId'|'receivedAt'>, pointer?:Outcome['outputRefs'][number], body?:Observation, projection?:'recorded_retirement'|'current_disposition')=>
  *   'retired'|'unconfirmed_restore'|'ambiguous_setup'|'ambiguous_replacement'|'disputed_setup'|'process_finality'|'diagnostic_stderr'|'diagnostic_setup'|'delivery_refusal'|'setup_disposition'|'initial_refusal'|'diagnostic_binding_limit'|undefined} LegacyControllerEvidenceReader
  */
 
@@ -587,7 +587,7 @@ export function witnessedSetupDelivery(event,readEvidence) {
     const witness=readEvidence?.(event,pointer,body);
     if (witness==='delivery_refusal' || witness==='initial_refusal') refusal=true;
     if (body.source==='host_observed' && body.provenance.kind==='host_transport' && body.completeness==='complete') continue;
-    if (witness!=='diagnostic_stderr' && witness!=='delivery_refusal') return false;
+    if (witness!=='diagnostic_stderr' && witness!=='delivery_refusal' && witness!=='diagnostic_setup') return false;
   }
   return refusal;
 }
@@ -616,14 +616,15 @@ export function witnessedSetupDisposition(event,readEvidence,restriction=false) 
     if (proof==='setup_disposition') disposition=true;
     if (proof==='diagnostic_setup' &&
         (restriction && native.ref===pointer.ref ||
-         !restriction && (native.code==='PERMISSION_DENIED'||native.code==='PROVIDER_START_FAILED') && body.source==='provider_reported' ||
+         !restriction && (native.code==='PERMISSION_DENIED'||native.code==='PROVIDER_START_FAILED'||native.code==='CANCELLED') && body.source==='provider_reported' ||
          !restriction && native.code==='CAPABILITY_UNAVAILABLE' && native.ref===pointer.ref) ||
         !restriction && native.ref===pointer.ref && (proof==='diagnostic_binding_limit' ||
           proof==='process_finality' && ['CANCELLED','DEADLINE_EXCEEDED'].includes(native.code))) nativeError=true;
     if (body.source==='host_observed' && body.provenance.kind==='host_transport' && body.completeness==='complete') continue;
     if (proof!=='diagnostic_stderr' && proof!=='diagnostic_setup') return false;
   }
-  return (restriction ? !disposition : disposition) && nativeError;
+  return (restriction ? !disposition : disposition) && (nativeError ||
+    !restriction && readEvidence?.(event,undefined,undefined,'current_disposition')==='setup_disposition');
 }
 
 /** @param {DispatchRoute} prior @param {DispatchRoute|undefined} route */
@@ -850,7 +851,7 @@ export function controllerOwnership(legacyEvidence) {
       // binding can be forwarded by this rule.
       const cancelledSetup = event.controllerSetupDeliveryOnly === true && entry.restoreRequired &&
         firstReceipt && entry === latest;
-      const ordinarySetupFailure = (setupReceipt || cancelledSetup) && entry.inheritedEligible && isControllerSetupFailure(event);
+      const ordinarySetupFailure = (setupReceipt || cancelledSetup) && entry.inheritedEligible && isControllerSetupFailure(event,Boolean(event.controllerSetupDeliveryOnly));
       const legacyResolution = attestedSetup && entry.inheritedEligible && (legacy === 'retired' || legacy === 'ambiguous_replacement');
       const inheritedSource = entry.inherited?.confirmation.binding ? entry.inherited.confirmation.attemptId : undefined;
       // A legacy marker may be readable against its writer's lineage while
@@ -888,7 +889,7 @@ export function controllerOwnership(legacyEvidence) {
         event.outcome.outputRefs.every(item => item.source === 'host_observed') &&
         !(event.observations ?? []).some(item => item.source !== 'host_observed') &&
         !Object.values(event.outcome.usage).some(amount => amount !== null && amount > 0);
-      const localEvidence = ordinarySetupFailure || ambiguousSetup || unknownTarget ||
+      const localEvidence = event.controllerSetupDeliveryOnly===true || ordinarySetupFailure || ambiguousSetup || unknownTarget ||
         resolved || setupReleased || recoveryBinding !== undefined ||
         (unresolved && isControllerSetupFailure(event, true));
       const recordedSetup = entry.setupReceipt;
@@ -1110,6 +1111,9 @@ export function validControllerRestoreEvidence(attempt, event, generation, owner
   if (retired !== undefined && (retired !== true || resolved === undefined)) return false;
   if (source === undefined && recovery === undefined && released === undefined) return true;
   const setupEvidence = recovery !== undefined || released !== undefined;
+  const currentDisposition=readEvidence?.(event,undefined,undefined,'current_disposition');
+  if(currentDisposition==='disputed_setup'||currentDisposition==='setup_disposition'&&!witnessedSetupDisposition(event,readEvidence))return false;
+
   if ((released || resolved) && recovery===undefined && !unresolved && event.outcome.diagnostics.length===2 &&
       ['PERMISSION_DENIED','CAPABILITY_UNAVAILABLE','PROVIDER_START_FAILED','PROTOCOL_ERROR','RESOURCE_LIMIT'].includes(event.outcome.diagnostics[1].code) &&
       ['DEADLINE_EXCEEDED','CANCELLED'].includes(event.outcome.diagnostics[0].code) &&

@@ -180,8 +180,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
      * @param {ProviderResult} result */
     function initialRefusalReceipt(result) {
       const diagnostic=result.outcome.diagnostics[0];
-      if (invocation.kind!=='controller' || previousBinding || replacement || result.dispatchCertainty!=='not_sent' ||
-          result.outcome.terminal!=='failed' || !diagnostic || !['CAPABILITY_UNAVAILABLE','PROTOCOL_ERROR','PROVIDER_START_FAILED'].includes(diagnostic.code)) return result;
+      if (invocation.kind!=='controller' || replacement || result.dispatchCertainty!=='not_sent' ||
+          result.outcome.terminal!=='failed' || !diagnostic || !['CAPABILITY_UNAVAILABLE','PROTOCOL_ERROR','PROVIDER_START_FAILED','PERMISSION_DENIED'].includes(diagnostic.code)) return result;
       const ref=observe({ref:'acp-initial-setup',sourceId:invocation.attemptId,kind:'host_transport',completeness:'complete',
         value:{phase:'before_session_request',code:diagnostic.code,diagnosticRef:diagnostic.ref ?? null}});
       if (ref!==undefined) {
@@ -581,21 +581,21 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       }
       if (!hybridTool && !retained) omittedEvents++;
       if (update.sessionUpdate === 'agent_message_chunk') {
-        if (update.content.type === 'text') currentResult.receive(update.content.text, update.messageId ?? null, retained);
+        currentResult.receive(update.content.type === 'text' ? update.content.text : '', update.messageId ?? null, retained);
         return;
       }
       const duplicate = !hybridTool && encoded !== undefined && updates.has(encoded);
       if (retained && encoded !== undefined) updates.add(encoded);
       if (!duplicate) currentResult.flush();
-      const known = hybridTool ? toolIds.has(update.toolCallId) : tools.has(update.toolCallId);
+      const known = hybridTool ? toolIds.has(update.toolCallId) || toolIdentityIncomplete && hasCapturedIdentity(update.toolCallId) : tools.has(update.toolCallId);
+      observedToolUpdates++;
+      if (update.status === 'completed' || update.status === 'failed') observedTerminalUpdates++;
       if (!duplicate && invocation.kind === 'controller' && update.sessionUpdate === 'tool_call' && !known) {
         currentResult.newAnonymousTool(!toolIdentityIncomplete);
       }
       const identity = update.sessionUpdate === 'tool_call_update' && update.toolCallId
         ? tools.get(update.toolCallId)?.update : undefined;
       if (hybridTool) {
-        observedToolUpdates++;
-        if (update.status === 'completed' || update.status === 'failed') observedTerminalUpdates++;
         if (!known && !toolIdentityIncomplete) {
           const bytes = Buffer.byteLength(JSON.stringify(update.toolCallId)) + 24;
           if (toolIdentityBytes + bytes <= identityLimit) {
@@ -1006,6 +1006,12 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         return error.code === -32002 && Boolean(data && typeof data === 'object' && !Array.isArray(data) &&
           Object.hasOwn(data, 'sessionId') && 'sessionId' in data && data.sessionId === id && Object.keys(data).length === 1);
       }
+      /** @param {{code:number,data?:unknown}} error @param {string} method */
+      function isMissingMethod(error,method){
+        const data=error.data;
+        return error.code===-32601 && data!==null && typeof data==='object' &&
+          !Array.isArray(data) && Object.keys(data).length===1 && 'method' in data && data.method===method;
+      }
       /** @param {unknown} error */
       function requestRefusal(error) {
         if (!(error instanceof RequestError)) return;
@@ -1223,6 +1229,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
               checkSetup();
               return failure.result;
             }
+            const setupRef=failure.result.outcome.diagnostics[0].ref;
+            if(setupRef&&!refs.some(pointer=>pointer.ref===setupRef))
+              refs.push({ref:setupRef,kind:'output',source:'host_observed',providerRef:undefined});
             priorRestore.resolved = true;
             safeReplacement = restore;
             restoredBy = undefined;
@@ -1251,7 +1260,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             // The SDK validates and correlates the response before producing a
             // RequestError. A simultaneous EOF does not change its identity.
             if (newMayHaveReachedPeer && error instanceof RequestError && error !== setupInterrupted && error !== connection?.signal.reason &&
-                [-32000, -32603, -32800].includes(error.code)) newRejection = error.code;
+                ([-32000, -32603, -32800].includes(error.code) || isMissingMethod(error,a.session.new))) newRejection = error.code;
             throw error;
           });
           const id = created?.sessionId;
@@ -1345,7 +1354,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         const stopReason = reply?.stopReason;
         promptEnded = stopReason === 'end_turn' || stopReason === 'cancelled';
         reportPrompt(promptReporter,invocation,'reply',{transport:'acp',nativeSessionId:promptSessionId,
-          elapsedMs:performance.now()-sendStarted,stopReason:stopReason??null,observedToolCount:tools.size});
+          elapsedMs:performance.now()-sendStarted,stopReason:stopReason??null,observedToolUpdates,observedTerminalUpdates,observedToolCount:toolIdentityIncomplete?'unknown':(evictPayload?toolIds.size:tools.size)});
         clearTimeout(cancelDeadline);
         active = false;
         permissionStop.abort();
@@ -1467,7 +1476,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // setter, and stderr can become the primary diagnostic in either case.
       if (invocation.kind === 'controller' && newRejection !== undefined) {
         publish({ref:'acp-setup-phase',sourceId:invocation.attemptId,kind:'host_transport',
-          completeness:'complete',value:{phase:'new_rejected',rpcCode:newRejection}});
+          completeness:'complete',value:{phase:'new_rejected',rpcCode:newRejection,...(newRejection===-32601&&{method:'session/new'})}});
       } else if (!sessionRequestStarted) reportBeforeAcquisition();
       // The SDK rejects pending RPCs with the actual connection close reason.
       // A provider RequestError containing similar text is not this failure.
@@ -1489,7 +1498,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         errorRef = publish({ ref: 'acp-error', sourceId: invocation.attemptId,
           kind: error instanceof RequestError && !connection?.signal.aborted ? 'provider_report' : 'host_transport',
           completeness: text.length > maxErrorBytes ? 'truncated' : 'complete',
-          value: { message: text.subarray(0, maxErrorBytes).toString('utf8'), code: error instanceof RequestError ? error.code : null,
+          value: { message: new TextDecoder('utf-8',{ignoreBOM:true}).decode(text.subarray(0,maxErrorBytes),{stream:text.length>maxErrorBytes}), code: error instanceof RequestError ? error.code : null,
             ...(!newMayHaveReachedPeer && !acquiredSession && priorRestore.acquisition !== 'confirmed' && (previousSession || replacement) && error instanceof RequestError &&
               newRejection === undefined && error.code === -32000 && {phase:'before_acquisition'}) } });
       }
@@ -1574,10 +1583,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const stopped = invocation.userStopped?.() && dispatchRefusal() === 'CANCELLED' && (promptEnded || !sent);
     let bindingSaved = false;
     if (resumable && closeConfirmed && processResult && !cleanupCode && sessionId && (completed || stopped || completedPrompt && acquiredSession===sessionId &&
-        (priorRestore.resolved && previousSession!==sessionId || replacement && replacement.excludedSession!==sessionId))) {
+        (restoreRequired && previousSession===sessionId || priorRestore.resolved && previousSession!==sessionId || replacement && replacement.excludedSession!==sessionId))) {
       const binding = JSON.stringify([cwd, sessionId]);
       if (Buffer.byteLength(binding) <= 4096) {
-        const replaced = priorRestore.resolved && previousSession !== sessionId ? previousBinding :
+        const replaced = (restoreRequired && previousSession===sessionId || priorRestore.resolved && previousSession !== sessionId) ? previousBinding :
           replacement?.excludedSession && replacement.excludedSession!==sessionId ? invocation.controllerBinding : undefined;
         saveBinding(binding, completedPrompt && acquiredSession===sessionId ? replaced : undefined);
         bindingSaved = true;
@@ -1587,7 +1596,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     // must not be published as a reusable binding (or as an unsent prompt).
     if (!bindingSaved && completedPrompt && acquiredReleaseConfirmed && !closeConfirmed && processResult && !cleanupCode &&
         acquiredSession && acquiredSession===sessionId) {
-      const prior=priorRestore.resolved && previousSession!==sessionId ? previousBinding :
+      const prior=(restoreRequired && previousSession===sessionId || priorRestore.resolved && previousSession!==sessionId) ? previousBinding :
         replacement?.excludedSession && replacement.excludedSession!==sessionId ? invocation.controllerBinding : undefined;
       const binding=JSON.stringify([cwd,sessionId]);
       if(prior && Buffer.byteLength(binding)<=4096) saveBinding(binding,prior,true);
@@ -1595,10 +1604,12 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     if (processResult && !cleanupCode) preserveUntouchedBinding();
     for (const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stderrRef || errorRef || processRef || cleanupRef;
     result.outcome.outputRefs = refs;
+    // Exact close of the restored target resolves its own obligation too.
+    if (!sent && previousSession && acquiredSession===previousSession && acquiredReleaseConfirmed) priorRestore.resolved=true;
     if (priorRestore.resolved && result.dispatchCertainty === 'not_sent') result.controllerRestoreResolved = true;
     if (priorRestore.acquisition !== 'none' && !priorRestore.resolved && result.dispatchCertainty === 'not_sent') result.controllerRestoreUnresolved = true;
     if (invocation.kind === 'controller' && result.dispatchCertainty === 'not_sent') {
-      if (newMayHaveReachedPeer && !acquiredSession && newRejection !== -32000) {
+      if (newMayHaveReachedPeer && !acquiredSession && newRejection !== -32000 && newRejection !== -32601) {
         // A lost, malformed or ambiguous reply supplies neither an address
         // nor proof that the request left no resource behind.
         result.controllerRecoveryBinding = false;
@@ -1615,7 +1626,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     if (invocation.kind === 'controller' && !sent && processResult && !cleanupCode &&
         result.dispatchCertainty === 'not_sent' && result.outcome.diagnostics.length===1 &&
         !result.controllerRestoreUnresolved && result.controllerRecoveryBinding === undefined) {
-      if (result.controllerSetupReleased || result.controllerRestoreResolved && result.outcome.diagnostics[0].code==='PERMISSION_DENIED') {
+      if (result.controllerSetupReleased || result.controllerRestoreResolved && (newRejection===-32000 || newRejection===-32601)) {
         const diagnostic=result.outcome.diagnostics[0];
         // The preflight setting diagnostic already has a canonical body,
         // but early setting failures did not add it to the native pointers.
@@ -1624,6 +1635,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
 
         publish({ref:'acp-setup-disposition',sourceId:invocation.attemptId,kind:'host_transport',completeness:'complete',
           value:{priorRetired:result.controllerRestoreResolved === true,acquiredReleased:result.controllerSetupReleased === true,
+            phase:result.controllerSetupReleased?'acquired_released':'new_refused',
+            targetRelation:acquiredSession && acquiredSession===previousSession?'same':previousBinding||replacement?'distinct':'initial',
             code:result.outcome.diagnostics[0].code,diagnosticRef:result.outcome.diagnostics[0].ref,processRef}});
       } else if (result.outcome.diagnostics[0].code==='PERMISSION_DENIED' && !previousBinding && !replacement && !acquiredSession && (!sessionRequestStarted || newRejection === -32000)) {
         result.controllerSetupDeliveryOnly = true;

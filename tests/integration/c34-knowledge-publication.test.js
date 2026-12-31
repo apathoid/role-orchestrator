@@ -346,3 +346,27 @@ test('C34R1 F04 actual lost MCP delivery after acknowledged publication does not
     assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');assert.equal(published(state).length,1);
   }finally{await fx.api.close();await store.close();}
 }));
+
+test('R21 Worker publication keeps relation scope identical to its retrieval scope',async()=>{
+  let turn=0;
+  const fx=setup({maxInvocations:3,async respond(inv,count,observe){
+    if(inv.kind==='delegate'){
+      assert.equal((await inv.contextAccess.fetch('finding:outside')).reason,'denied');
+      assert.equal((await inv.contextAccess.fetch('finding:allowed')).kind,'available');
+      assert.equal((await inv.publishFindings({findings:[note('out-of-scope',['finding:outside'])]})).kind,'rejected');
+      assert.equal((await inv.publishFindings({findings:[note('bad-revision',[],{supersedes:'finding:outside'})]})).kind,'rejected');
+      assert.equal((await inv.publishFindings({findings:[note('own',['finding:allowed'])]})).kind,'committed');
+      assert.equal((await inv.publishFindings({findings:[note('revision',['finding:own'],{supersedes:'finding:own'})]})).kind,'committed');
+      return {dispatchCertainty:'sent',outcome:outcome(inv.attemptId),output:'done'};
+    }
+    if(++turn===1){
+      assert.equal((await inv.publishFindings({findings:[note('outside'),note('allowed')]})).kind,'committed');
+      return final(inv,{contextCursor:cursor(inv),finalAssessment:undefined,
+        additions:[{kind:'delegate',roleId:'fixture-worker',actionId:'worker',profileId:'primary',objective:'local fixture',expectedResult:'report',dependsOn:[],contextRefs:['finding:allowed']}],
+        waitPolicy:{kind:'all_requested',targets:[{kind:'action',id:'worker'}]}});
+    }
+    return final(inv,{contextCursor:cursor(inv),finalAssessment:assessment({overall:'complete'})});
+  }});
+  try{const state=await(await fx.api.submit(request())).completion;assert.deepEqual(fx.respondErrors,[]);assert.equal(state.status,'finished');}
+  finally{await fx.api.close();}
+});
