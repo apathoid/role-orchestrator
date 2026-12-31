@@ -46,7 +46,8 @@ async function withStore(root, profile, idPrefix, invoke, run, release) {
   }
 }
 
-for (const name of ['mixed-resume-invalid-config-busy', 'mixed-load-invalid-id-no-method']) {
+{
+  const name = 'mixed-resume-invalid-config-busy';
   test('C36R13-T04/T08 reopens a mixed writer prefix and continues after restart ' + name, () =>
     withOwnedRun('c36r13-mixed', async cwd => {
       const root = join(cwd, 'state');
@@ -82,6 +83,25 @@ for (const name of ['mixed-resume-invalid-config-busy', 'mixed-load-invalid-id-n
       assert.deepEqual(sources, [undefined, 'new-confirmed-session']);
     }));
 }
+
+test('C36R15-T20/T21 reopens a mixed prefix without granting fresh acquisition after an excluded ID', () =>
+  withOwnedRun('c36r15-mixed-invalid-id', async cwd => {
+    const root = join(cwd, 'state');
+    const original = await stage(root, 'mixed-load-invalid-id-no-method');
+    const {operationId} = original;
+    const route = original.attempts.at(-1).route;
+    for (const turn of ['five', 'six']) {
+      await withStore(root, route, 'r15-' + turn + '-', () => assert.fail('Unknown acquisition reached the provider'), async (api, store) => {
+        const loaded = await store.load(operationId);
+        assert.deepEqual(json(loaded.events.slice(0, original.revision)), original.events);
+        assert.ok(historicalOutcomeReports(loaded, legacyAcpControllerEvidence).has(lastReceipt(original).eventId));
+        const next = await (await api.resume(operationId, {requestId:'r15-' + turn, text:'New authorized input'})).completion;
+        assert.equal(next.waiting?.reason.code, 'CONTROLLER_RESTORE_UNCONFIRMED');
+        assert.equal(next.waiting?.reason.resource, 'controller_recovery_target_unavailable');
+        assert.deepEqual(json(next.events.slice(0, original.revision)), original.events);
+      });
+    }
+  }));
 
 test('C36R13-T07 mixed replay rejects foreign, future, mismatched-route and contradictory references', async () => {
   const raw = await loadFixture('mixed-resume-invalid-config-busy');

@@ -1,5 +1,12 @@
 # Current engineering status
 
+## C36-R15 engineering verification
+
+- Implementation baseline `d53f33b21135055253e6a4fe166fa1a7b37c3785` matched the remote `feature/native-controller-continuity` branch at start. The input manifest and pinned R10–R14 fixtures verified. Local versions were Node 24.21.0, Nix 2.35.6 and ACP SDK 2.12.1.
+- On the pinned baseline the external audit reproduced 25 named failures in 90 cases and the reopen series reproduced 14 named failures in 33 cases. A separate sandboxed sample missed the stderr precondition. The pinned-shell rerun reached the asserted capture and failure boundaries. The initial integrated reopen run passed 33/33. These results precede final-SHA checks.
+- Actual SDK tests exercise a known target after Stop and refused close, the lost or unusable `session/new` response after server allocation, timeout, explicit refusal, and method return. Independent review checked that malformed authorization-shaped responses remain ambiguous while the SDK-confirmed authorization refusal preceding EOF preserves availability.
+- Historical journals remain readable without migration. A permanently new-only route with an unresolved acquisition remains restricted pending positive provider evidence. Exact-SHA local and CI runs, original C36 coverage and installed-native observations are tracked together in the R15 delivery package. See the [R15 criteria](../../tests/ACCEPTANCE_MATRIX.md#c36-r15-verification).
+
 ## C36-R14 engineering verification
 
 - Implementation baseline `f68cdfb91e0fb6f9f3e14b39ded8828b8881cb3f` on `feature/native-controller-continuity`. The archive checksum and the pinned R10–R13 checkouts were verified. Local verification uses Node.js 24.21.0, Nix 2.35.6 and ACP SDK 2.12.1.

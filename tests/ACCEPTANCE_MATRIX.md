@@ -2323,3 +2323,18 @@ Baseline `f68cdfb91e0fb6f9f3e14b39ded8828b8881cb3f`. The external R14 kit remain
 | C36R14-T25–T28 | The external context experiment measures exact paired records on the final serialized prompt with complete originals. The experimental form is excluded from the product. |
 | C36R14-T29–T35 | Original C36 checkpoint coverage and live provider limitations require separate evidence. `c36-continuity-comparison.mjs --r14` pins the R13 wire comparator and includes warmups. |
 | C36R14-T36–T40 | Source, local tests, strict external checks, workflow conclusions and native integration are distinct evidence. See the exact-SHA delivery report for their dispositions. |
+
+## C36-R15 verification
+
+The external 433-row delivery matrix records per-case outcomes, source revisions and commands. The unchanged archive preserves historical expectations and raw exit codes.
+
+| Criterion | Repository evidence and verification boundary |
+|---|---|
+| C36R15-T01–T03 | The pinned baseline audit reproduces the acquisition, stderr and replay cases. Compare named failures, actual capture and RPC observations, and all five context series. |
+| C36R15-T04–T09 | `c36r15-acp-lifecycle.test.js` covers captured stderr, addressed Stop, refused close, same-target recovery through Store, prefix checks and explicit reading of the withdrawn original. The unchanged kit exercises saved R13 and R14 receipts. |
+| C36R15-T10–T16 | The same SDK fixture records allocation independently of its response. It checks missing, invalid, cancelled and delayed results through two reopens, positive refusal and oversized-ID release. Historical recovery of an unfinished attempt cannot recover an unrecorded native acquisition phase. |
+| C36R15-T17–T21 | `c36r15-legacy-continuity.test.js`, `c36r13-replay.test.js` and the pinned history and pair fixtures cover structurally correlated legacy evidence, equivalent earlier observations and late recorded ownership without migration. |
+| C36R15-T22–T25 | The SDK controls cover new-only, close-only, restored method return and an independently selected provider route. Permanent new-only recovery remains unavailable without a positive native guarantee. |
+| C36R15-T26–T29 | The delivery audit maps the 21 historical differences to current expectations and gives separate original CP1–CP3 evidence. Earlier evidence applies to its recorded scope. |
+| C36R15-T30 | `c36-continuity-comparison.mjs --r15` pins R14 and runs independent warmups and ABBA for restored-path wire measurements. Native usage, quality and costs require separate measurements. |
+| C36R15-T31–T36 | The external package carries individual native cards, review and exact-SHA checks, workflow conclusions and artifact provenance. |

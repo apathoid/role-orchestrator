@@ -1,5 +1,7 @@
 # Changelog
 
+- C36-R15 preserves an eligible Controller recovery probe through correlated stderr after addressed Stop. It holds first and replacement acquisitions on the compatible route when an ACP session creation may have succeeded without a usable address, including after Store reopen. Waits identify a missing method, missing target, unavailable route or conflicting ownership evidence.
+
 - C36-R14 preserves an eligible Controller recovery target after a late pre-prompt process cleanup receipt. ACP keeps historical setup ambiguity separate from confirmed release and current acquisition phase. Stop admission defers Activity within each subscriber's queue and preserves unaffected audiences and contiguous overflow gaps.
 
 - C36-R13 preserves structural replay of mixed R10 and R11 Controller journals while fencing retired native sessions. A pre-prompt failure tracks an acquired replacement's release independently of the original session, including when an oversized native ID can be used for close but cannot be persisted. Activity remains visible when the owner check rejects Stop.

@@ -77,12 +77,13 @@
  * failure. Neither establishes a reusable detached binding or authorizes a retry.
  * controllerSetupReleased attests release of a session acquired before setup failed.
  * controllerRecoveryBinding is an opaque target for recovering a distinct acquired
- * session whose release remains unconfirmed, or false if that acquisition is
- * confirmed but no bounded recovery target can be recorded.
+ * session whose release remains unconfirmed, or false if acquisition may
+ * have occurred and no bounded recovery target can be recorded.
  * Either may accompany confirmed retirement of the supplied prior binding.
  * @typedef {{outcome: Outcome, output?: unknown, outputObservationRef?: string, outputObservationParsed?: true, findings?: unknown, dispatchCertainty: 'not_sent' | 'sent' | 'unknown',
  *   controllerRestoreResolved?: true, controllerRestoreUnresolved?: true,
  *   controllerSetupReleased?: true, controllerRecoveryBinding?: string | false,
+ *   controllerRecoveryUnavailable?: 'restore_method_unavailable'|'restore_scope_unavailable',
  *   reasoningUnavailable?: 'session_option_unavailable' | 'session_option_rejected',
  *   settingUnavailable?: {feature:'collaborationMode'|'approvalMode',option:string,cause:string},
  *   contentUnavailable?: {cause:'native_modality_unavailable'|'resource_transport_unavailable'|'payload_unavailable'|'native_prompt_frame_limit'|'user_content_not_deliverable',ref?:string},

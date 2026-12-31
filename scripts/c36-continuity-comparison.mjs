@@ -10,7 +10,10 @@ const r11 = process.argv[2] === '--r11';
 const r12 = process.argv[2] === '--r12';
 const r13 = process.argv[2] === '--r13';
 const r14 = process.argv[2] === '--r14';
-const previous = r14 ? {
+const r15 = process.argv[2] === '--r15';
+const previous = r15 ? {
+  variant: 'R14', baseline: 'd53f33b21135055253e6a4fe166fa1a7b37c3785', label: 'R14 versus checkout, restored path',
+} : r14 ? {
   variant: 'R13', baseline: 'f68cdfb91e0fb6f9f3e14b39ded8828b8881cb3f', label: 'R13 versus checkout, restored path',
 } : r13 ? {
   variant: 'R12', baseline: '9ddcbe33fbd32f9cce01ecf823c8e796ff088d4d', label: 'R12 versus checkout, restored path',
@@ -167,7 +170,7 @@ await withOwnedRun('C36-continuity-comparison', async directory => {
     variantC: 'full user history on the tested workload', missingVariants: ['E direct native'], mcp: false }));
   for (const turns of sizes.length ? sizes : [1, 10, 25, 50, 100]) {
     const order = previous ? [previous.variant,'D'] : ['A','B','C','D'];
-    if (r10 || r11 || r12 || r13 || r14) {
+    if (r10 || r11 || r12 || r13 || r14 || r15) {
       for (const variant of order) await measure(variant, turns, 0);
     }
     for (const [sample, variants] of [[1, order], [2, [...order].reverse()]]) {

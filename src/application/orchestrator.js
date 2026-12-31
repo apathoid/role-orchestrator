@@ -1453,6 +1453,10 @@ export function createOrchestrator(deps) {
             typeof reply.controllerRecoveryBinding === 'string' && reply.controllerRecoveryBinding.length > 0 &&
             Buffer.byteLength(reply.controllerRecoveryBinding) <= 4096)
           ? reply.controllerRecoveryBinding : undefined,
+        controllerRecoveryUnavailable: !handoff && reply.dispatchCertainty === 'not_sent' &&
+          parsed.value.terminal === 'failed' && parsed.value.diagnostics[0]?.code === 'CONTROLLER_RESTORE_UNCONFIRMED' &&
+          (reply.controllerRecoveryUnavailable === 'restore_method_unavailable' ||
+           reply.controllerRecoveryUnavailable === 'restore_scope_unavailable') ? reply.controllerRecoveryUnavailable : undefined,
         controllerDeclaration: !handoff && parsed.value.terminal === 'completed' ? reply.controllerDeclaration : undefined,
         decisionTextError: !handoff && parsed.value.terminal === 'completed' && reply.decisionTextError &&
           ['invalid_json', 'non_object', 'depth'].includes(reply.decisionTextError) ? reply.decisionTextError : undefined };
@@ -1574,7 +1578,8 @@ export function createOrchestrator(deps) {
     let reasoningFailure;
     /** @type {Pick<Reason,'profileId'|'feature'|'featureOption'|'featureCause'>|undefined} */ let featureFailure;
     /** @type {Pick<Reason,'profileId'|'resource'>|undefined} */ let contentFailure;
-    let missingRecoveryTarget = false;
+    /** @type {string|undefined} */
+    let recoveryResource;
     const abort = () => {
       interrupted.reject(signal.reason);
       const owned = session;
@@ -1818,8 +1823,9 @@ export function createOrchestrator(deps) {
           configurationRef, authorityRef: current.authorityRef, providerId: selectedProfile.providerId, profileId: selectedProfile.profileId,
         }, store.legacyControllerEvidence);
         if (continuation && 'blocked' in continuation) {
-          missingRecoveryTarget = continuation.reason === 'missing_recovery_target';
-          throw new OrchestrationError('CONTROLLER_RESTORE_UNCONFIRMED', missingRecoveryTarget
+          const missing = continuation.reason === 'missing_recovery_target';
+          recoveryResource = missing ? 'controller_recovery_target_unavailable' : 'controller_recovery_conflict';
+          throw new OrchestrationError('CONTROLLER_RESTORE_UNCONFIRMED', missing
             ? 'Controller ownership is unresolved and the recovery target is unavailable'
             : 'Conflicting Controller ownership evidence');
         }
@@ -1831,6 +1837,7 @@ export function createOrchestrator(deps) {
           (approvalMode?.nativeValue !== undefined && sameRecord(priorRoute.approvalMode.binding, approvalMode.binding));
         const priorRelease = candidate && canRestoreApproval && !undetached.has(candidate.attemptId) ? candidate : undefined;
         if (candidate?.restoreRequired && !priorRelease) {
+          recoveryResource = 'controller_recovery_route_unavailable';
           throw new OrchestrationError('CONTROLLER_RESTORE_UNCONFIRMED', 'The earlier Controller binding is not available for safe restoration');
         }
         const priorProfile = priorRoute?.profileId;
@@ -2496,6 +2503,8 @@ export function createOrchestrator(deps) {
           },
         });
         outcome = bindOutcomeEvidence(state.operationId, reply.outcome, observations);
+        if (reply.controllerRecoveryUnavailable) recoveryResource = reply.controllerRecoveryUnavailable === 'restore_method_unavailable'
+          ? 'controller_recovery_method_unavailable' : 'controller_recovery_route_unavailable';
         if (declaredResult && !validRejectedResult({outcome, observations, dispatchCertainty: certainty}, declaredResult)) {
           // Do not substitute an arbitrary historical ref when validation fails.
           const fallback = {ref: 'controller-output:' + attemptId, representation: /** @type {const} */ ('declared_value')};
@@ -2662,7 +2671,7 @@ export function createOrchestrator(deps) {
     return {
       outcome, certainty, output, contextCursor, recordLate, reportedFindings, decisionTextError, controllerDeclaration,
       reasoningFailure,featureFailure,contentFailure,publicationAttempted,attachmentSources,
-      missingRecoveryTarget: missingRecoveryTarget && outcome.diagnostics[0]?.code === 'CONTROLLER_RESTORE_UNCONFIRMED',
+      recoveryResource: outcome.diagnostics[0]?.code === 'CONTROLLER_RESTORE_UNCONFIRMED' ? recoveryResource : undefined,
       controllerUntransferredFrom,
       restoreEvidence: evidence,
       priorControllerSource,
@@ -3045,7 +3054,7 @@ export function createOrchestrator(deps) {
             code: response.outcome.diagnostics[0]?.code ?? 'PROTOCOL_ERROR',
             operationId, attemptId, actionId: attemptId, effect: response.outcome.effect, dispatchCertainty: response.certainty,
             ...response.reasoningFailure,...response.featureFailure,...response.contentFailure,
-            ...(response.missingRecoveryTarget && {profileId:profile.profileId, resource:'controller_recovery_target_unavailable'}),
+            ...(response.recoveryResource && {profileId:profile.profileId, resource:response.recoveryResource}),
           });
         }
         state = await response.recordLate(state);

@@ -204,6 +204,10 @@ test('R14 an explicitly selected independent route uses a fresh ACP session in t
     assert.equal(continued.state.assessment?.answer, 'completed S2');
     assert.equal(continued.state.attempts.at(-1).route.providerId, selected.providerId);
     assert.deepEqual(methods(continued.rows), ['initialize', 'new', 'set', 'prompt', 'close']);
+    const returned = await run('resume');
+    assert.equal(returned.state.operationId, failed.state.operationId);
+    assert.equal(returned.state.assessment?.answer, 'completed S3');
+    assert.deepEqual(methods(returned.rows), ['initialize', 'new', 'set', 'prompt', 'close']);
     assert.ok(continued.rows.slice(1).every(row => row.sessionId === 'S2'));
     t.diagnostic(JSON.stringify(continued.rows));
   }));

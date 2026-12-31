@@ -1,5 +1,7 @@
 # Active implementation plan
 
+**C36-R15** starts at `d53f33b21135055253e6a4fe166fa1a7b37c3785` on `feature/native-controller-continuity`. It addresses pre-prompt ACP Stop diagnostics, unresolved first and replacement session acquisition, and correlated historical replay. Follow the [R15 criteria](../../tests/ACCEPTANCE_MATRIX.md#c36-r15-verification) and [engineering status](STATUS.md#c36-r15-engineering-verification). Native acceptance and original C36 checkpoint coverage have separate evidence requirements.
+
 **C36-R13** starts at `9ddcbe33fbd32f9cce01ecf823c8e796ff088d4d` on `feature/native-controller-continuity`. It covers mixed journal replay, recovery of unresolved ACP session acquisition, and live activity when Stop is refused. The [R13 acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r13-verification) tracks the external criteria. The original C36 checkpoints require separate acceptance evidence.
 
 **C36-R12** starts at `1041742586f416281305211fa5f604241ecfd24b` on `feature/native-controller-continuity`. It covers restoration ownership after setup failure, R10 and R11 journal compatibility, and ordering of live start before accepted activity. Track the [R12 acceptance matrix](../../tests/ACCEPTANCE_MATRIX.md#c36-r12-verification), [engineering status](STATUS.md#c36-r12-engineering-verification) and [native acceptance](NATIVE_ACCEPTANCE.md#c36-r12-native-acceptance). The original C36 checkpoints require their own criterion-level evidence.

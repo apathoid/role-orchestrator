@@ -70,6 +70,16 @@ export function boundedText(text,limit=4096){
   return safe.slice(0,end)+'… [display truncated]';
 }
 
+/** @param {string|undefined} resource */
+export function recoveryMessage(resource) {
+  switch (resource) {
+    case 'controller_recovery_target_unavailable': return 'The prior acquisition may have created a session, but its address is unavailable. Choose an independently authorized provider route if available.';
+    case 'controller_recovery_method_unavailable': return 'The previous session is known. Retry with new input when this provider supports restoration and close, or choose an independently authorized provider route.';
+    case 'controller_recovery_conflict': return 'The saved session evidence conflicts. Choose an independently authorized provider route if available.';
+    case 'controller_recovery_route_unavailable': return 'The saved session cannot be restored in the current workspace, under the current settings, or while its previous owner is still detaching.';
+  }
+}
+
 /** @param {ExecutionFact} fact */
 export function factLabel(fact){
   return (fact.invocationKind==='controller'?'Controller':(fact.roleId?boundedText(fact.roleId,80).replace(/[\n\t]/g,' '):'Worker (role unknown)'))+

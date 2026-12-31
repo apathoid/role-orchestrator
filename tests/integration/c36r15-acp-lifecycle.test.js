@@ -1,0 +1,333 @@
+import assert from 'node:assert/strict';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
+import test from 'node:test';
+import {withOwnedRun} from '../../scripts/owned-run.mjs';
+import {createAcpProvider} from '../../src/adapters/acp/provider.js';
+import {legacyAcpControllerEvidence} from '../../src/adapters/acp/legacy-continuity.js';
+import {createOperationStateStore} from '../../src/adapters/state/operation-store.js';
+import {providerEvidenceRef} from '../../src/application/evidence-identity.js';
+import {applyEvent, controllerContinuation} from '../../src/core/operation.js';
+import {decodeSnapshot, encodeSnapshot} from '../../src/core/snapshot.js';
+import {setup} from '../fixtures/application.js';
+import {request} from '../fixtures/core.js';
+import {readInvocationPrompt} from '../fixtures/read-invocation-prompt.js';
+
+const peer = fileURLToPath(new URL('../fixtures/c36r15-acp-lifecycle-peer.js', import.meta.url));
+const profile = {providerId:'fixture', profileId:'primary', model:'second'};
+const linux = {skip:process.platform !== 'linux', timeout:15_000};
+const methods = rows => rows.map(row => row.method);
+
+async function scenario(cwd) {
+  const trace = join(cwd, 'wire.jsonl');
+  await writeFile(trace, '');
+  const read = async () => (await readFile(trace, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
+  let operationId;
+  let turn = 0;
+  return {
+    read,
+    async run(capability, {failure = '', stopAt, timeout, text, originalRef, independent = false, providerCwd} = {}) {
+      turn++;
+      const offset = (await read()).length;
+      const readTurn = async () => (await read()).slice(offset);
+      const requestId = 'input-' + turn;
+      const input = {requestId, text:text ?? 'R15 requested turn ' + turn};
+      const store = createOperationStateStore(join(cwd, 'state'));
+      await store.open();
+      const provider = createAcpProvider({providerId:profile.providerId, configuration:{
+        controllerIntent:'text',
+        mcpBridge:Boolean(originalRef),
+        launch:{command:process.execPath, args:[peer, trace, capability, failure, originalRef ?? '']},
+      }});
+      const executor = providerCwd ? {...provider, invoke(handle, invocation, ...args) {
+        return provider.invoke(handle, {...invocation, workspaceContext:{cwd:providerCwd}}, ...args);
+      }} : provider;
+      const {api} = setup({store, provider:executor, profile, idPrefix:'r15-' + turn + '-', maxInvocations:20,
+        ...(timeout && {invocationTimeoutMs:timeout})});
+      let id;
+      let state;
+      try {
+        const op = operationId && !independent
+          ? await api.resume(operationId, input)
+          : await api.submit(request({...input, workspaceContext:{cwd}}));
+        id = op.operation.operationId;
+        if (!independent) {
+          operationId ??= id;
+          assert.equal(id, operationId);
+        }
+        if (stopAt) {
+          const deadline = performance.now() + 4000;
+          while (!(await readTurn()).some(row => row.method === stopAt)) {
+            assert.ok(performance.now() < deadline, 'Peer did not reach ' + stopAt);
+            await delay(10);
+          }
+          await api.cancel(id);
+        }
+        state = await op.completion;
+        assert.equal(state.operationId, id);
+      } finally {
+        try { await api.close(); } finally { await store.close(); }
+      }
+      const reopened = createOperationStateStore(join(cwd, 'state'));
+      await reopened.open();
+      try {
+        const persisted = await reopened.load(id);
+        assert.ok(persisted, 'Operation is readable after closing both owners');
+        assert.equal(persisted.status, state.status);
+        assert.equal(persisted.operationId, id);
+        const attempt = persisted.attempts.at(-1);
+        const receipts = persisted.events.filter(event => event.kind === 'attempt.outcome' &&
+          event.outcome.attemptId === attempt?.attemptId);
+        return {state, persisted, receipts, rows:await readTurn(), input};
+      } finally { await reopened.close(); }
+    },
+  };
+}
+
+function completed(result, sessionId, method) {
+  const {state, rows, input} = result;
+  assert.equal(state.status, 'finished', JSON.stringify(state.waiting));
+  assert.equal(state.assessment?.answer, 'completed ' + sessionId);
+  assert.deepEqual(methods(rows).filter(step => step !== 'fetch'),
+    ['initialize', method, ...(method === 'new' ? ['allocated'] : []), 'set', 'prompt', 'close']);
+  assert.ok(rows.filter(row => row.sessionId !== undefined).every(row => row.sessionId === sessionId));
+  assert.equal(rows.find(row => row.method === 'set').value, profile.model);
+  const prompt = rows.find(row => row.method === 'prompt');
+  assert.equal(prompt.model, profile.model);
+  assert.equal(prompt.text.split(input.text).length - 1, 1);
+  return prompt;
+}
+
+function refused(result) {
+  assert.equal(result.state.waiting?.reason.code, 'CONTROLLER_RESTORE_UNCONFIRMED',
+    JSON.stringify({status:result.state.status, waiting:result.state.waiting, methods:methods(result.rows)}));
+  assert.deepEqual(methods(result.rows), result.rows.length ? ['initialize'] : []);
+}
+
+function diagnostic(t, ...turns) {
+  t.diagnostic(JSON.stringify(turns.map(({state, rows, receipts}) => ({
+    operationId:state.operationId, status:state.status, reason:state.waiting?.reason.code,
+    wire:rows.map(({text, sessionId, ...entry}) => ({...entry,
+      ...(sessionId && {sessionId:sessionId.length < 20 ? sessionId : sessionId.slice(0, 2), idBytes:Buffer.byteLength(sessionId)}),
+      ...(text && {promptBytes:Buffer.byteLength(text)})})),
+    receipts:receipts.map(({late, dispatchCertainty, controllerRecoveryBinding, controllerPriorRetired, observations, outcome}) => ({
+      late, dispatchCertainty, terminal:outcome.terminal, diagnostics:outcome.diagnostics,
+      controllerRecoveryBinding, controllerPriorRetired,
+      observations:observations?.filter(item => ['acp-stderr', 'acp-process', 'acp-setup-phase'].includes(item.providerRef)),
+    })),
+  }))));
+}
+
+test('R15 SDK late diagnostic can only preserve a correlated setup restriction', linux, () =>
+  withOwnedRun('r15-sdk-receipt', async cwd => {
+    const {run} = await scenario(cwd);
+    completed(await run('resume'), 'S1', 'new');
+    const {persisted, receipts} = await run('resume', {failure:'missing-stop-set', stopAt:'setter-held'});
+    const [primary, late] = receipts;
+    const route = persisted.attempts.at(-1).route;
+    const primaryIndex = persisted.events.indexOf(primary);
+    const lateIndex = persisted.events.indexOf(late);
+    const before = persisted.events.slice(0, lateIndex);
+    const read = events => controllerContinuation(events, persisted.attempts, route, legacyAcpControllerEvidence);
+    const target = {attemptId:late.outcome.attemptId, binding:JSON.stringify([cwd,'S2']), restoreRequired:true, recoveryOnly:true};
+    assert.notDeepEqual(read(before.slice(0, primaryIndex)), target);
+    assert.deepEqual(read(before), target);
+    assert.deepEqual(read([...before, late]), target);
+    const roundtrip = decodeSnapshot(encodeSnapshot(persisted, legacyAcpControllerEvidence), legacyAcpControllerEvidence);
+    assert.equal(roundtrip.kind, 'accepted');
+    assert.deepEqual(read(roundtrip.value.events), target);
+    assert.equal(applyEvent(persisted, late, undefined, legacyAcpControllerEvidence).kind, 'duplicate');
+
+    const stderr = receipt => receipt.observations.find(item => item.providerRef === 'acp-stderr');
+    const stderrPointer = receipt => receipt.outcome.outputRefs.find(item => item.ref === stderr(receipt).ref);
+    const primaryProof = primary.observations.find(item => item.providerRef === 'acp-controller-continuity-resume');
+    assert.ok(primaryProof);
+    const alternate = [...before.slice(0, primaryIndex), structuredClone(primary), ...before.slice(primaryIndex + 1), structuredClone(late)];
+    for (const receipt of [alternate[primaryIndex], alternate.at(-1)]) receipt.outcome.diagnostics[0].ref = primaryProof.ref;
+    assert.deepEqual(read(alternate), target, 'A valid supplemental prefix need not be the primary diagnostic');
+
+    const variants = [
+      receipt => { stderr(receipt).provenance.sourceId = 'foreign-attempt'; },
+      receipt => { stderrPointer(receipt).ref = 'foreign-ref'; },
+      receipt => { stderrPointer(receipt).providerRef = 'unrelated-alias'; },
+      receipt => { receipt.observations.unshift({...stderr(receipt), ref:'acp-stderr'}); },
+      receipt => { receipt.outcome.outputRefs.push(stderrPointer(receipt)); },
+      receipt => { receipt.outcome.outputRefs.reverse(); },
+      receipt => { receipt.observations.reverse(); },
+      receipt => { delete stderr(receipt).value; },
+      receipt => { receipt.observations = receipt.observations.filter(item => item !== stderr(receipt)); },
+      receipt => { receipt.outcome.usage.inputTokens = 1; },
+      receipt => { receipt.dispatchCertainty = 'unknown'; receipt.outcome.effect = 'unknown'; },
+      receipt => { receipt.dispatchCertainty = 'sent'; },
+      receipt => { stderr(receipt).provenance.kind = 'provider_tool'; },
+      receipt => { stderr(receipt).source = 'model_claim'; stderr(receipt).provenance.kind = 'model'; },
+      receipt => { receipt.findings = [{findingId:'claim',claim:'x',subject:'x'}]; },
+    ];
+    for (const mutate of variants) {
+      const conflicting = structuredClone(late);
+      mutate(conflicting);
+      assert.equal(read([...before, conflicting])?.blocked, true, mutate.toString());
+      assert.equal(read([...before, conflicting, late])?.blocked, true, 'A valid diagnostic cannot clear a contradiction');
+    }
+  }));
+
+for (const method of ['resume', 'load']) {
+  for (const target of ['first', 'restored', 'replacement']) {
+    test('R15 SDK addressed Stop with captured setter stderr: ' + method + '/' + target, linux, t =>
+      withOwnedRun('r15-sdk-stop', async cwd => {
+        const {run} = await scenario(cwd);
+        if (target !== 'first') completed(await run(method), 'S1', 'new');
+        const stopped = await run(method, {failure:target === 'replacement' ? 'missing-stop-set' : 'stop-set',
+          stopAt:'setter-held', text:'R15 withdrawn input text'});
+        diagnostic(t, stopped);
+        const sessionId = target === 'replacement' ? 'S2' : 'S1';
+        assert.equal(stopped.state.status, 'cancelled');
+        assert.deepEqual(methods(stopped.rows), ['initialize',
+          ...(target !== 'first' ? [method] : []),
+          ...(target !== 'restored' ? ['new', 'allocated'] : []), 'set', 'setter-held', 'close', 'close-refused']);
+        assert.equal(stopped.rows.find(row => row.method === 'set').value, profile.model);
+        assert.ok(stopped.rows.slice(-4).every(row => row.sessionId === sessionId));
+        const initial = stopped.receipts.find(receipt => !receipt.late);
+        const late = stopped.receipts.find(receipt => receipt.late);
+        assert.equal(initial?.outcome.terminal, 'cancelled');
+        assert.equal(initial?.dispatchCertainty, 'not_sent');
+        assert.equal(late?.outcome.terminal, 'cancelled');
+        assert.equal(late?.dispatchCertainty, 'not_sent');
+        const stderr = late.observations?.find(item => item.providerRef === 'acp-stderr');
+        const captured = 'R15 setter diagnostic: проверка\n';
+        assert.deepEqual(stderr?.value, {text:captured, receivedBytes:Buffer.byteLength(captured)},
+          'The Host must have captured stderr in the final persisted receipt');
+        assert.equal(stderr.ref, providerEvidenceRef(stopped.state.operationId, late.outcome.attemptId, 'acp-stderr'));
+        assert.ok(late.outcome.outputRefs.some(pointer => pointer.ref === stderr.ref));
+        assert.equal(late.outcome.diagnostics[0].ref, stderr.ref);
+        assert.ok(late.observations.some(item => item.providerRef === 'acp-process'));
+        const restored = await run(method, {originalRef:stopped.input.requestId});
+        diagnostic(t, restored);
+        const prompt = completed(restored, sessionId, method);
+        assert.ok(!prompt.text.includes(stopped.input.text), 'Withdrawn input appeared in the automatic prompt');
+        assert.deepEqual(restored.rows.find(row => row.method === 'fetch'), {
+          method:'fetch', ref:stopped.input.requestId, value:stopped.input.text, source:'user',
+        });
+        const sameText = await run(method, {text:stopped.input.text});
+        diagnostic(t, sameText);
+        const next = completed(sameText, sessionId, method);
+        const userTurns = readInvocationPrompt(next.text).context.find(item => item.ref === 'host:invocation-context').value.userTurns;
+        assert.equal(userTurns.latest.ref, sameText.input.requestId);
+        assert.notEqual(sameText.input.requestId, stopped.input.requestId);
+      }));
+  }
+}
+
+test('R15 SDK a changed working directory keeps an unresolved session fenced', linux, () =>
+  withOwnedRun('r15-sdk-workspace', async cwd => {
+    const {run} = await scenario(cwd);
+    const other = join(cwd, 'other');
+    await mkdir(other);
+    const failed = await run('close-only', {failure:'deny-set'});
+    assert.equal(failed.receipts[0].controllerRecoveryBinding, JSON.stringify([cwd,'S1']));
+    const refusedScope = await run('resume', {providerCwd:other});
+    refused(refusedScope);
+    assert.equal(refusedScope.state.waiting?.reason.resource, 'controller_recovery_route_unavailable');
+    assert.deepEqual(methods(refusedScope.rows), ['initialize']);
+    completed(await run('resume'), 'S1', 'resume');
+  }));
+
+for (const prior of [false, true]) {
+  const failures = ['new-eof', 'new-empty', 'new-malformed', 'new-malformed-auth', 'new-other', 'new-other-eof', 'new-stop', 'new-timeout'];
+  if (prior) failures.push('new-excluded');
+  for (const failure of failures) {
+    test('R15 SDK lost new result after allocation: ' + (prior ? 'replacement/' : 'initial/') + failure, linux, t =>
+      withOwnedRun('r15-sdk-new', async cwd => {
+        const {run, read} = await scenario(cwd);
+        if (prior) completed(await run('resume'), 'S1', 'new');
+        const failed = await run('resume', {failure:(prior ? 'missing-' : '') + failure,
+          ...(failure === 'new-stop' && {stopAt:'allocated'}),
+          ...(failure === 'new-timeout' && {timeout:1500})});
+        diagnostic(t, failed);
+        assert.deepEqual(methods(failed.rows), ['initialize', ...(prior ? ['resume'] : []), 'new', 'allocated',
+          ...(failure === 'new-other-eof' ? ['error-reply-written'] : [])]);
+        assert.equal(failed.rows.find(row => row.method === 'allocated').sessionId, prior ? 'S2' : 'S1');
+        assert.equal(failed.receipts[0]?.dispatchCertainty, 'not_sent');
+        if (failure === 'new-stop') assert.equal(failed.state.status, 'cancelled');
+        if (failure === 'new-timeout') {
+          assert.equal(failed.receipts[0].outcome.diagnostics[0].code, 'DEADLINE_EXCEEDED');
+        }
+        if (failure === 'new-eof') {
+          const observation = failed.receipts.flatMap(receipt => receipt.observations ?? [])
+            .find(item => item.providerRef === 'acp-process');
+          assert.equal(observation?.value.exitCode, 0);
+        }
+        const first = await run('resume');
+        const second = await run('resume');
+        diagnostic(t, first, second);
+        const newCount = (await read()).filter(row => row.method === 'new').length;
+        if (failure === 'new-eof') {
+          const independent = await run('resume', {independent:true});
+          diagnostic(t, independent);
+          assert.notEqual(independent.state.operationId, failed.state.operationId);
+          const priorAllocations = [failed, first, second].flatMap(turn => turn.rows)
+            .filter(row => row.method === 'allocated').length + Number(prior);
+          completed(independent, 'S' + (priorAllocations + 1), 'new');
+        }
+        refused(first);
+        refused(second);
+        assert.equal(newCount, prior ? 2 : 1);
+      }));
+  }
+}
+
+for (const failure of ['initialize-eof', 'initialize-stop', 'new-auth', 'new-auth-eof', 'new-oversized']) {
+  test('R15 SDK acquisition can proceed after evidenced non-acquisition or release: ' + failure, linux, t =>
+    withOwnedRun('r15-sdk-released', async cwd => {
+      const {run} = await scenario(cwd);
+      const failed = await run('resume', {failure,
+        ...(failure === 'initialize-stop' && {stopAt:'initialize'})});
+      diagnostic(t, failed);
+      assert.equal(failed.receipts[0]?.dispatchCertainty, 'not_sent');
+      if (failure === 'initialize-stop') assert.equal(failed.state.status, 'cancelled');
+      if (failure.startsWith('initialize-')) assert.deepEqual(methods(failed.rows), ['initialize']);
+      if (failure === 'new-auth' || failure === 'new-auth-eof') {
+        assert.deepEqual(methods(failed.rows), ['initialize', 'new', 'new-refused',
+          ...(failure === 'new-auth-eof' ? ['error-reply-written'] : [])]);
+        assert.equal(failed.receipts[0].outcome.diagnostics[0].code, 'PERMISSION_DENIED');
+      }
+      if (failure === 'new-oversized') {
+        assert.deepEqual(methods(failed.rows), ['initialize', 'new', 'allocated', 'close']);
+        const allocated = failed.rows[2].sessionId;
+        assert.ok(Buffer.byteLength(allocated) > 4096);
+        assert.equal(failed.rows[3].sessionId, allocated);
+        assert.ok(!JSON.stringify(failed.persisted).includes(allocated));
+      }
+      const sessionId = failure === 'new-oversized' ? 'S2' : 'S1';
+      completed(await run('resume'), sessionId, 'new');
+      completed(await run('resume'), sessionId, 'resume');
+    }));
+}
+
+for (const method of ['resume', 'load']) {
+  for (const capability of ['fresh', 'close-only']) {
+    test('R15 SDK restores known target when ' + method + ' returns after ' + capability, linux, t =>
+      withOwnedRun('r15-sdk-return', async cwd => {
+        const {run, read} = await scenario(cwd);
+        const failed = await run(capability, {failure:'deny-set'});
+        assert.deepEqual(methods(failed.rows), ['initialize', 'new', 'allocated', 'set',
+          ...(capability === 'close-only' ? ['close', 'close-refused'] : [])]);
+        assert.equal(failed.receipts[0]?.dispatchCertainty, 'not_sent');
+        assert.equal(failed.receipts[0].outcome.diagnostics[0].code, 'PERMISSION_DENIED');
+        const waiting = await run(capability);
+        const moreWaiting = await run('close-only');
+        const restored = await run(method);
+        const continued = await run(method);
+        diagnostic(t, failed, waiting, moreWaiting, restored, continued);
+        refused(waiting);
+        refused(moreWaiting);
+        assert.equal(waiting.state.waiting?.reason.resource, 'controller_recovery_method_unavailable');
+        assert.equal(moreWaiting.state.waiting?.reason.resource, 'controller_recovery_method_unavailable');
+        completed(restored, 'S1', method);
+        completed(continued, 'S1', method);
+        assert.equal((await read()).filter(row => row.method === 'new').length, 1);
+      }));
+  }
+}

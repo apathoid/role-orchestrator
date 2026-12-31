@@ -2,7 +2,7 @@ import { historicalOutcomeReports } from '../core/snapshot.js';
 import { journalReasonCode } from '../core/operation.js';
 import { eventFindings } from '../core/finding.js';
 import { executionFact } from '../application/execution-facts.js';
-import { boundedText, acpAccepted, acpExecutionInline, acpOwnMessage } from './presentation.js';
+import { boundedText, acpAccepted, acpExecutionInline, acpOwnMessage, recoveryMessage } from './presentation.js';
 
 /** @import {Event, Operation} from '../core/operation.js' */
 /** @import {ContentBlock, SessionUpdate, StopReason} from '@agentclientprotocol/sdk' */
@@ -26,10 +26,12 @@ export function operationReply(operation){
   if(operation.waiting?.kind==='question')return {stopReason:'end_turn',text:operation.waiting.question};
   if(operation.waiting?.kind==='technical'){
     const reason=operation.waiting.reason;
+    const recovery = recoveryMessage(reason.resource);
     return {stopReason:reason.code==='RESOURCE_LIMIT'?'max_turn_requests':'refusal',text:reason.profileId?
       'Error: '+reason.code+' operation='+operation.operationId+' profile='+reason.profileId+
         (reason.feature?' feature='+reason.feature+' option='+reason.featureOption+' cause='+reason.featureCause:
-          (reason.resource?.startsWith('user_content:') || reason.resource === 'controller_recovery_target_unavailable')?' resource='+reason.resource:
+          recovery ? ' resource='+reason.resource+'\n'+recovery :
+          reason.resource?.startsWith('user_content:') ? ' resource='+reason.resource :
            ' reasoningLevel='+(reason.reasoningLevel??'(default)')+' available='+(reason.availableLevels??[]).join(',')+(reason.reasoningCause?' cause='+reason.reasoningCause:'')):
       'Waiting: '+reason.code};
   }

@@ -2,7 +2,7 @@ import { open, link, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { terminalText } from './presentation.js';
+import { recoveryMessage, terminalText } from './presentation.js';
 import { renderMarkdownAnswer } from './cli-markdown.js';
 import { createTerminalMargin, terminalMarginColumns } from './cli-layout.js';
 import { terminalColor } from './cli-styling.js';
@@ -171,13 +171,14 @@ export async function runCli(args, io, execute, afterHuman) {
       const view = operationView(/** @type {Operation} */ (result));
       if (invocation.format === 'text' && ['run', 'resume'].includes(invocation.command.action)) {
         const currentAnswer=view.status==='finished'?view.assessment?.answer:undefined;
+        const recovery = view.waiting?.kind === 'technical' ? recoveryMessage(view.waiting.reason.resource) : undefined;
         const human = currentAnswer ?? (view.waiting?.kind === 'question' ? view.waiting.question
           : view.waiting?.kind === 'technical'
             ? (view.waiting.reason.profileId ? 'Error: ' : 'Waiting: ') + view.waiting.reason.code +
               (view.waiting.reason.profileId ? ' profile=' + view.waiting.reason.profileId +
                 (view.waiting.reason.feature?' feature='+view.waiting.reason.feature+' option='+view.waiting.reason.featureOption+' cause='+view.waiting.reason.featureCause:
-                (view.waiting.reason.resource?.startsWith('user_content:') ||
-                  view.waiting.reason.resource === 'controller_recovery_target_unavailable')?' resource='+view.waiting.reason.resource:
+                recovery ? ' resource='+view.waiting.reason.resource+'\n'+recovery :
+                view.waiting.reason.resource?.startsWith('user_content:') ? ' resource='+view.waiting.reason.resource :
                  ' reasoningLevel=' + (view.waiting.reason.reasoningLevel ?? '(default)') +
                 ' available=' + (view.waiting.reason.availableLevels ?? []).join(',') +
                 (view.waiting.reason.reasoningCause ? ' cause=' + view.waiting.reason.reasoningCause : '')) : '')
