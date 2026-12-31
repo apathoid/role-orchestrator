@@ -1,5 +1,5 @@
-import { boundContextItem, excerptItem, isLiteralUserMessage, minimumHistoryChunk } from './context-bundle.js';
-import { operationHistory } from './operation-history.js';
+import { boundContextItem, compactRangePositions, excerptItem, isLiteralUserMessage, minimumHistoryChunk } from './context-bundle.js';
+import { hasLaterVisibleOutput, operationHistory } from './operation-history.js';
 import { observation } from '../core/observation.js';
 import { decode } from '../core/decode.js';
 import { projectNativeMetadata } from './native-metadata.js';
@@ -34,11 +34,50 @@ function directoryEntry(item, includeNative = true,scanIndex) {
   return structuredClone(includeNative ? projectNativeMetadata(base, item.native, 1024) : base);
 }
 
+/** Fit the complete range receipt before reading artifact bytes. A terminal
+ * page has no nextOffset, so test it separately from monotonic partial pages.
+ * Base64's exact JSON cost is known without allocating the encoded body.
+ * @param {Extract<ContextFetch,{kind:'chunk'}>['item']} metadata
+ * @param {ContextItem['native']} native @param {'binary'|'utf8'|'json'} format
+ * @param {number} offset @param {number} totalBytes @param {number} limit */
+function fitRange(metadata,native,format,offset,totalBytes,limit){
+  const envelope={kind:/** @type {const} */('chunk'),item:metadata,format,offset,totalBytes,base64:''};
+  const fixed=Buffer.byteLength(JSON.stringify(envelope));
+  const remaining=totalBytes-offset;
+  /** @param {number} count */
+  const size=count=>fixed+4*Math.ceil(count/3)+(count===remaining?0:
+    ',"nextOffset":'.length+String(offset+count).length);
+  // Keep the established payload and optional-metadata split for all reads
+  // that already progress. Its conservative cursor reserve is not proof
+  // that no exact representation fits near the boundary.
+  const cursorReserve=',"nextOffset":'.length+String(totalBytes).length+8;
+  const oldSpare=Math.max(0,limit-fixed-cursorReserve);
+  let wanted=Math.min(remaining,3*Math.floor(oldSpare/4));
+  let spare=oldSpare-4*Math.ceil(wanted/3);
+  if(!wanted){
+    if(fixed>limit)return undefined;
+    if(size(remaining)<=limit)wanted=remaining;
+    else {
+      let low=1,high=Math.min(remaining-1,3*Math.floor((limit-fixed)/4));
+      while(low<=high){
+        const mid=Math.floor((low+high)/2);
+        if(size(mid)<=limit){wanted=mid;low=mid+1;}else high=mid-1;
+      }
+      if(!wanted)return undefined;
+    }
+    if(remaining)spare=limit-size(wanted);
+  }
+  // Optional native fields (including omission markers) use spare bytes
+  // only; they cannot displace primary metadata or previously usable data.
+  return {wanted,envelope:{...envelope,item:projectNativeMetadata(metadata,native,
+    Buffer.byteLength(JSON.stringify(metadata))+Math.min(1024,spare))}};
+}
+
 /** Resolve an address against a supplied historical representation, without
  * loading a body or borrowing metadata from outside its frozen prefix.
  * @param {Operation} state @param {import('../core/ports.js').ContextPosition} ref
- * @param {readonly ContextItem[]} rows @param {number} throughRevision */
-function resolveHistoricalPosition(state,ref,rows,throughRevision){
+ * @param {readonly ContextItem[]} rows @param {number} throughRevision @param {ReadonlySet<string>} [selected] */
+function resolveHistoricalPosition(state,ref,rows,throughRevision,selected){
   if(ref.revision<0||ref.index<0||ref.revision>throughRevision)return undefined;
   const samePosition=/** @param {ContextItem} item */ item=>item.receivedSequence?.revision===ref.revision&&item.receivedSequence.index===ref.index;
   const direct=rows.find(samePosition);
@@ -46,25 +85,41 @@ function resolveHistoricalPosition(state,ref,rows,throughRevision){
   // The original output-only position can identify its later body, but a
   // legacy shifted output position is ambiguous. Use only visible rows of
   // the supplied prefix to resolve the canonical identity.
-  const prefix=operationHistory(state,ref.revision);
+  const receipt=state.events[ref.revision-1];
+  if(selected&&(receipt?.kind!=='attempt.outcome'||!receipt.outcome.outputRefs.some(pointer=>selected.has(pointer.ref))))return undefined;
+  const prefix=operationHistory(state,ref.revision,false,undefined,selected?{refs:selected,inline:new Set()}:undefined);
   const original=prefix.find(samePosition);
   const current=original&&rows.find(item=>item.ref===original.ref);
   if(current?.unavailableReason==='ambiguous')return current;
   if(!original||!current||original.attemptId!==current.attemptId)return undefined;
-  const possibleLegacyCollision=original.outputKind&&prefix.some(item=>item.outputKind&&item.receivedSequence?.revision===ref.revision&&item.receivedSequence.index>ref.index);
+  let possibleLegacyCollision;
+  if(selected&&original.outputKind&&receipt?.kind==='attempt.outcome'){
+    // A shifted legacy slot can collide with an *unselected* subsequent
+    // output of this same receipt. Only after finding an authorized original
+    // inspect these competing identities, transiently and without bodies.
+    const peers=new Set();
+    let after=false;
+    for(const pointer of receipt.outcome.outputRefs){
+      if(pointer.ref===original.ref)after=true;
+      else if(after)peers.add(pointer.ref);
+    }
+    if(!peers.size)return current;
+    possibleLegacyCollision=hasLaterVisibleOutput(state,ref.revision,ref.index,peers);
+  }else possibleLegacyCollision=original.outputKind&&prefix.some(item=>item.outputKind&&item.receivedSequence?.revision===ref.revision&&item.receivedSequence.index>ref.index);
   return possibleLegacyCollision?{...original,completeness:/** @type {const} */('unavailable'),unavailableReason:/** @type {const} */('ambiguous')}:current;
 }
 
 /** One lazily projected, confirmed local prefix for fetch and Controller
  * selection. Positional aliases resolve to the current body in this view.
- * @param {Operation} state
+ * @param {Operation} state @param {ReadonlySet<string>} [selected]
  */
-export function localHistoryView(state) {
+export function localHistoryView(state,selected) {
   /** @type {ContextItem[] | undefined} */
   let history;
   /** @type {Map<string,import('./operation-history.js').ReplacedPointer>} */
   const replaced=new Map();
-  const items=()=>history??=operationHistory(state,undefined,false,replaced);
+  const projection=selected?{refs:selected,inline:selected}:undefined;
+  const items=()=>history??=operationHistory(state,undefined,false,selected?undefined:replaced,projection);
   /** @type {Map<string, ContextItem> | undefined} */
   let byRef;
   /** @type {Map<string, ContextItem | undefined> | undefined} */
@@ -72,7 +127,7 @@ export function localHistoryView(state) {
   /** @type {boolean|undefined} */
   let legacyCollision;
   const refs=()=>byRef??=new Map(items().map(item=>[item.ref,item]));
-  return {items,
+  return {items,selected,
     /** @param {string | import('../core/ports.js').ContextPosition} ref @returns {ContextItem|undefined} */
     resolve(ref) {
       if(typeof ref==='string')return refs().get(ref);
@@ -80,16 +135,28 @@ export function localHistoryView(state) {
         ? [[item.receivedSequence.revision+':'+item.receivedSequence.index,item]] : []));
       const key=ref.revision+':'+ref.index;
       if(byPosition.has(key))return byPosition.get(key);
-      const alias=replaced.get(key);
+      // Do not build an invocation-wide alias directory for a Worker. A
+      // missing direct address can be an alias only for a selected output in
+      // that exact receipt. Inspect owner/offset identities, not bodies.
+      let aliases=replaced;
+      if(selected){
+        const receipt=state.events[ref.revision-1];
+        if(receipt?.kind!=='attempt.outcome')return undefined;
+        const candidates=new Set();
+        for(const pointer of receipt.outcome.outputRefs)if(selected.has(pointer.ref))candidates.add(pointer.ref);
+        if(!candidates.size)return undefined;
+        aliases=new Map();
+        operationHistory(state,undefined,false,aliases,{refs:candidates,inline:new Set(),replacedAt:ref.revision});
+      }
+      const alias=aliases.get(key);
       if(!alias)return undefined;
       const current=refs().get(alias.item.ref);
       if(current?.unavailableReason==='ambiguous')return current;
       // Legacy collisions can change which pointer rows were visible at
       // the original revision. Keep the conservative frozen-prefix check.
-      legacyCollision??=items().some(item=>item.unavailableReason==='ambiguous');
-      if(legacyCollision){
-        const resolved=resolveHistoricalPosition(state,ref,items(),state.events.length);
-        byPosition.set(key,resolved);
+      if(selected||(legacyCollision??=items().some(item=>item.unavailableReason==='ambiguous'))){
+        const resolved=resolveHistoricalPosition(state,ref,items(),state.events.length,selected);
+        if(!selected)byPosition.set(key,resolved);
         return resolved;
       }
       if(!current||current.attemptId!==alias.item.attemptId)return undefined;
@@ -125,7 +192,9 @@ export function bindContextAccess(scope) {
         scope.allowShare?.({sourceOperationId,targetOperationId:state.operationId,ref,profileId})===true?'allowed':'denied';
     }catch{return 'denied';}
   }
-  const historyView = scope.historyView ?? localHistoryView(state);
+  const historyView = scope.historyView && scope.historyView.selected===selected
+    ? scope.historyView : localHistoryView(state,selected);
+  const projection = selected?{refs:selected,inline:selected}:undefined;
   const localHistory = historyView.items;
   const latestRevision=()=>publishedItems.at(-1)?.receivedSequence?.revision??state.events.length;
   // Only invocation-local derived views; the cursor itself carries the
@@ -174,8 +243,8 @@ export function bindContextAccess(scope) {
       if(selection?.nativeToolCallId!==undefined&&!selection.attemptId&&selection.relatedTo===undefined)
         return {kind:'unavailable',reason:'native_identity_scope'};
       if (directory?.revision !== start.revision) {
-        const source = start.revision >= state.events.length ? localHistory() : operationHistory(state, start.revision);
-        directory = {revision: start.revision, items: [...source.filter(item => !selected || selected.has(item.ref)),
+        const source = start.revision >= state.events.length ? localHistory() : operationHistory(state, start.revision,false,undefined,projection);
+        directory = {revision: start.revision, items: [...source,
           ...publishedItems.filter(item=>(item.receivedSequence?.revision??0)<=start.revision)].reverse()};
         anchors.clear();
       }
@@ -189,7 +258,7 @@ export function bindContextAccess(scope) {
           anchor=anchors.get(key);
           if(!anchor){
             anchor=typeof address==='string'?rows.find(item=>item.ref===address):
-              'revision' in address?resolveHistoricalPosition(state,address,rows,start.revision):undefined;
+              'revision' in address?resolveHistoricalPosition(state,address,rows,start.revision,selected):undefined;
             if(anchor&&hasCallIdentity(anchor)){
               anchors.set(key,anchor);
               if(anchors.size>32){const oldest=anchors.keys().next().value;if(oldest!==undefined)anchors.delete(oldest);}
@@ -279,8 +348,14 @@ export function bindContextAccess(scope) {
           return unavailable(permission === 'allowed' ? 'payload' : permission);
         }
       }
-      const item = own ?? historical ?? (typeof ref === 'string' ? source === state
-        ? historyView.resolve(ref) : operationHistory(source).find(item => item.ref === ref) : undefined);
+      let item=own??historical;
+      if(!item&&typeof ref==='string'){
+        if(!sharedRequest)item=historyView.resolve(ref);
+        else {
+          const refs=new Set([ref]);
+          item=operationHistory(source,undefined,false,undefined,{refs,inline:refs})[0];
+        }
+      }
       if (!item) return unavailable('missing');
       if (range) {
         if (item.completeness === 'unavailable') {
@@ -298,22 +373,25 @@ export function bindContextAccess(scope) {
         const totalBytes = item.artifact?.size ?? inline?.length ?? 0;
         if (range.offset > totalBytes) return unavailable('invalid_offset');
         const responseLimit = Math.min(maxBytes, range.maxBytes ?? maxBytes);
-        const itemMetadata = { ...directoryEntry(item, false), provenance: item.provenance, artifact: item.artifact };
-        const baseEnvelope = { kind: /** @type {const} */ ('chunk'), item: itemMetadata, format,
-          offset: range.offset, totalBytes, base64: '', nextOffset: totalBytes };
-        // Preserve the raw chunk the pre-C19 envelope could deliver. Optional
-        // metadata (even an omission label) may consume only its spare bytes.
-        const spare = Math.max(0, responseLimit - Buffer.byteLength(JSON.stringify(baseEnvelope)) - 8);
-        const originalWanted = Math.min(totalBytes - range.offset, 3 * Math.floor(spare / 4));
-        const extraBytes = Math.max(0, spare - 4 * Math.ceil(originalWanted / 3));
-        const envelope = {...baseEnvelope, item:projectNativeMetadata(itemMetadata, item.native,
-          Buffer.byteLength(JSON.stringify(itemMetadata)) + Math.min(1024, extraBytes))};
-        // Base64 survives arbitrary UTF-8 boundaries. Account for the entire
-        // technical response, not merely its raw byte payload.
-        const overhead = Buffer.byteLength(JSON.stringify(envelope)) + 8;
-        const allowance = 3 * Math.floor(Math.max(0, responseLimit - overhead) / 4);
-        if (!allowance && range.offset < totalBytes) return unavailable('budget');
-        const wanted = Math.min(totalBytes - range.offset, allowance);
+        const metadata = {...directoryEntry(item,false), provenance:item.provenance, artifact:item.artifact};
+        const position=item.receivedSequence;
+        // A position is local to the already-authorized dispatch view. The
+        // actual fetch lookup gives own publications priority over history.
+        // Never invent a local alias for a shared or shadowed source.
+        const usablePosition=()=>position && !sharedRequest &&
+          (publishedItems.find(row=>row.receivedSequence?.revision===position.revision &&
+            row.receivedSequence.index===position.index) ?? historyView.resolve(position))===item;
+        const refIsPosition=typeof metadata.ref!=='string';
+        // Large directory entries already display the position of their
+        // source. Preserve that existing receipt on an authorized shared
+        // string fetch; it never makes a positional shared lookup valid.
+        if(refIsPosition&&!sharedRequest&&!usablePosition())metadata.ref=item.ref;
+        let fit=fitRange(metadata,item.native,format,range.offset,totalBytes,responseLimit);
+        if(!fit&&!refIsPosition&&position&&usablePosition()){
+          fit=fitRange({...metadata,ref:position},item.native,format,range.offset,totalBytes,responseLimit);
+        }
+        if(!fit)return unavailable('budget');
+        const {wanted,envelope}=fit;
         /** @type {Uint8Array} */
         let chunk;
         if (item.artifact) {
@@ -347,7 +425,14 @@ export function bindContextAccess(scope) {
         if (Buffer.byteLength(JSON.stringify(result)) > responseLimit) return unavailable('budget');
         // Detach only the bounded returned metadata (including native arrays).
         // The source snapshot and artifact bytes need no copy at this boundary.
-        return {...result, item:structuredClone(result.item)};
+        const detached={...result,item:structuredClone(result.item)};
+        // The larger no-MCP presentation may be unable to carry even one
+        // byte under the canonical ref although the raw receipt fit. Only
+        // a verified local position may substitute for it during packing.
+        if(!selected && !sharedRequest && detached.item.receivedSequence && typeof detached.item.ref==='string' &&
+            Buffer.byteLength(JSON.stringify(detached.item.ref))>Buffer.byteLength(JSON.stringify(detached.item.receivedSequence)) &&
+            usablePosition())compactRangePositions.add(detached.item.receivedSequence);
+        return detached;
       }
       if (item.artifact) {
         try {

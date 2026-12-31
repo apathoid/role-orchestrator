@@ -40,7 +40,7 @@
  *   objective: string, expectedResult?: string, continuationReference?: string, controllerBinding?: string, controllerRestoreRequired?: boolean, instructions: readonly string[], profile: Profile, workspaceContext?: Request['workspaceContext'],
  *   attachments?: readonly UserAttachment[], orderedTurns?:readonly OrderedTurn[], userContentMaxBytes?:number, readUserPayload?:(ref:string, descriptor?:UserAttachment)=>Promise<Uint8Array|undefined>, requiredCapabilities?: readonly string[], reasoning?: ReasoningSelection, collaborationMode?: NativeSetting, approvalMode?: NativeSetting,
  *   userConstraints: readonly string[], skillInstructions?: readonly SkillInstructions[], context: readonly ContextItem[], prepareContext?: (discoveredTool?: string, nativeSession?: NativeControllerSession) => readonly ContextItem[], controllerReady?: (nativeSession: NativeControllerSession) => void | (() => void), authorityRef: string, timeoutMs: number | null,
- *   signal: AbortSignal, userStopped?: () => boolean, reportControllerSetupReceipt?: (result: Pick<ProviderResult, 'outcome' | 'dispatchCertainty' | 'controllerRecoveryBinding' | 'controllerRestoreResolved' | 'controllerRestoreUnresolved'>) => void, isActive?: () => boolean, dispatchRefusal?: () => 'REVOKED' | 'PERMISSION_DENIED' | 'DEADLINE_EXCEEDED' | 'CANCELLED' | undefined, contextAccess?: ContextPort, catalogDiscovery?: CatalogDiscovery, evidenceAccess?: LiveEvidencePort, captureObservation?: (item: ProviderObservation, rotation: ObservationRotation) => string | undefined, evictObservationPayload?: (ref: string, checkOnly?: true) => boolean, evictObservationDescriptor?: (ref: string, checkOnly?: true) => boolean, publishFindings?: FindingPublicationPort, preflightIntent?: ControllerPreflight, externalTools?: AttemptTools, idempotencyKey?: string, permissions?: Pick<AttemptPermissions, 'request'>, interactions?: Pick<AttemptInteractions, 'request' | 'supports'>,
+ *   signal: AbortSignal, userStopped?: () => boolean, reportControllerSetupReceipt?: (result: Pick<ProviderResult, 'outcome' | 'dispatchCertainty' | 'controllerRecoveryBinding' | 'controllerRestoreResolved' | 'controllerRestoreUnresolved' | 'controllerSetupDeliveryOnly'>) => void, isActive?: () => boolean, dispatchRefusal?: () => 'REVOKED' | 'PERMISSION_DENIED' | 'DEADLINE_EXCEEDED' | 'CANCELLED' | undefined, contextAccess?: ContextPort, catalogDiscovery?: CatalogDiscovery, evidenceAccess?: LiveEvidencePort, captureObservation?: (item: ProviderObservation, rotation: ObservationRotation) => string | undefined, evictObservationPayload?: (ref: string, checkOnly?: true) => boolean, evictObservationDescriptor?: (ref: string, checkOnly?: true) => boolean, publishFindings?: FindingPublicationPort, preflightIntent?: ControllerPreflight, externalTools?: AttemptTools, idempotencyKey?: string, permissions?: Pick<AttemptPermissions, 'request'>, interactions?: Pick<AttemptInteractions, 'request' | 'supports'>,
  *   controllerDelivery?: 'intent_text' | 'intent_mcp', controllerDecisionToolName?: string}} Invocation
  * @typedef {{kind: 'reasoning' | 'user_message' | 'tool' | 'plan' | 'finding', payload: unknown,
  *   nativeId?: string, nativeKind?: string}} ProviderActivity
@@ -72,16 +72,19 @@
  * This is optional technical provenance, not a capability or an admission field.
  * controllerRestoreResolved attests that the adapter established absence or
  * safe abandonment of the specific binding supplied to this call.
- * controllerRestoreUnresolved attests that the supplied binding was acquired
- * but its release remains unconfirmed. Both apply to a correlated not_sent
+ * controllerRestoreUnresolved attests that the supplied binding may have been
+ * acquired and release remains unconfirmed. Both apply to a correlated not_sent
  * failure. Neither establishes a reusable detached binding or authorizes a retry.
+ * controllerSetupDeliveryOnly is an independent final not_sent setup receipt
+ * with no disposition of the prior target. The owner validates its complete
+ * scoped observations before relying on it across an interruption.
  * controllerSetupReleased attests release of a session acquired before setup failed.
  * controllerRecoveryBinding is an opaque target for recovering a distinct acquired
  * session whose release remains unconfirmed, or false if acquisition may
  * have occurred and no bounded recovery target can be recorded.
  * Either may accompany confirmed retirement of the supplied prior binding.
  * @typedef {{outcome: Outcome, output?: unknown, outputObservationRef?: string, outputObservationParsed?: true, findings?: unknown, dispatchCertainty: 'not_sent' | 'sent' | 'unknown',
- *   controllerRestoreResolved?: true, controllerRestoreUnresolved?: true,
+ *   controllerRestoreResolved?: true, controllerRestoreUnresolved?: true, controllerSetupDeliveryOnly?: true,
  *   controllerSetupReleased?: true, controllerRecoveryBinding?: string | false,
  *   controllerRecoveryUnavailable?: 'restore_method_unavailable'|'restore_scope_unavailable',
  *   reasoningUnavailable?: 'session_option_unavailable' | 'session_option_rejected',

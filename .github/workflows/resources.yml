@@ -68,6 +68,8 @@ jobs:
         run: nix develop --no-update-lock-file --command node --test tests/integration/c36r16-handoff-resources.test.js
       - name: C36-R17 Catalog eligibility work and bounded inline/MCP pages
         run: nix develop --no-update-lock-file --command node --test tests/integration/c36r17-catalog.test.js
+      - name: C36-R18 scoped cold Worker retrieval and independent MCP ports
+        run: nix develop --no-update-lock-file --command node --test tests/integration/c36r18-scoped-retrieval.test.js
       - name: Verify committed lock files unchanged
         if: always()
         run: git diff --exit-code -- flake.lock package-lock.json

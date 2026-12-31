@@ -36,6 +36,13 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
         !body.provenance.exit && !body.provenance.processFinality && !body.summary && !body.native && !body.artifact &&
         !body.reportedContext && !body.captureState && body.completeness === 'complete' &&
         value && typeof value === 'object' && !Array.isArray(value)) {
+      if ('method' in value && Object.keys(value).length === 3 && 'reason' in value &&
+          'isolation' in value && value.isolation === 'not_established' &&
+          alias === 'acp-controller-continuity-' + value.method &&
+          event.outcome.diagnostics.some(item => item.ref === pointer.ref &&
+            (item.code === 'PERMISSION_DENIED' && (value.method === 'resume' || value.method === 'load') && value.reason === 'authorization_required' ||
+             item.code === 'CONTROLLER_RESTORE_UNCONFIRMED' && value.method === 'restore' && value.reason === 'restore_method_unavailable')))
+        return 'delivery_refusal';
       // Earlier in-process SDK contracts can return a distinct cancellation
       // RequestError instead of the local setupInterrupted identity. Its
       // bounded host diagnostic may complete the same negative receipt, not

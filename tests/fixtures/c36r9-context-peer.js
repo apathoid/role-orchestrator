@@ -5,7 +5,7 @@ import { Readable, Writable } from 'node:stream';
 import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk';
 import { readInvocationPrompt } from './read-invocation-prompt.js';
 
-const [mode, trace] = process.argv.slice(2);
+const [mode, trace, scenario] = process.argv.slice(2);
 const {agent: native, client: host} = methods;
 const note = 'finding:wire-finding';
 const claim = 'W'.repeat(67_980) + 'C36R9-WIRE-TAIL-END!';
@@ -39,6 +39,42 @@ async function respond(blocks, sessionId) {
   const invocation = readInvocationPrompt(blocks[0].text);
   const facts = invocation.context.find(item => item.ref === 'host:invocation-context').value;
   const index = (await priorPrompts()).length;
+  if(scenario==='range'){
+    const {ref,receivedSequence:position}=facts.userTurns.initial;
+    assert.equal(ref,'r'.repeat(600));
+    assert.deepEqual(position,{revision:0,index:0});
+    if(!index){
+      const original='🪙Z\\\n'.repeat(10000);
+      assert.ok(invocation.objective===original||invocation.context.some(item=>item.value===original));
+    }
+    const range=invocation.context.find(item=>item.ref.startsWith('host:history-chunk:'));
+    const intent=index===0?{nextController:{continue:true,contextRequest:{refs:[position]}}}:
+      index===1?{nextController:{continue:true,contextRequest:{refs:[{ref:position,offset:69999}]}}}:
+      {finalAssessment:{overall:'complete',answer:Buffer.from(range?.value?.base64??'','base64').toString('hex')}};
+    if(index){
+      assert.equal(range?.provenance?.sourceId,ref);
+      assert.deepEqual(range.value.requestedRef,position);
+      assert.equal(range.value.sourceCompleteness,'complete');
+      assert.equal(range.value.totalBytes,70000);
+      assert.ok(Buffer.from(range.value.base64,'base64').length>0);
+      if(index===1)assert.ok(range.value.nextOffset>0);
+      else {
+        assert.equal(range.value.offset,69999);
+        assert.equal(range.value.nextOffset,undefined);
+        if(url)for(const selector of [ref,position]){
+          const {value,bytes}=await call('context_fetch',{ref:selector,offset:69999});
+          assert.ok(bytes<=1024);
+          assert.equal(value.item.provenance.sourceId,ref);
+          assert.deepEqual(value.item.ref,position);
+          assert.equal(value.base64,range.value.base64);
+          assert.deepEqual((await call('context_fetch',{ref:selector,offset:70001})).value,
+            {kind:'unavailable',reason:'invalid_offset'});
+        }
+      }
+    }
+    await log({event:'prompt',index,sessionId,total:range?.value?.totalBytes,offset:range?.value?.offset});
+    return {invocation,facts,intent};
+  }
   const copies = [input,report,claim].map(value => text.split(value).length-1);
   const next = {event:'prompt',sessionId,copies,coverage:facts.historyRequestCoverage,
     userTurns:facts.userTurns,bytes:Buffer.byteLength(JSON.stringify(blocks)),

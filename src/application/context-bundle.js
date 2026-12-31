@@ -36,6 +36,12 @@ export function excerptItem(item, bytes, excerptLimit = maxExcerptBytes) {
   return excerpt ? { ...itemExcerpt, excerpt } : undefined;
 }
 
+/** Detached receipt positions that the issuing port verified resolve to
+ * the same authorized local record. Used only while packing a range into
+ * the independently bounded Controller envelope; never grants a read.
+ * @type {WeakSet<NonNullable<ContextItem['receivedSequence']>>} */
+export const compactRangePositions=new WeakSet();
+
 /**
  * A lossless Host-requested byte chunk may be reduced for a smaller actual
  * presentation budget, while preserving the byte offset required to continue.
@@ -73,11 +79,38 @@ function boundRequestedByteChunk(item, maxBytes, minimum = false) {
       low = mid + 1;
     } else high = mid - 1;
   }
+  const position=item.receivedSequence;
+  if(!selected && position && typeof value.requestedRef==='string' && compactRangePositions.has(position)){
+    const compact={...item,value:{...value,requestedRef:position}};
+    return minimum ? boundRequestedByteChunk(compact,maxBytes,true) : boundContextItem(compact,maxBytes);
+  }
   return selected;
 }
 
+/** @param {string} field */
+const nativeOmission=field=>field==='native'||field.startsWith('native.');
+
+/** An omission marker is optional at this boundary, just as at ingress.
+ * Reserve the actual attributed payload first. Restore the entire observed
+ * native projection with its original omissions, or indicate omission of
+ * the whole native block. Never present partial fields as a complete set.
+ * @param {ContextItem} item @param {number} maxBytes @param {boolean} minimum
+ * @returns {ContextItem|undefined} */
+function repackHistoryNative(item,maxBytes,minimum){
+  const {native,omittedMetadataFields,...rest}=item;
+  const other=omittedMetadataFields?.filter(field=>!nativeOmission(field))??[];
+  const primary={...rest,...(other.length&&{omittedMetadataFields:other})};
+  const bounded=minimum?boundRequestedByteChunk(primary,maxBytes,true):boundContextItem(primary,maxBytes);
+  if(!bounded)return undefined;
+  const full={...bounded,...(native&&{native}),omittedMetadataFields};
+  if(jsonBytes(full)<=maxBytes)return full;
+  const marker={...bounded,omittedMetadataFields:[...other,'native']};
+  return jsonBytes(marker)<=maxBytes?marker:bounded;
+}
+
 /** @param {ContextItem} item @param {number} maxBytes */
-export const minimumHistoryChunk = (item, maxBytes) => boundRequestedByteChunk(item, maxBytes, true);
+export const minimumHistoryChunk = (item, maxBytes) => item.native||item.omittedMetadataFields?.some(nativeOmission)
+  ? repackHistoryNative(item,maxBytes,true) : boundRequestedByteChunk(item,maxBytes,true);
 
 /**
  * Directory pages are structured technical data, never string excerpts.
@@ -155,6 +188,9 @@ export function boundContextItem(item, maxBytes, excerptLimit = maxExcerptBytes)
     const bounded=boundContextItem(base,maxBytes,excerptLimit);
     if(!bounded)return undefined;
     return projectResultAttribution(bounded,resultAttribution,maxBytes);
+  }
+  if(item.ref.startsWith('host:history-chunk:') && item.omittedMetadataFields?.some(nativeOmission)){
+    return repackHistoryNative(item,maxBytes,false);
   }
   if (item.native) {
     const {native, ...base} = item;

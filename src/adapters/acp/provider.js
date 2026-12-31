@@ -116,7 +116,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // a wrapper may settle invoke() after close() settles.
       void call.finished.then(result => {
         if (result.dispatchCertainty === 'not_sent' &&
-            (result.controllerRecoveryBinding !== undefined || result.controllerRestoreUnresolved)) {
+            (result.controllerRecoveryBinding !== undefined || result.controllerRestoreUnresolved || result.controllerSetupDeliveryOnly)) {
           const report = () => {
             try {
               invocation.reportControllerSetupReceipt?.({
@@ -124,6 +124,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
                 controllerRecoveryBinding: result.controllerRecoveryBinding,
                 controllerRestoreResolved: result.controllerRestoreResolved,
                 controllerRestoreUnresolved: result.controllerRestoreUnresolved,
+                controllerSetupDeliveryOnly: result.controllerSetupDeliveryOnly,
               });
             } catch { /* Ordinary result remains available to invoke(). */ }
           };
@@ -170,11 +171,12 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const restoreRequired = Boolean(previousBinding && invocation.controllerRestoreRequired);
     let sessionRequestStarted = false;
     let newMayHaveReachedPeer = false;
-    let restoreMayHaveReachedPeer = false;
+    // Only the transport handoff, a conclusive refusal, or a confirmed
+    // response changes acquisition knowledge. Prompt dispatch is separate.
+    /** @type {{acquisition:'none'|'possible'|'confirmed', resolved:boolean}} */
+    const priorRestore = {acquisition:'none', resolved:false};
     /** @type {number | undefined} */
     let newRejection;
-    let priorRestoreResolved = false;
-    let priorRestoreAcquired = false;
     let acquiredSession;
     let acquiredReleaseConfirmed = false;
     function preserveUntouchedBinding() {
@@ -840,7 +842,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             } else if ('method' in message && 'id' in message &&
                 (message.method === a.session.resume || message.method === a.session.load)) {
               checkSetup();
-              restoreMayHaveReachedPeer = true;
+              priorRestore.acquisition = 'possible';
             }
             await writer.write(message);
           }
@@ -977,11 +979,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         const result = interruption ? refusedDispatch(interruption) : resultFor(invocation, 'CONTROLLER_RESTORE_UNCONFIRMED');
         if (!interruption && (cause === 'restore_method_unavailable' || cause === 'restore_scope_unavailable')) {
           result.controllerRecoveryUnavailable = cause;
+          if (cause === 'restore_method_unavailable') result.controllerSetupDeliveryOnly = true;
         }
         if (interruption) {
           result.outcome.diagnostics.push({code:'CONTROLLER_RESTORE_UNCONFIRMED', ref});
-          if (restoreMayHaveReachedPeer && (method === 'resume' || method === 'load'))
-            result.controllerRestoreUnresolved = true;
         }
         else result.outcome.diagnostics[0].ref = ref;
         return result;
@@ -1104,7 +1105,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             checkSetup();
             try {
               sessionRequestStarted = true;
-              restoreMayHaveReachedPeer = !outgoing;
+              priorRestore.acquisition = outgoing ? 'none' : 'possible';
               const restored = /** @type {(Omit<NewSessionResponse, 'sessionId'> & {sessionId?:string}) | undefined} */ (
                 /** @type {unknown} */ (await agent.request(a.session[method], {...sessionInput(),sessionId:restore}, setup)));
               if (!restored || typeof restored !== 'object' || Array.isArray(restored) ||
@@ -1114,7 +1115,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
               session = {...restored,sessionId:restore};
               sessionId = restore;
               acquiredSession = restore;
-              priorRestoreAcquired = true;
+              priorRestore.acquisition = 'confirmed';
               restoredBy = method;
               resumable = true;
               break;
@@ -1133,13 +1134,16 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
               if (refused) {
                 const result = refusedDispatch(refused);
                 result.outcome.diagnostics[0].ref = continuity(method, refused === 'CANCELLED' ? 'cancelled' : 'authorization_required', 'not_established');
-                // -32800 cancels this RPC, not any attachment the peer may
-                // already have made. Preserve the native primary reason and
-                // the independent restriction; no prompt was dispatched.
-                if (refused === 'CANCELLED' && restoreMayHaveReachedPeer) result.controllerRestoreUnresolved = true;
+                // Authentication refused acquisition; cancellation acknowledges
+                // only the RPC and cannot rule out an earlier attachment.
+                if (refused === 'PERMISSION_DENIED') {
+                  priorRestore.acquisition = 'none';
+                  result.controllerSetupDeliveryOnly = true;
+                }
                 return result;
               }
               if (error.code === -32601) {
+                priorRestore.acquisition = 'none';
                 unavailableMethods.add(method);
                 continuity(method, 'method_unavailable', 'method_not_run');
                 retireBridge();
@@ -1152,7 +1156,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
                 return restoreUnconfirmed(method, 'restoration_rejected');
               }
               continuity(method, 'session_missing', 'session_inactive');
-              priorRestoreResolved = true;
+              priorRestore.resolved = true;
               safeReplacement = restore;
               retireBridge();
               checkSetup();
@@ -1175,7 +1179,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
               checkSetup();
               return failure.result;
             }
-            priorRestoreResolved = true;
+            priorRestore.resolved = true;
             safeReplacement = restore;
             restoredBy = undefined;
             checkSetup();
@@ -1371,7 +1375,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           const closeResult = await closeNative(sessionId);
           closeConfirmed = closeResult === 'closed';
           if (closeResult) acquiredReleaseConfirmed = true;
-          if (priorRestoreAcquired && sessionId === previousSession && closeResult) priorRestoreResolved = true;
+          if (priorRestore.acquisition === 'confirmed' && sessionId === previousSession && closeResult) priorRestore.resolved = true;
         }
       }
     }
@@ -1403,7 +1407,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // A correlated missing/abandoned restore can establish A's retirement
       // before a local failure prevents B's queued new from crossing the wire.
       // A final close of A after a setter failure is a different disposition.
-      retiredBeforeNew = !replacement && priorRestoreResolved && restoredBy === undefined && !newMayHaveReachedPeer;
+      retiredBeforeNew = !replacement && priorRestore.resolved && restoredBy === undefined && !newMayHaveReachedPeer;
       // Record the phase independently of the primary diagnostic. RPC errors
       // can have the same code and message during initialize and after a
       // setter, and stderr can become the primary diagnostic in either case.
@@ -1432,7 +1436,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           kind: error instanceof RequestError && !connection?.signal.aborted ? 'provider_report' : 'host_transport',
           completeness: text.length > maxErrorBytes ? 'truncated' : 'complete',
           value: { message: text.subarray(0, maxErrorBytes).toString('utf8'), code: error instanceof RequestError ? error.code : null,
-            ...(!newMayHaveReachedPeer && !acquiredSession && !priorRestoreAcquired && (previousSession || replacement) && error instanceof RequestError &&
+            ...(!newMayHaveReachedPeer && !acquiredSession && priorRestore.acquisition !== 'confirmed' && (previousSession || replacement) && error instanceof RequestError &&
               newRejection === undefined && error.code === -32000 && {phase:'before_acquisition'}) } });
       }
       const code = refusal ?? (signal.aborted || (error instanceof RequestError && error.code === -32800) ? 'CANCELLED' :
@@ -1502,7 +1506,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       if (!refusal) {
         const fallback = await run(invocation, signal, observe, activity, registerCleanup, complete, saveBinding,
           {excludedSession: replaceAfterCleanup, refs, unavailableMethods});
-        if (priorRestoreResolved && fallback.dispatchCertainty === 'not_sent') fallback.controllerRestoreResolved = true;
+        if (priorRestore.resolved && fallback.dispatchCertainty === 'not_sent') fallback.controllerRestoreResolved = true;
         return fallback;
       }
       result = refusedDispatch(refusal);
@@ -1521,8 +1525,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     if (processResult && !cleanupCode) preserveUntouchedBinding();
     for (const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stderrRef || errorRef || processRef || cleanupRef;
     result.outcome.outputRefs = refs;
-    if (priorRestoreResolved && result.dispatchCertainty === 'not_sent') result.controllerRestoreResolved = true;
-    if (priorRestoreAcquired && !priorRestoreResolved && result.dispatchCertainty === 'not_sent') result.controllerRestoreUnresolved = true;
+    if (priorRestore.resolved && result.dispatchCertainty === 'not_sent') result.controllerRestoreResolved = true;
+    if (priorRestore.acquisition !== 'none' && !priorRestore.resolved && result.dispatchCertainty === 'not_sent') result.controllerRestoreUnresolved = true;
     if (invocation.kind === 'controller' && result.dispatchCertainty === 'not_sent') {
       if (newMayHaveReachedPeer && !acquiredSession && newRejection !== -32000) {
         // A lost, malformed or ambiguous reply supplies neither an address

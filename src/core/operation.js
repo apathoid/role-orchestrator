@@ -35,7 +35,7 @@ import { isClosedLocalProcess } from './observation.js';
  *   {kind: 'attempt.reserved', actionId: string, attemptId: string, reasoningDecisionId?: string} |
  *   {kind: 'attempt.dispatched', attemptId: string, route?: DispatchRoute, controllerRouteFrom?: string} |
  *   {kind: 'attempt.cancel_requested', attemptId: string, source: CancellationSource} |
- *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true, statusLookup?: true, controllerStop?: true, controllerBinding?: string, controllerUntransferredFrom?: string, controllerRestoreResolvedFrom?: string, controllerRestoreUnresolvedFrom?: string, controllerRecoveryBinding?: string | false, controllerSetupReleased?: true, controllerPriorRetired?: true} |
+ *   {kind: 'attempt.outcome', outcome: Outcome, dispatchCertainty: DispatchCertainty, observations?: readonly Observation[], registeredObservationRefs?: readonly string[], findings?: readonly Finding[], resultRef?: string, late?: true, statusLookup?: true, controllerStop?: true, controllerBinding?: string, controllerUntransferredFrom?: string, controllerRestoreResolvedFrom?: string, controllerRestoreUnresolvedFrom?: string, controllerRecoveryBinding?: string | false, controllerSetupReleased?: true, controllerPriorRetired?: true, controllerSetupDeliveryOnly?: true} |
  *   {kind:'controller.released',attemptId:string,controllerBinding:string} |
  *   {kind:'findings.published',attemptId:string,findings:readonly Finding[],observations?:readonly Observation[]} |
  *   {kind: 'controller.responded', decision: Decision, attemptId?: string, admissions?: readonly Admission[]} |
@@ -395,7 +395,7 @@ function compatibleControllerRoute(saved, route, crossProfile = false) {
  * Neither an allocated journal event ID nor a persistence timestamp is proof
  * of an observed diagnostic. Its payload can be checked before commit.
  * @typedef {(event:Omit<ControllerReceipt,'eventId'|'receivedAt'>, pointer?:Outcome['outputRefs'][number], body?:Observation, projection?:'recorded_retirement')=>
- *   'retired'|'unconfirmed_restore'|'ambiguous_setup'|'ambiguous_replacement'|'disputed_setup'|'process_finality'|'diagnostic_stderr'|'diagnostic_setup'|undefined} LegacyControllerEvidenceReader
+ *   'retired'|'unconfirmed_restore'|'ambiguous_setup'|'ambiguous_replacement'|'disputed_setup'|'process_finality'|'diagnostic_stderr'|'diagnostic_setup'|'delivery_refusal'|undefined} LegacyControllerEvidenceReader
  */
 
 /** @param {Omit<ControllerReceipt, 'eventId'|'receivedAt'|'operationId'>} event */
@@ -522,6 +522,41 @@ function isControllerSetupFailure(event, attested = false) {
   }
   return event.outcome.outputRefs.every(pointer => pointer.source === 'host_observed' ||
     (pointer.source === 'provider_reported' && pointer.kind === 'output' && reports.has(pointer.ref)));
+}
+
+/** Delivery-only evidence is not an acquisition or release attestation.
+ * Its persistence makes replay distinguish new, witnessed refusals from
+ * a legacy unknown outcome. It cannot provide an address.
+ * @param {Attempt} attempt @param {Omit<ControllerReceipt,'eventId'|'receivedAt'>} event
+ * @param {number} generation @param {boolean} cancelled
+ * @param {LegacyControllerEvidenceReader} [readEvidence]
+ */
+export function validSetupDelivery(attempt,event,generation,cancelled,readEvidence) {
+  if (event.controllerSetupDeliveryOnly === undefined) return true;
+  const {outcome} = event;
+  const [local,native] = outcome.diagnostics;
+  if (event.controllerSetupDeliveryOnly !== true || attempt.actionId !== attempt.attemptId ||
+      attempt.status !== 'dispatched' || !attempt.route || attempt.generation !== generation ||
+      event.late || event.statusLookup || event.controllerRestoreUnresolvedFrom !== undefined ||
+      event.controllerRestoreResolvedFrom !== undefined || event.controllerPriorRetired ||
+      event.controllerUntransferredFrom !== undefined || event.controllerRecoveryBinding !== undefined ||
+      event.controllerSetupReleased || !isPrePromptFailure(event) ||
+      !(cancelled && outcome.terminal === 'cancelled' && local?.code === 'CANCELLED' ||
+        event.controllerStop && outcome.terminal === 'failed' && local?.code === 'DEADLINE_EXCEEDED') ||
+      outcome.diagnostics.length !== 2 || !native.ref ||
+      !['PERMISSION_DENIED','CONTROLLER_RESTORE_UNCONFIRMED'].includes(native.code)) return false;
+  const bodies = new Map((event.observations ?? []).map(body=>[body.ref,body]));
+  return bodies.size === event.observations?.length &&
+    [...bodies.values()].every(body=> body.source === 'host_observed' && body.provenance?.kind === 'host_transport' &&
+      body.provenance.sourceId === attempt.attemptId && !body.summary && !body.native && !body.artifact &&
+      !body.captureState && !body.reportedContext && body.completeness === 'complete' && body.value !== undefined) &&
+    new Set(outcome.outputRefs.map(pointer=>pointer.ref)).size === outcome.outputRefs.length &&
+    outcome.outputRefs.some(pointer=>pointer.ref===native.ref && bodies.has(pointer.ref) &&
+      readEvidence?.(event,pointer,/** @type {Observation} */(bodies.get(pointer.ref)))==='delivery_refusal') && outcome.outputRefs.every(pointer=>{
+      const body=bodies.get(pointer.ref);
+      return body && pointer.source===body.source && (pointer.providerRef===undefined || pointer.providerRef===body.providerRef) &&
+        pointer.kind===(body.provenance?.exit?.kind==='agent_exit'?'agent_exit':'output');
+    });
 }
 
 /** @param {DispatchRoute} prior @param {DispatchRoute|undefined} route */
@@ -663,14 +698,19 @@ export function controllerOwnership(legacyEvidence) {
         event.controllerStop && !event.late && !event.statusLookup && event.controllerUntransferredFrom === undefined;
       const stoppedSetup = entry === latest && entry.addressedStop && event.late && !entry.executed &&
         !entry.setupReceipt && !entry.forwarded && !entry.blocked && entry.route;
-      const legacy = (setupReceipt || stoppedSetup) && isPrePromptFailure(event) ? legacyEvidence?.(event) : undefined;
+      const legacy = !event.controllerSetupDeliveryOnly && (setupReceipt || stoppedSetup) && isPrePromptFailure(event) ? legacyEvidence?.(event) : undefined;
       const ambiguousSetup = legacy === 'ambiguous_setup' || legacy === 'unconfirmed_restore';
       const attestedSetup = legacy && isControllerSetupFailure(event, true);
       // Old writers did not keep this restriction. Mark its provenance on
       // the shared predecessor, not as a new release of this attempt.
       if (legacy === 'unconfirmed_restore' && attestedSetup && entry.inheritedEligible && entry.inherited)
         entry.inherited.retrospectiveRestriction = true;
-      const ordinarySetupFailure = setupReceipt && entry.inheritedEligible && isControllerSetupFailure(event);
+      // A folded, final not_sent setup refusal also preserves an existing
+      // *restriction* through a cancelled Operation. No normal reusable
+      // binding can be forwarded by this rule.
+      const cancelledSetup = event.controllerSetupDeliveryOnly === true && entry.restoreRequired &&
+        firstReceipt && entry === latest;
+      const ordinarySetupFailure = (setupReceipt || cancelledSetup) && entry.inheritedEligible && isControllerSetupFailure(event);
       const legacyResolution = attestedSetup && entry.inheritedEligible && (legacy === 'retired' || legacy === 'ambiguous_replacement');
       const inheritedSource = entry.inherited?.confirmation.binding ? entry.inherited.confirmation.attemptId : undefined;
       // A legacy marker may be readable against its writer's lineage while
@@ -1180,7 +1220,7 @@ export function applyEvent(state, incoming, finalSourceCandidate, legacyEvidence
     }
     if (event.kind === 'controller.released' && item.kind === 'attempt.outcome' && item.outcome.attemptId === attemptId &&
         (item.controllerUntransferredFrom !== undefined || item.controllerRecoveryBinding !== undefined ||
-          item.controllerSetupReleased !== undefined)) nonTransferRecorded = true;
+          item.controllerSetupReleased !== undefined || item.controllerSetupDeliveryOnly === true)) nonTransferRecorded = true;
     if (incomingIdentities && !identityCollision) {
       identityCollision = someContextIdentity(item, conflicts) || (item.kind === 'operation.continued' &&
         someUserContextIdentity(item.input, ref => conflicts(ref, undefined, false)));
@@ -1260,6 +1300,7 @@ export function applyEvent(state, incoming, finalSourceCandidate, legacyEvidence
           !admitsControllerRestoreEvidence(state, event, legacyEvidence)) {
         return reject('INVALID_PROPOSAL');
       }
+      if (!validSetupDelivery(attempt,event,state.generation,state.status==='cancelled',legacyEvidence)) return reject('INVALID_PROPOSAL');
       if (!validOutcomeOrigin(attempt,event) || !validRegisteredObservationRefs(state.events,event) || !validModelResult(state.events,event)) return reject('INVALID_PROPOSAL');
       if (event.findings?.length || event.observations?.some(body => body.summary)) {
         const refs = evidenceRefs(state.request.requestId, state.events);

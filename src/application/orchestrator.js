@@ -1326,6 +1326,7 @@ export function createOrchestrator(deps) {
     // The setup callback is final, negative evidence only. A matching
     // invoke reply may arrive later; do not reconcile the same setup twice.
     let setupReceiptReported = false;
+    let deliverySetupReported = false;
     let recordingLate = false;
     let flushScheduled = false;
     // Visibility after a failed receipt write is not a durability ACK.
@@ -1387,8 +1388,9 @@ export function createOrchestrator(deps) {
       // replies still use the ordinary late receipt/conflict rules.
       const evidence = restoreEvidence(reply);
       const alreadyFolded = reply && reply === foldedSetupReply && !registration.conflicts.length &&
-        hasRestoreEvidence(evidence) && current.events.some(event =>
+        (hasRestoreEvidence(evidence) || deliverySetupReported) && current.events.some(event =>
           event.kind === 'attempt.outcome' && !event.late && !event.statusLookup && sameRecord(event.outcome,outcome) &&
+          (!deliverySetupReported || event.controllerSetupDeliveryOnly === true) &&
           Object.entries(evidence).every(([key,value]) => /** @type {Record<string,unknown>} */ (event)[key] === value));
       if ((!reply || alreadyFolded) && !observations.length){
         if(latePersistenceUnconfirmed){
@@ -1441,9 +1443,48 @@ export function createOrchestrator(deps) {
       }).catch(() => trace(state, 'attempt.late_outcome_commit_failed', 'STORE_UNAVAILABLE', attemptId));
     }
 
+    // Delivery-only never borrows arbitrary provider reports. Every accepted
+    // body must remain complete and scoped, including non-pointer bodies.
+    function knownDeliveryObservations() {
+      return observations.every(body => body.source === 'host_observed' && body.provenance?.kind === 'host_transport' &&
+        body.provenance.sourceId === attemptId && !body.summary && !body.native && !body.artifact &&
+        !body.captureState && !body.reportedContext && body.completeness === 'complete' && body.value !== undefined &&
+        !conflictingReports.has(body.providerRef ?? ''));
+    }
+
+    /** @param {ProviderResult} reply @param {boolean} deliveryOnly */
+    function witnessedSetup(reply,deliveryOnly) {
+      const native = reply.outcome;
+      const refs = new Set(native.outputRefs.map(pointer => pointer.ref));
+      const diagnosticRefs = new Set(native.diagnostics.map(item => item.ref));
+      const payload = {kind:/** @type {const} */('attempt.outcome'),operationId:state.operationId,
+        dispatchCertainty:reply.dispatchCertainty,outcome:native};
+      // A setup reply can finish while observations still belong to the
+      // ordinary receipt. Accept the pointers all-or-nothing. An extra
+      // provider body must be an explicitly classified bounded diagnostic.
+      const fullyObserved = refs.size === native.outputRefs.length &&
+        native.diagnostics.length > 0 && native.diagnostics.every(item => item.ref !== undefined && refs.has(item.ref)) &&
+        !Object.values(native.usage).some(amount => amount !== null && amount > 0) &&
+        native.outputRefs.every(pointer => {
+          const body = liveObservation(pointer.ref);
+          return body && !conflictingReports.has(body.providerRef ?? '') &&
+            (!deliveryOnly || body.source === 'host_observed' && body.completeness === 'complete' && body.value !== undefined) &&
+            body.provenance?.sourceId === attemptId && !body.summary && !body.native && !body.reportedContext &&
+            !body.artifact && !body.captureState && (body.provenance.kind === 'host_transport' ||
+              body.provenance.kind === 'provider_report' && (diagnosticRefs.has(pointer.ref) ||
+                store.legacyControllerEvidence?.(payload,pointer,body) === 'diagnostic_stderr')) &&
+            body.source === pointer.source && (pointer.providerRef === undefined || pointer.providerRef === body.providerRef) &&
+            pointer.kind === (body.provenance.exit?.kind === 'agent_exit' ? 'agent_exit' : 'output');
+        });
+      if (deliveryOnly && !native.outputRefs.some(pointer => pointer.ref === native.diagnostics[0]?.ref &&
+          liveObservation(pointer.ref) && store.legacyControllerEvidence?.(payload,pointer,
+            /** @type {Observation} */ (liveObservation(pointer.ref))) === 'delivery_refusal')) return undefined;
+      const bound = fullyObserved ? bindOutcomeEvidence(state.operationId,native,observations) : undefined;
+      return bound && sameRecord(bound,native) ? bound : undefined;
+    }
+
     /** @param {ProviderResult} reply @param {boolean} [setupOnly] @returns {ProviderResult | undefined} */
     function acceptReply(reply, setupOnly = false) {
-      acceptingActivity = false;
       if (lateWritesClosed||!reply) return undefined;
       const parsed = decodeOutcome(reply.outcome);
       if (parsed.kind === 'rejected' || parsed.value.attemptId !== attemptId ||
@@ -1460,7 +1501,15 @@ export function createOrchestrator(deps) {
             kind:'attempt.outcome',outcome:parsed.value,dispatchCertainty:reply.dispatchCertainty,
           })) &&
         !(reply.controllerRestoreResolved === true && reply.controllerRestoreUnresolved === true);
+      const deliveryOnly = !handoff && priorControllerSource !== undefined && reply.controllerSetupDeliveryOnly === true &&
+        reply.dispatchCertainty === 'not_sent' && parsed.value.terminal === 'failed' && reply.output === undefined &&
+        reply.findings === undefined && reply.controllerDeclaration === undefined &&
+        reply.controllerRestoreResolved === undefined && reply.controllerRestoreUnresolved === undefined &&
+        reply.controllerRecoveryBinding === undefined && reply.controllerSetupReleased === undefined &&
+        parsed.value.diagnostics.length === 1 &&
+        ['PERMISSION_DENIED','CONTROLLER_RESTORE_UNCONFIRMED'].includes(parsed.value.diagnostics[0].code);
       const result = { outcome: parsed.value, dispatchCertainty: reply.dispatchCertainty,
+        controllerSetupDeliveryOnly: deliveryOnly ? /** @type {const} */(true) : undefined,
         output: reply.output, findings: reply.findings,
         reasoningUnavailable: validReasoningIssue ? reply.reasoningUnavailable : undefined,
         settingUnavailable: reply.settingUnavailable&&['collaborationMode','approvalMode'].includes(reply.settingUnavailable.feature)&&typeof reply.settingUnavailable.option==='string'&&typeof reply.settingUnavailable.cause==='string'&&reply.settingUnavailable.cause.length<=128&&parsed.value.diagnostics[0]?.code==='CAPABILITY_UNAVAILABLE'&&parsed.value.terminal==='failed'&&reply.dispatchCertainty==='not_sent'?reply.settingUnavailable:undefined,
@@ -1481,12 +1530,15 @@ export function createOrchestrator(deps) {
         controllerDeclaration: !handoff && parsed.value.terminal === 'completed' ? reply.controllerDeclaration : undefined,
         decisionTextError: !handoff && parsed.value.terminal === 'completed' && reply.decisionTextError &&
           ['invalid_json', 'non_object', 'depth'].includes(reply.decisionTextError) ? reply.decisionTextError : undefined };
-      if (setupOnly && result.controllerRecoveryBinding === undefined && !result.controllerRestoreUnresolved) return undefined;
+      if (setupOnly && result.controllerRecoveryBinding === undefined && !result.controllerRestoreUnresolved &&
+          !(deliveryOnly && witnessedSetup(result,true) && knownDeliveryObservations())) return undefined;
+      acceptingActivity = false;
       // Matching final setup evidence already crossed the dedicated callback.
       // A conflicting reply is still handled by the ordinary receipt path.
       if (setupReceiptReported && receivedReply &&
           sameRecord(receivedReply.outcome, result.outcome) &&
           sameRecord(restoreEvidence(receivedReply), restoreEvidence(result)) &&
+          receivedReply.controllerSetupDeliveryOnly === result.controllerSetupDeliveryOnly &&
           receivedReply.dispatchCertainty === result.dispatchCertainty &&
           result.output === undefined && result.findings === undefined) return result;
       if (acceptingObservations) {
@@ -2099,7 +2151,7 @@ export function createOrchestrator(deps) {
           }catch{return {kind:'rejected',reason:'unavailable'};}
           finally{publicationCalls--;release();}
         };
-        const historyView = localHistoryView(dispatched);
+        const historyView = localHistoryView(dispatched,selected);
         const contextAccess = bindContextAccess({
           state: dispatched, store, maxBytes: fetchMaxBytes, captureMaxBytes, profileId: selectedProfile.profileId, attemptId,
           selected, publishedItems, allowShare: allowContextShare, newId: () => ids.newId(), now: () => clock.now(), receive,
@@ -2460,10 +2512,13 @@ export function createOrchestrator(deps) {
           ...(!handoff && {reportControllerSetupReceipt(result) {
             if (!signal.aborted || setupReceiptReported || receivedReply || lateWritesClosed ||
                 result.dispatchCertainty !== 'not_sent' ||
-                (result.controllerRecoveryBinding === undefined && result.controllerRestoreUnresolved !== true)) return;
+                (result.controllerRecoveryBinding === undefined && result.controllerRestoreUnresolved !== true && result.controllerSetupDeliveryOnly !== true)) return;
             const accepted = acceptReply(result, true);
             if (accepted && receivedReply &&
-                (accepted.controllerRecoveryBinding !== undefined || accepted.controllerRestoreUnresolved)) setupReceiptReported = true;
+                (accepted.controllerRecoveryBinding !== undefined || accepted.controllerRestoreUnresolved || accepted.controllerSetupDeliveryOnly)) {
+              setupReceiptReported = true;
+              deliverySetupReported = accepted.controllerSetupDeliveryOnly === true;
+            }
           }}),
           ...(turns?.length||attachments.some(item=>'kind' in item)?{userContentMaxBytes}:{}),
           ...(projected?.selected.length&&{orderedTurns:projected.selected}),
@@ -2689,32 +2744,16 @@ export function createOrchestrator(deps) {
       outcome = {...lateReply.outcome, outputRefs: []};
     }
     const evidence = restoreEvidence(receivedReply);
-    if (signal.aborted && hasRestoreEvidence(evidence)) {
+    const witnessedDelivery = deliverySetupReported && receivedReply?.controllerSetupDeliveryOnly === true &&
+      outcome.diagnostics.length === 1 && outcome.diagnostics[0].code === (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : 'CANCELLED') &&
+      cleanupRefs.length === 0 && witnessedSetup(receivedReply,true) && knownDeliveryObservations();
+    deliverySetupReported = Boolean(witnessedDelivery);
+    if (signal.aborted && (hasRestoreEvidence(evidence) || deliverySetupReported)) {
       // A correlated cancelled setup receipt retains its diagnostic identity
       // even when a non-addressed shutdown revoked positive reuse authority.
       if (receivedReply) {
         const native = receivedReply.outcome;
-        const refs = new Set(native.outputRefs.map(pointer => pointer.ref));
-        const diagnosticRefs = new Set(native.diagnostics.map(item => item.ref));
-        const payload = {kind:/** @type {const} */('attempt.outcome'),operationId:state.operationId,
-          dispatchCertainty:receivedReply.dispatchCertainty,outcome:native};
-        // A setup reply can finish while observations still belong to the
-        // ordinary receipt. Accept the pointers all-or-nothing. An extra
-        // provider body must be an explicitly classified bounded diagnostic.
-        const fullyObserved = setupReceiptReported && refs.size === native.outputRefs.length &&
-          native.diagnostics.length > 0 && native.diagnostics.every(item => item.ref !== undefined && refs.has(item.ref)) &&
-          !Object.values(native.usage).some(amount => amount !== null && amount > 0) &&
-          native.outputRefs.every(pointer => {
-            const body = liveObservation(pointer.ref);
-            return body && body.provenance?.sourceId === attemptId && !body.summary && !body.native && !body.reportedContext &&
-              !body.artifact && !body.captureState && (body.provenance.kind === 'host_transport' ||
-                body.provenance.kind === 'provider_report' && (diagnosticRefs.has(pointer.ref) ||
-                  store.legacyControllerEvidence?.(payload,pointer,body) === 'diagnostic_stderr')) &&
-              body.source === pointer.source && (pointer.providerRef === undefined || pointer.providerRef === body.providerRef) &&
-              pointer.kind === (body.provenance.exit?.kind === 'agent_exit' ? 'agent_exit' : 'output');
-          });
-        const bound = fullyObserved ? bindOutcomeEvidence(state.operationId,native,observations) : undefined;
-        const witnessed = bound && sameRecord(bound,native) ? bound : undefined;
+        const witnessed = setupReceiptReported ? witnessedSetup(receivedReply,deliverySetupReported) : undefined;
         const localCode = signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : 'CANCELLED';
         if (witnessed && native.diagnostics[0]?.code === localCode) outcome = witnessed;
         else if (native.terminal === 'cancelled' && localCode === 'CANCELLED') outcome = {...native,outputRefs:[]};
@@ -2745,6 +2784,7 @@ export function createOrchestrator(deps) {
       recoveryResource: outcome.diagnostics[0]?.code === 'CONTROLLER_RESTORE_UNCONFIRMED' ? recoveryResource : undefined,
       controllerUntransferredFrom,
       restoreEvidence: evidence,
+      controllerSetupDeliveryOnly: deliverySetupReported ? /** @type {const} */(true) : undefined,
       priorControllerSource,
       get controllerBinding() { return controllerBinding; },
       acknowledgeControllerBinding() { controllerBinding = undefined; },
@@ -3105,14 +3145,15 @@ export function createOrchestrator(deps) {
           (!stale && current.status === 'active' && response.outcome.terminal === 'completed' && response.certainty === 'sent'))
           ? response.controllerBinding : undefined;
         const receipt = ordinaryReceipt(current,response);
-        const ordinary = {...receipt, ...(stopController && {controllerStop: /** @type {const} */ (true)})};
+        const ordinary = {...receipt, ...(stopController && {controllerStop: /** @type {const} */ (true)}),
+          ...(response.controllerSetupDeliveryOnly && {controllerSetupDeliveryOnly:response.controllerSetupDeliveryOnly})};
         const evidence = {...ordinary, ...response.restoreEvidence};
         const route = current.attempts.find(item => item.attemptId === attemptId)?.route;
         const keepEvidence = (stopController || current.status === 'cancelled') && !keepBinding && route &&
           hasRestoreEvidence(response.restoreEvidence) &&
           authority.authorize(current.authorityRef, route.profileId) === 'ALLOWED' &&
           admitsControllerRestoreEvidence(current, evidence, store.legacyControllerEvidence);
-        const keepContinuity = keepEvidence ? undefined :
+        const keepContinuity = keepEvidence || response.controllerSetupDeliveryOnly ? undefined :
           (addressedStop || stopController ? response.controllerUntransferredFrom : undefined) ??
             ((stopController || addressedStop) && !keepBinding && confirmsControllerRestoreRefusal(receipt)
               ? response.priorControllerSource : undefined);

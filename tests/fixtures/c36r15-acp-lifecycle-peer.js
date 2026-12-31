@@ -46,6 +46,19 @@ async function restore(method, params) {
     await record('attached-before-cancel', {sessionId:params.sessionId});
     throw RequestError.requestCancelled();
   }
+  if (scenario.startsWith('ambiguous-')) {
+    // Durable fixture-side state outlives this ACP process. Error and EOF
+    // are both possible *after* attaching to the existing native session.
+    await record('attached-before-reply', {sessionId:params.sessionId});
+    switch (scenario) {
+      case 'ambiguous-busy': throw new RequestError(-32145, 'busy', {sessionId:params.sessionId});
+      case 'ambiguous-internal': throw RequestError.internalError();
+      case 'ambiguous-disconnect': process.exit(0);
+      case 'ambiguous-mismatch': return {...config(model), sessionId:'different'};
+      case 'ambiguous-oversized': return {...config(model), _meta:{padding:'x'.repeat(33 * 1024 * 1024)}};
+      default: assert.fail('Unexpected restore fixture');
+    }
+  }
   if (scenario === 'restore-auth') throw RequestError.authRequired();
   if (scenario === 'restore-busy') throw new RequestError(-32145,'busy',{sessionId:params.sessionId,reason:'session_busy',active:true});
   if (scenario === 'restore-held') { await record('restore-held', {sessionId:params.sessionId}); return new Promise(() => {}); }

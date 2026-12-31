@@ -32,7 +32,7 @@ async function scenario(cwd) {
   let turn = 0;
   return {
     read,
-    async run(capability, {failure = '', stopAt, timeout, text, originalRef, alterReceipt, extraReport = false, independent = false, providerCwd, closeAt = 'stop', gateReply = false, expectRecovery = false, expectUnresolved = false} = {}) {
+    async run(capability, {failure = '', stopAt, timeout, text, originalRef, alterReceipt, extraReport = false, independent = false, providerCwd, closeAt = 'stop', gateReply = false, expectRecovery = false, expectUnresolved = false, expectDelivery = false} = {}) {
       turn++;
       const offset = (await read()).length;
       const readTurn = async () => (await read()).slice(offset);
@@ -128,12 +128,14 @@ async function scenario(cwd) {
         state = await op.completion;
         if (gateReply) {
           const attested = await replyReady.promise;
-          if (expectUnresolved) assert.equal(attested.controllerRestoreUnresolved,true);
+          if (expectDelivery) {
+            assert.equal(attested.dispatchCertainty,'not_sent');
+          } else if (expectUnresolved) assert.equal(attested.controllerRestoreUnresolved,true);
           else assert.equal(attested.controllerRecoveryBinding, expectRecovery);
           // Both handle close and the operation completion have preceded
           // this final invoke return. The correlated setup fact must already
           // be durable; deferring it to this receipt is not sufficient.
-          assert.ok(state.events.some(event => expectUnresolved ? event.controllerRestoreUnresolvedFrom !== undefined : event.controllerRecoveryBinding === expectRecovery));
+          if (!expectDelivery) assert.ok(state.events.some(event => expectUnresolved ? event.controllerRestoreUnresolvedFrom !== undefined : event.controllerRecoveryBinding === expectRecovery));
           gate.resolve();
         }
         assert.equal(state.operationId, id);
@@ -834,4 +836,99 @@ for (const closeAt of ['stop','deadline']) {
       assert.ok(primary.outcome.diagnostics.every(diagnostic=>diagnostic.ref!==stderr.ref));
       completed(await run('resume'),'S1','resume');
     }));
+}
+
+// The interruption comes after the adapter knows the final restore outcome,
+// but before the outer executor hands it back. Alternate the gates across
+// both methods; R16 separately covers interruption of the pending RPC.
+for (const [i, failure] of ['busy','internal','disconnect','mismatch','oversized'].entries()) {
+  for (const [j, method] of ['resume','load'].entries()) {
+    const closeAt = ['stop','deadline','shutdown','attachment'][(i + 2*j) % 4];
+    test('R18 ambiguous native restore before owner close: ' + [method,failure,closeAt].join('/'), linux, () =>
+      withOwnedRun('r18-gated-restore', async cwd => {
+        const {run} = await scenario(cwd);
+        const first = await run(method);
+        completed(first,'S1','new');
+        const target = first.persisted.attempts.at(-1).attemptId;
+        const second = await run(method,{failure:'ambiguous-' + failure, gateReply:true, expectUnresolved:true,
+          stopAt:'adapter-reply', closeAt});
+        assert.deepEqual(methods(second.rows), ['initialize',method,'attached-before-reply']);
+        assert.equal(second.rows.at(-1).sessionId,'S1');
+        assert.equal(second.receipts.length,1, 'no late duplicate');
+        const [receipt] = second.receipts;
+        assert.equal(receipt.dispatchCertainty,'not_sent');
+        assert.equal(receipt.outcome.effect,'none');
+        assert.equal(receipt.controllerBinding,undefined);
+        assert.equal(receipt.controllerSetupReleased,undefined);
+        assert.equal(receipt.controllerRestoreResolvedFrom,undefined);
+        assert.equal(receipt.controllerRestoreUnresolvedFrom,target);
+        assert.deepEqual(receipt.outcome.diagnostics.map(item => item.code),
+          [closeAt === 'deadline' ? 'DEADLINE_EXCEEDED' : 'CANCELLED',
+            failure === 'oversized' ? 'RESOURCE_LIMIT' : 'CONTROLLER_RESTORE_UNCONFIRMED']);
+        const nativeDiagnostic = receipt.outcome.diagnostics[1];
+        assert.ok(receipt.outcome.outputRefs.some(pointer => pointer.ref === nativeDiagnostic.ref));
+        assert.deepEqual(controllerContinuation(second.persisted.events,second.persisted.attempts,
+          second.persisted.attempts.at(-1).route,legacyAcpControllerEvidence),
+          {attemptId:target,binding:JSON.stringify([cwd,'S1']),restoreRequired:true});
+        const third = await run(method);
+        const prompt = completed(third,'S1',method);
+        assert.deepEqual([first,second,third].map(turn => prompt.text.split(turn.input.text).length - 1),
+          [0,closeAt === 'stop' ? 0 : 1,1]);
+        const independent = await run(method,{independent:true});
+        assert.notEqual(independent.state.operationId,third.state.operationId);
+        completed(independent,'S2','new');
+      }));
+  }
+}
+
+for (const method of ['resume','load']) for (const closeAt of ['stop','deadline','shutdown','attachment']) {
+  for (const scenarioType of ['fresh-auth','required-auth','required-method']) {
+    test('R18 final restore refusal preserves delivery only: '+[method,closeAt,scenarioType].join('/'),linux,() =>
+      withOwnedRun('r18-gated-refusal',async cwd=>{
+        const {run}=await scenario(cwd);
+        const first=await run(method);
+        completed(first,'S1','new');
+        const prior=scenarioType==='fresh-auth'?undefined:await run(method,{failure:'restore-busy'});
+        const failed=await run(scenarioType==='required-method'?'fresh':method,
+          {failure:scenarioType==='required-method'?'':'restore-auth',gateReply:true,expectDelivery:true,stopAt:'adapter-reply',closeAt});
+        const [receipt]=failed.receipts;
+        assert.equal(failed.receipts.length,1);
+        assert.equal(receipt.controllerSetupDeliveryOnly,true);
+        const snapshot=structuredClone(failed.persisted);
+        const corrupted=snapshot.events.find(event=>event.eventId===receipt.eventId);
+        corrupted.controllerRecoveryBinding='unvalidated';
+        assert.equal(decodeSnapshot(JSON.stringify(snapshot),legacyAcpControllerEvidence).kind,'corrupt');
+        assert.equal(receipt.dispatchCertainty,'not_sent');
+        assert.equal(receipt.outcome.effect,'none');
+        for (const key of ['controllerRestoreUnresolvedFrom','controllerRestoreResolvedFrom','controllerRecoveryBinding','controllerSetupReleased','controllerBinding']) assert.equal(receipt[key],undefined);
+        assert.deepEqual(receipt.outcome.diagnostics.map(item=>item.code),[closeAt==='deadline'?'DEADLINE_EXCEEDED':'CANCELLED',scenarioType==='required-method'?'CONTROLLER_RESTORE_UNCONFIRMED':'PERMISSION_DENIED']);
+        assert.ok(receipt.outcome.outputRefs.some(pointer=>pointer.ref===receipt.outcome.diagnostics[1].ref));
+        const after=await run(method);
+        const prompt=completed(after,prior?'S1':'S2',prior?method:'new');
+        assert.equal(prompt.text.split(failed.input.text).length-1,closeAt==='stop'?0:1);
+        assert.equal(prompt.text.split(after.input.text).length-1,1);
+      }));
+  }
+}
+
+for (const variant of ['missing-ref','undefined-ref','foreign-alias','provider-output','extra-provider-report','conflicting-marker','wrong-phase']) {
+  test('R18 delivery-only rejects unverifiable setup: '+variant,linux,()=>withOwnedRun('r18-gated-delivery-invalid',async cwd=>{
+    const {run}=await scenario(cwd);
+    completed(await run('resume'),'S1','new');
+    const invalid=await run('resume',{failure:'restore-auth',gateReply:true,expectDelivery:true,stopAt:'adapter-reply',closeAt:'deadline',
+      extraReport:variant==='extra-provider-report',alterReceipt(receipt) {
+        const pointer=receipt.outcome.outputRefs[0];
+        if (variant==='missing-ref') pointer.ref='foreign';
+        if (variant==='undefined-ref') delete receipt.outcome.diagnostics[0].ref;
+        if (variant==='foreign-alias') pointer.providerRef='foreign-alias';
+        if (variant==='wrong-phase') receipt.outcome.diagnostics[0].ref=receipt.outcome.outputRefs.at(-1).ref;
+        if (variant==='provider-output') pointer.source='provider_reported';
+        if (variant==='conflicting-marker') receipt.controllerSetupReleased=true;
+        return receipt;
+      }});
+    const [primary]=invalid.receipts;
+    assert.equal(primary.dispatchCertainty,'unknown');
+    assert.equal(primary.controllerSetupDeliveryOnly,undefined);
+    assert.deepEqual(primary.outcome.diagnostics.map(item=>item.code),['DEADLINE_EXCEEDED']);
+  }));
 }

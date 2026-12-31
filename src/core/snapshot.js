@@ -2,7 +2,7 @@ import { admitFindings, admitPublication, eventFindings, evidenceRefs, findings,
 import { action, assessment, decision, followup, outcome, reasonCode, request, userSettings } from './contracts.js';
 import { jsonValue, arrayOf, boundedAllowedFields, boundedFieldHint, count, decode, id, invalid, measurement, nullable, oneOf, optional, record, text } from './decode.js';
 import { contextItem } from './observation.js';
-import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, controllerOwnership, validControllerNonTransfer, validControllerRestoreEvidence, validControllerRelease, acceptedAssessmentSource, controllerConfirmation, controllerFailureWaiting } from './operation.js';
+import { classifyOutcomeReport, resolveOutcome, sameRecord, validRejectedResult, validRegisteredObservationRefs, validModelResult, pendingControllerDecision, publicationGenerationAllowed, validOutcomeOrigin, validControllerBinding, controllerOwnership, validControllerNonTransfer, validControllerRestoreEvidence, validSetupDelivery, validControllerRelease, acceptedAssessmentSource, controllerConfirmation, controllerFailureWaiting } from './operation.js';
 
 /** @import {Decoder, FieldError} from './decode.js' */
 /** @import {Attempt, Event, LegacyControllerEvidenceReader, Operation} from './operation.js' */
@@ -96,6 +96,7 @@ const event = tagged('kind', {
     controllerRestoreResolvedFrom: optional(id), controllerRestoreUnresolvedFrom: optional(id),
     controllerRecoveryBinding: optional((input,path)=>input===false?false:id(input,path)),
     controllerSetupReleased: optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
+    controllerSetupDeliveryOnly: optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
     controllerPriorRetired: optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
     controllerStop:optional((input,path)=>input===true?/** @type {const} */(true):invalid(path,'true')),
   }),
@@ -513,6 +514,7 @@ function validateSnapshot(value,path,legacyEvidence,onOutcome) {
         });
         observeOwnership(item, prior.actionId === attemptId);
       } else if (item.kind === 'attempt.outcome') {
+        if (!validSetupDelivery(prior,item,generation,cancelled,legacyEvidence)) invalid(at+'.kind','correlated delivery-only setup receipt');
         if(!validOutcomeOrigin(prior,item))invalid(at+'.kind','a receipt origin consistent with the recorded attempt');
         if (item.controllerUntransferredFrom !== undefined) {
           if (!validControllerNonTransfer(prior, item, generation, cancelled && preserveAfterStop, ownership, true) &&
@@ -535,7 +537,7 @@ function validateSnapshot(value,path,legacyEvidence,onOutcome) {
                   validControllerRestoreEvidence(prior, item, generation, /** @type {NonNullable<typeof recordedOwnership>} */ (recordedOwnership), cancelled))))) {
           invalid(at + '.kind', 'a correlated Controller restoration report for the current dispatch');
         }
-        if (setupEvidence) nonTransferredControllers.add(attemptId);
+        if (setupEvidence || item.controllerSetupDeliveryOnly) nonTransferredControllers.add(attemptId);
         if (prior.actionId === attemptId && prior.status !== 'terminal' && !item.late) {
           initialControllerReceipts.set(attemptId, item);
         }
