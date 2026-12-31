@@ -20,10 +20,16 @@ export function isSetupStderr(event, pointer, body) {
   if (!value || typeof value !== 'object' || Object.keys(value).length !== 2 ||
       !('text' in value) || typeof value.text !== 'string' || !value.text.length ||
       !('receivedBytes' in value) || typeof value.receivedBytes !== 'number' || !Number.isSafeInteger(value.receivedBytes)) return false;
-  const prefixLimit = Math.min(value.receivedBytes, maxStderrBytes);
-  if (value.text.length > prefixLimit || (body.completeness === 'complete' && value.receivedBytes > maxStderrBytes)) return false;
-  const textBytes = Buffer.byteLength(value.text);
-  // Decoding an invalid or clipped UTF-8 sequence can expand it to U+FFFD.
-  return value.text.includes('\uFFFD') ? textBytes <= 3 * prefixLimit :
-    body.completeness === 'complete' ? textBytes === value.receivedBytes : textBytes <= prefixLimit;
+  const prefixBytes = Math.min(value.receivedBytes, maxStderrBytes);
+  if (value.text.length > prefixBytes || (body.completeness === 'complete' && value.receivedBytes > maxStderrBytes) ||
+      !value.text.isWellFormed()) return false;
+  const encoded = Buffer.byteLength(value.text);
+  // capturePrefix retains exactly min(receivedBytes, cap) bytes even when
+  // finality was incomplete. A decoded U+FFFD accounts for 1–3 original bytes
+  // (invalid, clipped or literal); all other scalars have a fixed byte length.
+  if (encoded < prefixBytes) return false;
+  if (encoded === prefixBytes) return true;
+  let minBytes = encoded;
+  for (let i = value.text.indexOf('\uFFFD'); i !== -1; i = value.text.indexOf('\uFFFD', i + 1)) minBytes -= 2;
+  return minBytes <= prefixBytes;
 }

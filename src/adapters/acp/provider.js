@@ -1137,7 +1137,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
           const created = await agent.request(a.session.new, input, setup).catch(error => {
             // The SDK validates and correlates the response before producing a
             // RequestError. A simultaneous EOF does not change its identity.
-            if (error instanceof RequestError && error !== setupInterrupted && error !== connection?.signal.reason &&
+            if (newMayHaveReachedPeer && error instanceof RequestError && error !== setupInterrupted && error !== connection?.signal.reason &&
                 [-32000, -32603, -32800].includes(error.code)) newRejection = error.code;
             throw error;
           });
@@ -1316,11 +1316,13 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     /** @type {{kind:'finished',process:import('../cli/owned-process.js').ProcessResult}|{kind:'cleanup_failed',code:string}|undefined} */
     let cleanupOutcome;
     let receiveLimitReported = false;
+    let retiredBeforeNew = false;
     /** @type {string | undefined} */
     let replaceAfterCleanup;
-    function reportBeforeAcquisition() {
+    /** @param {'replacement'|'replacement_same_process'|undefined} [scope] */
+    function reportBeforeAcquisition(scope = replacement ? 'replacement' : undefined) {
       if (invocation.kind === 'controller') publish({ref:'acp-setup-phase',sourceId:invocation.attemptId,kind:'host_transport',
-        completeness:'complete',value:{phase:'before_acquisition'}});
+        completeness:'complete',value:{phase:'before_acquisition', ...(scope && {scope})}});
     }
     /** @param {InstanceType<typeof MessageTooLargeError>} error @param {'exchange'|'cleanup'} phase */
     function reportReceiveLimit(error, phase) {
@@ -1333,6 +1335,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       result = await exchange();
     } catch (error) {
       reportCaptureCoverage();
+      // A correlated missing/abandoned restore can establish A's retirement
+      // before a local failure prevents B's queued new from crossing the wire.
+      // A final close of A after a setter failure is a different disposition.
+      retiredBeforeNew = !replacement && priorRestoreResolved && restoredBy === undefined && !newMayHaveReachedPeer;
       // Record the phase independently of the primary diagnostic. RPC errors
       // can have the same code and message during initialize and after a
       // setter, and stderr can become the primary diagnostic in either case.
@@ -1436,6 +1442,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       }
       result = refusedDispatch(refusal);
     }
+    // If a second process is launched, it owns the phase of its new request.
+    // Append the same-process witness only on the final return, never before
+    // recursively initiating a fallback whose acquisition is still unknown.
+    if (retiredBeforeNew) reportBeforeAcquisition('replacement_same_process');
     const completed = !signal.aborted && result.dispatchCertainty === 'sent' && result.outcome.terminal === 'completed';
     const stopped = invocation.userStopped?.() && dispatchRefusal() === 'CANCELLED' && (promptEnded || !sent);
     let bindingSaved = false;

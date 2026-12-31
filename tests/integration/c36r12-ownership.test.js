@@ -14,10 +14,10 @@ import {request} from '../fixtures/core.js';
 // The R12 upgrade peer was run for ok, busy, and the named variant, then its
 // LocalStateStore snapshot was copied before reopening on the fourth turn.
 const fixtures = new URL('../fixtures/c36r12-ownership/', import.meta.url);
-for (const [name, blocked] of [
-  ['resume-init-auth', true], ['load-init-internal', true], ['resume-init-version', true],
-  ['resume-missing-invalid-config', false], ['load-missing-invalid-id', false],
-  ['resume-no-selector-new-invalid-id', false],
+for (const [name, disposition] of [
+  ['resume-init-auth', 'restore'], ['load-init-internal', 'restore'], ['resume-init-version', 'restore'],
+  ['resume-missing-invalid-config', 'unknown'], ['load-missing-invalid-id', 'unknown'],
+  ['resume-no-selector-new-invalid-id', 'unknown'],
 ]) {
   test('C36R12-T15/T16 genuine R10 Store replay ' + name, () => withOwnedRun('c36r12-store', async cwd => {
     const fixture = new URL(name + '.json', fixtures);
@@ -29,30 +29,64 @@ for (const [name, blocked] of [
     await copyFile(fixture, file);
     const route = raw.attempts.at(-1).route;
     const calls = [];
-    const store = createOperationStateStore(root);
-    await store.open();
-    const f = setup({store, idPrefix: 'r12-', maxInvocations: 60, profile: {
-      providerId: route.providerId, profileId: route.profileId, model: route.model,
-    }, provider: {
-      async invoke(_handle, invocation) {
-        calls.push([invocation.controllerBinding !== undefined, invocation.controllerRestoreRequired === true]);
-        return final(invocation);
-      },
-      async describe() { return {providerId: route.providerId, capabilities: {}, maxConcurrency: null}; },
-      async open() { return {sessionId: 'test'}; }, async close() {}, async cancel() {},
-    }});
-    try {
-      const loaded = await store.load(raw.operationId);
-      const release = releasedController(loaded.events, loaded.attempts, route, store.legacyControllerEvidence);
-      assert.equal(release?.restoreRequired === true, blocked);
-      assert.equal(release !== undefined, blocked);
-      const result = await (await f.api.resume(raw.operationId, {requestId:'input-r12', text:'test'})).completion;
-      assert.equal(result.status, 'finished');
-      assert.deepEqual(calls, [[blocked, blocked]]);
-      const reloaded = await store.load(raw.operationId);
-      assert.equal(reloaded.status, 'finished');
-      assert.equal(releasedController(reloaded.events, reloaded.attempts, route, store.legacyControllerEvidence), undefined);
-    } finally { await f.api.close(); await store.close(); }
+    // R15 does not infer a second resource's release merely from the proof
+    // that the previous session was absent or successfully closed. In these
+    // genuine R10 fixtures, creation either returned an unusable ID or
+    // produced an unusable configuration; the journal has no address or
+    // release attestation for the replacement.
+    const restore = disposition === 'restore';
+    const unknown = disposition === 'unknown';
+    if (unknown) {
+      const original = raw.events.findLast(event => event.kind === 'attempt.outcome');
+      if (name === 'resume-missing-invalid-config') {
+        assert.equal(original.outcome.diagnostics[0].code, 'CAPABILITY_UNAVAILABLE');
+        assert.ok(original.observations.some(body => body.value?.phase === 'new'));
+      } else assert.equal(original.outcome.diagnostics[0].code, 'PROTOCOL_ERROR');
+      assert.ok(original.observations.some(body =>
+        ['session_inactive', 'close_confirmed'].includes(body.value?.isolation)));
+      assert.equal(original.controllerRecoveryBinding, undefined);
+      assert.equal(original.controllerSetupReleased, undefined);
+    }
+    for (let turn = 0; turn < (unknown ? 2 : 1); turn++) {
+      const store = createOperationStateStore(root);
+      await store.open();
+      const f = setup({store, idPrefix: 'r12-' + turn + '-', maxInvocations: 60, profile: {
+        providerId: route.providerId, profileId: route.profileId, model: route.model,
+      }, provider: {
+        async invoke(_handle, invocation) {
+          calls.push([invocation.controllerBinding !== undefined, invocation.controllerRestoreRequired === true]);
+          return final(invocation);
+        },
+        async describe() { return {providerId: route.providerId, capabilities: {}, maxConcurrency: null}; },
+        async open() { return {sessionId: 'test'}; }, async close() {}, async cancel() {},
+      }});
+      try {
+        const loaded = await store.load(raw.operationId);
+        const release = releasedController(loaded.events, loaded.attempts, route, store.legacyControllerEvidence);
+        assert.equal(release?.restoreRequired === true, restore);
+        assert.equal(release !== undefined, restore);
+        if (unknown) assert.deepEqual(controllerContinuation(loaded.events, loaded.attempts, route,
+          store.legacyControllerEvidence), {blocked: true, reason: 'missing_recovery_target'});
+        const result = await (await f.api.resume(raw.operationId, {requestId:'input-r12-' + turn, text:'test'})).completion;
+        assert.equal(result.operationId, raw.operationId);
+        if (unknown) {
+          assert.equal(result.status, 'waiting');
+          assert.equal(result.waiting?.reason.code, 'CONTROLLER_RESTORE_UNCONFIRMED');
+          assert.equal(result.waiting?.reason.resource, 'controller_recovery_target_unavailable');
+          assert.equal(result.attempts.at(-1).dispatchCertainty, 'not_sent');
+          assert.deepEqual(calls, [], 'No provider invocation can create an uncorrelated replacement');
+        } else {
+          assert.equal(result.status, 'finished');
+          assert.deepEqual(calls, [[restore, restore]]);
+        }
+        const reloaded = await store.load(raw.operationId);
+        assert.equal(reloaded.status, result.status);
+        assert.deepEqual(JSON.parse(JSON.stringify(reloaded.events.slice(0, raw.revision))), raw.events);
+        assert.equal(releasedController(reloaded.events, reloaded.attempts, route, store.legacyControllerEvidence), undefined);
+        if (unknown) assert.deepEqual(controllerContinuation(reloaded.events, reloaded.attempts, route,
+          store.legacyControllerEvidence), {blocked: true, reason: 'missing_recovery_target'});
+      } finally { await f.api.close(); await store.close(); }
+    }
   }));
 }
 

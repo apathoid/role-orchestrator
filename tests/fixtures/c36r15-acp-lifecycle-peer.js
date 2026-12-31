@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {writeSync} from 'node:fs';
 import {appendFile, readFile} from 'node:fs/promises';
 import {Readable, Writable} from 'node:stream';
 import {agent, methods, ndJsonStream, RequestError} from '@agentclientprotocol/sdk';
@@ -23,12 +24,16 @@ const output = exitAfterReply || malformedAuth ? new WritableStream({
     if (malformedAuth && reply.error?.code === -32000) {
       bytes = new TextEncoder().encode(JSON.stringify({...reply, result:{sessionId:''}}) + '\n');
     }
-    const writer = stdout.getWriter();
-    try { await writer.write(bytes); } finally { writer.releaseLock(); }
     if (exitAfterReply && [-32123, -32000].includes(reply.error?.code)) {
-      await record('error-reply-written', {code:reply.error.code});
+      // Record the intended frame before making it visible: RO may terminate
+      // the child as soon as it consumes the reply. The Host's correlated
+      // error in the Store independently proves delivery of the actual code.
+      await record('returning-error-and-eof', {code:reply.error.code});
+      assert.equal(writeSync(1, bytes), bytes.byteLength);
       process.exit(0);
     }
+    const writer = stdout.getWriter();
+    try { await writer.write(bytes); } finally { writer.releaseLock(); }
   },
 }) : stdout;
 
@@ -60,6 +65,16 @@ agent()
   .onRequest(native.initialize, async () => {
     await record('initialize');
     if (scenario === 'initialize-eof') process.exit(0);
+    if (scenario.startsWith('missing-then-initialize-')) {
+      const rows = (await readFile(trace, 'utf8')).trim().split('\n').map(JSON.parse);
+      // The first process saw A missing; only the second process in this
+      // attempt fails initialize, before any session/new for B.
+      if (rows.some(row => row.method === 'resume')) {
+        if (scenario.endsWith('-eof')) process.exit(0);
+        if (scenario.endsWith('-auth')) throw RequestError.authRequired();
+        if (scenario.endsWith('-internal')) throw RequestError.internalError();
+      }
+    }
     if (scenario === 'initialize-stop') return new Promise(() => {});
     return {protocolVersion:1, agentCapabilities:{
       ...(originalRef && {mcpCapabilities:{http:true}}),
@@ -79,12 +94,14 @@ agent()
     }
     const rows = (await readFile(trace, 'utf8')).trim().split('\n').map(JSON.parse);
     sessionId = 'S' + (1 + rows.filter(row => row.method === 'allocated').length);
-    if (result === 'new-oversized') sessionId += '§'.repeat(2050);
+    if (result.startsWith('new-oversized')) sessionId += '§'.repeat(2050);
     await record('allocated', {sessionId});
     bridge = params.mcpServers[0]?.url;
     if (result === 'new-eof') process.exit(0);
     if (result === 'new-stop' || result === 'new-timeout') return new Promise(() => {});
     if (malformedAuth) throw RequestError.authRequired();
+    if (result === 'new-internal') throw RequestError.internalError();
+    if (result === 'new-cancelled') throw RequestError.requestCancelled();
     if (result === 'new-other' || exitAfterReply) throw new RequestError(-32123, 'acquisition result unavailable');
     if (result === 'new-empty') return {sessionId:'', ...config(model)};
     if (result === 'new-malformed') return {sessionId:17, ...config(model)};
@@ -109,7 +126,8 @@ agent()
   })
   .onRequest(native.session.close, async ({params}) => {
     await record('close', {sessionId:params.sessionId});
-    if (scenario.endsWith('stop-set') || scenario === 'deny-set') {
+    if (scenario.endsWith('stop-set') || scenario.endsWith('stop-after-id') ||
+        scenario.endsWith('new-oversized-close-refused') || scenario === 'deny-set') {
       await record('close-refused', {sessionId:params.sessionId});
       throw RequestError.internalError();
     }

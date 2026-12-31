@@ -1,6 +1,6 @@
 # Changelog
 
-- C36-R15 preserves an eligible Controller recovery probe through correlated stderr after addressed Stop. It holds first and replacement acquisitions on the compatible route when an ACP session creation may have succeeded without a usable address, including after Store reopen. Waits identify a missing method, missing target, unavailable route or conflicting ownership evidence.
+- C36-R15 preserves an eligible Controller recovery probe through correlated stderr after addressed Stop. It holds first and replacement acquisitions on the compatible route when an ACP session creation may have succeeded without a usable address, including after Store reopen. Waits identify a missing method, missing target, unavailable route or conflicting ownership evidence. Legacy receive limits and setting refusals preserve ambiguous acquisition; a replacement that has not sent its acquisition remains distinguishable across both process paths. Historical relation validation preserves previously recorded later work without releasing unresolved ownership.
 
 - C36-R14 preserves an eligible Controller recovery target after a late pre-prompt process cleanup receipt. ACP keeps historical setup ambiguity separate from confirmed release and current acquisition phase. Stop admission defers Activity within each subscriber's queue and preserves unaffected audiences and contiguous overflow gaps.
 

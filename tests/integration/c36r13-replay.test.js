@@ -46,62 +46,46 @@ async function withStore(root, profile, idPrefix, invoke, run, release) {
   }
 }
 
-{
-  const name = 'mixed-resume-invalid-config-busy';
-  test('C36R13-T04/T08 reopens a mixed writer prefix and continues after restart ' + name, () =>
-    withOwnedRun('c36r13-mixed', async cwd => {
+// A later busy(A) or no-method(A) from a preceding writer is still a valid
+// historical record, but it does not establish release of the replacement B.
+// R15 preserves the raw mixed prefix, reads the known ownership gap, and
+// prevents a new session on each newly admitted compatible input.
+for (const name of ['mixed-resume-invalid-config-busy', 'mixed-load-invalid-id-no-method']) {
+  test('C36R15-T20/T21 reopens mixed writer prefix with unknown replacement ' + name, () =>
+    withOwnedRun('c36r15-mixed-unknown-b', async cwd => {
       const root = join(cwd, 'state');
       const original = await stage(root, name);
       const {operationId} = original;
-      const profile = original.attempts.at(-1).route;
-      const sources = [];
-      const invoke = invocation => {
-        sources.push(invocation.controllerBinding);
-        return final(invocation);
-      };
-      const continued = await withStore(root, profile, 'r13-turn5-', invoke, async (api, store) => {
-        const loaded = await store.load(operationId);
-        assert.deepEqual(json(loaded), original);
-        const cloned = structuredClone(loaded);
-        const roundtrip = decodeSnapshot(encodeSnapshot(cloned, legacyAcpControllerEvidence), legacyAcpControllerEvidence);
-        assert.equal(roundtrip.kind, 'accepted');
-        assert.deepEqual(json(roundtrip.value), original);
-        assert.equal(controllerContinuation(cloned.events, cloned.attempts, profile, legacyAcpControllerEvidence), undefined);
-        assert.ok(historicalOutcomeReports(cloned, legacyAcpControllerEvidence).has(lastReceipt(cloned).eventId));
-        return (await api.resume(operationId, {requestId: 'r13-five', text: 'Fifth turn'})).completion;
-      }, 'new-confirmed-session');
-      assert.equal(continued.status, 'finished');
-      assert.equal(continued.operationId, operationId);
-      assert.deepEqual(json(continued.events.slice(0, original.revision)), original.events);
-
-      const reopened = await withStore(root, profile, 'r13-turn6-', invoke, async (api, store) => {
-        assert.equal((await store.load(operationId)).revision, continued.revision);
-        return (await api.resume(operationId, {requestId: 'r13-six', text: 'Sixth turn'})).completion;
-      }, 'new-confirmed-session');
-      assert.equal(reopened.status, 'finished');
-      assert.equal(reopened.operationId, operationId);
-      assert.deepEqual(sources, [undefined, 'new-confirmed-session']);
+      const route = original.attempts.at(-1).route;
+      const replacement = original.events.filter(event => event.kind === 'attempt.outcome').at(-2);
+      assert.deepEqual(replacement.outcome.diagnostics.map(item => item.code),
+        [name.includes('invalid-config') ? 'CAPABILITY_UNAVAILABLE' : 'PROTOCOL_ERROR']);
+      assert.ok(replacement.observations.some(body =>
+        ['session_inactive', 'close_confirmed'].includes(body.value?.isolation)));
+      assert.ok(lastReceipt(original).controllerUntransferredFrom,
+        'Old writer forwarded a restriction for A, not proof about B');
+      for (const turn of ['five', 'six']) {
+        await withStore(root, route, 'r15-' + turn + '-', () => assert.fail('Unknown acquisition reached the provider'), async (api, store) => {
+          const loaded = await store.load(operationId);
+          assert.deepEqual(json(loaded.events.slice(0, original.revision)), original.events);
+          if (turn === 'five') assert.deepEqual(json(loaded), original);
+          const roundtrip = decodeSnapshot(encodeSnapshot(loaded, legacyAcpControllerEvidence), legacyAcpControllerEvidence);
+          assert.equal(roundtrip.kind, 'accepted');
+          assert.deepEqual(json(roundtrip.value), json(loaded));
+          assert.ok(historicalOutcomeReports(loaded, legacyAcpControllerEvidence).has(lastReceipt(original).eventId));
+          assert.deepEqual(controllerContinuation(loaded.events, loaded.attempts, route, legacyAcpControllerEvidence),
+            {blocked:true, reason:'missing_recovery_target'});
+          const next = await (await api.resume(operationId, {requestId:'r15-' + turn, text:'New authorized input'})).completion;
+          assert.equal(next.operationId, operationId);
+          assert.equal(next.status, 'waiting');
+          assert.equal(next.waiting?.reason.code, 'CONTROLLER_RESTORE_UNCONFIRMED');
+          assert.equal(next.waiting?.reason.resource, 'controller_recovery_target_unavailable');
+          assert.equal(next.attempts.at(-1).dispatchCertainty, 'not_sent');
+          assert.deepEqual(json(next.events.slice(0, original.revision)), original.events);
+        });
+      }
     }));
 }
-
-test('C36R15-T20/T21 reopens a mixed prefix without granting fresh acquisition after an excluded ID', () =>
-  withOwnedRun('c36r15-mixed-invalid-id', async cwd => {
-    const root = join(cwd, 'state');
-    const original = await stage(root, 'mixed-load-invalid-id-no-method');
-    const {operationId} = original;
-    const route = original.attempts.at(-1).route;
-    for (const turn of ['five', 'six']) {
-      await withStore(root, route, 'r15-' + turn + '-', () => assert.fail('Unknown acquisition reached the provider'), async (api, store) => {
-        const loaded = await store.load(operationId);
-        assert.deepEqual(json(loaded.events.slice(0, original.revision)), original.events);
-        assert.ok(historicalOutcomeReports(loaded, legacyAcpControllerEvidence).has(lastReceipt(original).eventId));
-        const next = await (await api.resume(operationId, {requestId:'r15-' + turn, text:'New authorized input'})).completion;
-        assert.equal(next.waiting?.reason.code, 'CONTROLLER_RESTORE_UNCONFIRMED');
-        assert.equal(next.waiting?.reason.resource, 'controller_recovery_target_unavailable');
-        assert.deepEqual(json(next.events.slice(0, original.revision)), original.events);
-      });
-    }
-  }));
 
 test('C36R13-T07 mixed replay rejects foreign, future, mismatched-route and contradictory references', async () => {
   const raw = await loadFixture('mixed-resume-invalid-config-busy');

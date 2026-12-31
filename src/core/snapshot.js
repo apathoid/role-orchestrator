@@ -207,10 +207,33 @@ function validateSnapshot(value,path,legacyEvidence,onOutcome) {
   // Replay the writer-visible links beside the retrospective ownership view.
   // Only validation of older relation fields can use the historical view.
   const historicalOwnership = legacyEvidence ? controllerOwnership() : undefined;
+  /** @type {ReturnType<typeof controllerOwnership>|undefined} */
+  let recordedOwnership;
+  // Older providers interpreted some correlated retirement diagnostics as
+  // retiring A and then admitted C. Preserve those genuine relation fields
+  // without allowing C's setup-only receipt to release the now-unresolved B.
+  // The extra validation projection is built at most once, on demand, from
+  // the already validated journal prefix. It is never used for admission.
+  /** @param {number} through */
+  function recordedRetirementOwnership(through) {
+    if (!legacyEvidence) return;
+    if (!recordedOwnership) {
+      const reader = /** @type {LegacyControllerEvidenceReader} */ ((event, pointer, body) =>
+        legacyEvidence(event, pointer, body, 'recorded_retirement'));
+      recordedOwnership = controllerOwnership(reader);
+      for (let index = 0; index < through; index++) {
+        const item = value.events[index];
+        recordedOwnership.observe(item, item.kind === 'attempt.dispatched' &&
+          controllerDispatchGenerations.has(item.attemptId));
+      }
+    }
+    return recordedOwnership;
+  }
   /** @param {Event} item @param {boolean} [controllerDispatch] */
   function observeOwnership(item, controllerDispatch) {
     ownership.observe(item, controllerDispatch);
     historicalOwnership?.observe(item, controllerDispatch);
+    recordedOwnership?.observe(item, controllerDispatch);
   }
   for (const [index, item] of value.events.entries()) {
     const at = path + '.events[' + index + ']';
@@ -480,7 +503,9 @@ function validateSnapshot(value,path,legacyEvidence,onOutcome) {
         }
         if (item.controllerRouteFrom !== undefined && (prior.actionId !== attemptId ||
             (!ownership.verifiesRoute(item.route, item.controllerRouteFrom) &&
-              !historicalOwnership?.verifiesRoute(item.route, item.controllerRouteFrom)))) {
+              !historicalOwnership?.verifiesRoute(item.route, item.controllerRouteFrom) &&
+              !(ownership.retrospectiveRouteFence(item.route) &&
+                recordedRetirementOwnership(index)?.verifiesRoute(item.route, item.controllerRouteFrom))))) {
           invalid(at + '.controllerRouteFrom', 'a compatible released Controller before this dispatch');
         }
         ledger.set(attemptId, {
@@ -492,7 +517,9 @@ function validateSnapshot(value,path,legacyEvidence,onOutcome) {
         if (item.controllerUntransferredFrom !== undefined) {
           if (!validControllerNonTransfer(prior, item, generation, cancelled && preserveAfterStop, ownership, true) &&
               !(historicalOwnership &&
-                validControllerNonTransfer(prior, item, generation, cancelled && preserveAfterStop, historicalOwnership, true))) {
+                validControllerNonTransfer(prior, item, generation, cancelled && preserveAfterStop, historicalOwnership, true)) &&
+              !(ownership.retrospectiveSetupFence(attemptId) && recordedRetirementOwnership(index) &&
+                validControllerNonTransfer(prior, item, generation, cancelled && preserveAfterStop, /** @type {NonNullable<typeof recordedOwnership>} */ (recordedOwnership), true))) {
             invalid(at + '.controllerUntransferredFrom', 'the released Controller eligible before this local dispatch refusal');
           }
           nonTransferredControllers.add(attemptId);
@@ -503,7 +530,9 @@ function validateSnapshot(value,path,legacyEvidence,onOutcome) {
             (finished || (cancelled && !preserveAfterStop) ||
               (!validControllerRestoreEvidence(prior, item, generation, ownership, cancelled) &&
                 !(!setupEvidence && item.controllerPriorRetired === undefined && historicalOwnership &&
-                  validControllerRestoreEvidence(prior, item, generation, historicalOwnership, cancelled))))) {
+                  validControllerRestoreEvidence(prior, item, generation, historicalOwnership, cancelled)) &&
+                !(ownership.retrospectiveSetupFence(attemptId) && recordedRetirementOwnership(index) &&
+                  validControllerRestoreEvidence(prior, item, generation, /** @type {NonNullable<typeof recordedOwnership>} */ (recordedOwnership), cancelled))))) {
           invalid(at + '.kind', 'a correlated Controller restoration report for the current dispatch');
         }
         if (setupEvidence) nonTransferredControllers.add(attemptId);

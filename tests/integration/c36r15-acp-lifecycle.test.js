@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import {channel} from 'node:diagnostics_channel';
+import {readFileSync} from 'node:fs';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {registerHooks} from 'node:module';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
@@ -16,6 +19,7 @@ import {request} from '../fixtures/core.js';
 import {readInvocationPrompt} from '../fixtures/read-invocation-prompt.js';
 
 const peer = fileURLToPath(new URL('../fixtures/c36r15-acp-lifecycle-peer.js', import.meta.url));
+const setterDiagnostic = Buffer.from('R15 setter diagnostic: проверка\n');
 const profile = {providerId:'fixture', profileId:'primary', model:'second'};
 const linux = {skip:process.platform !== 'linux', timeout:15_000};
 const methods = rows => rows.map(row => row.method);
@@ -48,6 +52,17 @@ async function scenario(cwd) {
         ...(timeout && {invocationTimeoutMs:timeout})});
       let id;
       let state;
+      // Child-side write completion alone does not mean RO has consumed stderr.
+      // Observe this exact child's pipe after the adapter attached its synchronous
+      // data handler. The final assertion below independently checks persistence.
+      const spawn = channel('child_process');
+      let received = Buffer.alloc(0);
+      const watch = ({process:child}) => child.once('spawn', () => {
+        if (child.spawnargs.includes(trace)) child.stderr.on('data', chunk => {
+          received = Buffer.concat([received, chunk], Math.min(setterDiagnostic.length, received.length + chunk.length));
+        });
+      });
+      if (stopAt === 'setter-held') spawn.subscribe(watch);
       try {
         const op = operationId && !independent
           ? await api.resume(operationId, input)
@@ -59,8 +74,9 @@ async function scenario(cwd) {
         }
         if (stopAt) {
           const deadline = performance.now() + 4000;
-          while (!(await readTurn()).some(row => row.method === stopAt)) {
-            assert.ok(performance.now() < deadline, 'Peer did not reach ' + stopAt);
+          while (!(await readTurn()).some(row => row.method === stopAt) ||
+              stopAt === 'setter-held' && !received.equals(setterDiagnostic)) {
+            assert.ok(performance.now() < deadline, 'Did not reach peer/Host barrier: ' + stopAt);
             await delay(10);
           }
           await api.cancel(id);
@@ -68,6 +84,7 @@ async function scenario(cwd) {
         state = await op.completion;
         assert.equal(state.operationId, id);
       } finally {
+        if (stopAt === 'setter-held') spawn.unsubscribe(watch);
         try { await api.close(); } finally { await store.close(); }
       }
       const reopened = createOperationStateStore(join(cwd, 'state'));
@@ -147,6 +164,22 @@ test('R15 SDK late diagnostic can only preserve a correlated setup restriction',
     const alternate = [...before.slice(0, primaryIndex), structuredClone(primary), ...before.slice(primaryIndex + 1), structuredClone(late)];
     for (const receipt of [alternate[primaryIndex], alternate.at(-1)]) receipt.outcome.diagnostics[0].ref = primaryProof.ref;
     assert.deepEqual(read(alternate), target, 'A valid supplemental prefix need not be the primary diagnostic');
+
+    const diagnosticValue = (text, receivedBytes, completeness) => {
+      const altered = structuredClone(late);
+      Object.assign(stderr(altered), {value:{text, receivedBytes}, completeness});
+      return read([...before, altered]);
+    };
+    for (const [prefix, count, completeness] of [
+      [Buffer.from('чай'), 6, 'complete'],
+      [Buffer.from([0x61, 0x80, 0xef, 0xbf, 0xbd]), 5, 'truncated'],
+      [Buffer.concat([Buffer.alloc(65534, 0x62), Buffer.from([0xf0, 0x9f])]), 65538, 'truncated'],
+    ]) assert.deepEqual(diagnosticValue(prefix.toString('utf8'), count, completeness), target);
+    for (const [text, count, completeness] of [
+      ['x', 65537, 'truncated'], ['x\uFFFD', 19, 'complete'], ['☀☀\uFFFD', 4, 'truncated'],
+      ['\uD800', 3, 'complete'],
+    ]) assert.equal(diagnosticValue(text, count, completeness)?.blocked, true,
+      'Impossible captured prefix: ' + JSON.stringify({text, count, completeness}));
 
     const variants = [
       receipt => { stderr(receipt).provenance.sourceId = 'foreign-attempt'; },
@@ -235,7 +268,7 @@ test('R15 SDK a changed working directory keeps an unresolved session fenced', l
   }));
 
 for (const prior of [false, true]) {
-  const failures = ['new-eof', 'new-empty', 'new-malformed', 'new-malformed-auth', 'new-other', 'new-other-eof', 'new-stop', 'new-timeout'];
+  const failures = ['new-internal', 'new-cancelled', 'new-eof', 'new-empty', 'new-malformed', 'new-malformed-auth', 'new-other', 'new-other-eof', 'new-stop', 'new-timeout'];
   if (prior) failures.push('new-excluded');
   for (const failure of failures) {
     test('R15 SDK lost new result after allocation: ' + (prior ? 'replacement/' : 'initial/') + failure, linux, t =>
@@ -247,9 +280,15 @@ for (const prior of [false, true]) {
           ...(failure === 'new-timeout' && {timeout:1500})});
         diagnostic(t, failed);
         assert.deepEqual(methods(failed.rows), ['initialize', ...(prior ? ['resume'] : []), 'new', 'allocated',
-          ...(failure === 'new-other-eof' ? ['error-reply-written'] : [])]);
+          ...(failure === 'new-other-eof' ? ['returning-error-and-eof'] : [])]);
         assert.equal(failed.rows.find(row => row.method === 'allocated').sessionId, prior ? 'S2' : 'S1');
         assert.equal(failed.receipts[0]?.dispatchCertainty, 'not_sent');
+        if (failure === 'new-other-eof') {
+          const code = failed.rows.at(-1).code;
+          assert.equal(code, -32123);
+          assert.ok(failed.receipts.some(receipt => receipt.observations?.some(item =>
+            item.providerRef === 'acp-error' && item.value.code === code)));
+        }
         if (failure === 'new-stop') assert.equal(failed.state.status, 'cancelled');
         if (failure === 'new-timeout') {
           assert.equal(failed.receipts[0].outcome.diagnostics[0].code, 'DEADLINE_EXCEEDED');
@@ -278,6 +317,113 @@ for (const prior of [false, true]) {
   }
 }
 
+for (const prior of [false, true]) {
+  test('R15 SDK oversized unclosed ' + (prior ? 'replacement' : 'first') + ' ID cannot become a recovery address', linux, () =>
+    withOwnedRun('r15-sdk-oversized', async cwd => {
+      const {run} = await scenario(cwd);
+      if (prior) completed(await run('resume'), 'S1', 'new');
+      const failed = await run('resume', {failure:(prior ? 'missing-' : '') + 'new-oversized-close-refused'});
+      assert.deepEqual(methods(failed.rows), ['initialize', ...(prior ? ['resume'] : []), 'new', 'allocated', 'close', 'close-refused']);
+      const allocated = failed.rows.find(row => row.method === 'allocated').sessionId;
+      assert.ok(Buffer.byteLength(allocated) > 4096);
+      assert.equal(failed.rows.at(-1).sessionId, allocated);
+      assert.equal(failed.receipts[0].controllerRecoveryBinding, false);
+      assert.ok(!JSON.stringify(failed.persisted).includes(allocated));
+      refused(await run('resume'));
+      refused(await run('resume'));
+    }));
+}
+
+test('R15 SDK addressed Stop on the first admission check after new returns a valid ID', linux, () =>
+  withOwnedRun('r15-sdk-stop-after-id', async cwd => {
+    const trace = join(cwd, 'wire.jsonl');
+    await writeFile(trace, '');
+    const provider = createAcpProvider({providerId:profile.providerId, configuration:{
+      controllerIntent:'text', launch:{command:process.execPath, args:[peer, trace, 'resume', 'stop-after-id', '']},
+    }});
+    const stop = new AbortController();
+    const handle = await provider.open(profile, stop.signal);
+    try {
+      const result = await provider.invoke(handle, {
+        kind:'controller', operationId:'op', attemptId:'attempt', actionId:'controller', profile,
+        workspaceContext:{cwd}, objective:'withdrawn turn', instructions:[], context:[], userConstraints:[],
+        authorityRef:'grant', timeoutMs:null, signal:stop.signal, userStopped:() => stop.signal.aborted,
+        dispatchRefusal() {
+          // No timer race: before the SDK handoff there is no peer allocation;
+          // the next admission check runs after the SDK validated the response.
+          if (!stop.signal.aborted && readFileSync(trace, 'utf8').includes('"method":"allocated"')) stop.abort('user');
+          return stop.signal.aborted ? 'CANCELLED' : undefined;
+        },
+      }, () => {});
+      assert.equal(result.outcome.terminal, 'cancelled');
+      assert.equal(result.dispatchCertainty, 'not_sent');
+      assert.equal(result.controllerRecoveryBinding, JSON.stringify([cwd, 'S1']));
+      const rows = (await readFile(trace, 'utf8')).trim().split('\n').map(JSON.parse);
+      assert.deepEqual(methods(rows), ['initialize', 'new', 'allocated', 'close', 'close-refused']);
+      assert.ok(rows.slice(2).every(row => row.sessionId === 'S1'));
+    } finally { await provider.close(handle); }
+  }));
+
+for (const failure of ['eof', 'auth', 'internal']) {
+  test('R15 SDK retired A and failed replacement initialize before B new: ' + failure, linux, () =>
+    withOwnedRun('r15-sdk-pre-replacement', async cwd => {
+      // This established R9 shim drops the local connection only after the
+      // SDK correlates a real session-not-found reply for its known A.
+      const boundary = new URL('../fixtures/c36r9-acp-release-boundary.js', import.meta.url).href;
+      const hook = registerHooks({resolve(specifier, context, next) {
+        if (specifier === '@agentclientprotocol/sdk' && context.parentURL?.endsWith('/adapters/acp/provider.js')) {
+          return {shortCircuit:true, url:boundary};
+        }
+        return next(specifier, context);
+      }});
+      try {
+        const {run} = await scenario(cwd);
+        completed(await run('resume'), 'S1', 'new');
+        const failed = await run('resume', {failure:'missing-then-initialize-' + failure});
+        assert.deepEqual(methods(failed.rows), ['initialize', 'resume', 'initialize']);
+        assert.equal(failed.rows[1].sessionId, 'S1');
+        const receipt = failed.receipts[0];
+        assert.equal(receipt.dispatchCertainty, 'not_sent');
+        assert.equal(receipt.controllerPriorRetired, true);
+        assert.equal(receipt.controllerRecoveryBinding, undefined);
+        assert.equal(failed.state.waiting?.reason.code, failure === 'auth' ? 'PERMISSION_DENIED' : 'PROVIDER_START_FAILED');
+        completed(await run('resume'), 'S2', 'new');
+        completed(await run('resume'), 'S2', 'resume');
+        assert.deepEqual(receipt.observations.find(row => row.providerRef === 'acp-setup-phase')?.value,
+          {phase:'before_acquisition', scope:'replacement'});
+      } finally { hook.deregister(); }
+    }));
+}
+
+test('R15 SDK retired A and local write failure before B handoff in same process', linux, () =>
+  withOwnedRun('r15-sdk-pre-replacement-queue', async cwd => {
+    const boundary = new URL('../fixtures/c36r15-acp-pre-new-boundary.js', import.meta.url).href;
+    const hook = registerHooks({resolve(specifier, context, next) {
+      if (specifier === '@agentclientprotocol/sdk' && context.parentURL?.endsWith('/adapters/acp/provider.js')) {
+        return {shortCircuit:true, url:boundary};
+      }
+      return next(specifier, context);
+    }});
+    try {
+      const {run} = await scenario(cwd);
+      completed(await run('resume'), 'S1', 'new');
+      const failed = await run('resume', {failure:'missing-local-before-new'});
+      assert.deepEqual(methods(failed.rows), ['initialize', 'resume']);
+      assert.equal(failed.rows[1].sessionId, 'S1');
+      const receipt = failed.receipts[0];
+      assert.equal(receipt.dispatchCertainty, 'not_sent');
+      assert.equal(receipt.controllerPriorRetired, true);
+      assert.equal(receipt.controllerRecoveryBinding, undefined);
+      assert.equal(failed.state.waiting?.reason.code, 'PROVIDER_START_FAILED');
+      assert.match(receipt.observations.find(row => row.providerRef === 'acp-error')?.value.message,
+        /local outbound queue unavailable before new handoff/u);
+      completed(await run('resume'), 'S2', 'new');
+      completed(await run('resume'), 'S2', 'resume');
+      assert.deepEqual(receipt.observations.find(row => row.providerRef === 'acp-setup-phase')?.value,
+        {phase:'before_acquisition', scope:'replacement_same_process'});
+    } finally { hook.deregister(); }
+  }));
+
 for (const failure of ['initialize-eof', 'initialize-stop', 'new-auth', 'new-auth-eof', 'new-oversized']) {
   test('R15 SDK acquisition can proceed after evidenced non-acquisition or release: ' + failure, linux, t =>
     withOwnedRun('r15-sdk-released', async cwd => {
@@ -290,8 +436,13 @@ for (const failure of ['initialize-eof', 'initialize-stop', 'new-auth', 'new-aut
       if (failure.startsWith('initialize-')) assert.deepEqual(methods(failed.rows), ['initialize']);
       if (failure === 'new-auth' || failure === 'new-auth-eof') {
         assert.deepEqual(methods(failed.rows), ['initialize', 'new', 'new-refused',
-          ...(failure === 'new-auth-eof' ? ['error-reply-written'] : [])]);
+          ...(failure === 'new-auth-eof' ? ['returning-error-and-eof'] : [])]);
         assert.equal(failed.receipts[0].outcome.diagnostics[0].code, 'PERMISSION_DENIED');
+        if (failure === 'new-auth-eof') {
+          assert.equal(failed.rows.at(-1).code, -32000);
+          assert.ok(failed.receipts[0].observations.some(item =>
+            item.providerRef === 'acp-setup-phase' && item.value.phase === 'new_rejected' && item.value.rpcCode === -32000));
+        }
       }
       if (failure === 'new-oversized') {
         assert.deepEqual(methods(failed.rows), ['initialize', 'new', 'allocated', 'close']);

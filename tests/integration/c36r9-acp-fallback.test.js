@@ -163,7 +163,7 @@ for (const variant of ['ordinary', 'stderr', 'disconnect', 'initialize-disconnec
 }
 
 for (const variant of ['lost-replacement', 'lost-replacement-no-method']) {
-  test('C36R11-T10 never restores a confirmed missing A after replacement transport loss: ' + variant,
+  test('C36R11-T10 retains missing A and fences uncertain B across two reopens: ' + variant,
     {skip: process.platform !== 'linux', timeout: 15_000}, () =>
       withOwnedRun('c36r11-missing-before-loss', async cwd => {
         const trace = join(cwd, 'wire.jsonl');
@@ -172,8 +172,10 @@ for (const variant of ['lost-replacement', 'lost-replacement-no-method']) {
         let operationId;
         for (const [requestId, expected] of [
           ['first', 'completed A'], ['busy', 'CONTROLLER_RESTORE_UNCONFIRMED'],
-          ['lost', 'PROVIDER_START_FAILED'], ['explicit', 'completed C'],
+          ['lost', 'PROVIDER_START_FAILED'], ['explicit', 'CONTROLLER_RESTORE_UNCONFIRMED'],
+          ['second-explicit', 'CONTROLLER_RESTORE_UNCONFIRMED'],
         ]) {
+          const before = await readFile(trace, 'utf8');
           const store = createOperationStateStore(directory);
           await store.open();
           const provider = createAcpProvider({providerId: 'fixture', configuration: {
@@ -185,11 +187,21 @@ for (const variant of ['lost-replacement', 'lost-replacement-no-method']) {
               ? await api.resume(operationId, {requestId, text: 'Continue ' + requestId})
               : await api.submit(request({workspaceContext:{cwd}}));
             const state = await submission.completion;
-            operationId = state.operationId;
+            operationId ??= state.operationId;
+            assert.equal(operationId, state.operationId);
             assert.equal(state.waiting?.reason.code ?? state.assessment?.answer, expected);
+            if (requestId.endsWith('explicit')) {
+              assert.equal(state.status, 'waiting');
+              assert.equal(state.waiting.reason.resource, 'controller_recovery_target_unavailable');
+              assert.equal(await readFile(trace, 'utf8'), before, 'No probe of retired A or new/prompt to a made-up C');
+            }
             if (requestId === 'first') await appendFile(trace, '{"method":"owner-active","sessionId":"A"}\n');
             if (requestId === 'lost') {
-              assert.equal(state.attempts.at(-1).dispatchCertainty, 'not_sent');
+              const attempt = state.attempts.at(-1);
+              assert.equal(attempt.dispatchCertainty, 'not_sent');
+              const receipt = state.events.find(event => event.kind === 'attempt.outcome' && event.outcome.attemptId === attempt.attemptId);
+              assert.equal(receipt.controllerRecoveryBinding, false, 'A release is not confirmation of B release');
+              assert.ok(receipt.observations.some(item => item.providerRef === 'acp-process' && item.value.exitCode === 3));
               const wire = (await readFile(trace, 'utf8')).trim().split('\n').map(JSON.parse);
               assert.deepEqual(wire.filter(row => row.method === 'new').map(row => row.sessionId), ['A', 'B']);
               assert.deepEqual(wire.filter(row => row.method === 'prompt').map(row => row.sessionId), ['A']);
@@ -203,7 +215,7 @@ for (const variant of ['lost-replacement', 'lost-replacement-no-method']) {
         assert.deepEqual(wire.filter(row => ['new', 'resume', 'close', 'cancel', 'prompt'].includes(row.method))
           .map(row => [row.method, row.sessionId]), [
           ['new', 'A'], ['prompt', 'A'], ['close', 'A'], ['resume', 'A'], ['resume', 'A'],
-          ['new', 'B'], ['new', 'C'], ['prompt', 'C'], ['close', 'C'],
+          ['new', 'B'],
         ]);
       }));
 }
