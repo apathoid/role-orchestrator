@@ -1,3 +1,4 @@
+import {combineObligations,nativeRoute,refineDelivery,recoveryClaim} from './controller-lifecycle.js';
 import { admitFindings, admitPublication, contextIdentityConflict, evidenceRefs, recordObservationRefs, registerContextIdentity, someContextIdentity, someUserContextIdentity } from './finding.js';
 import { isClosedLocalProcess } from './observation.js';
 
@@ -289,15 +290,14 @@ export function resolveOutcome(prior, event) {
     return undefined;
   }
   if (current.terminal !== 'unknown' && outcome.terminal !== 'unknown' && current.terminal !== outcome.terminal) return undefined;
-  if (prior.dispatchCertainty !== 'unknown' && dispatchCertainty !== 'unknown' &&
-      prior.dispatchCertainty !== dispatchCertainty) return undefined;
+  const certainty=refineDelivery(prior.dispatchCertainty,dispatchCertainty);
+  if(certainty===undefined)return undefined;
   if ((current.effect === 'none' && outcome.effect === 'confirmed') ||
       (current.effect === 'confirmed' && outcome.effect === 'none')) return undefined;
 
   const terminal = current.terminal === 'unknown' ? outcome.terminal : current.terminal;
   const effect = current.effect === 'unknown' || (current.effect === 'possible' && outcome.effect !== 'unknown')
     ? outcome.effect : current.effect;
-  const certainty = prior.dispatchCertainty === 'unknown' ? dispatchCertainty : prior.dispatchCertainty;
   const usage = {
     inputTokens: current.usage.inputTokens ?? outcome.usage.inputTokens,
     outputTokens: current.usage.outputTokens ?? outcome.usage.outputTokens,
@@ -394,7 +394,7 @@ function compatibleControllerRoute(saved, route, crossProfile = false) {
  * it must not participate in live admission or retrospective ownership.
  * Neither an allocated journal event ID nor a persistence timestamp is proof
  * of an observed diagnostic. Its payload can be checked before commit.
- * @typedef {(event:Omit<ControllerReceipt,'eventId'|'receivedAt'>, pointer?:Outcome['outputRefs'][number], body?:Observation, projection?:'recorded_retirement'|'current_disposition'|'pending_restriction', hasPredecessor?:boolean)=>
+ * @typedef {(event:Omit<ControllerReceipt,'eventId'|'receivedAt'>, pointer?:Outcome['outputRefs'][number], body?:Observation, projection?:'recorded_retirement'|'current_disposition'|'pending_restriction'|'current_restriction', hasPredecessor?:boolean)=>
  *   'retired'|'unconfirmed_restore'|'ambiguous_setup'|'ambiguous_replacement'|'disputed_setup'|'process_finality'|'diagnostic_stderr'|'diagnostic_setup'|'delivery_refusal'|'setup_disposition'|'initial_refusal'|'diagnostic_binding_limit'|'recovery_disposition'|'restore_cancelled'|undefined} LegacyControllerEvidenceReader
  */
 
@@ -450,7 +450,8 @@ function repeatsControllerSetup(initial, event, readEvidence) {
         (pointer.providerRef !== undefined && pointer.providerRef !== body.providerRef) ||
         pointer.kind !== (body.provenance.exit?.kind === 'agent_exit' ? 'agent_exit' : 'output')) return false;
     if(processFinality){
-      // A current ACP recovery marker can follow the existing exact
+      if(pointer.coordinationOnly!==body.provenance.coordinationOnly)return false;
+      // A current normalized recovery marker can follow the existing exact
       // process-finality witness. It confirms only the already admitted
       // restrictive binding (or unknown target), not an additional release.
       const disposition = readEvidence
@@ -463,8 +464,7 @@ function repeatsControllerSetup(initial, event, readEvidence) {
           !body.provenance.exit && !body.provenance.processFinality && !body.summary && !body.native &&
           !body.artifact && !body.reportedContext && !body.captureState && body.completeness==='complete' &&
           body.providerRef!==undefined && pointer.kind==='output' &&
-          sameRecord(body.value,{phase:'recovery_only',binding:initial.controllerRecoveryBinding,
-            priorRetired:Boolean(initial.controllerPriorRetired)});
+          sameRecord(body.value,recoveryClaim(initial.controllerRecoveryBinding,Boolean(initial.controllerPriorRetired)));
       if(initial.controllerRecoveryBinding===undefined || !disposition ||
          observations.indexOf(body)<=observations.indexOf(processFinality))return false;
       recoverySupplement=true;
@@ -669,12 +669,42 @@ export function witnessedSetupRestriction(event,readEvidence) {
         body.artifact || body.captureState || body.reportedContext || body.value===undefined ||
         pointer.source!==body.source || pointer.providerRef!==undefined && pointer.providerRef!==body.providerRef ||
         pointer.kind!==(body.provenance.exit?.kind==='agent_exit'?'agent_exit':'output'))return false;
+    if(pointer.coordinationOnly!==body.provenance.coordinationOnly)return false;
     const proof=readEvidence?.(event,pointer,body);
     if(proof==='recovery_disposition' || proof==='restore_cancelled')witness++;
     if(body.source==='host_observed' && body.provenance.kind==='host_transport' && body.completeness==='complete')continue;
     if(proof!=='diagnostic_stderr' && proof!=='diagnostic_setup')return false;
   }
   return witness===1;
+}
+
+/** A structural reader does not interpret provider diagnostics. It can read a
+ * previously admitted *restrictive* normalized claim after checking its
+ * complete receipt. This is not sufficient for live receipt admission.
+ * @param {Omit<ControllerReceipt,'eventId'|'receivedAt'>} event */
+function structuralRecoveryClaim(event){
+  const proofs=event.observations?.filter(body=>!setupCleanupNote(body,event.outcome.attemptId));
+  const points=event.outcome.outputRefs;
+  const bodies=new Map(proofs?.map(body=>[body.ref,body]));
+  const native=event.outcome.diagnostics.at(-1);
+  if(event.controllerRecoveryBinding===undefined||!native?.ref||!points.some(p=>p.ref===native.ref)||
+     bodies.size!==proofs?.length||bodies.size!==points.length||new Set(points.map(p=>p.ref)).size!==points.length)return false;
+  let witnesses=0;
+  for(const pointer of points){
+    const body=bodies.get(pointer.ref);
+    if(!body||body.provenance?.sourceId!==event.outcome.attemptId||body.summary||body.native||body.artifact||body.captureState||
+       body.reportedContext||body.value===undefined||pointer.source!==body.source||
+       pointer.providerRef!==undefined&&pointer.providerRef!==body.providerRef||
+       pointer.kind!==(body.provenance.exit?.kind==='agent_exit'?'agent_exit':'output'))return false;
+    if(pointer.coordinationOnly!==body.provenance.coordinationOnly)return false;
+    if(body.provenance.coordinationOnly){
+      if(body.source!=='host_observed'||body.provenance.kind!=='host_transport'||body.provenance.exit||
+         body.provenance.processFinality||body.completeness!=='complete'||!body.providerRef||
+         !sameRecord(body.value,recoveryClaim(event.controllerRecoveryBinding,Boolean(event.controllerPriorRetired))))return false;
+      witnesses++;
+    }
+  }
+  return witnesses===1;
 }
 
 /** @param {DispatchRoute} prior @param {DispatchRoute|undefined} route */
@@ -936,7 +966,8 @@ export function controllerOwnership(legacyEvidence) {
       const retrospective = entry.inherited?.retrospectiveRestriction;
       const knownRetrospective = retrospective && entry.inherited?.confirmation.binding !== undefined;
       if (entry.route && (!retrospective || knownRetrospective) && (recoveryBinding !== undefined || unknownTarget)) {
-        const competing = knownRetrospective && !resolved;
+        const competing=combineObligations(knownRetrospective?'known':'none',Boolean(resolved),
+          recoveryBinding===false||recoveryBinding===undefined?'unknown':'known',false)==='conflict';
         entry.recovery ??= {
           confirmation: {attemptId: event.outcome.attemptId, binding: competing || recoveryBinding === false ? undefined : recoveryBinding},
           route: entry.route, contradicted: entry.executed, recoveryOnly: true,
@@ -988,12 +1019,15 @@ export function controllerOwnership(legacyEvidence) {
       const release = candidate(route, true);
       if (!release) return;
       const {attemptId, binding} = release.confirmation;
-      if (binding === undefined) return {blocked: true, reason: 'missing_recovery_target'};
-      if (release.recoveryOnly || latest?.forwarded && latest.restoreRequired) {
-        return release.contradicted || latest?.restoreBlocked
-          ? {blocked: true} : {attemptId, binding, restoreRequired: true, ...(release.recoveryOnly && {recoveryOnly: true})};
-      }
-      if (!release.contradicted) return {attemptId, binding};
+      // This is the journal projection only; capability/authority are rechecked
+      // at actual dispatch and the adapter negotiates native support.
+      const recovery=Boolean(release.recoveryOnly || latest?.forwarded && latest.restoreRequired);
+      const routeChoice=nativeRoute(binding===undefined?'unknown':recovery?(release.contradicted||latest?.restoreBlocked?'conflict':'known'):'none',
+        !release.contradicted,true,true);
+      if(binding===undefined)return {blocked:true,reason:'missing_recovery_target'};
+      if(routeChoice==='FENCE')return {blocked:true};
+      if(routeChoice==='PROBE')return {attemptId,binding,restoreRequired:true,...(release.recoveryOnly&&{recoveryOnly:true})};
+      if(routeChoice==='REUSE')return {attemptId,binding};
     },
     /** Validation-only basis for a relation saved under an earlier writer's
      * interpretation. It says nothing about releasing the unresolved target.
@@ -1023,8 +1057,8 @@ export function controllerOwnership(legacyEvidence) {
         !entry.scopeInvalidated && !entry.inheritedScopeInvalidated && entry.inheritedEligible && entry.restoreRequired &&
         entry.inherited?.confirmation.attemptId===source);
     },
-    /** @param {Omit<ControllerReceipt,'eventId'|'receivedAt'>} event */
-    verifiesSetupSettlement(event) {
+    /** @param {Omit<ControllerReceipt,'eventId'|'receivedAt'>} event @param {boolean} [historical] */
+    verifiesSetupSettlement(event,historical=false) {
       const entry=dispatches.get(event.outcome.attemptId);
       const pending=entry?.pendingSetup;
       if(!entry || entry!==latest || !pending || entry.scopeInvalidated || entry.inheritedScopeInvalidated ||
@@ -1054,7 +1088,7 @@ export function controllerOwnership(legacyEvidence) {
       const attested={...event,observations};
       if(delivery)return witnessedSetupDelivery(attested,legacyEvidence);
       if(recovery!==undefined || unresolved && event.outcome.diagnostics.at(-1)?.code==='CANCELLED')
-        return witnessedSetupRestriction(attested,legacyEvidence);
+        return !legacyEvidence&&historical&&recovery!==undefined?structuralRecoveryClaim(attested):witnessedSetupRestriction(attested,legacyEvidence);
       if(released || resolved)return legacyEvidence?.(attested,undefined,undefined,'current_disposition',entry.inheritedEligible)!=='disputed_setup' &&
         witnessedSetupDisposition(attested,legacyEvidence);
       // A scoped, incomplete acquisition may only preserve a restrictive
@@ -1140,13 +1174,13 @@ export function validControllerNonTransfer(attempt, event, generation, preserveA
 /**
  * @param {Attempt} attempt @param {Omit<ControllerReceipt,'eventId'|'receivedAt'>} event @param {number} generation
  * @param {ReturnType<typeof controllerOwnership>} ownership @param {boolean} cancelled
- * @param {LegacyControllerEvidenceReader} [readEvidence]
+ * @param {LegacyControllerEvidenceReader} [readEvidence] @param {boolean} [historical]
  */
-export function validControllerRestoreEvidence(attempt, event, generation, ownership, cancelled, readEvidence) {
+export function validControllerRestoreEvidence(attempt, event, generation, ownership, cancelled, readEvidence,historical=false) {
   if(event.controllerSetupSettled!==undefined) return event.controllerSetupSettled===true &&
     attempt.status==='terminal' && attempt.actionId===attempt.attemptId && attempt.route!==undefined &&
     attempt.generation===generation && (attempt.cancellation ? cancelled : true) &&
-    ownership.verifiesSetupSettlement(event);
+    ownership.verifiesSetupSettlement(event,historical);
   if (event.controllerCompletedReplacementFrom !== undefined) {
     const source=event.controllerCompletedReplacementFrom;
     const ref='host:completed-replacement:'+attempt.attemptId;
@@ -1183,8 +1217,14 @@ export function validControllerRestoreEvidence(attempt, event, generation, owner
   if (source === undefined && recovery === undefined && released === undefined) return true;
   const setupEvidence = recovery !== undefined || released !== undefined;
   const currentDisposition=readEvidence?.(event,undefined,undefined,'current_disposition',ownership.hasEligiblePredecessor(attempt.attemptId));
-  if(recovery!==undefined && event.observations?.some(body=>body.providerRef==='acp-recovery-disposition') &&
-      !witnessedSetupRestriction(event,readEvidence)) return false;
+  // Provider-owned recognition of a current scoped restriction is mandatory
+  // when its interpreter is available. Legacy structural replay retains the
+  // already recorded restrictive event, never derives a new release.
+  const restriction=readEvidence?.(event,undefined,undefined,'current_restriction');
+  const typedClaim=recovery!==undefined&&(event.observations?.some(body=>body.provenance?.coordinationOnly)||
+    event.outcome.outputRefs.some(pointer=>pointer.coordinationOnly));
+  if(restriction==='disputed_setup'||(typedClaim||restriction==='recovery_disposition')&&
+      !(readEvidence?witnessedSetupRestriction(event,readEvidence):historical&&structuralRecoveryClaim(event)))return false;
   if(currentDisposition==='disputed_setup'||currentDisposition==='setup_disposition'&&!witnessedSetupDisposition(event,readEvidence))return false;
 
   if ((released || resolved) && recovery===undefined && !unresolved && event.outcome.diagnostics.length===2 &&

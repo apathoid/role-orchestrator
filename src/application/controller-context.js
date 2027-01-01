@@ -1,3 +1,4 @@
+import {primaryInputDisposition} from '../core/controller-lifecycle.js';
 import { coordinationFacts, operationHistory, resultAttribution } from './operation-history.js';
 import { findingUseGuidance } from './finding-guidance.js';
 export { coordinationFacts, operationHistory, publicationContextItems, resultAttribution } from './operation-history.js';
@@ -340,7 +341,7 @@ export function pendingControllerHistoryRequest(state, attemptId) {
  * @param {Operation} state @param {string} currentAttemptId */
 export function previousUserDispatch(state, currentAttemptId) {
   const prior = new Set(state.attempts.filter(attempt => attempt.attemptId !== currentAttemptId &&
-    attempt.attemptId === attempt.actionId && attempt.dispatchCertainty !== 'not_sent').map(attempt => attempt.attemptId));
+    attempt.attemptId === attempt.actionId && primaryInputDisposition(attempt.dispatchCertainty,false)!=='due').map(attempt => attempt.attemptId));
   return state.events.findLastIndex(event => event.kind === 'attempt.dispatched' && prior.has(event.attemptId)) + 1;
 }
 

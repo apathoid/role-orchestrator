@@ -2446,3 +2446,15 @@ Baseline `599108f4d9e5e59d9be617e798effbcafc534e2e` (R22). These repair groups e
 | C36R23-T02 / F23-02 / A310,A322–323,A330,E10,E16,E20 | Same receiving boundary: correlated peer-cancelled restore before/after grace retains the exact target and original due input. Addressed Stop withdraws only the addressed original. Local and native diagnostics remain distinct; exact generation/ownership, duplicates and genuinely unrelated receipt controls. |
 | C36R23-T03 / F23-03 / A310,A316,A322,A330,E04,E15 | Same SDK/Store fixture: unadvertised or precisely unavailable restore, ordinary acquisition refusal with/without optional diagnostic, local deadline/shutdown and both methods. No new acquisition, no prompt before refusal, old and new originals each once on next admitted delivery; no asserted retirement of unrelated prior target. Unknown sends and incompatible evidence retain fail-closed classification. |
 | C36R23-T04 / A/E/N | Frozen external R23 before/after, real timer and no-return-delay comparisons plus R22 lifecycle/control cases; exact candidate, original 125-criterion overlay and regression evidence delivered separately. Native N36-01–21 and matched real-provider A–E remain UNVERIFIED. |
+
+
+## C36-R24 verification
+
+| Criterion | Repository evidence and verification boundary |
+|---|---|
+| C36R24-T01 / F24-01, A310,A315–316,A319,A322,A330 | `tests/integration/c36r15-acp-lifecycle.test.js` R24 wrong-model cases: close absent, refused and confirmed, resume/load, exact model/target and X/Y receiving counts, cold decode. Never execute with the old model. |
+| C36R24-T02 / F24-02, A310,A320,A322–323,A330 | R24 retired-predecessor cases: ordinary/restricted predecessor, optional diagnostic present/omitted, ordinary/deadline/shutdown/Stop, resume/load, cold Store and X/Y exactly once unless withdrawn. Existing after-grace R23 tests remain mandatory. |
+| C36R24-T03 / F24-03, A288,A300,A343 | R24 private receipt cases fetch known and positional refs before listing, range fetch, page results and prompt; allowed neighboring diagnostic remains complete and readable. Host reader retains private proof in the journal. |
+| C36R24-T04 / F24-04, A316,A354 | R24 wrong-model tests verify independent structural and configured-adapter snapshot reads, rejection by a refusing reader, corrupted binding, missing body and missing pointer; R14 late supplement/contradiction and R23 late current-owner controls remain mandatory. |
+| C36R24-T05 / A310,A315–323,A330,A344–345 | `tests/core/c36r24-lifecycle.test.js` tests all 4,176 frozen normalized input IDs and delivery refinement using production projections, no oracle runtime import. This establishes the normalized projection boundary only, not a proof of every ACP/Store event order. Independent 62-row paired SDK/Store comparison and 92-row historical lifecycle evidence distinguish protocol limits. |
+| C36R24-T06 / A285,A325–326,A355 | Exact candidate full regression, local resource/fixture checks, five CI workflows and distribution result in engineering delivery. Installed-native N36 and real-provider matched A–E remain UNVERIFIED until separately executed. |

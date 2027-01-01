@@ -166,10 +166,17 @@ export const reasonCode = oneOf(
   'DEADLINE_EXCEEDED', 'RETRY_NOT_AUTHORIZED', 'STORE_CONFLICT', 'STORE_UNAVAILABLE', 'CANCELLED',
 );
 const usage = record({ inputTokens: nullable(count), outputTokens: nullable(count), cost: nullable(measurement) });
-const outputRef = record({
+const outputRefFields = record({
   ref: id, providerRef: optional(id), source: oneOf('host_observed', 'provider_reported', 'model_claim'),
+  coordinationOnly:optional((value,path)=>value===true?/** @type {const} */(true):invalid(path,'true')),
   kind: oneOf('output', 'agent_exit', 'tool_exit', 'observation', 'finding'),
 });
+/** @type {import('./decode.js').Decoder<Omit<ReturnType<typeof outputRefFields>,'coordinationOnly'>&{coordinationOnly?:true}>} */
+const outputRef=(input,path)=>{
+  const {coordinationOnly,...fields}=outputRefFields(input,path);
+  if(coordinationOnly&&(fields.source!=='host_observed'||fields.kind!=='output'))invalid(path+'.coordinationOnly','an internal host observation pointer');
+  return {...fields,...(coordinationOnly&&{coordinationOnly})};
+};
 export const outcome = record({
   schemaVersion: version, attemptId: id,
   terminal: oneOf('completed', 'failed', 'cancelled', 'unknown'),

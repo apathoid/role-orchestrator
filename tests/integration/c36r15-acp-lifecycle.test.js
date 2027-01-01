@@ -1663,3 +1663,94 @@ for(const method of ['resume','load'])for(const drift of ['unadvertised','unsupp
     assert.equal(prompt.text.split(after.input.text).length-1,1);
   }));
 }
+
+// R24: ordinary wrong-model refusal with each close contract, actual peer
+// target and model, cold Store, and distinct mandatory literal identities.
+for(const method of ['resume','load'])for(const [cap,failure,closed] of [
+  ['fresh','setter-old',false],[method,'r24-refuse-close-setter-old',false],[method,'setter-old',true],
+])test(`R24 wrong model / ${method}/${cap}/${failure}`,linux,()=>withOwnedRun('r24-model-refusal',async cwd=>{
+  const {run}=await scenario(cwd);
+  const x=await run(cap,{failure,text:'R24 original model refusal 81725'});
+  assert.equal(x.receipts[0].dispatchCertainty,'not_sent');
+  assert.equal(x.rows.filter(r=>r.method==='prompt').length,0);
+  assert.equal(x.rows.some(r=>r.method==='close'),cap!=='fresh');
+  assert.equal(x.rows.some(r=>r.method==='close-refused'),cap!=='fresh'&&!closed);
+  if(!closed){
+    const e=x.receipts.find(e=>e.controllerRecoveryBinding!==undefined);assert.ok(e);
+    assert.equal(e.controllerRecoveryBinding,JSON.stringify([cwd,'S1']));
+    const copy=structuredClone(x.persisted);
+    assert.equal(decodeSnapshot(JSON.stringify(copy)).kind,'accepted');
+    assert.equal(decodeSnapshot(JSON.stringify(copy),legacyAcpControllerEvidence).kind,'accepted');
+    assert.equal(decodeSnapshot(JSON.stringify(copy),()=>undefined).kind,'corrupt');
+    const raw=copy.events.flatMap(e=>e.observations??[]).find(o=>o.provenance?.coordinationOnly);
+    assert.ok(raw);raw.value.binding=JSON.stringify([cwd,'foreign']);
+    assert.equal(decodeSnapshot(JSON.stringify(copy)).kind,'corrupt');
+    assert.equal(decodeSnapshot(JSON.stringify(copy),legacyAcpControllerEvidence).kind,'corrupt');
+    // Both pointer and body are mandatory for the new structural claim.
+    for(const missing of ['body','pointer']){
+      const damaged=structuredClone(x.persisted);
+      const receipt=damaged.events.find(e=>e.kind==='attempt.outcome'&&e.observations?.some(b=>b.provenance?.coordinationOnly));
+      const witness=receipt.observations.find(b=>b.provenance.coordinationOnly);
+      if(missing==='body')receipt.observations=receipt.observations.filter(b=>b!==witness);
+      else receipt.outcome.outputRefs=receipt.outcome.outputRefs.filter(point=>point.ref!==witness.ref);
+      assert.equal(decodeSnapshot(JSON.stringify(damaged)).kind,'corrupt',missing);
+      assert.equal(decodeSnapshot(JSON.stringify(damaged),legacyAcpControllerEvidence).kind,'corrupt',missing);
+    }
+  }
+  const y=await run(method,{text:'R24 next model refusal 91648'});
+  const prompt=completed(y,closed?'S2':'S1',closed?'new':method);
+  assert.equal(prompt.text.split(x.input.text).length-1,1);
+}));
+
+// Diagnostic omission is supported by the port. Exact retirement and exact
+// non-acquisition remain independent even under a different local ending.
+for(const method of ['resume','load'])for(const prior of [1,2])for(const ending of ['ordinary','deadline','shutdown','stop'])for(const omit of [true,false]){
+  test(`R24 retired predecessor / ${method}/${prior}/${ending}/${omit}`,linux,()=>withOwnedRun('r24-retired',async cwd=>{
+    const {run}=await scenario(cwd);completed(await run(method),'S1','new');
+    if(prior===2)await run(method,{failure:'restore-busy'});
+    const x=await run(method,{failure:'missing-new-auth',omitOptionalDiagnostic:omit,text:'R24 original auth 32841',
+      ...(ending==='ordinary'?{}:{gateReply:true,captureNative:true,closeAt:ending,stopAt:'adapter-reply'})});
+    assert.ok(x.rows.some(r=>r.method===method&&r.sessionId==='S1'));
+    assert.equal(x.rows.filter(r=>r.method==='new').length,1);
+    assert.equal(x.rows.some(r=>r.method==='prompt'||r.method==='allocated'),false);
+    assert.ok(x.receipts.some(e=>e.dispatchCertainty==='not_sent'&&e.controllerPriorRetired));
+    assert.equal(x.receipts.some(e=>e.observations?.some(b=>b.providerRef==='acp-error')),!omit);
+    const y=await run(method,{text:'R24 next auth 51729'});
+    const prompt=completed(y,'S2','new');
+    assert.equal(prompt.text.split(x.input.text).length-1,Number(ending!=='stop'));
+  }));
+}
+
+for(const method of ['resume','load'])test(`R24 private recovery receipt / ${method}`,linux,()=>withOwnedRun('r24-private',async cwd=>{
+  const {run}=await scenario(cwd);
+  const x=await run(method,{failure:'deny-set'});
+  const receipt=x.persisted.events.find(e=>e.kind==='attempt.outcome'&&e.observations?.some(b=>b.provenance?.coordinationOnly));
+  const hidden=receipt.observations.find(b=>b.provenance?.coordinationOnly);
+  const visible=receipt.observations.find(b=>b.providerRef==='acp-error');
+  assert.ok(visible);assert.ok(hidden.value.binding);
+  const position={revision:x.persisted.events.indexOf(receipt)+1,index:receipt.observations.indexOf(hidden)};
+  const next=await run(method,{failure:'r24-private-history',originalRef:JSON.stringify({hidden:hidden.ref,visible:visible.ref,position})});
+  assert.equal(next.state.status,'finished');
+  const probe=next.rows.find(r=>r.method==='private-history');assert.ok(probe);
+  for(const field of ['direct','positional','ranged'])assert.equal(probe[field].kind,'unavailable',field);
+  assert.equal(probe.visible.kind,'available');assert.equal(probe.visible.item.ref,visible.ref);
+  assert.deepEqual(probe.visible.item.value,visible.value);
+  const projected=JSON.stringify(probe.pages);
+  assert.ok(!projected.includes(hidden.ref));assert.ok(!projected.includes(hidden.providerRef));
+  const prompt=next.rows.find(r=>r.method==='prompt');assert.equal(prompt.model,profile.model);assert.equal(prompt.sessionId,'S1');
+  assert.ok(!prompt.text.includes(hidden.providerRef));assert.ok(!prompt.text.includes(hidden.value.binding));
+  assert.equal(prompt.text.split(x.input.text).length-1,1);
+}));
+
+for(const method of ['resume','load'])test(`R24 late structural restriction / ${method}`,linux,()=>withOwnedRun('r24-structural-late',async cwd=>{
+  const {run}=await scenario(cwd);
+  const x=await run(method,{failure:'deny-set',gateReply:true,captureNative:true,afterGrace:true,setupGrace:'after',
+    closeAt:'deadline',stopAt:'adapter-reply',text:'R24 late original'});
+  const settlement=x.receipts.find(e=>e.controllerSetupSettled);assert.ok(settlement);
+  assert.equal(settlement.controllerRecoveryBinding,JSON.stringify([cwd,'S1']));
+  assert.equal(decodeSnapshot(JSON.stringify(x.persisted),legacyAcpControllerEvidence).kind,'accepted');
+  assert.equal(decodeSnapshot(JSON.stringify(x.persisted)).kind,'accepted');
+  assert.equal(decodeSnapshot(JSON.stringify(x.persisted),()=>undefined).kind,'corrupt');
+  const next=await run(method,{text:'R24 late next'});
+  assert.equal(completed(next,'S1',method).text.split(x.input.text).length-1,1);
+}));

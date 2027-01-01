@@ -87,6 +87,30 @@ async function fetchOriginal() {
   await record('fetch', {ref, source, value});
 }
 
+// Read the known internal addresses first, before any listing. Preserve the
+// real MCP response in the synthetic trace, including positional aliases.
+async function probePrivateHistory(){
+  const addresses=JSON.parse(originalRef);
+  let id=100;
+  async function call(name,args){
+    const response=await fetch(bridge,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-06-18'},
+      body:JSON.stringify({jsonrpc:'2.0',id:id++,method:'tools/call',params:{name,arguments:args}})});
+    assert.equal(response.status,200);
+    return JSON.parse((await response.json()).result.content[0].text);
+  }
+  const direct=await call('context_fetch',{ref:addresses.hidden});
+  const positional=await call('context_fetch',{ref:addresses.position});
+  const ranged=await call('context_fetch',{ref:addresses.hidden,offset:0,maxBytes:64});
+  const visible=await call('context_fetch',{ref:addresses.visible});
+  const pages=[];let cursor=0;
+  for(let i=0;i<32;i++){
+    const page=await call('context_list',{cursor});pages.push(page);
+    if(page.nextCursor===undefined)break;
+    cursor=page.nextCursor;
+  }
+  await record('private-history',{direct,positional,ranged,visible,pages});
+}
+
 // Preserve the SDK's real missing-handler dispatch. Record the incoming
 // envelope before dispatch, so a missing handler cannot hide a request.
 const stream=ndJsonStream(output,Readable.toWeb(process.stdin));
@@ -175,7 +199,7 @@ peer.onRequest(native.session.resume, ({params}) => restore('resume', params))
     if(scenario==='missing-close-other')throw RequestError.sessionNotFound('S777');
     if(scenario==='missing-close-ambiguous')throw new RequestError(-32002,'missing',{sessionId:params.sessionId,active:true});
     if (scenario.endsWith('stop-set') || scenario.endsWith('stop-after-id') ||
-        scenario.endsWith('new-oversized-close-refused') || scenario === 'deny-set') {
+        scenario.endsWith('new-oversized-close-refused') || scenario === 'deny-set' || scenario==='r24-refuse-close-setter-old') {
       await record('close-refused', {sessionId:params.sessionId});
       throw RequestError.internalError();
     }
@@ -184,7 +208,8 @@ peer.onRequest(native.session.resume, ({params}) => restore('resume', params))
   .onRequest(native.session.prompt, async ({params, client}) => {
     const text = params.prompt.filter(block => block.type === 'text').map(block => block.text).join('\n');
     await record('prompt', {sessionId:params.sessionId, model, text});
-    if (originalRef) await fetchOriginal();
+    if(scenario==='r24-private-history')await probePrivateHistory();
+    else if (originalRef) await fetchOriginal();
     await client.notify(host.session.update, {
       sessionId:params.sessionId, update:{sessionUpdate:'agent_message_chunk', content:{type:'text',
         text:JSON.stringify({finalAssessment:{overall:'complete', answer:'completed ' + params.sessionId}})}},

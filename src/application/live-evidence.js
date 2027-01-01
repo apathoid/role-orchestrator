@@ -1,3 +1,4 @@
+import { coordinationOnly } from './observation-visibility.js';
 /** Invocation-local read-only view of accepted observations; no second journal. */
 /** @import {Observation} from '../core/observation.js' */
 /** @import {LiveEvidencePort, LiveEvidenceUnavailableReason, LiveEvidenceItem, LiveEvidenceValue, LiveEvidenceChunk} from '../core/ports.js' */
@@ -185,7 +186,7 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
         while(index<length&&index-position.index<scanLimit&&items.length<cap){
           const absolute=selection.direction==='newest'?position.total-1-index:position.start+index;
           const original=at(absolute);
-          if (!original) { index++; continue; }
+          if (!original || coordinationOnly(original)) { index++; continue; }
           if(!matchesDirectory({...original,attemptId},selection,related,scoped)){index++;continue;}
           const metadata=evidenceMetadata(original,absolute);
           const entry=metadata?{...metadata,index:absolute}:{kind:/** @type {const} */('unavailable'),index:absolute,reason:/** @type {const} */('budget')};
@@ -202,6 +203,7 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
       let next = start;
       while (next < total && items.length < pageRecords) {
         const item = at(next);
+        if(item&&coordinationOnly(item)){next++;continue;}
         // Inspect accepted metadata, not the bounded directory projection.
         const metadata = item && evidenceMetadata(item,next);
         const entry = metadata ? {...metadata,index:next} :
@@ -226,6 +228,7 @@ export function bindLiveEvidenceAccess({observations, isActive,scopeId,attemptId
       }
       const index = typeof ref === 'string' ? findPosition(ref) : ref.index;
       const item = at(index);
+      if(item&&coordinationOnly(item))return unavailable('missing');
       if (!item) return unavailable(index >= 0 && index < totalPositions() ? 'evicted' : 'missing');
       if (item.value === undefined) return unavailable(item.captureState ?? 'payload');
       // Only a directory row carries an index. Both fetch addresses use the

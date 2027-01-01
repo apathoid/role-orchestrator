@@ -1,3 +1,4 @@
+import { coordinationOnly } from './observation-visibility.js';
 import { userTextProjection } from './user-content.js';
 import { eventFindings, findingRef, observationOwner } from '../core/finding.js';
 import { observation } from '../core/observation.js';
@@ -118,7 +119,7 @@ export function publicationContextItems(event,revision,scope){
   /** @type {ContextItem[]} */
   const items=[];
   const bodies=event.observations??[];
-  for(const [index,item] of bodies.entries())if(materialized(scope,item.ref))
+  for(const [index,item] of bodies.entries())if(!coordinationOnly(item)&&materialized(scope,item.ref))
     items.push(observedItem(item,event.attemptId,{revision,index},scope));
   for(const [index,item] of event.findings.entries()){
     const ref=findingRef(item);
@@ -160,11 +161,18 @@ export function operationHistory(state, throughRevision = state.events.length,pr
   appendUserContent(state.request,0,state.acceptedAt);
   /** @type {Map<string,string|undefined>} */
   const observedOwners = new Map();
+  const privateRefs=new Set();
   for(let i=0;i<length;i++){
     const event=state.events[i];
-    if(event.kind==='attempt.outcome'||event.kind==='findings.published')
-      for(const item of event.observations??[])if(selected(scope,item.ref))
-        observedOwners.set(item.ref,observationOwner(event));
+    if(event.kind==='attempt.outcome'||event.kind==='findings.published'){
+      for(const item of event.observations??[]){
+        if(coordinationOnly(item))privateRefs.add(item.ref);
+        if(selected(scope,item.ref))observedOwners.set(item.ref,observationOwner(event));
+      }
+      if(event.kind==='attempt.outcome')for(const point of event.outcome.outputRefs){
+        if(point.coordinationOnly)privateRefs.add(point.ref);
+      }
+    }
   }
 
   // Position offset includes unselected earlier pointers which actually
@@ -219,7 +227,7 @@ export function operationHistory(state, throughRevision = state.events.length,pr
     if (event.kind === 'attempt.outcome') {
       const attemptId=event.outcome.attemptId;
       for (const [index, item] of (event.observations ?? []).entries()) {
-        if(materialized(scope,item.ref))add(observedItem(item,attemptId,{revision,index},scope));
+        if(!privateRefs.has(item.ref)&&materialized(scope,item.ref))add(observedItem(item,attemptId,{revision,index},scope));
         if(!ownerRefs||ownerRefs.has(item.ref))owners.set(item.ref,attemptId);
       }
       offset = event.observations?.length ?? 0;
@@ -270,7 +278,7 @@ export function operationHistory(state, throughRevision = state.events.length,pr
         // Reserve the event-local position even when a later observation
         // supersedes this output-only placeholder in the current projection.
         const position = offset++;
-        if(!selected(scope,ref))continue;
+        if(privateRefs.has(ref)||!selected(scope,ref))continue;
         if(lastReplaced)lastReplaced.laterOutput=true;
         const replaced=observedOwners.get(ref)===event.outcome.attemptId;
         if(replaced&&(!replacedPointers||(scope&&scope.replacedAt!==revision)))continue;

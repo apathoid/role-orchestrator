@@ -38,10 +38,24 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection, ha
        restoreCancellationWitness(row.providerRef,row.value)==='current'));
     return marker?'ambiguous_setup':undefined;
   }
+  if(projection==='current_restriction'){
+    const alias='acp-recovery-disposition';
+    const ref=providerEvidenceRef(event.operationId,event.outcome.attemptId,alias);
+    const claims=event.observations?.filter(row=>row.providerRef===alias||row.ref===ref||row.provenance?.coordinationOnly)??[];
+    const points=event.outcome.outputRefs.filter(row=>row.providerRef===alias||row.ref===ref||row.coordinationOnly);
+    if(!claims.length&&!points.length)return;
+    const [claimed]=claims,[point]=points;
+    return claims.length===1&&points.length===1&&point.ref===claimed.ref&&legacyAcpControllerEvidence(event,point,claimed)==='recovery_disposition'?'recovery_disposition':'disputed_setup';
+  }
   if(projection==='current_disposition'){
-    const claims=event.observations?.filter(row=>row.providerRef==='acp-setup-disposition'&&
+    const ref=providerEvidenceRef(event.operationId,event.outcome.attemptId,'acp-setup-disposition');
+    const claims=event.observations?.filter(row=>(row.providerRef==='acp-setup-disposition'||row.ref===ref)&&
       row.value&&typeof row.value==='object'&&('phase' in row.value||'targetRelation' in row.value))??[];
-    if(!claims.length)return;
+    // A missing referenced disposition body cannot become positive setup
+    // evidence just by removing the observation. Older untagged receipts
+    // with an actual body retain their historical path.
+    if(!claims.length)return event.outcome.outputRefs.some(p=>p.ref===ref)&&
+      !event.observations?.some(b=>b.ref===ref)?'disputed_setup':undefined;
     const [claimed]=claims;
     if (hasPredecessor===false && claimed.value && typeof claimed.value==='object' &&
         'targetRelation' in claimed.value && claimed.value.targetRelation!=='initial') return 'disputed_setup';
@@ -116,6 +130,12 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection, ha
       // new invocation did not acquire a session. The adapter's complete
       // attempt-scoped phase record survives optional RPC diagnostic loss.
       // It neither certifies retirement of an old session nor grants reuse.
+      // The exact structured refusal is also a diagnostic basis when the
+      // predecessor has separately been retired. The disposition reader
+      // below independently verifies that retirement and local finality.
+      if(alias==='acp-setup-phase' && event.controllerPriorRetired && !event.controllerSetupReleased &&
+          native?.code==='PERMISSION_DENIED' && native.ref===pointer.ref && Object.keys(value).length===2 &&
+          'phase' in value && value.phase==='new_rejected' && 'rpcCode' in value && value.rpcCode===-32000) return 'diagnostic_setup';
       if(alias==='acp-setup-phase' && event.controllerSetupDeliveryOnly &&
           native?.code==='PERMISSION_DENIED' && Object.keys(value).length===2 &&
           'phase' in value && value.phase==='new_rejected' && 'rpcCode' in value && value.rpcCode===-32000 &&

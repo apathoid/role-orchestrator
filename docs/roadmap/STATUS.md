@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C36-R24 engineering verification
+
+- Baseline `6cafca2d61e4fedbb802e2763bd170a1808d565c` matches the branch at pickup; matched comparison `599108f4d9e5e59d9be617e798effbcafc534e2e` (R22). The frozen 62-row archive reproduced 48/62 and 38/62 respectively. The R24 scope is receipt formation, independent technical facts and internal visibility (F24-01–04), not expansion of native session scope.
+- Normalized lifecycle projections are exercised by the 4,176-row frozen R21 oracle bridge, while independent SDK/cold Store tests exercise real transport, owner admission and replay. This does not certify every possible event ordering, physical external state or a real installed native peer. For evidence and exact candidate test/CI status see the engineering delivery and [R24 acceptance](../../tests/ACCEPTANCE_MATRIX.md#c36-r24-verification).
+- No migration, automatic resend, new provider-specific rule in Core, scope expansion or forced native operation. Standard workflows run on the exact candidate. N36-01–21 and the matched real-provider A–E comparison require separate native evidence.
+
 ## C36-R23 engineering verification
 
 - Review baseline `599108f4d9e5e59d9be617e798effbcafc534e2e` matched the working branch at pickup. The [R23 criteria](../../tests/ACCEPTANCE_MATRIX.md#c36-r23-verification) address F23-01–03: late unresolved current setup, peer-cancelled restore, and non-send following ordinary restoration capability loss and correlated acquisition refusal. These three defects also reproduced on R21; no direct R22 regression was established.

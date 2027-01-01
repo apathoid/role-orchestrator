@@ -531,11 +531,11 @@ function validateSnapshot(value,path,legacyEvidence,onOutcome) {
         if ((setupEvidence || item.controllerSetupSettled !== undefined || item.controllerCompletedReplacementFrom !== undefined || item.controllerPriorRetired !== undefined ||
             item.controllerRestoreResolvedFrom !== undefined || item.controllerRestoreUnresolvedFrom !== undefined) &&
             (finished ||
-              (!validControllerRestoreEvidence(prior, item, generation, ownership, cancelled, legacyEvidence) &&
+              (!validControllerRestoreEvidence(prior, item, generation, ownership, cancelled, legacyEvidence,true) &&
                 !(!item.controllerSetupSettled && !setupEvidence && !item.controllerCompletedReplacementFrom && item.controllerPriorRetired === undefined && historicalOwnership &&
-                  validControllerRestoreEvidence(prior, item, generation, historicalOwnership, cancelled, legacyEvidence)) &&
+                  validControllerRestoreEvidence(prior, item, generation, historicalOwnership, cancelled, legacyEvidence,true)) &&
                 !(!item.controllerSetupSettled && !item.controllerCompletedReplacementFrom && ownership.retrospectiveSetupFence(attemptId) && recordedRetirementOwnership(index) &&
-                  validControllerRestoreEvidence(prior, item, generation, /** @type {NonNullable<typeof recordedOwnership>} */ (recordedOwnership), cancelled, legacyEvidence))))) {
+                  validControllerRestoreEvidence(prior, item, generation, /** @type {NonNullable<typeof recordedOwnership>} */ (recordedOwnership), cancelled, legacyEvidence,true))))) {
           invalid(at + '.kind', 'a correlated Controller restoration report for the current dispatch');
         }
         if (setupEvidence || item.controllerSetupDeliveryOnly) nonTransferredControllers.add(attemptId);

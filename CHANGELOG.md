@@ -1,5 +1,7 @@
 # Changelog
 
+- C36-R24 stabilizes Controller setup receipts: setting refusal has a complete scoped diagnostic pointer regardless of release; proven acquisition refusal survives loss of optional diagnostics after predecessor retirement. Restricted recovery claims stay private and structurally readable without granting ordinary reuse; native-format interpretation remains in the adapter. Shared production projections separate delivery, obligation, owner and eligibility, with an independent frozen matrix and SDK/Store controls.
+
 - C36-R23 reconciles the same correlated pre-prompt setup facts across early completion and late cleanup. An unresolved current acquisition or cancelled restore retains its compatible-route restriction; a positively unsent original remains pending independently of earlier native ownership and local termination. Addressed Stop and superseded ownership retain their original semantics.
 
 - C36-R22 preserves proven unsent primary originals across provider-cancelled initialization and exact correlated new-session method refusal, independently from local termination and previous native ownership. Current disposition validation checks the admitted predecessor relation. Worker Finding relations use the originating attempt's authorized view for publication and ordinary/late results, including receipt commit retry. Compact Catalog preserves an actionable pair when the final truthful omission envelope fits, even when adding another identifier removes an omission counter.

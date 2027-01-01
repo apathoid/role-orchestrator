@@ -1,3 +1,4 @@
+import {controllerAdmission,primaryInputDisposition} from '../core/controller-lifecycle.js';
 import { publicationContextItems } from './operation-history.js';
 import { bindCatalogDiscovery, controllerCatalogProjection } from './catalog-projection.js';
 import { prepareUserContent, userAttachments, orderedTurns, userTextProjection, projectOrderedTurns, bindUserPayloadOwners, defaultUserContentMaxBytes, maximumUserContentMaxBytes } from './user-content.js';
@@ -1293,7 +1294,7 @@ export function createOrchestrator(deps) {
     const signal = AbortSignal.any([stop, local.signal, shuttingDown.signal]);
     const clear = deadline === null ? () => {} : schedule(Math.max(0, deadline - startedAt), () => local.abort('deadline'));
     const checkCleanupDeadline = () => {
-      if (cleanupDeadline !== undefined && clock.monotonicNow() >= cleanupDeadline) local.abort('deadline');
+      if(controllerAdmission(true,cleanupDeadline!==undefined&&clock.monotonicNow()>=cleanupDeadline?'expired':'detached')==='LOCAL_UNCONFIRMED')local.abort('deadline');
       signal.throwIfAborted();
     };
     /** @type {Promise<ProviderSession> | undefined} */
@@ -1850,7 +1851,7 @@ export function createOrchestrator(deps) {
       }
       function requireAuthority() {
         const decision = authority.authorize(state.authorityRef, selectedProfile.profileId);
-        if (decision !== 'ALLOWED') {
+        if (controllerAdmission(decision==='ALLOWED','detached')==='DENIED' && decision!=='ALLOWED') {
           denied = decision;
           throw new OrchestrationError(decision, 'Invocation is outside the active grant');
         }
@@ -1892,7 +1893,7 @@ export function createOrchestrator(deps) {
       const latestUserId=state.transcriptRefs.at(-1)??state.request.requestId;
       const userDispatchBoundary = handoff ? 0 : Math.max(previousUserDispatch(state, attemptId),
         state.events.findLastIndex(event => event.kind === 'operation.cancelled' &&
-          event.preserveControllerSession) + 1);
+          primaryInputDisposition('not_sent',event.preserveControllerSession===true)==='withdrawn') + 1);
       const dueUserTurns = new Set([...(userDispatchBoundary ? [] : [state.request.requestId]),
         ...state.events.slice(userDispatchBoundary).flatMap(event => event.kind === 'operation.continued'
           ? [event.input.requestId] : [])]);
@@ -2596,7 +2597,7 @@ export function createOrchestrator(deps) {
                 if (rotation && !providerRef.startsWith(transientToolRefPrefix)) return;
                 providerReports.set(providerRef, item);
                 receive(item, outcomeReturned);
-                if (cleanupObservationOnly && !outcomeReturned && !signal.aborted) cleanupRefs.push({ref,providerRef:undefined,source:'host_observed',kind:item.provenance?.exit?.kind==='agent_exit'?'agent_exit':'output'});
+                if (cleanupObservationOnly && !outcomeReturned && !signal.aborted) cleanupRefs.push({ref,providerRef:undefined,source:'host_observed',kind:item.provenance?.exit?.kind==='agent_exit'?'agent_exit':'output',...(item.provenance?.coordinationOnly&&{coordinationOnly:item.provenance.coordinationOnly})});
                 return ref;
               }
               if (rotation) return;
@@ -3256,7 +3257,7 @@ export function createOrchestrator(deps) {
       const cleanup = stoppedControllerCleanup.get(operationId);
       const timeout = execution.invocationTimeoutMs;
       const cleanupDeadline = cleanup && timeout !== null ? clock.monotonicNow() + timeout : undefined;
-      if (cleanup) {
+      if (controllerAdmission(true,cleanup?'pending':'detached')==='WAIT_LOCAL' && cleanup) {
         const waiting = Promise.withResolvers();
         const endWait = () => waiting.resolve(undefined);
         const maxWait = Math.min(timeout ?? 2_000,2_000);

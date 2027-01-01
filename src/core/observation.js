@@ -22,12 +22,12 @@ const sources = {
 };
 
 const provenanceFields = record({
-  kind: sourceKind, sourceId: id, receivedAt: measurement, exit: optional(exit), processFinality,
+  kind: sourceKind, sourceId: id, receivedAt: measurement, exit: optional(exit), processFinality, coordinationOnly:processFinality,
 });
 /** @type {import('./decode.js').Decoder<Provenance>} */
 const provenance = (input, path) => {
-  const { processFinality, ...fields } = provenanceFields(input, path);
-  return processFinality ? { ...fields, processFinality } : fields;
+  const { processFinality, coordinationOnly, ...fields } = provenanceFields(input, path);
+  return {...fields,...(processFinality&&{processFinality}),...(coordinationOnly&&{coordinationOnly})};
 };
 const artifactFields = record({ ref: id, size: count, originalSize: count, truncated: (input, path) => typeof input === 'boolean' ? input : invalid(path, 'a boolean') });
 /** @type {import('./decode.js').Decoder<ArtifactReference>} */
@@ -149,7 +149,7 @@ const itemFields = record({
 
 /** @typedef {{ref: string, size: number, originalSize: number, truncated: boolean}} ArtifactReference
  * @typedef {{kind: 'user' | 'model' | 'provider_tool' | 'provider_report' | 'host_transport',
- *   sourceId: string, receivedAt?: number, exit?: {kind: 'agent_exit' | 'tool_exit', code: number}, processFinality?: true}} Provenance
+ *   sourceId: string, receivedAt?: number, exit?: {kind: 'agent_exit' | 'tool_exit', code: number}, processFinality?: true, coordinationOnly?:true}} Provenance
  * @typedef {{ref: string, source: ReturnType<typeof source>, completeness: ReturnType<typeof completeness>,
  *   captureState?: ReturnType<typeof captureState>, value?: unknown, provenance?: Provenance, providerRef?: string, artifact?: ArtifactReference, summary?: ReturnType<typeof summary>,
  *   reportedContext?: ReturnType<typeof reportedContext>, native?: NativeMetadata}} Observation
@@ -160,7 +160,7 @@ const itemFields = record({
  * @typedef {{ref: string, sourceId: string, completeness: Observation['completeness'], captureState?: Observation['captureState'], value?: unknown, reportedContext?: Observation['reportedContext'], native?: Omit<NativeMetadata, 'omittedFields'>} & (
  *   {kind: 'agent_exit', exitCode: number, processFinality?: true} |
  *   {kind: 'provider_tool', exitCode?: number} |
- *   {kind: 'host_transport', processFinality?: true} |
+ *   {kind: 'host_transport', processFinality?: true,coordinationOnly?:true} |
  *   {kind: 'model' | 'provider_report'}
  * )} AdapterObservation
  * @typedef {AdapterObservation | Omit<Observation, 'provenance' | 'providerRef' | 'artifact' | 'summary' | 'native'> | ReturnType<typeof summaryReport>} ProviderObservation
@@ -178,6 +178,7 @@ export const contextItem = (input, path) => {
   if (origin?.exit && origin.kind !== (origin.exit.kind === 'agent_exit' ? 'host_transport' : 'provider_tool')) {
     invalid(path + '.provenance.exit.kind', 'an exit scoped to the observed process or reported tool');
   }
+  if(origin?.coordinationOnly && (origin.kind!=='host_transport'||origin.exit||value.summary||value.native||value.artifact))invalid(path+'.provenance.coordinationOnly','a local coordination observation');
   if (origin?.processFinality && !isClosedLocalProcess(value)) invalid(path + '.provenance.processFinality', 'a scoped local process close');
   if (value.artifact && (value.value !== undefined || value.summary ||
       value.completeness !== (value.artifact.truncated ? 'truncated' : 'complete'))) {
@@ -212,7 +213,7 @@ export function observation(item, origin) {
 
 const adapterFields = { ref: id, sourceId: id, completeness, captureState, value: optional(jsonValue), reportedContext, native: adapterNative };
 const adapterObservation = record({
-  ...adapterFields, kind: oneOf('agent_exit', 'provider_tool', 'model', 'provider_report', 'host_transport'), exitCode: optional(exitCode), processFinality,
+  ...adapterFields, kind: oneOf('agent_exit', 'provider_tool', 'model', 'provider_report', 'host_transport'), exitCode: optional(exitCode), processFinality, coordinationOnly:processFinality,
 });
 const legacyObservation = record({ ref: id, source, completeness, value: optional(jsonValue), reportedContext });
 
@@ -221,13 +222,14 @@ export function receiveProviderObservation(input, receivedAt) {
   if (input && Object.hasOwn(input, 'kind')) {
     const parsed = decode(adapterObservation, input);
     if (parsed.kind === 'rejected') return undefined;
-    const { kind, sourceId, exitCode, processFinality, reportedContext, native, captureState: capture, ...fields } = parsed.value;
+    const { kind, sourceId, exitCode, processFinality, coordinationOnly, reportedContext, native, captureState: capture, ...fields } = parsed.value;
     const item = { ...fields, ...(capture && {captureState:capture}), ...(reportedContext && { reportedContext }),
       ...(native && (kind === 'provider_tool' || kind === 'provider_report') && { native }) };
     if (processFinality && (kind !== 'host_transport' && kind !== 'agent_exit' ||
         !isClosedLocalProcess(observation(item, {kind:'host_transport', sourceId,
           ...(exitCode !== undefined && {exit:{kind:'agent_exit', code:exitCode}})})))) return undefined;
-    const finality = processFinality ? {processFinality} : {};
+    if(coordinationOnly && kind!=='host_transport')return undefined;
+    const finality = {...(processFinality&&{processFinality}),...(coordinationOnly&&{coordinationOnly})};
     if (kind === 'agent_exit') {
       return exitCode === undefined ? undefined : observation(item, {
         kind: 'host_transport', sourceId, receivedAt, exit: { kind: 'agent_exit', code: exitCode }, ...finality,
