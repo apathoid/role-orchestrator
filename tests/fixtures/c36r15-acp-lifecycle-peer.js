@@ -86,9 +86,21 @@ async function fetchOriginal() {
   await record('fetch', {ref, source, value});
 }
 
+// Preserve the SDK's real missing-handler dispatch. Record the incoming
+// envelope before dispatch, so a missing handler cannot hide a request.
+const stream=ndJsonStream(output,Readable.toWeb(process.stdin));
+if(scenario.includes('r22-')){
+  stream.readable=stream.readable.pipeThrough(new TransformStream({
+    async transform(message,controller){
+      if(message.method && message.id!==undefined)await record('rpc',{name:message.method,id:message.id,target:message.params?.sessionId});
+      controller.enqueue(message);
+    },
+  }));
+}
 const peer=agent()
   .onRequest(native.initialize, async () => {
     await record('initialize');
+    if (scenario === 'r22-initialize-cancelled') throw RequestError.requestCancelled();
     if (scenario === 'initialize-auth') throw RequestError.authRequired();
     if (scenario === 'initialize-eof') process.exit(0);
     if (scenario.startsWith('missing-then-initialize-')) {
@@ -111,7 +123,7 @@ const peer=agent()
       },
     }};
   });
-if(scenario!=='missing-new-no-handler')peer.onRequest(native.session.new, async ({params}) => {
+if(!scenario.endsWith('new-no-handler'))peer.onRequest(native.session.new, async ({params}) => {
     await record('new');
     const result = scenario.replace(/^missing-/, '');
     if (result === 'new-auth' || result === 'new-auth-eof') {
@@ -177,4 +189,4 @@ peer.onRequest(native.session.resume, ({params}) => restore('resume', params))
     });
     return {stopReason:'end_turn'};
   })
-  .connect(ndJsonStream(output, Readable.toWeb(process.stdin)));
+  .connect(stream);

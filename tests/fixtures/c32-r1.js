@@ -16,8 +16,11 @@ export async function lateFindingFixture(version={setup,final},boundary='open',b
   const skill={kind:'skill',value:{id:'checks',instructions:'Literal skill 🧪'}};
   const claim={findingId:'late',author:'primary',claim:'Reusable knowledge '+ 'x'.repeat(3000),subject:'fixture',
     supports:['request-1'],uncertainties:['May change']};
+  // C36.4 requires a new Finding's historical supports to be selected by
+  // the source Action. The original C32 delivery assertions exercise the late
+  // availability of that Finding to a different, waiting Worker.
   const actions=[
-    {actionId:'source',kind:'delegate',profileId:'primary',roleId:'source',objective:'Source',expectedResult:'ordinary report',contextRefs:[],dependsOn:[]},
+    {actionId:'source',kind:'delegate',profileId:'primary',roleId:'source',objective:'Source',expectedResult:'ordinary report',contextRefs:[],accessibleRefs:['request-1'],dependsOn:[]},
     {actionId:'reader',kind:'delegate',profileId:'reader',objective:'Read',expectedResult:'ordinary report',
       roleId:'literal',skills:['checks'],contextRefs:['finding:late','finding:missing'],dependsOn:[]},
   ];

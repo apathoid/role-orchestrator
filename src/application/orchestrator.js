@@ -31,7 +31,7 @@ import { decodeSummaryReport, observation, receiveProviderObservation, transient
 import { confirmsControllerRestoreRefusal } from '../core/operation.js';
 
 /** @import {Action, CancellationSource, Decision, Outcome, ReasonCode} from '../core/contracts.js' */
-/** @import {OutcomeEvidence} from '../core/finding.js' */
+/** @import {Finding, OutcomeEvidence} from '../core/finding.js' */
 /** @import {FieldError} from '../core/decode.js' */
 /** @import {Clock, DiagnosticEvent, DiagnosticPort, IdFactory} from '../core/diagnostics.js' */
 /** @import {ContextItem, Observation} from '../core/observation.js' */
@@ -59,6 +59,21 @@ import { confirmsControllerRestoreRefusal } from '../core/operation.js';
  */
 
 /** @template T @typedef {T extends Event ? Omit<T, 'operationId' | 'eventId' | 'receivedAt'> : never} EventData */
+
+/** @typedef {{attemptId:string, historical:(ref:string)=>boolean, live:(ref:string)=>boolean,
+ * own:Set<string>}} WorkerFindingScope */
+
+/** Check canonical relation membership separately from journal-wide identity,
+ * author and ordering checks. No retrieval or extra durable permission state.
+ * @param {WorkerFindingScope} scope @param {readonly Finding[]} batch @param {readonly Observation[]} bodies
+ * @param {boolean} [includeLive] Result registration may already have omitted a previously stored body. */
+function workerFindingRelationsAllowed(scope,batch,bodies,includeLive=false){
+  const available=new Set(batch.map(findingRef));
+  for(const body of bodies)if(body.completeness!=='unavailable')available.add(body.ref);
+  /** @param {string} ref */
+  const allowed=ref=>available.has(ref)||scope.own.has(ref)||(includeLive&&scope.live(ref))||scope.historical(ref);
+  return batch.every(item=>item.supports.every(allowed)&&(!item.supersedes||allowed(item.supersedes)));
+}
 
 /** @param {StateListEntry} item @returns {item is Operation} */
 function isAvailable(item) {
@@ -271,11 +286,16 @@ export function createOrchestrator(deps) {
     }
   }
 
-  /** @param {Operation} state @param {EventData<Event>} data @param {readonly import('../core/ports.js').UserPayload[]} [payloads] @param {string} [finalSourceCandidate] @param {() => void} [beforeCommit] */
-  async function transition(state, data,payloads,finalSourceCandidate,beforeCommit) {
+  /** @param {Operation} state @param {EventData<Event>} data
+   * @param {{payloads?:readonly import('../core/ports.js').UserPayload[],finalSourceCandidate?:string,beforeCommit?:()=>void,
+   * workerReport?:{reported:unknown,scope?:WorkerFindingScope}}} options */
+  async function transition(state, data,{payloads,finalSourceCandidate,beforeCommit,workerReport}={}) {
     let event = /** @type {Event} */ ({
       ...data, operationId: state.operationId, eventId: ids.newId(), receivedAt: clock.now(),
     });
+    if(event.kind==='attempt.outcome'&&workerReport){
+      event.findings=receiveWorkerFindings(state,event,workerReport.reported,workerReport.scope);
+    }
     let result = applyEvent(state, event, finalSourceCandidate, store.legacyControllerEvidence);
     if (result.kind === 'rejected') throw new OrchestrationError(result.reason.code, 'Invalid transition: ' + data.kind);
     if (result.kind === 'duplicate') {
@@ -317,7 +337,7 @@ export function createOrchestrator(deps) {
       // An already visible record still needs a durability acknowledgement.
       if (event.kind === 'attempt.outcome' && event.findings?.length &&
           !observed.events.some(item => item.eventId === event.eventId)) {
-        event.findings = receiveWorkerFindings(observed, event, event.findings);
+        event.findings = receiveWorkerFindings(observed, event, event.findings, workerReport?.scope);
       }
       result = applyEvent(observed, event, undefined, store.legacyControllerEvidence);
       if (result.kind === 'rejected') throw error;
@@ -736,7 +756,7 @@ export function createOrchestrator(deps) {
         const allowed=authority.authorize(state.authorityRef,execution.profile.profileId);
         if(allowed!=='ALLOWED')throw new OrchestrationError(allowed,'Continuation is outside the active grant');
       }
-      const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },prepared.payloads);
+      const next = await transition(state, { kind: 'operation.continued', input: follow, trusted: trusted(execution, state) },{payloads:prepared.payloads});
       notifyAccepted(accepted, operationId);
       return launch(next,execution,true,workRequestId??follow.requestId,admission,attachmentAdmission,true);
       },ownedOnly);
@@ -937,7 +957,7 @@ export function createOrchestrator(deps) {
    * @param {string | undefined} sourceDecisionId
    */
   function finishAssessment(state, assessment, sourceDecisionId) {
-    return transition(state,{kind:'operation.finished',assessment},undefined,sourceDecisionId);
+    return transition(state,{kind:'operation.finished',assessment},{finalSourceCandidate:sourceDecisionId});
   }
 
   /** @param {Operation} state */
@@ -1308,6 +1328,7 @@ export function createOrchestrator(deps) {
     /** @param {string} ref */
     const liveAlias = ref => reservedEvidenceRef(ref) ? ref : providerReports.get(ref)?.ref ?? ref;
     let publicationAttempted=false;
+    /** @type {WorkerFindingScope|undefined} */ let workerFindingScope;
     /** @type {WeakMap<object, ReadonlyMap<string,string>>} */
     const proposalAttachmentSources = new WeakMap();
     /** @type {{ref?:string,value:unknown,sources:ReadonlyMap<string,string>}|undefined} */
@@ -1388,6 +1409,14 @@ export function createOrchestrator(deps) {
       const registration=registerObservations(known,samples);
       const observations=registration.observations;
       known.push(...observations);
+      if(workerFindingScope&&samples.length){
+        // Keep only actual locally accepted captures (including exact repeats)
+        // after their queue is drained. Journal visibility alone never grants
+        // access, and a failed commit does not erase the local capture.
+        const conflicts=new Set(registration.conflicts);
+        for(const body of samples)if(body.completeness!=='unavailable'&&!conflicts.has(body.ref))
+          workerFindingScope.own.add(body.ref);
+      }
       if(registration.conflicts.length)trace(current,'attempt.observation_invalid','IDENTITY_CONFLICT',attemptId);
       // Deduplicate only after the combined outcome and the *same* negative
       // evidence were committed. New observations and different native
@@ -1436,7 +1465,7 @@ export function createOrchestrator(deps) {
       const witnessed=eligibleSetup && reply && witnessedSetup(reply,reply.controllerSetupDeliveryOnly===true,known);
       const nativeReason=witnessed && witnessed.diagnostics.at(-1);
       const localReason=primary?.kind==='attempt.outcome' && primary.outcome.diagnostics[0];
-      const setupSettlement=witnessed && nativeReason && localReason && (nativeReason.code!==localReason.code || reply?.controllerSetupReleased) && {
+      const setupSettlement=witnessed && nativeReason && localReason && (nativeReason.code!==localReason.code || reply?.controllerSetupReleased || reply?.controllerSetupDeliveryOnly) && {
         ...receipt, ...evidence, controllerSetupSettled:/** @type {const} */(true),
         ...(reply?.controllerSetupDeliveryOnly && {controllerSetupDeliveryOnly:reply.controllerSetupDeliveryOnly}),
         dispatchCertainty:/** @type {const} */('not_sent'),
@@ -1468,9 +1497,8 @@ export function createOrchestrator(deps) {
           {...receipt,outcome:primary.outcome,dispatchCertainty:primary.dispatchCertainty,resultRef:undefined} : report;
       const previouslyUnconfirmed=latePersistenceUnconfirmed;
       latePersistenceUnconfirmed=true;
-      const next=await transition(current, {
-        ...finalReport, findings: handoff && receiveWorkerFindings(current, receipt, reply?.findings),
-      });
+      const next=await transition(current,finalReport,handoff ?
+        {workerReport:{reported:reply?.findings,scope:workerFindingScope}} : undefined);
       // A duplicate transition performs no commit. An applied successor, by
       // contrast, already acknowledges the exact preceding journal prefix.
       if(previouslyUnconfirmed && next.revision===current.revision){
@@ -1548,12 +1576,11 @@ export function createOrchestrator(deps) {
           })) &&
         !(reply.controllerRestoreResolved === true && reply.controllerRestoreUnresolved === true);
       const deliveryOnly = !handoff && reply.controllerSetupDeliveryOnly === true &&
-        reply.dispatchCertainty === 'not_sent' && parsed.value.terminal === 'failed' && reply.output === undefined &&
+        reply.dispatchCertainty === 'not_sent' && ['failed','cancelled'].includes(parsed.value.terminal) && reply.output === undefined &&
         reply.findings === undefined && reply.controllerDeclaration === undefined &&
         reply.controllerRestoreResolved === undefined && reply.controllerRestoreUnresolved === undefined &&
         reply.controllerRecoveryBinding === undefined && reply.controllerSetupReleased === undefined &&
-        parsed.value.diagnostics.length === 1 &&
-        ['PERMISSION_DENIED','CONTROLLER_RESTORE_UNCONFIRMED','CAPABILITY_UNAVAILABLE','PROTOCOL_ERROR','PROVIDER_START_FAILED'].includes(parsed.value.diagnostics[0].code);
+        parsed.value.diagnostics.length === 1;
       const result = { outcome: parsed.value, dispatchCertainty: reply.dispatchCertainty,
         controllerSetupDeliveryOnly: deliveryOnly ? /** @type {const} */(true) : undefined,
         output: reply.output, findings: reply.findings,
@@ -2023,7 +2050,20 @@ export function createOrchestrator(deps) {
           profileId: selectedProfile.profileId, providerId: selectedProfile.providerId, actionId:context.actionId, invocationKind:context.kind },
         () => acceptingActivity && isActive(), () => publishInferredStart?.(), stop);
         /** @type {ContextItem[]} */ const publishedItems=[];
-        /** @type {Set<string>} */ const ownFindingRefs=new Set();
+        /** @type {Set<string>} */ const ownEvidenceRefs=new Set();
+        const historyView = localHistoryView(dispatched,selected);
+        if(selected){
+          // Keep the original dispatch view even if the outcome is late or a
+          // commit is retried against a longer journal. Visible != acknowledged.
+          workerFindingScope={attemptId,own:ownEvidenceRefs,live(ref){
+            const body=liveObservation(ref);
+            return Boolean(body&&body.completeness!=='unavailable');
+          },historical(ref){
+            if(!localContextRefAllowed(selected,ref))return false;
+            const item=historyView.resolve(ref);
+            return Boolean(item&&item.completeness!=='unavailable');
+          }};
+        }
         /** @type {Set<string>} */ const acknowledgedEvents=new Set();
         let publicationCalls=0,acknowledgedRevision=dispatched.revision;
         /** @param {Operation} current @param {string} [presentedEventId] */
@@ -2033,7 +2073,9 @@ export function createOrchestrator(deps) {
             if(event.kind!=='findings.published'||event.attemptId!==attemptId||acknowledgedEvents.has(event.eventId))continue;
             acknowledgedEvents.add(event.eventId);
             publishedItems.push(...publicationContextItems(event,index+1));
-            for(const finding of event.findings)ownFindingRefs.add(findingRef(finding));
+            for(const finding of event.findings)ownEvidenceRefs.add(findingRef(finding));
+            if(workerFindingScope)for(const body of event.observations??[])
+              if(body.completeness!=='unavailable')workerFindingScope.own.add(body.ref);
             // An earlier unacknowledged publication did not emit a committed
             // notice. This ACK confirms its existing identity, not a new event.
             // transition already presented the newly committed event, if any.
@@ -2114,18 +2156,8 @@ export function createOrchestrator(deps) {
                 }
                 return {kind:'previously_committed',refs:requestedRefs};
               }
-              if(selected){
-                const freshRefs=new Set(fresh.map(findingRef));
-                const allowed=(/** @type {string} */ ref)=>{
-                  if(freshRefs.has(ref)||samples.some(body=>body.ref===ref&&body.completeness!=='unavailable'))return true;
-                  if(!localContextRefAllowed(selected,ref,ownFindingRefs.has(ref)))return false;
-                  if(ownFindingRefs.has(ref))return true;
-                  const item=historyView.resolve(ref);
-                  return Boolean(item&&item.completeness!=='unavailable');
-                };
-                if(fresh.some(finding=>[...finding.supports,...(finding.supersedes?[finding.supersedes]:[])].some(ref=>!allowed(ref))))
-                  return {kind:'rejected',reason:'invalid_proposal'};
-              }
+              if(workerFindingScope&&!workerFindingRelationsAllowed(workerFindingScope,fresh,samples))
+                return {kind:'rejected',reason:'invalid_proposal'};
               // Only explicit supports and their structural raw-summary closure
               // can move from the accepted live array to the journal.
               const live=new Map(samples.map(item=>[item.ref,item]));
@@ -2169,14 +2201,14 @@ export function createOrchestrator(deps) {
               if(!authorized())return {kind:'rejected',reason:'closed'};
               try{
                 const next=await transition(current,{kind:'findings.published',attemptId,findings:fresh,observations:bodies},
-                  undefined,undefined,()=>{
+                  {beforeCommit:()=>{
                     if(!authorized())throw new OrchestrationError('CANCELLED','Publication scope closed');
                     if(!bodies.every(body=>observations.includes(body)))throw new PublicationBodyUnavailable();
                     // From this point a commit failure may still leave the
                     // exact body visible. Eviction must preserve it.
                     for(const body of bodies)protectedObservations.add(body);
                     publicationAttempted=true;
-                  });
+                  }});
                 rememberAcknowledged(next,next.events.at(-1)?.eventId);
                 return {kind:'committed',refs:requestedRefs};
               }catch(error){
@@ -2219,7 +2251,6 @@ export function createOrchestrator(deps) {
           }catch{return {kind:'rejected',reason:'unavailable'};}
           finally{publicationCalls--;release();}
         };
-        const historyView = localHistoryView(dispatched,selected);
         const contextLifetime=AbortSignal.any([signal,toolStop.signal]);
         const contextAccess = bindContextAccess({
           state: dispatched, store, maxBytes: fetchMaxBytes, captureMaxBytes, profileId: selectedProfile.profileId, attemptId,
@@ -2233,7 +2264,7 @@ export function createOrchestrator(deps) {
         const adviseIntent = !handoff
           ? bindControllerPreflight({
             requestId: dispatched.request.requestId, attachments: userAttachments(dispatched), events: dispatched.events,
-            observations, lookup: liveObservation, resolveAlias: liveAlias, profileId: selectedProfile.profileId, isActive,ownFindingRefs,catalog:()=>visibleCatalog(),
+            observations, lookup: liveObservation, resolveAlias: liveAlias, profileId: selectedProfile.profileId, isActive,ownFindingRefs:ownEvidenceRefs,catalog:()=>visibleCatalog(),
           }) : undefined;
         // Bind only addresses that can switch between a standalone attachment
         // and a history record. MCP supplies the selected proposal's identity.
@@ -2257,7 +2288,7 @@ export function createOrchestrator(deps) {
             const sources = selected.size ? workerSourceIdentities(dispatched,selected.values()) : undefined;
             for (const [ref,address] of selected) {
               const source = sources?.get(address);
-              const published = ownFindingRefs.has(address)
+              const published = ownEvidenceRefs.has(address)
                 ? publishedItems.find(item => item.ref === address)?.receivedSequence : undefined;
               const identity = liveObservation(address) ? 'record:attempt:' + attemptId
                 : published ? `record:${published.revision}:${published.index}`
@@ -2829,7 +2860,7 @@ export function createOrchestrator(deps) {
       (receivedReply.controllerSetupReleased || receivedReply.controllerRestoreResolved && receivedReply.controllerRecoveryBinding===undefined &&
         !['DEADLINE_EXCEEDED','CANCELLED'].includes(nativeSetupCode));
     const evidence=restoreEvidence(!needsPositiveWitness || receivedReply && witnessedSetup(receivedReply,false) ? receivedReply : undefined);
-    const witnessedDelivery = receivedReply?.controllerSetupDeliveryOnly === true &&
+    const witnessedDelivery = signal.aborted && receivedReply?.controllerSetupDeliveryOnly === true &&
       outcome.diagnostics.length === 1 && outcome.diagnostics[0].code === (signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : 'CANCELLED') &&
       cleanupRefs.length === 0 && witnessedSetup(receivedReply,true);
     deliverySetupReported = Boolean(witnessedDelivery);
@@ -2841,9 +2872,9 @@ export function createOrchestrator(deps) {
         const witnessed = setupReceiptReported || native.diagnostics[0]?.code !== (signal.reason==='deadline'?'DEADLINE_EXCEEDED':'CANCELLED')
           ? witnessedSetup(receivedReply,deliverySetupReported) : undefined;
         const localCode = signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : 'CANCELLED';
-        if (witnessed && native.diagnostics[0]?.code === localCode) outcome = witnessed;
-        else if (native.terminal === 'cancelled' && localCode === 'CANCELLED') outcome = {...native,outputRefs:[]};
-        else if (witnessed && outcome.diagnostics[0]?.code === localCode && native.diagnostics[0]?.code !== localCode) {
+        if (witnessed && !deliverySetupReported && native.diagnostics[0]?.code === localCode) outcome = witnessed;
+        else if (!deliverySetupReported && native.terminal === 'cancelled' && localCode === 'CANCELLED') outcome = {...native,outputRefs:[]};
+        else if (witnessed && outcome.diagnostics[0]?.code === localCode && (deliverySetupReported || native.diagnostics[0]?.code !== localCode)) {
           // A complete, independently witnessed setup outcome now owns this
           // precise prefix, even if cleanup callbacks arrived after abort.
           // Move only after all pointers and bodies have matched atomically.
@@ -2881,7 +2912,7 @@ export function createOrchestrator(deps) {
             ? latestAttachmentSelection.sources : undefined)
         : undefined;
     return {
-      outcome, certainty, output, contextCursor, recordLate, reportedFindings, decisionTextError, controllerDeclaration,
+      outcome, certainty, output, contextCursor, recordLate, reportedFindings, workerFindingScope, decisionTextError, controllerDeclaration,
       reasoningFailure,featureFailure,contentFailure,publicationAttempted,attachmentSources,
       recoveryResource: outcome.diagnostics[0]?.code === 'CONTROLLER_RESTORE_UNCONFIRMED' ? recoveryResource : undefined,
       controllerUntransferredFrom,
@@ -3068,9 +3099,8 @@ export function createOrchestrator(deps) {
       await serialize(async () => {
         const current = await inspect(state.operationId);
         const receipt=ordinaryReceipt(current,response);
-        return response.recordLate(await transition(current, {
-          ...receipt, findings: receiveWorkerFindings(current, receipt, response.reportedFindings),
-        }));
+        return response.recordLate(await transition(current,receipt,
+          {workerReport:{reported:response.reportedFindings,scope:response.workerFindingScope}}));
       });
       return true;
     } finally {
@@ -3095,20 +3125,22 @@ export function createOrchestrator(deps) {
   /**
    * @param {Operation} state
    * @param {OutcomeEvidence & {dispatchCertainty: import('../core/operation.js').DispatchCertainty}} receipt
-   * @param {unknown} reported
+   * @param {unknown} reported @param {WorkerFindingScope|undefined} workerScope
    */
-  function receiveWorkerFindings(state, receipt, reported) {
+  function receiveWorkerFindings(state, receipt, reported,workerScope) {
     if (reported === undefined) return undefined;
     const attemptId = receipt.outcome.attemptId;
     const author = state.attempts.find(item => item.attemptId === attemptId)?.route?.profileId;
     const parsed = decode(findings, reported);
-    if (parsed.kind === 'accepted' && author && receipt.dispatchCertainty !== 'not_sent') {
+    if (parsed.kind === 'accepted' && author && workerScope?.attemptId===attemptId && receipt.dispatchCertainty !== 'not_sent') {
       const refs = evidenceRefs(state.request.requestId, state.events);
       recordObservationRefs(refs, receipt);
-      const known=attemptObservations(state.events,attemptId);
-      const scope = scopedEvidenceAliases([...known, ...(receipt.observations ?? [])], receipt.outcome.outputRefs, refs);
+      const bodies=receipt.observations??[];
+      // Historical observations can disambiguate a spelling, not grant it.
+      const scope = scopedEvidenceAliases([...attemptObservations(state.events,attemptId),...bodies], receipt.outcome.outputRefs, refs);
       const bound = bindFindingEvidence(parsed.value, scope.resolve);
-      if (!scope.ambiguous && !admitFindings(refs, bound, '$.findings', author)) return bound;
+      if (!scope.ambiguous && workerFindingRelationsAllowed(workerScope,bound,bodies,true) &&
+          !admitFindings(refs, bound, '$.findings', author)) return bound;
     }
     trace(state, 'worker.findings_invalid_proposal', 'INVALID_PROPOSAL', attemptId);
   }

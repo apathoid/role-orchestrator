@@ -158,7 +158,7 @@ async function scenario(cwd) {
           await reachedClose.promise; beforeLate=await store.load(id);
           await beforeRelease?.({api,id,state:beforeLate,authority}); closeGate.resolve();
           const until=performance.now()+4000;
-          while(!(await api.inspect(id)).events.some(e=>setupGrace ? e.late&&e.observations?.some(b=>b.ref.startsWith('host:cleanup-detached:')) : e.controllerCompletedReplacementFrom)){
+          while(closeAt!=='shutdown' && !(await api.inspect(id)).events.some(e=>setupGrace ? e.late&&e.observations?.some(b=>b.ref.startsWith('host:cleanup-detached:')) : e.controllerCompletedReplacementFrom)){
             assert.ok(performance.now()<until,'late close receipt was not acknowledged'); await delay(5);
           }
         }
@@ -1426,4 +1426,105 @@ for(const method of ['resume','load'])test('R21 setter cancellation after cleanu
   const next=await run(method,{text:'R21 next after grace'});
   const prompt=completed(next,'S3','new');
   assert.equal(prompt.text.split(ended.input.text).length-1,1);
+}));
+
+// A shutdown, deadline, attachment close, or addressed Stop can precede
+// final invoke() return while the adapter already has a correlated reply.
+for(const method of ['resume','load']) for(const [failure,history] of [
+  ['r22-initialize-cancelled',0],['r22-initialize-cancelled',1],['r22-initialize-cancelled',2],
+  ['r22-new-no-handler',0],['missing-r22-new-no-handler',2],
+])for(const ending of ['ordinary','deadline','shutdown','attachment','stop']){
+  test('R22 independent setup receipt: '+[method,failure,history,ending].join('/'),linux,()=>withOwnedRun('r22-boundary',async cwd=>{
+    const {run}=await scenario(cwd);
+    if(history)completed(await run(method),'S1','new');
+    if(history===2)await run(method,{failure:'restore-busy'});
+    const trial=await run(method,{failure,text:'ORIGINAL R22 '+ending,
+      ...(ending!=='ordinary'&&{gateReply:true,captureNative:true,closeAt:ending,stopAt:'adapter-reply'})});
+    const init=failure==='r22-initialize-cancelled';
+    const replacement=failure.startsWith('missing-');
+    const rpc=trial.rows.filter(row=>row.method==='rpc');
+    assert.deepEqual(rpc.map(row=>[row.name,row.target]),[['initialize',undefined],
+      ...(replacement?[[`session/${method}`,'S1']]:[]),...(init?[]:[['session/new',undefined]])]);
+    assert.equal(new Set(rpc.map(row=>row.id)).size,rpc.length);
+    assert.ok(trial.rows.every(row=>!['prompt','allocated','close'].includes(row.method)));
+    const [receipt]=trial.receipts;
+    assert.equal(receipt.dispatchCertainty,'not_sent');
+    assert.equal(receipt.outcome.effect,'none');
+    const local=ending==='ordinary'?[]:[ending==='deadline'?'DEADLINE_EXCEEDED':'CANCELLED'];
+    assert.deepEqual(receipt.outcome.diagnostics.map(d=>d.code),[...local,init?'CANCELLED':'PROVIDER_START_FAILED']);
+    assert.equal(receipt.controllerBinding,undefined);
+    assert.equal(receipt.controllerSetupReleased,undefined);
+    assert.equal(receipt.controllerPriorRetired,replacement?true:undefined);
+    if(!init)assert.deepEqual(receipt.observations.find(b=>b.providerRef==='acp-setup-phase').value,
+      {phase:'new_rejected',rpcCode:-32601,method:'session/new',assertion:'method_not_run'});
+    const after=await run(method,{text:'DISTINCT NEXT R22 '+ending});
+    assert.notEqual(after.input.requestId,trial.input.requestId);
+    const retained=init && history===2;
+    const prompt=completed(after,retained||!history?'S1':'S2',retained?method:'new');
+    assert.equal(prompt.text.split(trial.input.text).length-1,Number(ending!=='stop'));
+  }));
+}
+
+for(const method of ['resume','load'])for(const [failure,ending] of [
+  ['r22-initialize-cancelled','deadline'],['r22-initialize-cancelled','stop'],['r22-initialize-cancelled','shutdown'],['r22-new-no-handler','deadline'],
+]){
+  test('R22 cleanup grace settles independent setup: '+[method,failure,ending].join('/'),linux,()=>withOwnedRun('r22-grace',async cwd=>{
+    const {run}=await scenario(cwd);
+    const trial=await run(method,{failure,gateReply:true,captureNative:true,afterGrace:true,setupGrace:'after',
+      closeAt:ending,stopAt:'adapter-reply',text:'R22 original after grace',realTimers:method==='load'&&ending==='deadline'});
+    const settled=trial.receipts.filter(event=>event.controllerSetupSettled);
+    assert.equal(trial.receipts[0].dispatchCertainty,'unknown');
+    if(ending==='shutdown'){
+      // api.close() already returned after its cleanup grace. A callback
+      // from its detached owner must never mutate the closed Store.
+      assert.equal(settled.length,0);
+    }else{
+      assert.equal(settled.length,1);
+      assert.equal(settled[0].dispatchCertainty,'not_sent');
+      assert.equal(settled[0].controllerSetupDeliveryOnly,true);
+    }
+    const after=await run(method,{text:'R22 next after grace'});
+    assert.equal(completed(after,'S1','new').text.split(trial.input.text).length-1,Number(ending==='deadline'));
+  }));
+}
+
+for(const method of ['resume','load'])test('R22 setup relation must have a possible predecessor: '+method,linux,()=>withOwnedRun('r22-relation',async cwd=>{
+  const {run}=await scenario(cwd);
+  const initial=await run(method,{failure:'setter-cancelled',closeAt:'deadline',gateReply:true,captureNative:true,stopAt:'adapter-reply'});
+  const copy=structuredClone(initial.persisted);
+  const disposition=copy.events.flatMap(e=>e.observations??[]).find(b=>b.providerRef==='acp-setup-disposition');
+  assert.equal(disposition.value.targetRelation,'initial');
+  // Validate a contradictory synthetic value in memory, never edit a Store.
+  disposition.value.targetRelation='distinct';
+  assert.equal(decodeSnapshot(JSON.stringify(copy),legacyAcpControllerEvidence).kind,'corrupt');
+  assert.equal(decodeSnapshot(JSON.stringify(initial.persisted),legacyAcpControllerEvidence).kind,'accepted');
+}));
+
+for(const failure of ['new-wrong-method','new-internal','new-eof'])for(const ending of ['ordinary','deadline']){
+  test('R22 uncertain new stays fenced without losing not_sent: '+failure+'/'+ending,linux,()=>withOwnedRun('r22-ambiguous',async cwd=>{
+    const {run}=await scenario(cwd);
+    const trial=await run('resume',{failure,text:'R22 ambiguous original',
+      ...(ending==='deadline'&&{gateReply:true,captureNative:true,closeAt:ending,stopAt:'adapter-reply'})});
+    assert.deepEqual(trial.rows.map(r=>[r.method,r.sessionId]),
+      [['initialize',undefined],['new',undefined],['allocated','S1']]);
+    assert.equal(trial.receipts[0].dispatchCertainty,'not_sent');
+    assert.equal(trial.receipts[0].controllerRecoveryBinding,false);
+    const blocked=await run('resume',{text:'R22 blocked follow-up'});
+    assert.deepEqual(blocked.rows,[]);
+    assert.equal(blocked.state.waiting?.reason.resource,'controller_recovery_target_unavailable');
+    const independent=await run('resume',{independent:true,text:'R22 independent line'});
+    assert.ok(!completed(independent,'S2','new').text.includes(trial.input.text));
+  }));
+}
+
+for(const failure of ['r22-new-no-handler','missing-r22-new-no-handler'])test('R22 current protocol assertion without optional diagnostic: '+failure,linux,()=>withOwnedRun('r22-optional',async cwd=>{
+  const {run}=await scenario(cwd);
+  const prior=failure.startsWith('missing-');
+  if(prior)completed(await run('resume'),'S1','new');
+  const trial=await run('resume',{failure,omitOptionalDiagnostic:true,gateReply:true,captureNative:true,closeAt:'deadline',stopAt:'adapter-reply'});
+  assert.equal(trial.receipts[0].dispatchCertainty,'not_sent');
+  assert.equal(trial.receipts[0].controllerPriorRetired,prior?true:undefined);
+  assert.ok(!trial.receipts[0].observations.some(b=>b.providerRef==='acp-error'));
+  const after=await run('resume',{text:'R22 next with limited diagnostics'});
+  assert.equal(completed(after,prior?'S2':'S1','new').text.split(trial.input.text).length-1,1);
 }));

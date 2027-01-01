@@ -1,5 +1,12 @@
 # Current engineering status
 
+## C36-R22 engineering verification
+
+- Review baseline `e68429ee02b70b4862c4be203027e6d60434912b` matched the working branch at pickup. The [R22 criteria](../../tests/ACCEPTANCE_MATRIX.md#c36-r22-verification) record F22-01–04, the F22-05 protocol trust boundary and D22-01 current witness consistency. No migration, automatic replay or cross-Operation reuse.
+- Preserve exact pre-prompt non-delivery independently of diagnostic terminal category and prior native target disposition; a valid correlated method-unavailable assertion has the same protocol meaning for first acquisition and replacement. No claim about a nonconforming provider's physical resource state, and no inferred late receipt after an owned writer closes. An addressed early Stop preserving an untouched reusable binding uses its existing positive receipt. The inherited C32 late-delivery fixture explicitly selects its source under the later C36.4 contract. Current tagged resource relations require consistent predecessor evidence.
+- Preserve the originating Worker relation scope across explicit publication and ordinary/late receipt admission and local commit retry; historical journal-wide identity does not grant access. A bounded actionable Catalog representation accounts for the complete final omission envelope rather than an intermediate prefix.
+- External delivery reports focused RED/GREEN and unchanged archived review matrix against the exact integrated candidate, local/hosted results and any inconclusive cells separately. N36-01–21, real-provider matched study, actual peak-resource/physical remote ownership and untested histories remain UNVERIFIED.
+
 ## C36-R21 engineering verification
 
 - Baseline `8ed7c85be6610eebc75cf8eb0d749a6fbc3f72e3`. The R21 formalization contract governs independent delivery, user obligation, native target disposition and reuse. [R21 acceptance](../../tests/ACCEPTANCE_MATRIX.md#c36-r21-verification) records the new executable families separately from original criteria.

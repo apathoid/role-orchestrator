@@ -431,15 +431,52 @@ function compactDirectory({entries:indexed, byKind}, maxBytes) {
     if (byteLength(wire(candidate)) > maxBytes) continue;
     packed = candidate;
   }
-  // A role's full grant list can exceed the budget even when a usable pair fits.
-  if (!packed.roles.length) {
-    choosePair: for (const row of roles) {
-      for (const profileId of row.profiles) {
-        const candidate = {...packed, roles:[{id:row.id, profiles:[profileId]}],
-          omitted:{...packed.omitted, roles:packed.omitted.roles - 1, pairs:row.profiles.length - 1}};
-        if (byteLength(wire(candidate)) > maxBytes) continue;
-        packed = candidate;
-        break choosePair;
+  const identifiers = /** @type {const} */ ([['profiles', profiles], ['skills', skills], ['tools', tools]]);
+  if (roles.length && !packed.roles.length) {
+    // Pair reachability depends on the final wire, not on a role-only prefix.
+    // For each identifier category a smallest envelope uses either ALL or NONE:
+    // removing an ID from a proper subset saves at least its quoted bytes and
+    // grows the existing omission count by at most one digit. Finishing the
+    // category, however, removes the entire counter. With any omissions the
+    // per-field price includes its separating comma (the envelope overhead is
+    // constant); the only zero-omission candidate is the full directory above.
+    const counts = {...packed.omitted, roles:roles.length - 1};
+    const seed = {...packed, omitted:counts};
+    let completedCategory = false;
+    for (const [key, ids] of identifiers) {
+      if (!ids.length) continue;
+      const fieldBytes = byteLength({[key]:ids.length}) - 1; // property + comma
+      let payload = ids.length - 1; // array commas, brackets already present
+      for (const id of ids) {
+        payload += byteLength(id);
+        if (payload > fieldBytes) break;
+      }
+      if (payload <= fieldBytes) {
+        seed[key] = ids;
+        counts[key] = 0;
+        completedCategory = true;
+      }
+    }
+    const baseBytes = byteLength(wire(seed)); // empty roles array, one role reserved
+    // One row suffices: removing another row saves more than even introducing
+    // omitted.roles=1 and its envelope. Recheck full rows before partial ones,
+    // preserving canonical preference. Never enumerate subsets of entries.
+    const complete = completedCategory && roles.find(row => baseBytes + byteLength(row) <= maxBytes);
+    if (complete) packed = {...seed,roles:[complete]};
+    else {
+      // For a partial row, removing any grant except the last saves more
+      // bytes than a digit change in omitted.pairs. Thus testing individual
+      // grants suffices, and we keep the first one that actually fits.
+      for (const row of roles) {
+        if (row.profiles.length < 2) continue; // already tested as a full row
+        const omitted = {...counts, pairs:row.profiles.length - 1};
+        const rowBase = baseBytes + byteLength({id:row.id,profiles:[]}) +
+          omissionBytes(omitted) - omissionBytes(counts);
+        const id = row.profiles.find(id => rowBase + byteLength(id) <= maxBytes);
+        if (id !== undefined) {
+          packed = {...seed,roles:[{id:row.id,profiles:[id]}],omitted};
+          break;
+        }
       }
     }
   }
@@ -448,10 +485,9 @@ function compactDirectory({entries:indexed, byKind}, maxBytes) {
   // the JSON array/count fields that change, rather than reserializing the
   // entire already packed directory for every remaining identifier.
   let packedBytes = byteLength(wire(packed));
-  for (const [key, ids] of /** @type {const} */ ([
-    ['profiles', profiles], ['skills', skills], ['tools', tools],
-  ])) {
+  for (const [key, ids] of identifiers) {
     const target = packed[key];
+    if (!packed.omitted[key]) continue; // a complete category may already be in the pair seed
     for (const identifier of ids) {
       const remaining = packed.omitted[key];
       const delta = byteLength(identifier) + (target.length ? 1 : 0) +

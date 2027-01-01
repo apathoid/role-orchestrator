@@ -24,12 +24,14 @@ function confirmsLocalProcessFinality(event, pointer, body) {
  * inherited attachment. The diagnostic message is never interpreted.
  * @type {LegacyControllerEvidenceReader}
  */
-export function legacyAcpControllerEvidence(event, pointer, body, projection) {
+export function legacyAcpControllerEvidence(event, pointer, body, projection, hasPredecessor) {
   if(projection==='current_disposition'){
     const claims=event.observations?.filter(row=>row.providerRef==='acp-setup-disposition'&&
       row.value&&typeof row.value==='object'&&('phase' in row.value||'targetRelation' in row.value))??[];
     if(!claims.length)return;
     const [claimed]=claims;
+    if (hasPredecessor===false && claimed.value && typeof claimed.value==='object' &&
+        'targetRelation' in claimed.value && claimed.value.targetRelation!=='initial') return 'disputed_setup';
     const point=event.outcome.outputRefs.find(row=>row.ref===claimed.ref);
     return claims.length===1&&point&&legacyAcpControllerEvidence(event,point,claimed)==='setup_disposition'?'setup_disposition':'disputed_setup';
   }
@@ -66,6 +68,7 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
           (Object.keys(data).length===1 && data.phase==='before_acquisition' ||
            Object.keys(data).length===2 && data.phase==='new_rejected' && 'rpcCode' in data && data.rpcCode===-32000) &&
           !event.observations?.some(item=>item.providerRef?.startsWith('acp-controller-continuity-'))) return 'delivery_refusal';
+      if(methodRefusalWitness(data)==='current' && value.code!==-32601)return;
       if (event.controllerSetupReleased || event.controllerPriorRetired || event.controllerSetupDeliveryOnly) return 'diagnostic_setup';
     }
     if (alias && body.ref === providerEvidenceRef(event.operationId,event.outcome.attemptId,alias) &&
@@ -75,9 +78,9 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
         !body.provenance.exit && !body.provenance.processFinality && !body.summary && !body.native && !body.artifact &&
         !body.reportedContext && !body.captureState && body.completeness === 'complete' &&
         value && typeof value === 'object' && !Array.isArray(value)) {
+      if (alias==='acp-setup-phase' && methodRefusalWitness(value)==='current' && event.controllerSetupDeliveryOnly) return 'delivery_refusal';
       if (alias==='acp-initial-setup' && native && Object.keys(value).length===3 &&
           'phase' in value && value.phase==='before_session_request' && 'code' in value && value.code===native.code &&
-          ['CAPABILITY_UNAVAILABLE','PROTOCOL_ERROR','PROVIDER_START_FAILED','PERMISSION_DENIED'].includes(native.code) &&
           'diagnosticRef' in value && (value.diagnosticRef===null ? native.ref===pointer.ref :
             value.diagnosticRef===native.ref && native.ref!==pointer.ref)) return 'initial_refusal';
       if(event.controllerSetupReleased && native?.code==='PROTOCOL_ERROR' && native.ref===pointer.ref &&
@@ -164,7 +167,7 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
           if(value.phase==='new_refused'&&!value.acquiredReleased&&retired&&phase&&typeof phase==='object'&&
               'phase' in phase&&phase.phase==='new_rejected'&&'rpcCode' in phase&&
               (phase.rpcCode===-32000&&Object.keys(phase).length===2 ||
-               phase.rpcCode===-32601&&Object.keys(phase).length===3&&'method' in phase&&phase.method==='session/new'))return 'setup_disposition';
+               methodRefusalWitness(phase)!==undefined))return 'setup_disposition';
           return;
         }
         // The current close witness supplements, never overrules, native
@@ -298,8 +301,9 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
   const replacementScope = phaseValue && 'phase' in phaseValue && phaseValue.phase === 'before_acquisition' &&
     'scope' in phaseValue && Object.keys(phaseValue).length === 2 ? phaseValue.scope : undefined;
   const replacementPhase = replacementScope === 'replacement' || replacementScope === 'replacement_same_process';
+  const methodRefusal = methodRefusalWitness(phaseValue);
   const rejection = phaseValue && 'phase' in phaseValue && 'rpcCode' in phaseValue &&
-    (Object.keys(phaseValue).length === 2 || Object.keys(phaseValue).length===3&&phaseValue.rpcCode===-32601&&'method' in phaseValue&&phaseValue.method==='session/new') && phaseValue.phase === 'new_rejected' ? phaseValue.rpcCode : undefined;
+    (Object.keys(phaseValue).length === 2 && phaseValue.rpcCode!==-32601 || methodRefusal!==undefined) && phaseValue.phase === 'new_rejected' ? phaseValue.rpcCode : undefined;
   if (claims(phaseAlias) && !earlyPhase && !replacementPhase && rejection !== -32000 && rejection !== -32603 && rejection !== -32800 && rejection!==-32601)
     return 'disputed_setup';
   if (replacementPhase && (!retired || conflictingContinuity || !event.controllerPriorRetired || !event.controllerRestoreResolvedFrom))
@@ -405,7 +409,16 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
     }
   }
 
-  if(rejection===-32601&&!conflictingContinuity&&retired)return 'retired';
+  // The current writer distinguishes the configured peer's assertion from
+  // a generic rejected RPC. What happened to the predecessor is independent.
+  // Never reinterpret historical first-new records by adding this assertion.
+  if(methodRefusal==='current'){
+    if(conflictingContinuity || error && (!correlated(error,'provider_reported') ||
+        !value || typeof value!=='object' || !('code' in value) || value.code!==-32601) ||
+        log && !validStderr || reports.some(body=>body!==error && body!==log))return 'disputed_setup';
+    return retired?'retired':undefined;
+  }
+  if(methodRefusal==='historical'&&!conflictingContinuity&&retired)return 'retired';
 
   // A correlated internal/cancellation reply to new does not prove that the
   // requested resource was never created, even if an optional body is lost.
@@ -471,3 +484,18 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection) {
 
 // Keep the historical entry point used by standalone snapshot diagnostics.
 export {legacyAcpControllerEvidence as legacyAcpControllerRetirement};
+
+/**
+ * The current writer records the same protocol assertion for first and
+ * replacement acquisition. Older writers only used it to classify a new
+ * request following a separately witnessed retirement. Preserve that
+ * historical interpretation without assigning an address or release to B.
+ * @param {unknown} data @returns {'current'|'historical'|undefined}
+ */
+function methodRefusalWitness(data) {
+  if (!data || typeof data!=='object' || Array.isArray(data) || !('phase' in data) || data.phase!=='new_rejected' ||
+      !('rpcCode' in data) || data.rpcCode!==-32601 || !('method' in data) || data.method!=='session/new')return;
+  const fields=Object.keys(data).length;
+  if(fields===4 && 'assertion' in data && data.assertion==='method_not_run')return 'current';
+  if(fields===3)return 'historical';
+}

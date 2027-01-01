@@ -394,7 +394,7 @@ function compatibleControllerRoute(saved, route, crossProfile = false) {
  * it must not participate in live admission or retrospective ownership.
  * Neither an allocated journal event ID nor a persistence timestamp is proof
  * of an observed diagnostic. Its payload can be checked before commit.
- * @typedef {(event:Omit<ControllerReceipt,'eventId'|'receivedAt'>, pointer?:Outcome['outputRefs'][number], body?:Observation, projection?:'recorded_retirement'|'current_disposition')=>
+ * @typedef {(event:Omit<ControllerReceipt,'eventId'|'receivedAt'>, pointer?:Outcome['outputRefs'][number], body?:Observation, projection?:'recorded_retirement'|'current_disposition', hasPredecessor?:boolean)=>
  *   'retired'|'unconfirmed_restore'|'ambiguous_setup'|'ambiguous_replacement'|'disputed_setup'|'process_finality'|'diagnostic_stderr'|'diagnostic_setup'|'delivery_refusal'|'setup_disposition'|'initial_refusal'|'diagnostic_binding_limit'|undefined} LegacyControllerEvidenceReader
  */
 
@@ -543,8 +543,7 @@ export function validSetupDelivery(attempt,event,generation,cancelled,readEviden
       event.controllerSetupReleased || !isPrePromptFailure(event) ||
       !(cancelled && outcome.terminal === 'cancelled' && local?.code === 'CANCELLED' ||
         event.controllerStop && outcome.terminal === 'failed' && local?.code === 'DEADLINE_EXCEEDED') ||
-      outcome.diagnostics.length !== 2 || !native.ref ||
-      !['PERMISSION_DENIED','CONTROLLER_RESTORE_UNCONFIRMED','CAPABILITY_UNAVAILABLE','PROTOCOL_ERROR','PROVIDER_START_FAILED'].includes(native.code)) return false;
+      outcome.diagnostics.length !== 2 || !native.ref) return false;
   return witnessedSetupDelivery(event, readEvidence);
 }
 
@@ -939,6 +938,8 @@ export function controllerOwnership(legacyEvidence) {
       return Boolean(candidate(route, true)?.retrospectiveRestriction);
     },
     /** @param {string} attemptId */
+    hasEligiblePredecessor(attemptId) { return dispatches.get(attemptId)?.inheritedEligible===true; },
+    /** @param {string} attemptId */
     retrospectiveSetupFence(attemptId) {
       const entry = dispatches.get(attemptId);
       return Boolean(entry && entry === latest && !entry.blocked && !entry.inheritedBlocked &&
@@ -985,7 +986,8 @@ export function controllerOwnership(legacyEvidence) {
         return false;
       const attested={...event,observations};
       if(delivery)return witnessedSetupDelivery(attested,legacyEvidence);
-      if(released || resolved)return witnessedSetupDisposition(attested,legacyEvidence);
+      if(released || resolved)return legacyEvidence?.(attested,undefined,undefined,'current_disposition',entry.inheritedEligible)!=='disputed_setup' &&
+        witnessedSetupDisposition(attested,legacyEvidence);
       // A scoped, incomplete acquisition may only preserve a restrictive
       // recovery target, never create a reusable binding.
       return unresolved && confirmsControllerRestoreRefusal(attested) && witnessedSetupDisposition(attested,legacyEvidence,true);
@@ -1111,7 +1113,7 @@ export function validControllerRestoreEvidence(attempt, event, generation, owner
   if (retired !== undefined && (retired !== true || resolved === undefined)) return false;
   if (source === undefined && recovery === undefined && released === undefined) return true;
   const setupEvidence = recovery !== undefined || released !== undefined;
-  const currentDisposition=readEvidence?.(event,undefined,undefined,'current_disposition');
+  const currentDisposition=readEvidence?.(event,undefined,undefined,'current_disposition',ownership.hasEligiblePredecessor(attempt.attemptId));
   if(currentDisposition==='disputed_setup'||currentDisposition==='setup_disposition'&&!witnessedSetupDisposition(event,readEvidence))return false;
 
   if ((released || resolved) && recovery===undefined && !unresolved && event.outcome.diagnostics.length===2 &&

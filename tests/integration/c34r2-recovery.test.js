@@ -90,7 +90,9 @@ test('C34R2 conflicting actual provider status lookup cannot authorize replay; i
     capabilities:{'attempt.status':{support:'supported',source:'negotiated'}},
     async lookupStatus({attemptId}){
       assert.equal(attemptId,original);lookups++;
-      return {outcome:outcome(attemptId,{effect:'none'}),dispatchCertainty:'sent'};
+      // Status lookup admits only certainty and Outcome, not new knowledge.
+      return {outcome:outcome(attemptId,{effect:'none'}),dispatchCertainty:'sent',
+        findings:[{findingId:'status-only',subject:'fixture',claim:'fixture',author:'primary',supports:[],uncertainties:[]}]};
     },
     respond(inv){
       if(inv.kind==='delegate'){
@@ -116,6 +118,8 @@ test('C34R2 conflicting actual provider status lookup cannot authorize replay; i
     assert.equal(prior.outcome.effect,'confirmed');
     const status=saved.events.find(e=>e.kind==='attempt.outcome'&&e.statusLookup);
     assert.equal(status.outcome.effect,'none');
+    assert.equal(status.findings,undefined);
+    assert.ok(!JSON.stringify(status).includes('status-only'));
     assert.equal(saved.attempts.find(a=>a.actionId==='retry').outcome.diagnostics[0].code,'RETRY_NOT_AUTHORIZED');
     assert.ok(fx.events.some(e=>e.eventName==='attempt.outcome_discrepancy'&&e.attemptId===original));
     assert.equal(decodeSnapshot(encodeSnapshot(saved)).kind,'accepted');

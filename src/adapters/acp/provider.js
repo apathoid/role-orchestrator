@@ -175,13 +175,20 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
     const previousBinding = !replacement && invocation.kind === 'controller' ? invocation.controllerBinding : undefined;
     const previousSession = readBinding(previousBinding, cwd);
     const restoreRequired = Boolean(previousBinding && invocation.controllerRestoreRequired);
+    let untouchedBindingPreserved = false;
     /** A local refusal before *any* native session request supports delivery
      * only. It cannot confer ownership, even if a process previously existed.
      * @param {ProviderResult} result */
     function initialRefusalReceipt(result) {
       const diagnostic=result.outcome.diagnostics[0];
-      if (invocation.kind!=='controller' || replacement || result.dispatchCertainty!=='not_sent' ||
-          result.outcome.terminal!=='failed' || !diagnostic || !['CAPABILITY_UNAVAILABLE','PROTOCOL_ERROR','PROVIDER_START_FAILED','PERMISSION_DENIED'].includes(diagnostic.code)) return result;
+      // An addressed Stop of an untouched, already reusable attachment
+      // has its own confirmed binding path; delivery-only evidence cannot
+      // coexist with that positive receipt. The cancelled user request has
+      // been withdrawn. Do not apply this exception to a native cancellation
+      // reply preceding a later local Stop or to a recovery-only attachment.
+      if (untouchedBindingPreserved || invocation.kind!=='controller' || replacement || result.dispatchCertainty!=='not_sent' ||
+          !['failed','cancelled'].includes(result.outcome.terminal) || !diagnostic || result.outcome.diagnostics.length!==1 ||
+          result.controllerRestoreUnresolved || result.controllerRestoreResolved || result.controllerRecoveryBinding!==undefined || result.controllerSetupReleased) return result;
       const ref=observe({ref:'acp-initial-setup',sourceId:invocation.attemptId,kind:'host_transport',completeness:'complete',
         value:{phase:'before_session_request',code:diagnostic.code,diagnosticRef:diagnostic.ref ?? null}});
       if (ref!==undefined) {
@@ -210,6 +217,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       if (previousSession && previousBinding && !sessionRequestStarted && !restoreRequired &&
           invocation.userStopped?.() && dispatchRefusal() === 'CANCELLED') {
         saveBinding(previousBinding);
+        untouchedBindingPreserved = true;
       }
     }
     const dispatchRefusal = () => invocation.dispatchRefusal?.() ??
@@ -1476,7 +1484,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // setter, and stderr can become the primary diagnostic in either case.
       if (invocation.kind === 'controller' && newRejection !== undefined) {
         publish({ref:'acp-setup-phase',sourceId:invocation.attemptId,kind:'host_transport',
-          completeness:'complete',value:{phase:'new_rejected',rpcCode:newRejection,...(newRejection===-32601&&{method:'session/new'})}});
+          completeness:'complete',value:{phase:'new_rejected',rpcCode:newRejection,...(newRejection===-32601&&{method:'session/new',assertion:'method_not_run'})}});
       } else if (!sessionRequestStarted) reportBeforeAcquisition();
       // The SDK rejects pending RPCs with the actual connection close reason.
       // A provider RequestError containing similar text is not this failure.
@@ -1638,7 +1646,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             phase:result.controllerSetupReleased?'acquired_released':'new_refused',
             targetRelation:acquiredSession && acquiredSession===previousSession?'same':previousBinding||replacement?'distinct':'initial',
             code:result.outcome.diagnostics[0].code,diagnosticRef:result.outcome.diagnostics[0].ref,processRef}});
-      } else if (result.outcome.diagnostics[0].code==='PERMISSION_DENIED' && !previousBinding && !replacement && !acquiredSession && (!sessionRequestStarted || newRejection === -32000)) {
+      } else if (!acquiredSession && (newRejection===-32601 ||
+          !previousBinding && !replacement && result.outcome.diagnostics[0].code==='PERMISSION_DENIED' && (!sessionRequestStarted || newRejection===-32000))) {
         result.controllerSetupDeliveryOnly = true;
       }
     }
