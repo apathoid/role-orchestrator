@@ -453,9 +453,19 @@ function repeatsControllerSetup(initial, event, readEvidence) {
       // A current ACP recovery marker can follow the existing exact
       // process-finality witness. It confirms only the already admitted
       // restrictive binding (or unknown target), not an additional release.
-      if(initial.controllerRecoveryBinding===undefined ||
-         readEvidence?.({...event,controllerRecoveryBinding:initial.controllerRecoveryBinding,
-           controllerPriorRetired:initial.controllerPriorRetired},pointer,body)!=='recovery_disposition' ||
+      const disposition = readEvidence
+        ? readEvidence({...event,controllerRecoveryBinding:initial.controllerRecoveryBinding,
+          controllerPriorRetired:initial.controllerPriorRetired},pointer,body)==='recovery_disposition'
+        // Provider-neutral structural replay can preserve, but never
+        // establish, the previously admitted restriction. With a reader,
+        // its canonical provider evidence validation remains mandatory.
+        : body.source==='host_observed' && body.provenance.kind==='host_transport' &&
+          !body.provenance.exit && !body.provenance.processFinality && !body.summary && !body.native &&
+          !body.artifact && !body.reportedContext && !body.captureState && body.completeness==='complete' &&
+          body.providerRef!==undefined && pointer.kind==='output' &&
+          sameRecord(body.value,{phase:'recovery_only',binding:initial.controllerRecoveryBinding,
+            priorRetired:Boolean(initial.controllerPriorRetired)});
+      if(initial.controllerRecoveryBinding===undefined || !disposition ||
          observations.indexOf(body)<=observations.indexOf(processFinality))return false;
       recoverySupplement=true;
       bodies.delete(pointer.ref);

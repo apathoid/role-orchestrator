@@ -489,6 +489,28 @@ for (const method of ['resume', 'load']) {
             corrupt(contradictory);
             assert.equal(read([...receipts.slice(0, lateIndex), contradictory, late])?.blocked, true);
           }
+          // Reader-free replay checks the supplemental value against the
+          // already admitted restriction, never derives a new address from it.
+          for (const corrupt of [
+            body => body.value.binding = false,
+            body => body.value.priorRetired = !body.value.priorRetired,
+            body => body.value.unrelated = true,
+            body => body.provenance.sourceId = 'foreign',
+            body => body.completeness = 'truncated',
+          ]) {
+            const contradictory = structuredClone(late);
+            corrupt(contradictory.observations.find(item => item.providerRef === 'acp-recovery-disposition'));
+            const journal = [...receipts.slice(0, lateIndex), contradictory, late];
+            assert.equal(read(journal)?.blocked, true);
+            assert.equal(controllerContinuation(journal, stopped.attempts, route)?.blocked, true);
+          }
+          // A configured reader remains authoritative; the structural path
+          // is not a fallback for a rejected canonical provider witness.
+          const rejectingReader = (...args) => {
+            const proof = legacyAcpControllerEvidence(...args);
+            return proof === 'recovery_disposition' ? undefined : proof;
+          };
+          assert.equal(controllerContinuation(receipts, stopped.attempts, route, rejectingReader)?.blocked, true);
           const wrongAlias = structuredClone(late);
           wrongAlias.observations.find(item => item.providerRef === 'acp-process').providerRef = 'other';
           assert.equal(controllerContinuation([...receipts.slice(0, lateIndex), wrongAlias],
