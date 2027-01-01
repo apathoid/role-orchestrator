@@ -528,10 +528,27 @@ function validateSnapshot(value,path,legacyEvidence,onOutcome) {
           nonTransferredControllers.add(attemptId);
         }
         const setupEvidence = item.controllerRecoveryBinding !== undefined || item.controllerSetupReleased !== undefined;
+        // Pre-R24 writers could durably record an already witnessed positive
+        // setup receipt followed immediately by its exact body supplement.
+        // Validate that historical pair without rewriting either event or
+        // accepting a live claim with a missing body. No later generation,
+        // changed outcome, or unrelated observation can complete this proof.
+        const supplement=value.events[index+1];
+        const historicalSplit=legacyEvidence && item.controllerSetupReleased===true && !item.late && !item.statusLookup &&
+          item.dispatchCertainty==='not_sent' && !item.observations?.length && item.outcome.diagnostics.length===1 &&
+          ['CANCELLED','DEADLINE_EXCEEDED'].includes(item.outcome.diagnostics[0].code) &&
+          supplement?.kind==='attempt.outcome' && supplement.late===true && !supplement.statusLookup &&
+          !supplement.controllerSetupReleased && !supplement.controllerSetupSettled && !supplement.controllerRestoreResolvedFrom &&
+          !supplement.controllerRestoreUnresolvedFrom && !supplement.controllerPriorRetired && !supplement.controllerBinding &&
+          supplement.controllerRecoveryBinding===undefined && !supplement.controllerSetupDeliveryOnly && !supplement.controllerUntransferredFrom &&
+          !supplement.controllerCompletedReplacementFrom && !supplement.resultRef && !supplement.findings?.length &&
+          !supplement.registeredObservationRefs?.length && supplement.dispatchCertainty===item.dispatchCertainty &&
+          sameRecord(supplement.outcome,item.outcome) && supplement.observations?.length &&
+          validControllerRestoreEvidence(prior,{...item,observations:supplement.observations},generation,ownership,cancelled,legacyEvidence,true);
         if ((setupEvidence || item.controllerSetupSettled !== undefined || item.controllerCompletedReplacementFrom !== undefined || item.controllerPriorRetired !== undefined ||
             item.controllerRestoreResolvedFrom !== undefined || item.controllerRestoreUnresolvedFrom !== undefined) &&
             (finished ||
-              (!validControllerRestoreEvidence(prior, item, generation, ownership, cancelled, legacyEvidence,true) &&
+              (!validControllerRestoreEvidence(prior, item, generation, ownership, cancelled, legacyEvidence,true) && !historicalSplit &&
                 !(!item.controllerSetupSettled && !setupEvidence && !item.controllerCompletedReplacementFrom && item.controllerPriorRetired === undefined && historicalOwnership &&
                   validControllerRestoreEvidence(prior, item, generation, historicalOwnership, cancelled, legacyEvidence,true)) &&
                 !(!item.controllerSetupSettled && !item.controllerCompletedReplacementFrom && ownership.retrospectiveSetupFence(attemptId) && recordedRetirementOwnership(index) &&

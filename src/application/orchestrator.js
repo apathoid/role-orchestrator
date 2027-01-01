@@ -2891,8 +2891,12 @@ export function createOrchestrator(deps) {
           }else{
             // The final native reply may instead predate Stop and carry no
             // interrupt-specific process witness. Keep that whole receipt.
-            if(receivedReply.controllerRecoveryBinding!==undefined ||
+            if(receivedReply.controllerSetupReleased || receivedReply.controllerRestoreResolved ||
+               receivedReply.controllerRecoveryBinding!==undefined ||
                receivedReply.controllerRestoreUnresolved && native.diagnostics.at(-1)?.code==='CANCELLED'){
+              // A witnessed positive disposition also needs its entire proof
+              // in the admitting event. Never persist a marker pointer alone
+              // and rely on a later receipt to confer release.
               for(const body of lateObservations.splice(0))live.append(body);
               foldedSetupReply=receivedReply;
             }

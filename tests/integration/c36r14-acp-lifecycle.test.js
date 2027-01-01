@@ -8,6 +8,8 @@ import {withOwnedRun} from '../../scripts/owned-run.mjs';
 import {createAcpProvider} from '../../src/adapters/acp/provider.js';
 import {createOperationStateStore} from '../../src/adapters/state/operation-store.js';
 import {providerEvidenceRef} from '../../src/application/evidence-identity.js';
+import {decodeSnapshot} from '../../src/core/snapshot.js';
+import {legacyAcpControllerEvidence} from '../../src/adapters/acp/legacy-continuity.js';
 import {setup} from '../fixtures/application.js';
 import {request} from '../fixtures/core.js';
 
@@ -69,7 +71,7 @@ async function scenario(cwd) {
           assert.equal(prompt.model, 'second');
           assert.equal(prompt.text.split(token).length - 1, 1);
         }
-        return {state, receipt, rows, attempts};
+        return {state, receipt, rows, attempts, persisted};
       } finally { await reopened.close(); }
     },
   };
@@ -125,6 +127,27 @@ for (const capability of ['fresh', 'close-only']) {
         assert.deepEqual(failed.receipt.controllerRecoveryBinding, close ? undefined : JSON.stringify([cwd, target]),
           JSON.stringify(failed.attempts));
         if (failure === 'stop') {
+          if (close) {
+            // New admission must carry the complete witness atomically; the
+            // authentic older split shape remains readable only with its exact
+            // immediately following body supplement, not a missing or altered one.
+            const marker=failed.receipt.observations.find(b=>b.providerRef==='acp-setup-disposition');
+            assert.ok(marker);
+            assert.ok(failed.receipt.outcome.outputRefs.every(p=>failed.receipt.observations.some(b=>b.ref===p.ref)));
+            const priorWriter=structuredClone(failed.persisted);
+            const index=priorWriter.events.findIndex(e=>e.eventId===failed.receipt.eventId);
+            const primary=priorWriter.events[index];
+            const supplement={kind:'attempt.outcome',eventId:'legacy-split-supplement',operationId:primary.operationId,
+              receivedAt:primary.receivedAt,outcome:primary.outcome,dispatchCertainty:primary.dispatchCertainty,
+              observations:primary.observations,late:true};
+            primary.observations=[];priorWriter.events.splice(index+1,0,supplement);priorWriter.revision++;
+            assert.equal(decodeSnapshot(JSON.stringify(priorWriter),legacyAcpControllerEvidence).kind,'accepted');
+            const corrupt=structuredClone(priorWriter);
+            corrupt.events[index+1].observations.find(b=>b.providerRef==='acp-setup-disposition').value.acquiredReleased=false;
+            assert.equal(decodeSnapshot(JSON.stringify(corrupt),legacyAcpControllerEvidence).kind,'corrupt');
+            const missing=structuredClone(priorWriter);missing.events.splice(index+1,1);missing.revision--;
+            assert.equal(decodeSnapshot(JSON.stringify(missing),legacyAcpControllerEvidence).kind,'corrupt');
+          }
           assert.equal(failed.state.status, 'cancelled');
           assert.ok(failed.attempts.every(event => !event.observations?.some(item => item.providerRef === 'acp-error')));
         }
