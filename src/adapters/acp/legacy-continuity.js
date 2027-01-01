@@ -25,6 +25,19 @@ function confirmsLocalProcessFinality(event, pointer, body) {
  * @type {LegacyControllerEvidenceReader}
  */
 export function legacyAcpControllerEvidence(event, pointer, body, projection, hasPredecessor) {
+  if(projection==='pending_restriction'){
+    // A current correlated restriction with an unsettled final receipt may
+    // fence the line, never supply a usable address or release a predecessor.
+    const marker=event.observations?.find(row=>row.providerRef!==undefined &&
+      row.ref===providerEvidenceRef(event.operationId,event.outcome.attemptId,row.providerRef) &&
+      row.source==='host_observed' && row.provenance?.kind==='host_transport' &&
+      row.provenance.sourceId===event.outcome.attemptId && !row.provenance.exit && row.completeness==='complete' &&
+      !row.summary && !row.captureState && !row.reportedContext && !row.native && !row.artifact &&
+      row.value && typeof row.value==='object' &&
+      (row.providerRef==='acp-recovery-disposition'&&'phase' in row.value&&row.value.phase==='recovery_only' ||
+       restoreCancellationWitness(row.providerRef,row.value)==='current'));
+    return marker?'ambiguous_setup':undefined;
+  }
   if(projection==='current_disposition'){
     const claims=event.observations?.filter(row=>row.providerRef==='acp-setup-disposition'&&
       row.value&&typeof row.value==='object'&&('phase' in row.value||'targetRelation' in row.value))??[];
@@ -67,10 +80,22 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection, ha
           !phase.provenance.exit && data && typeof data==='object' && !Array.isArray(data) && 'phase' in data &&
           (Object.keys(data).length===1 && data.phase==='before_acquisition' ||
            Object.keys(data).length===2 && data.phase==='new_rejected' && 'rpcCode' in data && data.rpcCode===-32000) &&
-          !event.observations?.some(item=>item.providerRef?.startsWith('acp-controller-continuity-'))) return 'delivery_refusal';
+          !event.observations?.some(item=>item.providerRef?.startsWith('acp-controller-continuity-')) &&
+          (data.phase!=='new_rejected'||authRefusalDrift(event))) return 'delivery_refusal';
       if(methodRefusalWitness(data)==='current' && value.code!==-32601)return;
       if (event.controllerSetupReleased || event.controllerPriorRetired || event.controllerSetupDeliveryOnly) return 'diagnostic_setup';
     }
+    if (alias==='acp-error' && event.controllerRecoveryBinding!==undefined && native &&
+        body.source==='provider_reported' && pointer.ref===body.ref && body.ref===providerEvidenceRef(event.operationId,event.outcome.attemptId,alias) &&
+        body.provenance?.kind==='provider_report' && body.provenance.sourceId===event.outcome.attemptId &&
+        pointer.source===body.source && pointer.kind==='output' && (pointer.providerRef===undefined||pointer.providerRef===alias) &&
+        !body.provenance.exit && ['complete','truncated'].includes(body.completeness) &&
+        !body.artifact && !body.captureState && !body.summary && !body.native && !body.reportedContext &&
+        value && typeof value==='object' && !Array.isArray(value) && Object.keys(value).length===2 &&
+        'code' in value && typeof value.code==='number' && 'message' in value && typeof value.message==='string' &&
+        Buffer.byteLength(value.message)<=4096 &&
+        (native.ref===pointer.ref || event.outcome.outputRefs.some(point=>point.ref===native.ref &&
+          event.observations?.some(row=>row.ref===point.ref && isSetupStderr(event,point,row))))) return 'diagnostic_setup';
     if (alias && body.ref === providerEvidenceRef(event.operationId,event.outcome.attemptId,alias) &&
         pointer.ref === body.ref && (pointer.providerRef === undefined || pointer.providerRef === alias) &&
         body.source === 'host_observed' && pointer.source === body.source && pointer.kind === 'output' &&
@@ -78,7 +103,25 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection, ha
         !body.provenance.exit && !body.provenance.processFinality && !body.summary && !body.native && !body.artifact &&
         !body.reportedContext && !body.captureState && body.completeness === 'complete' &&
         value && typeof value === 'object' && !Array.isArray(value)) {
+      if(alias==='acp-recovery-disposition' && event.controllerRecoveryBinding!==undefined &&
+          Object.keys(value).length===3 && 'phase' in value && value.phase==='recovery_only' &&
+          'binding' in value && value.binding===event.controllerRecoveryBinding &&
+          'priorRetired' in value && value.priorRetired===Boolean(event.controllerPriorRetired) &&
+          !event.controllerSetupReleased && !event.controllerRestoreUnresolvedFrom) return 'recovery_disposition';
+      if (event.controllerRestoreUnresolvedFrom && native?.code==='CANCELLED' && native.ref===pointer.ref &&
+          restoreCancellationWitness(alias,value)!==undefined)
+        return 'restore_cancelled';
       if (alias==='acp-setup-phase' && methodRefusalWitness(value)==='current' && event.controllerSetupDeliveryOnly) return 'delivery_refusal';
+      // A correlated authRequired response to session/new proves that the
+      // new invocation did not acquire a session. The adapter's complete
+      // attempt-scoped phase record survives optional RPC diagnostic loss.
+      // It neither certifies retirement of an old session nor grants reuse.
+      if(alias==='acp-setup-phase' && event.controllerSetupDeliveryOnly &&
+          native?.code==='PERMISSION_DENIED' && Object.keys(value).length===2 &&
+          'phase' in value && value.phase==='new_rejected' && 'rpcCode' in value && value.rpcCode===-32000 &&
+          !event.controllerSetupReleased && !event.controllerPriorRetired &&
+          event.controllerRecoveryBinding===undefined && !event.controllerRestoreResolvedFrom &&
+          !event.controllerRestoreUnresolvedFrom && authRefusalDrift(event)) return 'delivery_refusal';
       if (alias==='acp-initial-setup' && native && Object.keys(value).length===3 &&
           'phase' in value && value.phase==='before_session_request' && 'code' in value && value.code===native.code &&
           'diagnosticRef' in value && (value.diagnosticRef===null ? native.ref===pointer.ref :
@@ -274,8 +317,8 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection, ha
       ['native_selector_missing', 'native_option_unavailable', 'native_mode_unavailable',
         'legacy_mode_readback_unavailable'].includes(value.cause);
     if (absence || abandoned) retired = true;
-    else if (peerCancellationClaim && body.ref === diagnostic.ref && fields === 3 &&
-        value.reason === 'cancelled' && value.isolation === 'not_established') peerCancelled = true;
+    else if (peerCancellationClaim && body.ref === diagnostic.ref &&
+        restoreCancellationWitness(body.providerRef,value)!==undefined) peerCancelled = true;
     else if (fields !== 3 || value.reason !== 'method_unavailable' || value.isolation !== 'method_not_run') {
       conflictingContinuity = true;
       break;
@@ -477,6 +520,13 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection, ha
     if (beforeAcquisition) return retired ? 'retired' : undefined;
     return priorRetired ? 'ambiguous_replacement' : 'ambiguous_setup';
   }
+  // A new writer may have no optional RPC error body. Its complete
+  // correlated phase is the diagnostic source in that case, rather than a
+  // local process exit. Do not repair a disputed, partial or older record.
+  if(authorizationRejected && denied && !claims('acp-error') &&
+      (diagnostic.ref===phaseRef || diagnosticIsStderr && validStderr) &&
+      reports.every(body=>body===log && validStderr))
+    return retired?'retired':undefined;
   if (authorizationRejected || (beforeAcquisition || priorRetired) && (startFailed || cancelled || denied) && claims('acp-error'))
     return 'disputed_setup';
   return retired && !conflictingContinuity ? 'retired' : undefined;
@@ -484,6 +534,33 @@ export function legacyAcpControllerEvidence(event, pointer, body, projection, ha
 
 // Keep the historical entry point used by standalone snapshot diagnostics.
 export {legacyAcpControllerEvidence as legacyAcpControllerRetirement};
+
+/** A new refusal can follow a method-not-run assertion, but it does not
+ * resolve a different acquisition/release claim. Inspect exact canonical
+ * continuity records, including any pointer whose body did not survive.
+ * @param {Parameters<LegacyControllerEvidenceReader>[0]} event */
+function authRefusalDrift(event){
+  const aliases=['acp-controller-continuity-resume','acp-controller-continuity-load',
+    'acp-recovery-disposition','acp-setup-disposition','acp-setup-binding-limit',
+    'acp-setting-failure-new','acp-setting-failure-restored','acp-process-before-fallback'];
+  for(const alias of aliases){
+    const ref=providerEvidenceRef(event.operationId,event.outcome.attemptId,alias);
+    const bodies=event.observations?.filter(body=>body.ref===ref||body.providerRef===alias)??[];
+    const pointers=event.outcome.outputRefs.filter(point=>point.ref===ref||point.providerRef===alias);
+    if(!bodies.length&&!pointers.length)continue;
+    const method=alias==='acp-controller-continuity-resume'?'resume':alias==='acp-controller-continuity-load'?'load':undefined;
+    const [body]=bodies,[point]=pointers;
+    if(!method||bodies.length!==1||pointers.length!==1||!body||!point||body.ref!==ref||body.providerRef!==alias||
+        point.ref!==ref||point.providerRef!==undefined&&point.providerRef!==alias||point.kind!=='output'||
+        point.source!=='host_observed'||body.source!==point.source||body.provenance?.kind!=='host_transport'||
+        body.provenance.sourceId!==event.outcome.attemptId||body.completeness!=='complete'||body.artifact||
+        body.captureState||body.summary||body.native||body.reportedContext||body.provenance.exit||body.provenance.processFinality||
+        !body.value||typeof body.value!=='object'||Array.isArray(body.value)||Object.keys(body.value).length!==3||
+        !('method' in body.value)||body.value.method!==method||!('reason' in body.value)||body.value.reason!=='method_unavailable'||
+        !('isolation' in body.value)||body.value.isolation!=='method_not_run')return false;
+  }
+  return true;
+}
 
 /**
  * The current writer records the same protocol assertion for first and
@@ -497,5 +574,20 @@ function methodRefusalWitness(data) {
       !('rpcCode' in data) || data.rpcCode!==-32601 || !('method' in data) || data.method!=='session/new')return;
   const fields=Object.keys(data).length;
   if(fields===4 && 'assertion' in data && data.assertion==='method_not_run')return 'current';
+  if(fields===3)return 'historical';
+}
+
+/** Current cancellation evidence explicitly records a continuing attachment
+ * obligation. Historical cancellation receipts remain readable, but the
+ * pending-receipt fence is only assigned from a current writer's assertion.
+ * @param {string|undefined} alias @param {unknown} data
+ * @returns {'current'|'historical'|undefined}
+ */
+function restoreCancellationWitness(alias,data){
+  if(!data||typeof data!=='object'||Array.isArray(data)||!('method' in data)||
+      (data.method!=='resume'&&data.method!=='load')||alias!=='acp-controller-continuity-'+data.method||
+      !('reason' in data)||data.reason!=='cancelled'||!('isolation' in data)||data.isolation!=='not_established')return;
+  const fields=Object.keys(data).length;
+  if(fields===4&&'assertion' in data&&data.assertion==='attachment_unresolved')return 'current';
   if(fields===3)return 'historical';
 }

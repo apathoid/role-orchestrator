@@ -7,7 +7,7 @@ import { decodeDecision, decodeOutcome, decodeRequest, followup } from '../core/
 import { materializeControllerIntent } from './controller-intent.js';
 import { boundedFieldError, decode, jsonValue } from '../core/decode.js';
 import { emitDiagnostic, noopDiagnostics } from '../core/diagnostics.js';
-import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, controllerContinuation, admitsControllerRestoreEvidence, witnessedSetupDelivery, witnessedSetupDisposition, setupCleanupNote, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, workerAuthorityWithdrawn } from '../core/operation.js';
+import { acceptedWorkerAllowed, applyEvent, canPublishFindings, noEffectRetryAllowed, registerObservations, journalReasonCode, controllerFailureWaiting, createOperation, pendingControllerReasoning, controllerContinuation, admitsControllerRestoreEvidence, witnessedSetupDelivery, witnessedSetupDisposition, witnessedSetupRestriction, setupCleanupNote, resourceSnapshot, sameRecord, validRejectedResult, validModelResult, workspaceContextFor, controllerProfileFor, acceptedSettingsFor, controllerJournalBoundary, workerAuthorityWithdrawn } from '../core/operation.js';
 import { admitActions } from '../core/action-graph.js';
 import { controllerContext, controllerInstructions, pendingControllerHistoryRequest, previousUserDispatch, workerResultProjectionGaps } from './controller-context.js';
 import { decisionRecovery } from './decision-recovery.js';
@@ -1450,7 +1450,7 @@ export function createOrchestrator(deps) {
         !primary.controllerRestoreUnresolvedFrom && !primary.controllerSetupDeliveryOnly &&
         primary.controllerRecoveryBinding===undefined &&
         primary.observations?.some(body=>body.ref==='host:cleanup-pending:'+attemptId && setupCleanupNote(body,attemptId));
-      const scopedPending=pending && reply && !handoff && reply.controllerRecoveryBinding===undefined &&
+      const scopedPending=pending && reply && !handoff &&
         (hasRestoreEvidence(evidence) || reply.controllerSetupDeliveryOnly) && reply.dispatchCertainty==='not_sent';
       const eligibleSetup=scopedPending && reply && !registration.conflicts.length && !handoff &&
         (hasRestoreEvidence(evidence) || reply.controllerSetupDeliveryOnly) &&
@@ -1465,7 +1465,7 @@ export function createOrchestrator(deps) {
       const witnessed=eligibleSetup && reply && witnessedSetup(reply,reply.controllerSetupDeliveryOnly===true,known);
       const nativeReason=witnessed && witnessed.diagnostics.at(-1);
       const localReason=primary?.kind==='attempt.outcome' && primary.outcome.diagnostics[0];
-      const setupSettlement=witnessed && nativeReason && localReason && (nativeReason.code!==localReason.code || reply?.controllerSetupReleased || reply?.controllerSetupDeliveryOnly) && {
+      const setupSettlement=witnessed && nativeReason && localReason && (nativeReason.code!==localReason.code || reply?.controllerSetupReleased || reply?.controllerSetupDeliveryOnly || reply?.controllerRecoveryBinding!==undefined || reply?.controllerRestoreUnresolved) && {
         ...receipt, ...evidence, controllerSetupSettled:/** @type {const} */(true),
         ...(reply?.controllerSetupDeliveryOnly && {controllerSetupDeliveryOnly:reply.controllerSetupDeliveryOnly}),
         dispatchCertainty:/** @type {const} */('not_sent'),
@@ -1527,7 +1527,8 @@ export function createOrchestrator(deps) {
     function witnessedSetup(reply,deliveryOnly,known) {
       const native=reply.outcome;
       const positive=reply.controllerSetupReleased || reply.controllerRestoreResolved && reply.controllerRecoveryBinding===undefined;
-      const mergeCleanup=positive||deliveryOnly||native.diagnostics[0]?.code!==(signal.reason==='deadline'?'DEADLINE_EXCEEDED':'CANCELLED');
+      const restriction=reply.controllerRecoveryBinding!==undefined || reply.controllerRestoreUnresolved && native.diagnostics.at(-1)?.code==='CANCELLED';
+      const mergeCleanup=positive||deliveryOnly||restriction||native.diagnostics[0]?.code!==(signal.reason==='deadline'?'DEADLINE_EXCEEDED':'CANCELLED');
       const candidates=(known??(mergeCleanup?[...observations,...lateObservations]:observations)).filter(body=>!setupCleanupNote(body,attemptId));
       const bodies=new Map(candidates.map(body=>[body.ref,body]));
       const refs=new Set(native.outputRefs.map(pointer=>pointer.ref));
@@ -1548,9 +1549,10 @@ export function createOrchestrator(deps) {
             return body.source==='host_observed' && body.provenance.kind==='host_transport' ||
               body.source==='provider_reported' && body.provenance.kind==='provider_report' &&
               (proof==='diagnostic_stderr' || deliveryOnly && (proof==='delivery_refusal' || proof==='diagnostic_setup') ||
-                (positive ? proof==='diagnostic_setup' : diagnosticRefs.has(pointer.ref)));
+                (positive || restriction ? proof==='diagnostic_setup' : diagnosticRefs.has(pointer.ref)));
           }) || positive && !witnessedSetupDisposition(payload,store.legacyControllerEvidence) ||
-          deliveryOnly && !witnessedSetupDelivery(payload,store.legacyControllerEvidence)) return;
+          deliveryOnly && !witnessedSetupDelivery(payload,store.legacyControllerEvidence) ||
+          restriction && !witnessedSetupRestriction(payload,store.legacyControllerEvidence)) return;
       // Canonical aliases of locally observed process finality are added by
       // the Host, not required on the adapter's unbound pointer.
       const bound=bindOutcomeEvidence(state.operationId,native,candidates);
@@ -1612,6 +1614,10 @@ export function createOrchestrator(deps) {
             reply.controllerSetupDeliveryOnly!==result.controllerSetupDeliveryOnly) return;
         const restricted=result.controllerRecoveryBinding!==undefined || result.controllerRestoreUnresolved;
         if (!restricted && !(deliveryOnly || result.controllerRestoreResolved || result.controllerSetupReleased)) return;
+        // A scoped negative restriction can survive incomplete capture.
+        // It never establishes ordinary reuse; late settlement separately
+        // requires complete same-owner proof and contradictory diagnostics
+        // remain restrictive rather than silently granting a new acquisition.
         if (!restricted && !witnessedSetup(result,deliveryOnly)) return;
       }
       acceptingActivity = false;
@@ -2872,7 +2878,26 @@ export function createOrchestrator(deps) {
         const witnessed = setupReceiptReported || native.diagnostics[0]?.code !== (signal.reason==='deadline'?'DEADLINE_EXCEEDED':'CANCELLED')
           ? witnessedSetup(receivedReply,deliverySetupReported) : undefined;
         const localCode = signal.reason === 'deadline' ? 'DEADLINE_EXCEEDED' : 'CANCELLED';
-        if (witnessed && !deliverySetupReported && native.diagnostics[0]?.code === localCode) outcome = witnessed;
+        if (witnessed && !deliverySetupReported && native.diagnostics[0]?.code === localCode) {
+          // Keep the established supplemental receipt contract for a
+          // matching local cancellation. Correlation is checked against the
+          // whole captured body set here and by repeatsControllerSetup when
+          // its later stderr/process/marker pointers are finally persisted.
+          // No current recovery marker is treated as an ordinary release.
+          if(native.terminal==='cancelled' && receivedReply.controllerRecoveryBinding!==undefined &&
+             lateObservations.some(body=>body.provenance?.processFinality===true)){
+            outcome={...native,outputRefs:[]};
+          }else{
+            // The final native reply may instead predate Stop and carry no
+            // interrupt-specific process witness. Keep that whole receipt.
+            if(receivedReply.controllerRecoveryBinding!==undefined ||
+               receivedReply.controllerRestoreUnresolved && native.diagnostics.at(-1)?.code==='CANCELLED'){
+              for(const body of lateObservations.splice(0))live.append(body);
+              foldedSetupReply=receivedReply;
+            }
+            outcome=witnessed;
+          }
+        }
         else if (!deliverySetupReported && native.terminal === 'cancelled' && localCode === 'CANCELLED') outcome = {...native,outputRefs:[]};
         else if (witnessed && outcome.diagnostics[0]?.code === localCode && (deliverySetupReported || native.diagnostics[0]?.code !== localCode)) {
           // A complete, independently witnessed setup outcome now owns this

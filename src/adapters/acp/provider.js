@@ -1029,7 +1029,8 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       /** @param {string} method @param {string} reason @param {string} isolation @param {string} [cause] */
       function continuity(method, reason, isolation, cause) {
         return publish({ref:'acp-controller-continuity-' + method,kind:'host_transport',sourceId:invocation.attemptId,
-          completeness:'complete',value:{method,reason,isolation,cause}});
+          completeness:'complete',value:{method,reason,isolation,cause,
+            ...(reason==='cancelled'&&isolation==='not_established'&&{assertion:'attachment_unresolved'})}});
       }
       /** @param {string} method @param {string} cause @param {'CANCELLED'|'DEADLINE_EXCEEDED'} [interruption] */
       function restoreUnconfirmed(method, cause, interruption) {
@@ -1453,6 +1454,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
 
     let result;
     let errorRef;
+    /** @type {string|undefined} */ let setupRefusalRef;
     /** @type {{kind:'finished',process:import('../cli/owned-process.js').ProcessResult}|{kind:'cleanup_failed',code:string}|undefined} */
     let cleanupOutcome;
     let receiveLimitReported = false;
@@ -1483,8 +1485,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       // can have the same code and message during initialize and after a
       // setter, and stderr can become the primary diagnostic in either case.
       if (invocation.kind === 'controller' && newRejection !== undefined) {
-        publish({ref:'acp-setup-phase',sourceId:invocation.attemptId,kind:'host_transport',
+        const ref=publish({ref:'acp-setup-phase',sourceId:invocation.attemptId,kind:'host_transport',
           completeness:'complete',value:{phase:'new_rejected',rpcCode:newRejection,...(newRejection===-32601&&{method:'session/new',assertion:'method_not_run'})}});
+        if (newRejection===-32000) setupRefusalRef=ref;
       } else if (!sessionRequestStarted) reportBeforeAcquisition();
       // The SDK rejects pending RPCs with the actual connection close reason.
       // A provider RequestError containing similar text is not this failure.
@@ -1610,7 +1613,7 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
       if(prior && Buffer.byteLength(binding)<=4096) saveBinding(binding,prior,true);
     }
     if (processResult && !cleanupCode) preserveUntouchedBinding();
-    for (const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stderrRef || errorRef || processRef || cleanupRef;
+    for (const diagnostic of result.outcome.diagnostics) diagnostic.ref ??= stderrRef || errorRef || (diagnostic.code==='PERMISSION_DENIED' ? setupRefusalRef : undefined) || processRef || cleanupRef;
     result.outcome.outputRefs = refs;
     // Exact close of the restored target resolves its own obligation too.
     if (!sent && previousSession && acquiredSession===previousSession && acquiredReleaseConfirmed) priorRestore.resolved=true;
@@ -1628,6 +1631,9 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
         result.controllerRecoveryBinding = Buffer.byteLength(binding) <= 4096 ? binding : false;
       }
     }
+    if(invocation.kind==='controller' && result.dispatchCertainty==='not_sent' && result.controllerRecoveryBinding!==undefined)
+      publish({ref:'acp-recovery-disposition',sourceId:invocation.attemptId,kind:'host_transport',completeness:'complete',
+        value:{phase:'recovery_only',binding:result.controllerRecoveryBinding,priorRetired:result.controllerRestoreResolved===true}});
     // Keep an explicit, attempt-scoped disposition independent of the primary
     // diagnostic. A setter and initialize can return the exact same RPC error.
     // Neither stderr nor the child exiting says which resource was released.
@@ -1647,7 +1653,10 @@ export function createAcpProvider({ providerId, configuration, defaultCwd = proc
             targetRelation:acquiredSession && acquiredSession===previousSession?'same':previousBinding||replacement?'distinct':'initial',
             code:result.outcome.diagnostics[0].code,diagnosticRef:result.outcome.diagnostics[0].ref,processRef}});
       } else if (!acquiredSession && (newRejection===-32601 ||
-          !previousBinding && !replacement && result.outcome.diagnostics[0].code==='PERMISSION_DENIED' && (!sessionRequestStarted || newRejection===-32000))) {
+          result.outcome.diagnostics[0].code==='PERMISSION_DENIED' &&
+          (newRejection===-32000 || !previousBinding && !replacement && !sessionRequestStarted))) {
+        // A correlated new refusal says nothing about an unrelated prior
+        // reusable attachment. It proves only that this input was not sent.
         result.controllerSetupDeliveryOnly = true;
       }
     }

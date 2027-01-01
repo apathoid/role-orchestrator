@@ -1428,6 +1428,91 @@ for(const method of ['resume','load'])test('R21 setter cancellation after cleanu
   assert.equal(prompt.text.split(ended.input.text).length-1,1);
 }));
 
+// R23: compare the same independent technical facts on both sides of
+// the actual cleanup grace. A local detach is never proof of remote absence.
+for (const method of ['resume','load']) for(const [failure,history,target] of [
+  ['new-internal',0,false],['new-cancelled',0,false],['new-eof',0,false],
+  ['new-wrong-method',0,false],['deny-set',0,'S1'],['new-oversized-close-refused',0,false],
+  ['missing-new-internal',1,false],['missing-new-internal',2,false],
+  ['missing-new-no-handler',2,'fresh'],['restore-cancelled',1,'S1'],
+  ['restore-cancelled',2,'S1'],['restore-busy',1,'S1'],
+])for(const timing of ['before','after']) for(const ending of ['deadline','stop']){
+  test('R23 restricted setup '+[method,failure,history,timing,ending].join('/'),linux,()=>withOwnedRun('r23-restriction',async cwd=>{
+    const {run}=await scenario(cwd);
+    if(history)completed(await run(method),'S1','new');
+    if(history===2)await run(method,{failure:'restore-busy'});
+    const trial=await run(method,{failure,gateReply:true,captureNative:true,afterGrace:true,setupGrace:timing,
+      closeAt:ending,stopAt:'adapter-reply',text:'R23 ORIGINAL '+ending,
+      realTimers:ending==='deadline'&&timing==='after'&&failure==='restore-cancelled'&&history===2});
+    const main=trial.receipts[0];
+    assert.equal(trial.nativeResult.dispatchCertainty,'not_sent');
+    assert.equal(trial.rows.filter(r=>r.method==='prompt').length,0);
+    const settlement=trial.receipts.find(e=>e.controllerSetupSettled);
+    const fact=timing==='before'?main:settlement;
+    assert.ok(fact);
+    assert.equal(fact.dispatchCertainty,'not_sent');
+    if(timing==='after'){
+      assert.equal(main.dispatchCertainty,'unknown');
+      assert.deepEqual(fact.outcome.diagnostics.map(d=>d.code),[ending==='stop'?'CANCELLED':'DEADLINE_EXCEEDED',trial.nativeResult.outcome.diagnostics.at(-1).code]);
+      assert.equal(applyEvent(trial.persisted,fact,undefined,legacyAcpControllerEvidence).kind,'duplicate');
+      assert.equal(applyEvent(trial.beforeLate,fact,undefined,legacyAcpControllerEvidence).kind,'applied');
+      assert.equal(applyEvent({...trial.beforeLate,generation:trial.beforeLate.generation+1},fact,undefined,legacyAcpControllerEvidence).kind,'rejected');
+      const noDetach={...fact,observations:fact.observations.filter(b=>!b.ref.startsWith('host:cleanup-detached:'))};
+      assert.equal(applyEvent(trial.beforeLate,noDetach,undefined,legacyAcpControllerEvidence).kind,'rejected');
+      if(fact.controllerRecoveryBinding!==undefined){
+        // A reported but as yet unvalidated current marker cannot authorize
+        // a new acquisition or forward a claimed address.
+        const route=trial.beforeLate.attempts.at(-1).route;
+        assert.deepEqual(controllerContinuation(trial.beforeLate.events,trial.beforeLate.attempts,route,legacyAcpControllerEvidence),
+          {blocked:true,reason:'missing_recovery_target'});
+        const wrong={...fact,controllerRecoveryBinding:fact.controllerRecoveryBinding===false?JSON.stringify([cwd,'different']):false};
+        assert.equal(applyEvent(trial.beforeLate,wrong,undefined,legacyAcpControllerEvidence).kind,'rejected');
+      }
+      if(fact.controllerRestoreUnresolvedFrom!==undefined){
+        assert.equal(applyEvent(trial.beforeLate,{...fact,controllerRestoreUnresolvedFrom:'different'},undefined,legacyAcpControllerEvidence).kind,'rejected');
+      }
+    }
+    const after=await run(method,{text:'R23 distinct NEXT '+ending});
+    assert.notEqual(after.input.requestId,trial.input.requestId);
+    if(target===false){
+      assert.equal(fact.controllerRecoveryBinding,false);
+      assert.deepEqual(after.rows,[]);
+      assert.equal(after.state.waiting?.reason.resource,'controller_recovery_target_unavailable');
+    }else{
+      const prompt=completed(after,target==='fresh'?'S2':target,target==='fresh'?'new':method);
+      assert.equal(prompt.text.split(trial.input.text).length-1,Number(ending!=='stop'));
+    }
+  }));
+}
+
+for(const failure of ['new-internal','restore-cancelled'])for(const fault of ['revoked','new-generation','wrong-attempt','wrong-phase']){
+  test('R23 no restrictive settlement outside exact pending owner '+failure+'/'+fault,linux,()=>withOwnedRun('r23-restriction-owner',async cwd=>{
+    const {run}=await scenario(cwd);
+    if(failure==='restore-cancelled')await run('resume');
+    let newer;
+    const trial=await run('resume',{failure,gateReply:true,captureNative:true,afterGrace:true,setupGrace:'after',
+      closeAt:'deadline',stopAt:'adapter-reply',text:'R23 pending old original',
+      alterReceipt(receipt){
+        if(fault==='wrong-attempt')receipt.outcome.attemptId='another-attempt';
+        if(fault==='wrong-phase')receipt.outcome.diagnostics[0].ref='unobserved-native-reply';
+        return receipt;
+      },
+      async beforeRelease({api,id,state,authority}){
+        if(fault==='revoked')authority.revoke();
+        if(fault==='new-generation'){
+          const resumed=await api.resume(id,{requestId:'during-pending-owner',text:'No old owner grant'});
+          newer=await resumed.completion;
+          assert.ok(newer.generation>state.generation);
+        }
+      }});
+    assert.ok(!trial.receipts.some(e=>e.controllerSetupSettled || e.controllerRecoveryBinding!==undefined || e.controllerRestoreUnresolvedFrom!==undefined));
+    assert.equal(trial.receipts[0].dispatchCertainty,'unknown');
+    const after=await run('resume');
+    assert.deepEqual(after.rows,[]);
+    assert.equal(after.state.waiting?.reason.resource,'controller_recovery_target_unavailable');
+  }));
+}
+
 // A shutdown, deadline, attachment close, or addressed Stop can precede
 // final invoke() return while the adapter already has a correlated reply.
 for(const method of ['resume','load']) for(const [failure,history] of [
@@ -1528,3 +1613,53 @@ for(const failure of ['r22-new-no-handler','missing-r22-new-no-handler'])test('R
   const after=await run('resume',{text:'R22 next with limited diagnostics'});
   assert.equal(completed(after,prior?'S2':'S1','new').text.split(trial.input.text).length-1,1);
 }));
+
+// A refused new is evidence about the user's pending delivery, not proof
+// that the unrelated previously reusable attachment was retired.
+for(const method of ['resume','load'])for(const drift of ['unadvertised','unsupported','initial'])for(const ending of ['ordinary','deadline','shutdown'])for(const omit of [false,true]){
+  if(drift==='initial'&&ending==='ordinary')continue;
+  test('R23 delivery independent of prior retirement: '+[method,drift,ending,omit?'optional absent':'complete'].join('/'),linux,()=>withOwnedRun('R23-delivery',async cwd=>{
+    const {run}=await scenario(cwd);
+    if(drift!=='initial') await run(method);
+    const rejected=await run(drift==='unsupported'?method:'fresh',{
+      failure:(drift==='unsupported'?'unsupported-':'')+(omit?'new-long-auth':'new-auth'),
+      omitOptionalDiagnostic:omit,text:'R23 pending original 849271',
+      ...(ending==='ordinary'?{}:{stopAt:'adapter-reply',closeAt:ending,gateReply:true,captureNative:true,
+        realTimers:ending==='deadline'&&!omit&&drift==='unsupported'}),
+    });
+    assert.ok(!rejected.rows.some(row=>row.method==='prompt'||row.method==='allocated'));
+    assert.equal(rejected.rows.filter(row=>row.method==='new').length,1);
+    if(drift==='unsupported')assert.equal(rejected.rows.find(row=>row.method===method)?.sessionId,'S1');
+    assert.equal(rejected.receipts[0].dispatchCertainty,'not_sent');
+    assert.ok(!rejected.receipts.some(row=>row.controllerPriorRetired||row.controllerSetupReleased||row.controllerRestoreResolvedFrom));
+    assert.equal(rejected.receipts.some(row=>row.observations?.some(body=>body.providerRef==='acp-error')),!omit);
+    assert.ok(rejected.receipts.some(row=>row.observations?.some(body=>body.providerRef==='acp-setup-phase')));
+    if(ending!=='ordinary'){
+      assert.equal(rejected.receipts[0].controllerSetupDeliveryOnly,true);
+      // The persisted witness remains bound to the exact attempt and phase.
+      for(const field of ['phase','rpcCode','provenance']){
+        const changed=structuredClone(rejected.persisted);
+        const witness=changed.events.flatMap(event=>event.observations??[]).find(body=>body.providerRef==='acp-setup-phase'&&
+          body.provenance.sourceId===rejected.receipts[0].outcome.attemptId);
+        assert.ok(witness);
+        if(field==='provenance')witness.provenance.sourceId='different-attempt';
+        else witness.value[field]=field==='phase'?'new_acquired':-32603;
+        assert.equal(decodeSnapshot(JSON.stringify(changed),legacyAcpControllerEvidence).kind,'corrupt',field);
+      }
+      if(drift==='unsupported'){
+        const changed=structuredClone(rejected.persisted);
+        const witness=changed.events.flatMap(event=>event.observations??[]).find(body=>body.providerRef==='acp-controller-continuity-'+method&&
+          body.provenance.sourceId===rejected.receipts[0].outcome.attemptId);
+        assert.ok(witness);
+        witness.value.isolation='not_established';
+        assert.equal(decodeSnapshot(JSON.stringify(changed),legacyAcpControllerEvidence).kind,'corrupt');
+      }
+    }
+    const after=await run(method,{text:'R23 following original 451089'});
+    assert.equal(after.state.status,'finished');
+    const prompt=completed(after,drift==='initial'?'S1':'S2','new');
+    assert.ok(prompt);
+    assert.equal(prompt.text.split(rejected.input.text).length-1,1);
+    assert.equal(prompt.text.split(after.input.text).length-1,1);
+  }));
+}

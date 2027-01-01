@@ -39,6 +39,7 @@ const output = exitAfterReply || malformedAuth ? new WritableStream({
 
 async function restore(method, params) {
   await record(method, {sessionId:params.sessionId});
+  if (scenario.startsWith('unsupported-')) throw RequestError.methodNotFound('session/'+method);
   if (scenario === 'restore-cancelled' || scenario === 'restore-cancelled-stderr') {
     if (scenario.endsWith('-stderr')) writeSync(2,stderrText);
     // The attachment survives this fixture process; cancelling the setup
@@ -125,7 +126,8 @@ const peer=agent()
   });
 if(!scenario.endsWith('new-no-handler'))peer.onRequest(native.session.new, async ({params}) => {
     await record('new');
-    const result = scenario.replace(/^missing-/, '');
+    const result = scenario.replace(/^(missing-|unsupported-)/, '');
+    if (result==='new-long-auth') throw new RequestError(-32000,'я'.repeat(3000));
     if (result === 'new-auth' || result === 'new-auth-eof') {
       await record('new-refused');
       throw RequestError.authRequired();

@@ -1,5 +1,11 @@
 # Current engineering status
 
+## C36-R23 engineering verification
+
+- Review baseline `599108f4d9e5e59d9be617e798effbcafc534e2e` matched the working branch at pickup. The [R23 criteria](../../tests/ACCEPTANCE_MATRIX.md#c36-r23-verification) address F23-01–03: late unresolved current setup, peer-cancelled restore, and non-send following ordinary restoration capability loss and correlated acquisition refusal. These three defects also reproduced on R21; no direct R22 regression was established.
+- Keep the original local outcome and preserve only correlated setup facts after cleanup, with ownership, route, generation, and existing admission constraints intact. Unknown acquisition is not release, and non-send does not imply reusable prior binding. A peer-cancelled restore does not withdraw the original; addressed Stop does. Do not retry unknown prompt delivery. No journal migration or cross-Operation reuse.
+- Report frozen-review RED/GREEN, exact integrated SHA, regression and hosted workflow results separately; N36-01–21, real-provider matched study, actual peak-resource and physical remote state remain UNVERIFIED.
+
 ## C36-R22 engineering verification
 
 - Review baseline `e68429ee02b70b4862c4be203027e6d60434912b` matched the working branch at pickup. The [R22 criteria](../../tests/ACCEPTANCE_MATRIX.md#c36-r22-verification) record F22-01–04, the F22-05 protocol trust boundary and D22-01 current witness consistency. No migration, automatic replay or cross-Operation reuse.
