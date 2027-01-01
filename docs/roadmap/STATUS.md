@@ -4,6 +4,7 @@
 
 - Baseline `6cafca2d61e4fedbb802e2763bd170a1808d565c` matches the branch at pickup; matched comparison `599108f4d9e5e59d9be617e798effbcafc534e2e` (R22). The frozen 62-row archive reproduced 48/62 and 38/62 respectively. The R24 scope is receipt formation, independent technical facts and internal visibility (F24-01–04), not expansion of native session scope.
 - Normalized lifecycle projections are exercised by the 4,176-row frozen R21 oracle bridge, while independent SDK/cold Store tests exercise real transport, owner admission and replay. This does not certify every possible event ordering, physical external state or a real installed native peer. For evidence and exact candidate test/CI status see the engineering delivery and [R24 acceptance](../../tests/ACCEPTANCE_MATRIX.md#c36-r24-verification).
+- Initial R24 `e9195dacc9058b94430b3537d9609e2b39318b8c` failed Resource operation-scale on the F18-04 legacy positional peer test. Visibility checks now inspect only selected identities (including identity-only alias probes) and avoid source/body reads for ordinary records. The additional 10,000-record Worker control checks current and legacy private receipts, direct/positional/range denial and a visible neighboring record.
 - No migration, automatic resend, new provider-specific rule in Core, scope expansion or forced native operation. Standard workflows run on the exact candidate. N36-01–21 and the matched real-provider A–E comparison require separate native evidence.
 
 ## C36-R23 engineering verification

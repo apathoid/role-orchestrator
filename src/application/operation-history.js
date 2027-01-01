@@ -119,7 +119,7 @@ export function publicationContextItems(event,revision,scope){
   /** @type {ContextItem[]} */
   const items=[];
   const bodies=event.observations??[];
-  for(const [index,item] of bodies.entries())if(!coordinationOnly(item)&&materialized(scope,item.ref))
+  for(const [index,item] of bodies.entries())if(selected(scope,item.ref)&&!coordinationOnly(item)&&materialized(scope,item.ref))
     items.push(observedItem(item,event.attemptId,{revision,index},scope));
   for(const [index,item] of event.findings.entries()){
     const ref=findingRef(item);
@@ -166,11 +166,13 @@ export function operationHistory(state, throughRevision = state.events.length,pr
     const event=state.events[i];
     if(event.kind==='attempt.outcome'||event.kind==='findings.published'){
       for(const item of event.observations??[]){
-        if(coordinationOnly(item))privateRefs.add(item.ref);
-        if(selected(scope,item.ref))observedOwners.set(item.ref,observationOwner(event));
+        if(selected(scope,item.ref)){
+          if(coordinationOnly(item))privateRefs.add(item.ref);
+          observedOwners.set(item.ref,observationOwner(event));
+        }
       }
       if(event.kind==='attempt.outcome')for(const point of event.outcome.outputRefs){
-        if(point.coordinationOnly)privateRefs.add(point.ref);
+        if(selected(scope,point.ref)&&point.coordinationOnly)privateRefs.add(point.ref);
       }
     }
   }

@@ -234,3 +234,26 @@ test('F18-04 later peers count only first surviving output slots, including lega
     assert.equal(metadataReads,0,kind);
   }
 });
+
+test('R24 private coordination metadata never widens scoped Worker history or opens unrelated bodies',async()=>{
+  const {state,reads}=fixture(10000);
+  const internal='private-current',historical='private-legacy',visible='neighbor';
+  const secret='opaque synthetic target';
+  const hidden=(ref,current)=>({ref,source:'host_observed',providerRef:'acp-recovery-disposition',completeness:'complete',
+    provenance:{kind:'host_transport',sourceId:'owner',...(current&&{coordinationOnly:true})},
+    value:{phase:'recovery_only',binding:secret,priorRetired:false}});
+  receipt(state,'owner',[internal,historical,visible],[hidden(internal,true),hidden(historical,false),body(visible,'allowed')]);
+  const revision=state.revision;
+  const points=state.events.at(-1).outcome.outputRefs;
+  points[0]={...points[0],source:'host_observed',coordinationOnly:true};
+  const selected=new Set([internal,historical,visible]);
+  const worker=port(state,selected);
+  assert.deepEqual(worker.list(0).items.map(item=>item.ref),[visible]);
+  for(const [index,ref] of [internal,historical].entries()){
+    assert.equal((await worker.fetch(ref)).kind,'unavailable');
+    assert.equal((await worker.fetch({revision,index})).kind,'unavailable');
+    assert.equal((await worker.fetch(ref,undefined,{offset:0,maxBytes:64})).kind,'unavailable');
+  }
+  assert.equal((await worker.fetch({revision,index:2})).item.value,'allowed');
+  assert.equal(reads(),0);
+});

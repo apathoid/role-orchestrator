@@ -3,6 +3,8 @@
  * is retained only for compatibility, never interpreted as session authority.
  * @param {import('../core/observation.js').Observation} item */
 export function coordinationOnly(item) {
-  return item.source==='host_observed' && item.provenance?.kind==='host_transport' &&
-    (item.provenance.coordinationOnly===true || item.providerRef==='acp-recovery-disposition');
+  // Ordinary records do not need source/body inspection merely to register
+  // another record's positional identity in a scoped history traversal.
+  if(item.provenance?.coordinationOnly!==true && item.providerRef!=='acp-recovery-disposition')return false;
+  return item.source==='host_observed' && item.provenance?.kind==='host_transport';
 }
