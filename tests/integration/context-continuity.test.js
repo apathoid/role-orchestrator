@@ -748,3 +748,64 @@ test('C36.6 delivers a 70,000-byte original once and rereads it in one explicit 
   assert.equal(invocations.length, 3);
   assert.equal(invocations[0].objective, original);
 });
+
+test('F25-01 work-map visibility precedes paging, reduced rows and budget accounting', () => {
+  const state=createOperation('private-work',request(),'grant',{maxInvocations:64,maxConcurrentInvocations:2});
+  const hidden=['private-current','private-historical','private-pointer-only'];
+  const build=(ref,marked)=>({ref,source:'host_observed',completeness:'complete',
+    providerRef:'acp-recovery-disposition',provenance:{kind:'host_transport',sourceId:'old',
+      ...(marked&&{coordinationOnly:true})},value:{binding:'synthetic private target'}});
+  // The missing ordinary payload must stay distinct from a forbidden record.
+  // Very long visible refs force the reduced-row path at the small budget.
+  const uncaptured='ordinary-output-'.repeat(300);
+  const known='visible-neighbor';
+  const pointer=(ref,privateRef=false)=>({ref,source:'host_observed',kind:'output',
+    ...(privateRef&&{coordinationOnly:true})});
+  for(let i=0;i<20;i++){
+    const attemptId='run-'+i;
+    const refs=i===10?[pointer(hidden[0],true),pointer(known),pointer(hidden[1]),
+      pointer(hidden[2],true),pointer(uncaptured)]:[];
+    const bodies=i===10?[build(hidden[0],true),{ref:known,source:'host_observed',
+      completeness:'complete',value:'allowed'},build(hidden[1],false)]:[];
+    const report=outcome(attemptId,{outputRefs:refs});
+    state.attempts.push({attemptId,actionId:attemptId,generation:0,reservedAt:i,
+      endedAt:i+1,status:'terminal',dispatchCertainty:'sent',outcome:report});
+    state.events.push({kind:'attempt.reserved',eventId:'reservation-'+i,operationId:state.operationId,
+      receivedAt:i,attemptId,actionId:attemptId});
+    state.events.push({kind:'attempt.outcome',eventId:'receipt-'+i,
+      operationId:state.operationId,receivedAt:i+1,dispatchCertainty:'sent',outcome:report,observations:bodies});
+  }
+  const original=structuredClone(state);
+  const history=operationHistory(state);
+  assert.ok(hidden.every(ref=>!history.some(item=>item.ref===ref)));
+  assert.equal(history.find(item=>item.ref===known).receivedSequence.index,1);
+  assert.equal(history.find(item=>item.ref===uncaptured).completeness,'unavailable');
+  const row=operationWorkMap(state,history).find(item=>item.attemptId==='run-10');
+  assert.deepEqual(row.outputRefs.map(item=>[item.ref,item.availability]),
+    [[known,'inline_captured'],[uncaptured,'payload_not_captured']]);
+  assert.deepEqual(row.observationRefs,[]);
+
+  const hostMap=(budget,cursor)=>controllerContext(state,[],undefined,undefined,budget,undefined,[],cursor)
+    .find(item=>item.ref==='host:invocation-context').value.workMap;
+  const full=hostMap(65536,0);
+  assert.equal(full.total,20);
+  assert.deepEqual(full.entries.find(item=>item.attemptId==='run-10').outputRefs,row.outputRefs);
+  let page=hostMap(4096,0),pages=0;
+  const all=[];
+  do{
+    assert.equal(page.total,20);
+    assert.ok(page.represented>0);
+    assert.equal(page.omitted,20-page.represented);
+    assert.ok(hidden.every(ref=>!JSON.stringify(page).includes(ref)));
+    all.push(...page.entries);pages++;
+    if(!page.nextCursor)break;
+    page=hostMap(4096,page.nextCursor);
+  }while(pages<21);
+  assert.ok(pages>1&&pages<21);
+  assert.deepEqual(all.map(item=>item.attemptId),full.entries.map(item=>item.attemptId));
+  const reduced=all.find(item=>item.attemptId==='run-10');
+  assert.equal(reduced.refsOmitted,true);
+  assert.equal(reduced.outputRefsTotal,2);
+  assert.equal(reduced.observationRefsTotal,0);
+  assert.deepEqual(state,original,'no journal records or positions are rewritten');
+});

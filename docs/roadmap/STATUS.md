@@ -1,5 +1,9 @@
 # Current engineering status
 
+## C36-R25 engineering verification
+
+- Scope is F25-01 only, on baseline `d1f41452fc4e2fe04cee52de5c85753f474e82b4`. Work-map output references use the same journal visibility as history before row construction, counts or budgeting; ordinary uncaptured outputs remain visible. No change to native lifecycle, recovery, Store, journal positions or grants. See [R25 acceptance](../../tests/ACCEPTANCE_MATRIX.md#c36-r25-verification) and exact-SHA engineering results; native acceptance remains separate.
+
 ## C36-R24 engineering verification
 
 - Baseline `6cafca2d61e4fedbb802e2763bd170a1808d565c` matches the branch at pickup; matched comparison `599108f4d9e5e59d9be617e798effbcafc534e2e` (R22). The frozen 62-row archive reproduced 48/62 and 38/62 respectively. The R24 scope is receipt formation, independent technical facts and internal visibility (F24-01–04), not expansion of native session scope.

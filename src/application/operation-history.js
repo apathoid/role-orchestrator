@@ -131,6 +131,33 @@ export function publicationContextItems(event,revision,scope){
   return items;
 }
 
+/** Shared journal visibility for history and derived work references.
+ * Test scope membership before reading metadata; a mere missing body is not
+ * evidence of privacy. The optional owner index is needed only by history.
+ * @param {Operation} state @param {number} [length]
+ * @param {HistoryScope} [scope]
+ * @param {Map<string,string|undefined>} [observedOwners]
+ */
+export function privateObservationRefs(state,length=state.events.length,scope,observedOwners){
+  /** @type {Set<string>} */
+  const privateRefs=new Set();
+  for(let i=0;i<length;i++){
+    const event=state.events[i];
+    if(event.kind==='attempt.outcome'||event.kind==='findings.published'){
+      for(const item of event.observations??[]){
+        if(selected(scope,item.ref)){
+          if(coordinationOnly(item))privateRefs.add(item.ref);
+          observedOwners?.set(item.ref,observationOwner(event));
+        }
+      }
+      if(event.kind==='attempt.outcome')for(const point of event.outcome.outputRefs){
+        if(selected(scope,point.ref)&&point.coordinationOnly)privateRefs.add(point.ref);
+      }
+    }
+  }
+  return privateRefs;
+}
+
 /** @typedef {{item:ContextItem,laterOutput:boolean}} ReplacedPointer */
 /** Optional Worker scope preserves the same addresses, ordering and ambiguity
  * rules, but retains only selected refs. Position accounting may also require
@@ -161,21 +188,7 @@ export function operationHistory(state, throughRevision = state.events.length,pr
   appendUserContent(state.request,0,state.acceptedAt);
   /** @type {Map<string,string|undefined>} */
   const observedOwners = new Map();
-  const privateRefs=new Set();
-  for(let i=0;i<length;i++){
-    const event=state.events[i];
-    if(event.kind==='attempt.outcome'||event.kind==='findings.published'){
-      for(const item of event.observations??[]){
-        if(selected(scope,item.ref)){
-          if(coordinationOnly(item))privateRefs.add(item.ref);
-          observedOwners.set(item.ref,observationOwner(event));
-        }
-      }
-      if(event.kind==='attempt.outcome')for(const point of event.outcome.outputRefs){
-        if(selected(scope,point.ref)&&point.coordinationOnly)privateRefs.add(point.ref);
-      }
-    }
-  }
+  const privateRefs=privateObservationRefs(state,length,scope,observedOwners);
 
   // Position offset includes unselected earlier pointers which actually
   // registered here, even if a later body supersedes one. Retain owner

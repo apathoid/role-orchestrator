@@ -1,5 +1,5 @@
 import {primaryInputDisposition} from '../core/controller-lifecycle.js';
-import { coordinationFacts, operationHistory, resultAttribution } from './operation-history.js';
+import { coordinationFacts, operationHistory, privateObservationRefs, resultAttribution } from './operation-history.js';
 import { findingUseGuidance } from './finding-guidance.js';
 export { coordinationFacts, operationHistory, publicationContextItems, resultAttribution } from './operation-history.js';
 export { findingUseGuidance } from './finding-guidance.js';
@@ -214,8 +214,9 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
   const observations = new Map();
   /** @type {Map<string, ContextItem>} */
   const byRef = new Map(history.map(item => [item.ref, item]));
+  const privateRefs = privateObservationRefs(state);
   for (const item of history) {
-    if (!item.attemptId) continue;
+    if (!item.attemptId || privateRefs.has(item.ref)) continue;
     const existing = observations.get(item.attemptId) ?? [];
     existing.push(item.ref);
     observations.set(item.attemptId, existing);
@@ -265,7 +266,10 @@ function orderedWorkMap(state, history, resultRefsByAttempt=recordedResultRefs(s
     const first = firstAttemptByAction.get(attempt.actionId) === attempt.attemptId;
     const source = accepted.get(attempt.actionId);
     const allRefs = observations.get(attempt.attemptId) ?? [];
-    const outputs = (attempt.outcome?.outputRefs ?? []).map(item => {
+    // Hide internal pointers before rows, counts or bounded representations
+    // are built, including unmarked pointers to historical private bodies.
+    const outputs = (attempt.outcome?.outputRefs ?? []).filter(item =>
+      !item.coordinationOnly && !privateRefs.has(item.ref)).map(item => {
       const captured = byRef.get(item.ref);
       return { ref: item.ref, kind: item.kind, source: item.source,
         completeness: captured?.completeness ?? 'unavailable',
